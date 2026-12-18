@@ -49,11 +49,19 @@
 // `s3.volume.orphan_adopt` (as `s3.bucket.adopt` by the registry),
 // `s3.volume.orphan_purge`, `s3.volume.claim`,
 // `s3.removed_instance.keys_export`, `s3.removed_instance.keys_purge`.
+//
+// S3-8 cluster: the hosts of an instance are listed by `s3.admin` and
+// approved or rejected by `s3.admin` with the organization administrator
+// (audit `s3.instance.host_approve` / `host_reject`). What decides about a
+// host or touches the instance keys is taken from a session on this node or
+// on another approved host only: a node that nobody approved could
+// otherwise name an administrator and approve itself. A change of a bucket
+// kept on another node runs there, with the caller's rights checked there.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
-    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3ForeignOrgEntry,
-    S3HostAnnouncement, S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PublicAccessBlock,
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3ForeignOrgEntry, S3HostInfo,
+    S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PendingPurge, S3PublicAccessBlock,
     S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings, S3SpaceSpec,
     S3UnreadableSettings, S3VolumeOrphan,
 };
@@ -106,6 +114,8 @@ fn engine_err(e: tentaflow_s3::Error) -> ProtocolError {
             ProtocolErrorCode::Conflict,
             "writes are paused for a snapshot",
         ),
+        E::OperationAborted(m) => ProtocolError::new(ProtocolErrorCode::Conflict, m),
+        E::NodeUnavailable(m) => ProtocolError::new(ProtocolErrorCode::NodeUnreachable, m),
         other => {
             tracing::warn!("s3 dispatch: engine: {other}");
             ProtocolError::internal("storage engine error")
@@ -157,6 +167,7 @@ fn bucket_info(b: &repo::DbS3Bucket, stats: Option<(u64, u64)>) -> S3BucketInfo 
             bytes: b.quota_bytes.and_then(|v| u64::try_from(v).ok()),
             objects: b.quota_objects.and_then(|v| u64::try_from(v).ok()),
         },
+        home_node: b.home_node.clone(),
     }
 }
 
@@ -222,8 +233,33 @@ fn cipher(
 
 // ---- instance on this node ----------------------------------------------------
 
-/// How far back the node status lists new host announcements.
-const NEW_HOSTS_WINDOW_MS: i64 = 30 * 24 * 3600 * 1000;
+/// Every node that announced itself as a host, as this node knows them.
+fn hosts(ctx: &HandlerContext, instance_id: &str) -> Result<Vec<S3HostInfo>, ProtocolError> {
+    let connected = match ctx.state.quic_mesh.clone() {
+        Some(mesh) => block_on(async move { mesh.connected_peers().await })?,
+        None => Vec::new(),
+    };
+    Ok(repo::s3_hosts(&ctx.state.db, instance_id)
+        .map_err(db_err)?
+        .into_iter()
+        .map(|h| host_info(h, &connected))
+        .collect())
+}
+
+fn host_info(h: repo::DbS3Host, connected: &[String]) -> S3HostInfo {
+    let local = h.node_id == app::local_node_id();
+    S3HostInfo {
+        online: local || connected.contains(&h.node_id),
+        local,
+        state: h.state.as_str().to_string(),
+        seen_at_ms: h.seen_at,
+        decided_at_ms: h.decided_at,
+        decided_by_node: h.decided_by_node,
+        decided_by_user: h.decided_by_user,
+        hosting: h.hosting,
+        node_id: h.node_id,
+    }
+}
 
 fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
@@ -247,16 +283,11 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
         }
         None => (Vec::new(), None, Vec::new()),
     };
-    let since = chrono::Utc::now().timestamp_millis() - NEW_HOSTS_WINDOW_MS;
-    // `seen_at` 0: a host known before the announcements were recorded.
-    let new_hosts = repo::s3_host_announcements(&ctx.state.db, instance_id, since.max(1))
-        .map_err(db_err)?
-        .into_iter()
-        .map(|(node_id, seen_at_ms)| S3HostAnnouncement {
-            node_id,
-            seen_at_ms,
-        })
-        .collect();
+    let hosts = hosts(ctx, instance_id)?;
+    let host_state = hosts
+        .iter()
+        .find(|h| h.local)
+        .map_or_else(String::new, |h| h.state.clone());
     // Owner decision P20: what the S3 API refuses, for a platform
     // administrator to clean up.
     let (foreign_org_keys, foreign_org_buckets) =
@@ -287,11 +318,26 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
         }),
         unreadable_settings,
         volume_orphans,
-        new_hosts,
+        hosts,
+        host_state,
         volume_foreign,
         foreign_org_keys,
         foreign_org_buckets,
     })
+}
+
+/// Starts the instance on this node; the error also when it is not served
+/// for a reason of its own (the node waits for its approval).
+fn start_here(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    data_dir: &std::path::Path,
+) -> (bool, Option<String>) {
+    match super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, data_dir)) {
+        Ok(true) => (true, None),
+        Ok(false) => (false, app::last_error(instance_id)),
+        Err(e) => (false, Some(format!("{e:#}"))),
+    }
 }
 
 fn node_settings_set(
@@ -307,11 +353,7 @@ fn node_settings_set(
     let data_dir =
         crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
             .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
-    let started = super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, &data_dir));
-    let (running, error) = match started {
-        Ok(running) => (running, None),
-        Err(e) => (false, Some(format!("{e:#}"))),
-    };
+    let (running, error) = start_here(ctx, instance_id, &data_dir);
     Ok(S3Payload::NodeSettingsSetResponse {
         instance_id: instance_id.to_string(),
         running,
@@ -616,7 +658,7 @@ fn require_bucket_admin(
         repository::resource_permissions::check_action(
             &ctx.state.db,
             repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(instance_id, bucket),
+            &repo::acl_resource_id(instance_id, &row.bucket_id),
             "admin",
             crate::auth::actor::ActorKind::User,
             me,
@@ -665,11 +707,11 @@ fn acl_list(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let rows = repository::resource_permissions::list_for_resource(
         &ctx.state.db,
         repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, bucket),
+        &repo::acl_resource_id(instance_id, &row.bucket_id),
     )
     .map_err(db_err)?;
     let keys = repo::s3_key_list(&ctx.state.db, instance_id).map_err(db_err)?;
@@ -708,7 +750,7 @@ fn acl_set(
     bucket: &str,
     grant: &S3AclGrant,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     if !matches!(grant.action.as_str(), "read" | "write" | "admin") {
         return Err(ProtocolError::bad_request(
             "action must be read, write or admin",
@@ -721,7 +763,7 @@ fn acl_set(
     repository::resource_permissions::set_with_action(
         &ctx.state.db,
         repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, bucket),
+        &repo::acl_resource_id(instance_id, &row.bucket_id),
         stype,
         &sid,
         &grant.action,
@@ -753,12 +795,12 @@ fn acl_clear(
     subject_id: &str,
     action: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let (stype, sid) = acl_subject(ctx, instance_id, subject_type, subject_id)?;
     repository::resource_permissions::clear_with_action(
         &ctx.state.db,
         repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, bucket),
+        &repo::acl_resource_id(instance_id, &row.bucket_id),
         stype,
         &sid,
         action,
@@ -1432,6 +1474,9 @@ fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pr
     };
     let keys = rows
         .iter()
+        // The key of the listing tokens protects nothing an administrator
+        // decides about.
+        .filter(|k| k.kind != app::security::KIND_TOKEN)
         .map(|k| S3InstanceKeyInfo {
             kind: k.kind.clone(),
             key_id: k.key_id.clone(),
@@ -1496,6 +1541,7 @@ fn rotation_err(e: anyhow::Error) -> ProtocolError {
 
 fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    require_host_origin(ctx, instance_id)?;
     let cipher = cipher(ctx)?;
     let (kek_id, retired) = app::security::rotate_kek(
         &ctx.state.db,
@@ -1516,6 +1562,7 @@ fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
 /// (audit W5).
 fn sts_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    require_host_origin(ctx, instance_id)?;
     let cipher = cipher(ctx)?;
     let (sts_key_id, retired) = app::security::rotate_sts(
         &ctx.state.db,
@@ -1574,6 +1621,7 @@ fn key_bundle_export(
     passphrase: &tentaflow_protocol::s3::S3Secret,
 ) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    require_host_origin(ctx, instance_id)?;
     let cipher = cipher(ctx)?;
     let me = user_id(ctx)?;
     // The KDF takes a second or more: off the worker's queue.
@@ -1604,6 +1652,7 @@ fn key_bundle_import(
     passphrase: &tentaflow_protocol::s3::S3Secret,
 ) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    require_host_origin(ctx, instance_id)?;
     let cipher = cipher(ctx)?;
     let me = user_id(ctx)?;
     let report = super::run_sync_handler(|| {
@@ -1841,8 +1890,20 @@ fn volume_orphan_purge(
     confirmed(confirm, bucket_id, "the bucket id")?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     // A registration on another node means the tree may be that bucket's
-    // live data (a volume both nodes see): never removed from here.
-    if let Some(held) = registered_on(ctx, instance_id, bucket_id)? {
+    // live data (a volume both nodes see): never removed from here. One of
+    // this node's own is live too, unless it only waits for a name another
+    // bucket holds (two hosts registered it while apart, S3-8); it goes
+    // with the data.
+    let held = registered_on(ctx, instance_id, bucket_id)?;
+    let waiting = match &held {
+        Some(h) if h.home_node == app::local_node_id() => {
+            repo::s3_bucket_get(&ctx.state.db, instance_id, &h.bucket)
+                .map_err(db_err)?
+                .is_some_and(|b| b.bucket_id != bucket_id)
+        }
+        _ => false,
+    };
+    if let Some(held) = held.filter(|_| !waiting) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::Conflict,
             format!(
@@ -1887,6 +1948,15 @@ fn volume_orphan_purge(
     )
     .map_err(db_err)?;
     block_on(run.engine.purge_orphan(bucket_id))?.map_err(engine_err)?;
+    if waiting {
+        repo::s3_bucket_contender_drop(
+            &ctx.state.db,
+            instance_id,
+            bucket_id,
+            &app::local_node_id(),
+        )
+        .map_err(db_err)?;
+    }
     Ok(S3Payload::VolumeOrphanPurgeResponse {
         instance_id: instance_id.to_string(),
         bucket_id: bucket_id.to_string(),
@@ -1982,11 +2052,7 @@ fn volume_claim(
     .map_err(db_err)?;
     tentaflow_s3::store::volume::claim(root, &held.instance_id, (instance_id.to_string(), node_id))
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-    let (running, error) =
-        match super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, &data_dir)) {
-            Ok(running) => (running, None),
-            Err(e) => (false, Some(format!("{e:#}"))),
-        };
+    let (running, error) = start_here(ctx, instance_id, &data_dir);
     Ok(S3Payload::VolumeClaimResponse {
         instance_id: instance_id.to_string(),
         previous_instance_id: held.instance_id,
@@ -2043,6 +2109,7 @@ fn removed_instance_keys_list(ctx: &HandlerContext) -> Result<S3Payload, Protoco
             keys: r
                 .keys
                 .into_iter()
+                .filter(|k| k.kind != app::security::KIND_TOKEN)
                 .map(|k| S3InstanceKeyInfo {
                     current: k.retired_at.is_none(),
                     kind: k.kind,
@@ -2054,6 +2121,13 @@ fn removed_instance_keys_list(ctx: &HandlerContext) -> Result<S3Payload, Protoco
                 .collect(),
             org_id: r.org_id,
             org_trusted: r.org_trusted,
+            pending_purge: r.pending_purge.map(|p| S3PendingPurge {
+                from_node: p.from_node,
+                requested_at_ms: p.requested_at,
+                delete_after_ms: p.delete_after,
+                stopped_at_ms: p.stopped_at,
+                stopped_by: p.stopped_by,
+            }),
         })
         .collect();
     Ok(S3Payload::RemovedInstanceKeysListResponse { instances })
@@ -2065,6 +2139,7 @@ fn removed_instance_keys_export(
     passphrase: &tentaflow_protocol::s3::S3Secret,
 ) -> Result<S3Payload, ProtocolError> {
     removed_instance(ctx, instance_id)?;
+    require_host_origin(ctx, instance_id)?;
     let cipher = cipher(ctx)?;
     let me = user_id(ctx)?;
     let (bundle, key_ids) = super::run_sync_handler(|| {
@@ -2087,8 +2162,8 @@ fn removed_instance_keys_export(
 }
 
 /// Deletes the keys of a removed instance here; the purge is recorded and
-/// every peer deletes its copies when it next exchanges keys with this
-/// node (audit S3-6-3 N29). Who may purge is checked again in the
+/// sent to the other hosts, which delete their copies after a grace period
+/// (audits S3-6-3 N29, S3-6-4 N36). Who may purge is checked again in the
 /// transaction that deletes (review W17).
 fn removed_instance_keys_purge(
     ctx: &HandlerContext,
@@ -2096,6 +2171,7 @@ fn removed_instance_keys_purge(
     confirm: &str,
 ) -> Result<S3Payload, ProtocolError> {
     removed_instance(ctx, instance_id)?;
+    require_host_origin(ctx, instance_id)?;
     confirmed(confirm, instance_id, "the instance id")?;
     let node_id = app::local_node_id();
     let purged = repo::s3_removed_instance_purge(
@@ -2112,6 +2188,299 @@ fn removed_instance_keys_purge(
         purged: purged as u64,
         node_id,
     })
+}
+
+/// Keeps the keys of a removed instance on this node although another host
+/// reported that an administrator purged its own (audit S3-6-4 N36).
+fn removed_instance_keys_purge_stop(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    removed_instance(ctx, instance_id)?;
+    require_host_origin(ctx, instance_id)?;
+    let stopped = repo::s3_key_purge_stop(
+        &ctx.state.db,
+        instance_id,
+        removed_scope(ctx)?,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(db_err)?;
+    if !stopped {
+        return Err(ProtocolError::not_found(
+            "no purge of these keys is waiting",
+        ));
+    }
+    Ok(S3Payload::RemovedInstanceKeysPurgeStopResponse {
+        instance_id: instance_id.to_string(),
+    })
+}
+
+// ---- hosts of an instance (S3-8) ------------------------------------------------
+
+/// Refuses a request another node relayed unless that node is an approved
+/// host of the instance. The relaying node vouches for who the caller is
+/// (`app_route.rs`), and any paired node may relay: without this a node
+/// nobody approved could name an administrator, approve itself and get the
+/// keys it was kept from.
+fn require_host_origin(ctx: &HandlerContext, instance_id: &str) -> Result<(), ProtocolError> {
+    let super::RequestOrigin::Forwarded { origin_node_id } = &ctx.origin else {
+        return Ok(());
+    };
+    let state = repo::s3_host_state(&ctx.state.db, instance_id, origin_node_id).map_err(db_err)?;
+    if state == repo::HostState::Approved {
+        return Ok(());
+    }
+    Err(ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        format!(
+            "node {origin_node_id}, which relayed the request, is not an approved host of the \
+             instance: use the dashboard of an approved host"
+        ),
+    ))
+}
+
+fn host_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    Ok(S3Payload::HostListResponse {
+        instance_id: instance_id.to_string(),
+        hosts: hosts(ctx, instance_id)?,
+    })
+}
+
+/// Approves or rejects a host. The decision goes to the other nodes with
+/// the shared secrets, which then hold the instance keys for an approved
+/// host and none for a rejected one.
+fn host_decide(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    node_id: &str,
+    approve: bool,
+) -> Result<S3HostInfo, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    require_host_origin(ctx, instance_id)?;
+    let local = app::local_node_id();
+    let decided = repo::s3_host_decide(
+        &ctx.state.db,
+        instance_id,
+        node_id,
+        approve,
+        user_id(ctx)?,
+        &local,
+    )
+    .map_err(db_err)?;
+    let host = match decided {
+        repo::HostDecision::Done(host) => host,
+        repo::HostDecision::Unknown => {
+            return Err(ProtocolError::not_found(
+                "no such node announced itself as a host of the instance",
+            ))
+        }
+        repo::HostDecision::NotAHost => {
+            return Err(ProtocolError::new(
+                ProtocolErrorCode::PolicyDenied,
+                "this node is not an approved host of the instance: decide on one that is",
+            ))
+        }
+        repo::HostDecision::Itself => {
+            return Err(ProtocolError::bad_request(
+                "a host does not reject itself: do it on another approved host",
+            ))
+        }
+    };
+    if approve {
+        // The new host waits for the keys; they must exist to be sent.
+        app::security::ensure_first_keys(&ctx.state.db, &*cipher(ctx)?, instance_id)
+            .map_err(db_err)?;
+    }
+    if let Some(mesh) = ctx.state.quic_mesh.clone() {
+        block_on(async move {
+            tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
+        })?;
+    }
+    hosts(ctx, instance_id)?
+        .into_iter()
+        .find(|h| h.node_id == host.node_id)
+        .ok_or_else(|| ProtocolError::internal("host row missing after the decision"))
+}
+
+fn host_approve(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    node_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    Ok(S3Payload::HostApproveResponse {
+        instance_id: instance_id.to_string(),
+        host: host_decide(ctx, instance_id, node_id, true)?,
+    })
+}
+
+fn host_reject(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    node_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    let held = repo::s3_host_state(&ctx.state.db, instance_id, node_id).map_err(db_err)?;
+    Ok(S3Payload::HostRejectResponse {
+        instance_id: instance_id.to_string(),
+        host: host_decide(ctx, instance_id, node_id, false)?,
+        rotate_keys: held == repo::HostState::Approved,
+    })
+}
+
+// ---- requests another node of the instance serves (S3-8) ------------------------
+
+/// The bucket whose home node runs the request, for those that change the
+/// bucket or read what only its database holds.
+fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
+    use S3Payload as P;
+    match payload {
+        P::BucketDeleteRequest {
+            instance_id,
+            name: bucket,
+        }
+        | P::AclSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::AclClearRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketSetArchiveRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketQuotaSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketEventsGetRequest {
+            instance_id,
+            bucket,
+        }
+        | P::BucketEventsSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::LifecycleRunRequest {
+            instance_id,
+            bucket,
+        }
+        | P::BucketSecurityGetRequest {
+            instance_id,
+            bucket,
+        }
+        | P::BucketEncryptionSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketPolicySetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketPublicAccessBlockSetRequest {
+            instance_id,
+            bucket,
+            ..
+        } => Some((instance_id, bucket)),
+        _ => None,
+    }
+}
+
+/// The host a new bucket is made on: the chosen one, or the one with the
+/// most free space. `None` = this node. A request another node relayed was
+/// placed there.
+fn new_bucket_node(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    name: &str,
+    chosen: Option<&str>,
+) -> Result<Option<String>, ProtocolError> {
+    let local = app::local_node_id();
+    let node = match chosen {
+        Some(node) => {
+            let hosts = repo::s3_instance_nodes(&ctx.state.db, instance_id).map_err(db_err)?;
+            if !hosts.contains(node) {
+                return Err(ProtocolError::bad_request(format!(
+                    "node {node} is not an approved host of the instance"
+                )));
+            }
+            node.to_string()
+        }
+        None if !ctx.origin.is_local() => return Ok(None),
+        None => {
+            let Some(run) = app::running(instance_id) else {
+                return Ok(None);
+            };
+            use tentaflow_s3::forward::Placement;
+            let place = block_on(tentaflow_s3::Platform::place_new_bucket(
+                run.platform.as_ref(),
+                name,
+            ))?;
+            match place.map_err(engine_err)? {
+                Placement::Node(node) => node,
+                _ => return Ok(None),
+            }
+        }
+    };
+    Ok((node != local).then_some(node))
+}
+
+/// The node that serves this request instead of this one, if any.
+fn serving_node(
+    ctx: &HandlerContext,
+    payload: &S3Payload,
+) -> Result<Option<String>, ProtocolError> {
+    use S3Payload as P;
+    if let Some((instance_id, bucket)) = home_request(payload) {
+        let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket).map_err(db_err)?;
+        return Ok(row
+            .map(|b| b.home_node)
+            .filter(|home| *home != app::local_node_id()));
+    }
+    match payload {
+        P::BucketCreateRequest {
+            instance_id,
+            name,
+            node_id,
+            ..
+        } => {
+            require(ctx, instance_id, "s3.admin")?;
+            new_bucket_node(ctx, instance_id, name, node_id.as_deref())
+        }
+        P::SpaceCreateRequest { instance_id, spec } => {
+            require(ctx, instance_id, "s3.admin")?;
+            new_bucket_node(ctx, instance_id, &spec.name, None)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Passes the request, unchanged, to the node that serves it. That node
+/// checks the caller's rights from its own database and audits what it
+/// does; the answer names it when it cannot be reached.
+fn pass_to(
+    ctx: &HandlerContext,
+    node: &str,
+    req: &MessageBody,
+) -> Result<MessageBody, ProtocolError> {
+    if !ctx.origin.is_local() {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!("the bucket is kept on node {node}: send the request there"),
+        ));
+    }
+    let body = tentaflow_protocol::cbor::encode(req)
+        .map_err(|e| ProtocolError::internal(format!("message body encode failed: {e}")))?;
+    block_on(super::app_route::forward_to_node(ctx, node, body))?
 }
 
 /// Bundle errors are the caller's (a wrong passphrase, a damaged bundle, a
@@ -2174,10 +2543,14 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::VolumeOrphansRequest { instance_id, .. }
         | P::VolumeOrphanAdoptRequest { instance_id, .. }
         | P::VolumeOrphanPurgeRequest { instance_id, .. }
-        | P::VolumeClaimRequest { instance_id, .. } => RequestScope::Instance(instance_id),
+        | P::VolumeClaimRequest { instance_id, .. }
+        | P::HostListRequest { instance_id }
+        | P::HostApproveRequest { instance_id, .. }
+        | P::HostRejectRequest { instance_id, .. } => RequestScope::Instance(instance_id),
         P::RemovedInstanceKeysListRequest {}
         | P::RemovedInstanceKeysExportRequest { .. }
-        | P::RemovedInstanceKeysPurgeRequest { .. } => RequestScope::RemovedInstances,
+        | P::RemovedInstanceKeysPurgeRequest { .. }
+        | P::RemovedInstanceKeysPurgeStopRequest { .. } => RequestScope::RemovedInstances,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -2220,7 +2593,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::VolumeClaimResponse { .. }
         | P::RemovedInstanceKeysListResponse { .. }
         | P::RemovedInstanceKeysExportResponse { .. }
-        | P::RemovedInstanceKeysPurgeResponse { .. } => RequestScope::Reply,
+        | P::RemovedInstanceKeysPurgeResponse { .. }
+        | P::HostListResponse { .. }
+        | P::HostApproveResponse { .. }
+        | P::HostRejectResponse { .. }
+        | P::RemovedInstanceKeysPurgeStopResponse { .. } => RequestScope::Reply,
     }
 }
 
@@ -2278,6 +2655,9 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     if let RequestScope::Instance(instance_id) = request_scope(payload) {
         require_instance_org(ctx, instance_id, super::variant_name_of(req))?;
     }
+    if let Some(node) = serving_node(ctx, payload)? {
+        return pass_to(ctx, &node, req);
+    }
     let reply = match payload {
         P::NodeStatusRequest { instance_id } => node_status(ctx, instance_id)?,
         P::NodeSettingsSetRequest {
@@ -2290,6 +2670,7 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             name,
             owner_access_key_id,
+            node_id: _,
         } => bucket_create(ctx, instance_id, name, owner_access_key_id.as_deref())?,
         P::BucketDeleteRequest { instance_id, name } => bucket_delete(ctx, instance_id, name)?,
         P::KeyListRequest { instance_id } => key_list(ctx, instance_id)?,
@@ -2440,6 +2821,18 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             confirm,
         } => removed_instance_keys_purge(ctx, instance_id, confirm)?,
+        P::RemovedInstanceKeysPurgeStopRequest { instance_id } => {
+            removed_instance_keys_purge_stop(ctx, instance_id)?
+        }
+        P::HostListRequest { instance_id } => host_list(ctx, instance_id)?,
+        P::HostApproveRequest {
+            instance_id,
+            node_id,
+        } => host_approve(ctx, instance_id, node_id)?,
+        P::HostRejectRequest {
+            instance_id,
+            node_id,
+        } => host_reject(ctx, instance_id, node_id)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -2482,7 +2875,11 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::VolumeClaimResponse { .. }
         | P::RemovedInstanceKeysListResponse { .. }
         | P::RemovedInstanceKeysExportResponse { .. }
-        | P::RemovedInstanceKeysPurgeResponse { .. } => {
+        | P::RemovedInstanceKeysPurgeResponse { .. }
+        | P::HostListResponse { .. }
+        | P::HostApproveResponse { .. }
+        | P::HostRejectResponse { .. }
+        | P::RemovedInstanceKeysPurgeStopResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -2633,6 +3030,16 @@ s3_handler_entry!(
     "S3RemovedInstanceKeysPurgeRequest",
     "tentaflow_ws_handler_s3_removed_instance_keys_purge"
 );
+s3_handler_entry!(
+    "S3RemovedInstanceKeysPurgeStopRequest",
+    "tentaflow_ws_handler_s3_removed_instance_keys_purge_stop"
+);
+s3_handler_entry!("S3HostListRequest", "tentaflow_ws_handler_s3_host_list");
+s3_handler_entry!(
+    "S3HostApproveRequest",
+    "tentaflow_ws_handler_s3_host_approve"
+);
+s3_handler_entry!("S3HostRejectRequest", "tentaflow_ws_handler_s3_host_reject");
 
 #[cfg(test)]
 mod tests {
@@ -2728,6 +3135,92 @@ mod tests {
         .unwrap()
         .map(|r| r.unwrap())
         .collect()
+    }
+
+    /// Audits S3-6-2 N4, W7 (S3-8): a host is approved and rejected with the
+    /// rights of the key operations, and by nobody through a node that is no
+    /// approved host itself: that node says who the caller is, so it could
+    /// name an administrator, approve itself and take the keys.
+    #[test]
+    fn a_host_is_decided_by_an_administrator_and_not_through_a_waiting_node() {
+        let (state, inst, admin) = instance();
+        let local = app::local_node_id();
+        for node in [local.as_str(), "node-x", "node-y"] {
+            let key = format!("{}{node}", repo::S3_NODE_SETTINGS_PREFIX);
+            repository::upsert_addon_config_value(&state.db, &inst, &key, "{}", false, None)
+                .unwrap();
+            repo::s3_host_join(&state.db, &inst, node, "u-first").unwrap();
+        }
+        let both = ctx(&state, &admin, true);
+        let through = |node: &str| HandlerContext {
+            origin: crate::dispatch::RequestOrigin::Forwarded {
+                origin_node_id: node.to_string(),
+            },
+            ..ctx(&state, &admin, true)
+        };
+        let decide = |c: &HandlerContext, node: &str, approve: bool| {
+            let (instance_id, node_id) = (inst.clone(), node.to_string());
+            send(
+                c,
+                if approve {
+                    S3Payload::HostApproveRequest {
+                        instance_id,
+                        node_id,
+                    }
+                } else {
+                    S3Payload::HostRejectRequest {
+                        instance_id,
+                        node_id,
+                    }
+                },
+            )
+        };
+        let state_of = |node: &str| repo::s3_host_state(&state.db, &inst, node).unwrap();
+        let before = audit(&state, "s3.").len();
+
+        let e = decide(&ctx(&state, &admin, false), "node-x", true).unwrap_err();
+        assert_eq!(e.message, "org Admin role required");
+        let secret = || S3Secret::new("correct horse battery staple");
+        for e in [
+            decide(&through("node-x"), "node-x", true).unwrap_err(),
+            kek_rotate(&through("node-x"), &inst).unwrap_err(),
+            sts_rotate(&through("node-x"), &inst).unwrap_err(),
+            key_bundle_export(&through("node-x"), &inst, &secret()).unwrap_err(),
+            key_bundle_import(&through("node-x"), &inst, "bundle", &secret()).unwrap_err(),
+        ] {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+            assert!(e.message.contains("not an approved host"), "{e:?}");
+        }
+        assert_eq!(state_of("node-x"), repo::HostState::Pending);
+        assert_eq!(audit(&state, "s3.").len(), before);
+
+        let S3Payload::HostApproveResponse { host, .. } = decide(&both, "node-x", true).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(host.state, "approved");
+        assert_eq!(host.decided_by_user.as_deref(), Some(admin.as_str()));
+        // An approved host relays its administrators' decisions.
+        decide(&through("node-x"), "node-y", false).unwrap();
+        assert_eq!(state_of("node-y"), repo::HostState::Rejected);
+        // Rejecting a host that had the keys advises to change them.
+        let S3Payload::HostRejectResponse { rotate_keys, .. } =
+            decide(&both, "node-x", false).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(rotate_keys);
+        assert!(decide(&both, &local, false).is_err());
+        assert_eq!(state_of(&local), repo::HostState::Approved);
+        let resource = format!("s3_instance:{inst}");
+        assert_eq!(
+            audit(&state, "s3.instance.host_")[4..],
+            ["host_approve", "host_reject", "host_reject"].map(|a| (
+                admin.clone(),
+                format!("s3.instance.{a}"),
+                resource.clone()
+            ))
+        );
     }
 
     /// Instance settings, instance keys, sessions, key bundles and switching
@@ -3000,6 +3493,7 @@ mod tests {
             generation: 1,
             updated_at: 1,
             compliance_archive: false,
+            registered_at: 1,
         }
     }
 
@@ -3547,7 +4041,7 @@ mod tests {
         repository::resource_permissions::set_with_action(
             &state.db,
             repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(&inst, "data"),
+            &repo::acl_resource_id(&inst, &row.bucket_id),
             "user",
             &bob,
             "admin",
@@ -3615,6 +4109,7 @@ mod tests {
             if on {
                 repository::upsert_addon_config_value(&state.db, &inst, &key, "{}", false, None)
                     .unwrap();
+                repo::s3_host_join(&state.db, &inst, node, "u-admin").unwrap();
             } else {
                 repository::delete_addon_config_value(&state.db, &inst, &key).unwrap();
             }

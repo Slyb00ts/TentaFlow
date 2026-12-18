@@ -1,7 +1,7 @@
 //! s3s `S3` implementation on top of [`Engine`]. All s3s DTO handling lives
 //! here and in `convert.rs`; the engine never sees s3s types.
 
-mod convert;
+pub(crate) mod convert;
 mod rules;
 
 use std::sync::Arc;
@@ -10,7 +10,8 @@ use s3s::dto::*;
 use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
 use crate::authz::{self, Caller, Question};
-use crate::platform::Principal;
+use crate::forward::Placement;
+use crate::platform::{self, AuthzRequest, Principal};
 use crate::policy::Facts;
 use crate::store::engine::{
     CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams, SseRequest,
@@ -75,7 +76,7 @@ fn s3_config() -> s3s::config::S3Config {
 async fn detached<T: Send + 'static>(
     f: impl std::future::Future<Output = crate::error::Result<T>> + Send + 'static,
 ) -> crate::error::Result<T> {
-    tokio::spawn(f)
+    tokio::spawn(crate::authz::Decided::inherit(f))
         .await
         .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
 }
@@ -646,6 +647,10 @@ impl S3Engine {
     }
 
     /// The destination is checked by `S3Access`; the copy source needs its own read check.
+    ///
+    /// A source another node keeps cannot be read from here. Its policy is
+    /// on that node too, so the copy is refused as unsupported only to a
+    /// caller whose own rights reach the source; anyone else learns nothing.
     async fn authorize_source(
         &self,
         c: &Caller,
@@ -653,6 +658,27 @@ impl S3Engine {
         key: &str,
         version_id: Option<&str>,
     ) -> S3Result<()> {
+        let platform = self.engine.platform();
+        if platform.placement(bucket).await.map_err(s3err)? != Placement::Here {
+            let grant = platform
+                .authorize_grant(&AuthzRequest {
+                    principal: c.principal.as_ref(),
+                    operation: "GetObject",
+                    bucket: Some(bucket),
+                    bucket_id: None,
+                    key: Some(key),
+                    prefix: None,
+                })
+                .await
+                .map_err(s3err)?;
+            return Err(match grant {
+                platform::Grant::Allowed if c.session_policy.is_none() => S3Error::with_message(
+                    S3ErrorCode::NotImplemented,
+                    "The copy source is in a bucket kept on another node; copy it through the client.",
+                ),
+                _ => s3err(crate::Error::AccessDenied("Access Denied.".into())),
+            });
+        }
         self.check(c, "GetObject", bucket, Some(key), version_id)
             .await
             .map_err(s3err)
@@ -671,7 +697,8 @@ impl S3 for S3Engine {
         let prefix = req.input.prefix.clone();
         let mut buckets: Vec<_> = self
             .engine
-            .list_buckets()
+            .platform()
+            .list_all_buckets()
             .await
             .map_err(s3err)?
             .into_iter()

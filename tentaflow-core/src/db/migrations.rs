@@ -1435,6 +1435,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "s3_removed_instances_and_host_announcements",
             MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
         ),
+        (233, "s3_cluster", MigrationStep::Sql(S3_CLUSTER)),
     ]
 }
 
@@ -2773,6 +2774,89 @@ CREATE TABLE IF NOT EXISTS s3_host_announcements (
 INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
     SELECT addon_id, substr(key, 11), 0 FROM addon_config
     WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
+"#;
+
+/// v233 - the cluster mode of an S3 instance (SUM/lakehouse/
+/// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N4, W7, N36, N39).
+/// A host gets the instance's keys only once an administrator approved it:
+/// `s3_host_announcements` carries the decision, and the hosts an instance
+/// had before this migration stay approved (`decided_at` 1, so any later
+/// decision wins). `token`: the listing token key, shared by the hosts.
+/// `registered_at` orders two registrations of one bucket name made apart;
+/// the losing row waits in `s3_bucket_contenders`. Bucket grants are bound to
+/// the registration (`<instance>|id:<bucket id>`), not to the name, so a
+/// bucket never inherits the grants of another one with its name; a grant on
+/// a name nothing is registered under has no bucket to follow and goes.
+/// `s3_pending_key_purges`: a purge of a removed instance's keys a peer
+/// asked for, carried out after a grace period unless it is stopped.
+/// `s3_outbox_audits`: the last audit entry each bucket's outbox delivered.
+const S3_CLUSTER: &str = r#"
+ALTER TABLE s3_host_announcements ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'
+    CHECK(state IN ('pending','approved','rejected'));
+ALTER TABLE s3_host_announcements ADD COLUMN decided_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE s3_host_announcements ADD COLUMN decided_by_node TEXT;
+ALTER TABLE s3_host_announcements ADD COLUMN decided_by_user TEXT;
+INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
+    SELECT addon_id, substr(key, 11), 0 FROM addon_config
+    WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
+UPDATE s3_host_announcements SET state = 'approved', decided_at = 1
+    WHERE EXISTS (SELECT 1 FROM addon_config c
+                  WHERE c.addon_id = s3_host_announcements.instance_id
+                    AND c.key = '__s3_node/' || s3_host_announcements.node_id)
+       OR EXISTS (SELECT 1 FROM s3_removed_instances r
+                  WHERE r.instance_id = s3_host_announcements.instance_id);
+
+CREATE TABLE s3_instance_keys_new (
+    instance_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('kek','sts','token')),
+    key_id        TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64),
+    encrypted_key TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    retired_at    INTEGER,
+    PRIMARY KEY (instance_id, kind, key_id)
+);
+INSERT INTO s3_instance_keys_new
+    (instance_id, kind, key_id, encrypted_key, created_at, retired_at)
+    SELECT instance_id, kind, key_id, encrypted_key, created_at, retired_at
+    FROM s3_instance_keys;
+DROP TABLE s3_instance_keys;
+ALTER TABLE s3_instance_keys_new RENAME TO s3_instance_keys;
+
+ALTER TABLE s3_buckets ADD COLUMN registered_at INTEGER NOT NULL DEFAULT 0;
+UPDATE s3_buckets SET registered_at = created_at;
+CREATE TABLE IF NOT EXISTS s3_bucket_contenders (
+    bucket_id   TEXT PRIMARY KEY,
+    instance_id TEXT NOT NULL,
+    bucket      TEXT NOT NULL,
+    row_json    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_s3_bucket_contenders_name
+    ON s3_bucket_contenders(instance_id, bucket);
+DELETE FROM core_resource_versions WHERE resource_type = 'core.s3_bucket';
+UPDATE resource_permissions SET resource_id = (
+        SELECT b.instance_id || '|id:' || b.bucket_id FROM s3_buckets b
+        WHERE b.instance_id || '|' || b.bucket = resource_permissions.resource_id)
+    WHERE resource_type = 's3_bucket'
+      AND EXISTS (SELECT 1 FROM s3_buckets b
+                  WHERE b.instance_id || '|' || b.bucket = resource_permissions.resource_id);
+DELETE FROM resource_permissions
+    WHERE resource_type = 's3_bucket' AND instr(resource_id, '|id:') = 0;
+
+CREATE TABLE IF NOT EXISTS s3_pending_key_purges (
+    instance_id  TEXT PRIMARY KEY,
+    from_node    TEXT NOT NULL,
+    requested_at INTEGER NOT NULL,
+    delete_after INTEGER NOT NULL,
+    stopped_at   INTEGER,
+    stopped_by   TEXT
+);
+CREATE TABLE IF NOT EXISTS s3_outbox_audits (
+    instance_id TEXT NOT NULL,
+    bucket_id   TEXT NOT NULL,
+    last_seq    INTEGER NOT NULL,
+    last_seal   TEXT NOT NULL,
+    PRIMARY KEY (instance_id, bucket_id)
+);
 "#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -16041,7 +16125,8 @@ mod tests {
     /// A database at v225 with S3 data upgrades to the head with it (review
     /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
     /// speech rungs 230-231 first: the instance keys stay, a host known
-    /// before v232 becomes an announcement seen at 0, and a removal recorded
+    /// before v232 becomes an approved announcement seen at 0, the bucket
+    /// grants move from the name to the bucket id, and a removal recorded
     /// without vouching for its organization reads as untrusted (owner
     /// decision P17).
     #[test]
@@ -16054,10 +16139,51 @@ mod tests {
              INSERT INTO s3_instance_keys \
                 (instance_id, kind, key_id, encrypted_key, created_at, retired_at) VALUES \
                 ('s3-0000aaaa', 'kek', 'k1', 'sealed-1', 1, NULL), \
-                ('s3-0000aaaa', 'sts', 's1', 'sealed-2', 2, 3);",
+                ('s3-0000aaaa', 'sts', 's1', 'sealed-2', 2, 3); \
+             INSERT INTO s3_buckets \
+                (instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, created_at, \
+                 home_node, updated_at) VALUES \
+                ('s3-0000aaaa', 'wyniki', 'b1', 'org-default', 'user', 'u-1', 7, 'node-a', 7); \
+             INSERT INTO resource_permissions \
+                (resource_type, resource_id, subject_type, subject_id, action, access_level) VALUES \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'u-2', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'u-3', 'write', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|usuniety', 'user', 'u-2', 'admin', 'allow');",
         )
         .unwrap();
         run(&conn).unwrap();
+        // A host known before the approvals stays one (S3-8), and the grants
+        // follow the bucket's id; a grant on a name nobody holds is gone.
+        let host: (String, i64) = conn
+            .query_row(
+                "SELECT state, decided_at FROM s3_host_announcements \
+                 WHERE instance_id = 's3-0000aaaa' AND node_id = 'node-a'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(host, ("approved".into(), 1));
+        let grants: Vec<(String, String, String)> = conn
+            .prepare(
+                "SELECT resource_id, subject_id, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' ORDER BY subject_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            grants,
+            vec![
+                ("s3-0000aaaa|id:b1".into(), "u-2".into(), "allow".into()),
+                ("s3-0000aaaa|id:b1".into(), "u-3".into(), "deny".into()),
+            ]
+        );
+        let registered: i64 = conn
+            .query_row("SELECT registered_at FROM s3_buckets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(registered, 7);
         let upgraded: Vec<(i64, String)> = conn
             .prepare("SELECT version, name FROM _migrations WHERE version > 225 ORDER BY version")
             .unwrap()
@@ -16075,6 +16201,7 @@ mod tests {
                 (230, "speech_text_rules".into()),
                 (231, "speech_text_rules_sync".into()),
                 (232, "s3_removed_instances_and_host_announcements".into()),
+                (233, "s3_cluster".into()),
             ]
         );
         conn.execute(
@@ -16128,7 +16255,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 232);
+        assert_eq!(head, 233);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16149,7 +16276,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 53);
+        assert_eq!(applied_after_179.len(), 54);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16194,6 +16321,7 @@ mod tests {
             applied_after_179[52],
             "s3_removed_instances_and_host_announcements"
         );
+        assert_eq!(applied_after_179[53], "s3_cluster");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

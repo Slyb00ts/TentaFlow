@@ -244,35 +244,41 @@ pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
-fn seal_input(time_ms: i64, json: &str) -> Vec<u8> {
-    let mut v = time_ms.to_be_bytes().to_vec();
+fn seal_input(seq: i64, time_ms: i64, json: &str) -> Vec<u8> {
+    let mut v = seq.to_be_bytes().to_vec();
+    v.extend_from_slice(&time_ms.to_be_bytes());
     v.extend_from_slice(json.as_bytes());
     v
 }
 
 /// The stored form of a queued audit entry: the entry's JSON with a seal
-/// over it and its time (audit S3-6-3 N25).
+/// over it, its number and its time (audits S3-6-3 N25, S3-6-5 N39).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Sealed {
     sealed: String,
     mac: String,
 }
 
-/// (entry JSON, seal checks). A row of an older build (plain JSON) or with
-/// a seal that does not check is returned unsealed.
-pub(super) fn unseal(key: &[u8; 32], time_ms: i64, stored: &str) -> (String, bool) {
+/// (entry JSON, its seal). A row of an older build or with a seal that does
+/// not check is returned without one.
+pub(super) fn unseal(
+    key: &[u8; 32],
+    seq: i64,
+    time_ms: i64,
+    stored: &str,
+) -> (String, Option<String>) {
     match serde_json::from_str::<Sealed>(stored) {
         Ok(s) => {
             let ok = hex::decode(&s.mac).is_ok_and(|m| {
                 use hmac::{Hmac, Mac};
                 let mut v = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
                     .expect("HMAC takes any key size");
-                v.update(&seal_input(time_ms, &s.sealed));
+                v.update(&seal_input(seq, time_ms, &s.sealed));
                 v.verify_slice(&m).is_ok()
             });
-            (s.sealed, ok)
+            (s.sealed, ok.then_some(s.mac))
         }
-        Err(_) => (stored.to_string(), false),
+        Err(_) => (stored.to_string(), None),
     }
 }
 
@@ -824,14 +830,20 @@ fn ensure_removable(
 fn write_audit(tx: &Transaction<'_>, ev: &AuditEvent, now: i64) -> Result<()> {
     let json = serde_json::to_string(ev).map_err(|e| Error::Internal(e.to_string()))?;
     let key = AUDIT_KEY.with(|k| k.get());
+    // The seal covers the row's number, so the row is there first.
+    tx.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, '')",
+        params![now],
+    )?;
+    let seq = tx.last_insert_rowid();
     let stored = serde_json::to_string(&Sealed {
-        mac: hex::encode(mac(&key, &seal_input(now, &json))),
+        mac: hex::encode(mac(&key, &seal_input(seq, now, &json))),
         sealed: json,
     })
     .map_err(|e| Error::Internal(e.to_string()))?;
     tx.execute(
-        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
-        params![now, stored],
+        "UPDATE audit_outbox SET event = ?2 WHERE seq = ?1",
+        params![seq, stored],
     )?;
     Ok(())
 }

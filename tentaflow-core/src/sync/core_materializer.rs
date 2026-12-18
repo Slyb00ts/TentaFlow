@@ -372,7 +372,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::BusSchemaSubject => apply_bus_schema_subject(&tx, operation)?,
         CoreSyncResourceKind::BusSchemaVersion => apply_bus_schema_version(&tx, operation)?,
         CoreSyncResourceKind::BusBridge => apply_bus_bridge(&tx, operation)?,
-        CoreSyncResourceKind::S3Bucket => apply_s3_bucket(&tx, operation)?,
+        CoreSyncResourceKind::S3Bucket => {
+            let local = crate::sync::runtime::local_node_id();
+            apply_s3_bucket(&tx, operation, local.as_deref())?
+        }
         CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
@@ -889,10 +892,43 @@ fn apply_addon_config(
                     rusqlite::params![addon_id, key, value],
                 )
                 .map_err(sql_error)?;
-            // A node that announces itself as a host of an S3 instance gets
-            // its data keys (SharedSecretsSync); the first announcement of
-            // each node is recorded and audited, so the console can show it
-            // (audit S3-6-2 N4, until the cluster work of S3-8).
+            // Two nodes recorded different organizations for one instance:
+            // the one held stays (above) and the difference is audited, so
+            // it does not stay unnoticed (audit S3-6-4 N39).
+            if rows == 0 && key == crate::db::repository::s3::S3_ORG_KEY {
+                let held: String = tx
+                    .query_row(
+                        "SELECT value FROM addon_config WHERE addon_id = ?1 AND key = ?2",
+                        rusqlite::params![addon_id, key],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_error)?;
+                tracing::warn!(addon_id = %addon_id, held = %held,
+                    actor = %operation.body.actor_node_id,
+                    "s3: a peer recorded another organization for the instance, not taken over");
+                crate::db::repository::log_audit_tx(
+                    tx,
+                    None,
+                    Some(&addon_id),
+                    "s3.instance.org_conflict",
+                    Some(&format!("s3_instance:{addon_id}")),
+                    Some(
+                        &serde_json::json!({
+                            "held": held,
+                            "offered": value,
+                            "from_node": operation.body.actor_node_id,
+                        })
+                        .to_string(),
+                    ),
+                    None,
+                    None,
+                )
+                .map_err(|e| SyncLedgerError::Runtime(format!("{e:#}")))?;
+            }
+            // The first announcement of each node as a host of an S3
+            // instance is recorded and audited; the node gets the
+            // instance's keys only once an administrator approved it
+            // (audit S3-6-2 N4, W7).
             if let Some(node) = key.strip_prefix(crate::db::repository::s3::S3_NODE_SETTINGS_PREFIX)
             {
                 crate::db::repository::s3::s3_host_announcement_record_tx(
@@ -1046,6 +1082,14 @@ fn apply_resource_permission(
         return Err(SyncLedgerError::Runtime(format!(
             "resource_permission: subject_type 'addon' is only valid on a topic, got '{resource_type}'"
         )));
+    }
+    // Grants on a bucket are bound to its id. One bound to a name comes from
+    // a node before S3-8; the bucket's home writes it again under the id.
+    if resource_type == crate::db::repository::s3::S3_BUCKET_ACL_TYPE
+        && !crate::db::repository::s3::is_acl_resource_id(&resource_id)
+    {
+        tracing::debug!(resource = %resource_id, "s3: grant bound to a bucket name, skipped");
+        return Ok(0);
     }
     // A topic's access entry names its topic through the ACL's composite
     // `(instance_id, org_id, topic)` id (`bus_authorizer::topic_acl_resource_id`).
@@ -5005,40 +5049,54 @@ fn s3_instance_is_local(
     .map_err(sql_error)
 }
 
-/// Materializes a replicated `core.s3_bucket` op into `s3_buckets`
-/// (migration v222). Whole row as one JSON field; the name, id, owner and
-/// creation stamp are never overwritten. A delete removes only the row: its
-/// ACL rows replicate as their own `core.resource_permission` tombstones.
+/// Materializes a replicated `core.s3_bucket` op: one registration of a
+/// bucket name, whole row as one JSON field (`s3_bucket_apply_tx` settles two
+/// registrations of one name). The id, owner and creation stamp are never
+/// overwritten. A delete removes only the registration: its grants replicate
+/// as their own `core.resource_permission` tombstones.
+///
+/// A bucket homed on this node changes here only: what another node writes
+/// about it (its settings, archive mark, quota, home, or a delete) is refused
+/// while this node hosts the instance.
 fn apply_s3_bucket(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
+    local_node: Option<&str>,
 ) -> LedgerResult<usize> {
-    use crate::db::repository::s3::{bucket_resource_id, s3_bucket_upsert_tx, DbS3Bucket};
+    use crate::db::repository::s3::{
+        bucket_resource_id, s3_bucket_apply_tx, s3_bucket_homed_here_tx, s3_bucket_unregister_tx,
+        DbS3Bucket,
+    };
+    let failed = |e: anyhow::Error| SyncLedgerError::Runtime(format!("s3_bucket apply: {e:#}"));
     let row_json = field_string(operation, "row_json")?;
     let row: DbS3Bucket = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_bucket payload: {e}")))?;
     if !s3_instance_is_local(tx, operation, &row.instance_id)? {
         return Ok(0);
     }
-    if bucket_resource_id(&row.instance_id, &row.bucket) != operation.body.resource_id {
+    let claimed = &operation.body.resource_id;
+    if bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id) != *claimed {
+        // Before S3-8 the id was the name alone; the bucket's home writes
+        // such a row again under the present id.
+        if crate::sync::resource_id::decode_segments(claimed).is_some_and(|s| s.len() == 2) {
+            return Ok(0);
+        }
         return Err(SyncLedgerError::Runtime(
             "s3_bucket composite id mismatch".to_string(),
         ));
     }
-    let n = match operation.body.action {
-        ActionType::Insert | ActionType::Update => {
-            s3_bucket_upsert_tx(tx, &row)
-                .map_err(|e| SyncLedgerError::Runtime(format!("s3_bucket apply: {e}")))?;
-            1
+    if let Some(local) = local_node.filter(|l| *l != operation.body.actor_node_id) {
+        if s3_bucket_homed_here_tx(tx, &row.bucket_id, local).map_err(failed)? {
+            tracing::warn!(bucket = %row.bucket, actor = %operation.body.actor_node_id,
+                "s3: another node wrote about a bucket of this node, refused");
+            return Ok(0);
         }
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2 AND bucket_id = ?3",
-                rusqlite::params![row.instance_id, row.bucket, row.bucket_id],
-            )
-            .map_err(sql_error)?,
-    };
-    Ok(n)
+    }
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => s3_bucket_apply_tx(tx, &row),
+        ActionType::Delete => s3_bucket_unregister_tx(tx, &row),
+    }
+    .map_err(failed)
 }
 
 /// Materializes a replicated `core.s3_access_key` op into `s3_access_keys`
@@ -12029,6 +12087,20 @@ mod tests {
             config_value(&db, instance, "__s3_org").as_deref(),
             Some("org-lab")
         );
+        // The refused one does not go unnoticed (audit S3-6-4 N39).
+        let conflict: String = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = 's3.instance.org_conflict'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            conflict.contains("org-lab") && conflict.contains("org-evil"),
+            "{conflict}"
+        );
         let cipher = crate::crypto::SettingsCipher::new(&[4u8; 32]);
         crate::s3::security::create_first(&db, &cipher, instance, "kek").unwrap();
         let mut delete = matrix_operation(
@@ -12066,9 +12138,14 @@ mod tests {
             )
             .unwrap();
         }
-        let seen = repository::s3::s3_host_announcements(&db, instance, 1).unwrap();
+        let seen = repository::s3::s3_hosts(&db, instance).unwrap();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, "node-c");
+        assert_eq!(seen[0].node_id, "node-c");
+        // Announcing is not being one: it waits for an administrator.
+        assert_eq!(seen[0].state, repository::s3::HostState::Pending);
+        assert!(repository::s3::s3_instance_nodes(&db, instance)
+            .unwrap()
+            .is_empty());
         let audited: Vec<String> = db
             .read()
             .unwrap()
@@ -12080,6 +12157,133 @@ mod tests {
             .collect();
         assert_eq!(audited.len(), 1, "{audited:?}");
         assert!(audited[0].contains("node-c"));
+    }
+
+    /// S3-8 K8.1: two buckets made under one name on two nodes that did not
+    /// see each other. Whatever order the operations arrive in, the earlier
+    /// registration of an approved host holds the name and the other waits
+    /// with its data; it gets the name when the holder is deleted. A node
+    /// nobody approved takes no name from a host, and no other node changes
+    /// a bucket homed here.
+    #[test]
+    fn a_bucket_name_made_on_two_nodes_settles_the_same_way_everywhere() {
+        use repository::s3::{bucket_resource_id, s3_bucket_list, DbS3Bucket, S3_PACKAGE_ID};
+        let instance = "s3-aaaaaaaa";
+        let row = |home: &str, registered_at: i64| DbS3Bucket {
+            instance_id: instance.into(),
+            bucket: "data".into(),
+            bucket_id: format!("id-{home}"),
+            org_id: "org-lab".into(),
+            owner_kind: "user".into(),
+            owner_id: format!("u-{home}"),
+            project_id: None,
+            created_at: registered_at,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: home.into(),
+            replica_node: None,
+            generation: 1,
+            updated_at: registered_at,
+            compliance_archive: false,
+            registered_at,
+        };
+        let op = |row: &DbS3Bucket, actor: &str, action: ActionType| {
+            let mut op = matrix_operation(
+                "core.s3_bucket",
+                "s3_buckets",
+                "bucket",
+                &[instance],
+                action,
+                field_map(&[(
+                    "row_json",
+                    FieldValue::String(serde_json::to_string(row).unwrap()),
+                )]),
+            );
+            op.body.resource_id = bucket_resource_id(instance, &row.bucket, &row.bucket_id);
+            op.body.actor_node_id = actor.into();
+            op
+        };
+        let (late, early, stranger) = (row("node-a", 20), row("node-b", 10), row("node-x", 1));
+        let orders = [
+            [&late, &early, &stranger],
+            [&stranger, &late, &early],
+            [&early, &stranger, &late],
+        ];
+        for order in orders {
+            let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+            let mut conn = db.write().unwrap();
+            conn.execute(
+                "INSERT INTO addons (addon_id, name, version, package_id) VALUES (?1, 'S3', '1', ?2)",
+                rusqlite::params![instance, S3_PACKAGE_ID],
+            )
+            .unwrap();
+            for (node, state) in [
+                ("node-a", "approved"),
+                ("node-b", "approved"),
+                ("node-x", "pending"),
+            ] {
+                conn.execute(
+                    "INSERT INTO addon_config (addon_id, key, value, is_secret) \
+                     VALUES (?1, '__s3_node/' || ?2, '{}', 0)",
+                    rusqlite::params![instance, node],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO s3_host_announcements \
+                     (instance_id, node_id, seen_at, state, decided_at) VALUES (?1, ?2, 1, ?3, 1)",
+                    rusqlite::params![instance, node, state],
+                )
+                .unwrap();
+            }
+            let mut apply = |op: &SyncOperation, local: Option<&str>| {
+                let tx = conn.transaction().unwrap();
+                let n = apply_s3_bucket(&tx, op, local).unwrap();
+                tx.commit().unwrap();
+                n
+            };
+            for row in order {
+                apply(&op(row, &row.home_node, ActionType::Insert), None);
+            }
+            // Another node writes about node-b's bucket, as node-b sees it.
+            let mut forged = early.clone();
+            forged.owner_id = "u-evil".into();
+            forged.policy_json = Some("{}".into());
+            for action in [ActionType::Update, ActionType::Delete] {
+                assert_eq!(apply(&op(&forged, "node-a", action), Some("node-b")), 0);
+            }
+            drop(conn);
+            let holds = || {
+                let rows = s3_bucket_list(&db, instance).unwrap();
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                rows[0].clone()
+            };
+            assert_eq!(holds(), early);
+            // The holder's own node deletes it: the one that waited is next.
+            let mut conn = db.write().unwrap();
+            let tx = conn.transaction().unwrap();
+            apply_s3_bucket(&tx, &op(&early, "node-b", ActionType::Delete), None).unwrap();
+            tx.commit().unwrap();
+            drop(conn);
+            assert_eq!(holds(), late);
+            let audited: i64 = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = 's3.bucket.name_conflict'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(audited >= 2, "{audited}");
+        }
     }
 }
 

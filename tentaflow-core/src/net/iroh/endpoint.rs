@@ -21,7 +21,7 @@ use iroh_mainline_address_lookup::DhtAddressLookup;
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use std::time::Duration;
 
-use super::{ALPN_ARTIFACT, ALPN_BASELINE, ALPN_BUS, ALPN_MESH, ALPN_PAIRING};
+use super::{ALPN_ARTIFACT, ALPN_BASELINE, ALPN_BUS, ALPN_MESH, ALPN_PAIRING, ALPN_S3};
 
 /// Konfiguracja uruchomienia iroh endpointa dla daemona.
 #[derive(Clone)]
@@ -116,6 +116,7 @@ impl IrohEndpoint {
                 ALPN_BASELINE.to_vec(),
                 ALPN_ARTIFACT.to_vec(),
                 ALPN_BUS.to_vec(),
+                ALPN_S3.to_vec(),
             ])
             .transport_config(transport_config)
             .bind_addr(config.bind_addr)
@@ -220,6 +221,21 @@ impl IrohEndpoint {
         alpn: &[u8],
     ) -> Result<iroh::endpoint::Connection, iroh::endpoint::ConnectError> {
         self.endpoint.connect(addr.into(), alpn).await
+    }
+
+    /// [`Self::connect`] with transport settings of its own.
+    pub async fn connect_with(
+        &self,
+        addr: impl Into<EndpointAddr>,
+        alpn: &[u8],
+        transport: QuicTransportConfig,
+    ) -> anyhow::Result<iroh::endpoint::Connection> {
+        let options = iroh::endpoint::ConnectOptions::new().with_transport_config(transport);
+        Ok(self
+            .endpoint
+            .connect_with_opts(addr.into(), alpn, options)
+            .await?
+            .await?)
     }
 
     /// Zwraca referencje do bazowego `iroh::Endpoint`.

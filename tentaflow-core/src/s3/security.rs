@@ -6,8 +6,9 @@
 //       the data keys of SSE-S3 objects and the STS key of session
 //       credentials. Each is 32 random bytes sealed with this node's settings
 //       cipher; it travels to the other nodes that host the instance over
-//       SharedSecretsSync (`mesh/shared_secrets.rs`). The first key of a kind
-//       is made on first use. A KEK rotation makes a new KEK current and
+//       SharedSecretsSync (`mesh/shared_secrets.rs`). The host that was
+//       approved first makes the first key of a kind: on first use, or when
+//       another host is approved. A KEK rotation makes a new KEK current and
 //       retires the others; the instance's re-wrap task then re-seals the
 //       data keys of every bucket on this node under the current KEK without
 //       reading any object data. Retired KEKs are kept.
@@ -29,8 +30,8 @@
 //       S3-6-2 N10, N11, W8). Every write here commits together with its
 //       audit row.
 //
-//       Two nodes that make the first key of a kind at the same time (both
-//       found none) each keep both once SharedSecretsSync delivered them;
+//       When two current keys of a kind meet (two nodes rotated at the same
+//       time), every node keeps both once SharedSecretsSync delivered them;
 //       `current` picks the same one everywhere (newest `created_at`, then
 //       id), and the other stays readable, so data keys wrapped meanwhile
 //       by either still open.
@@ -62,6 +63,11 @@ pub const STS_ROTATE_MIN_INTERVAL_MS: i64 = 60_000;
 
 pub const KIND_KEK: &str = "kek";
 pub const KIND_STS: &str = "sts";
+/// Seals the continuation tokens of listings; shared by the hosts of the
+/// instance, so a listing that started through one node continues through
+/// another.
+pub const KIND_TOKEN: &str = "token";
+pub const KINDS: [&str; 3] = [KIND_KEK, KIND_STS, KIND_TOKEN];
 
 /// How often the re-wrap task looks for data keys under a retired KEK when
 /// nothing wakes it (a rotation on another node arrives this way).
@@ -478,6 +484,11 @@ pub(crate) fn new_row(
             format!("kek-{}", hex::encode(id))
         }
         KIND_STS => tentaflow_s3::sts::new_key_id().map_err(|e| anyhow!("{e}"))?,
+        KIND_TOKEN => {
+            let mut id = [0u8; 8];
+            getrandom::fill(&mut id).map_err(|e| anyhow!("random: {e}"))?;
+            format!("token-{}", hex::encode(id))
+        }
         _ => bail!("unknown instance key kind {kind}"),
     };
     let value = zeroize::Zeroizing::new(hex::encode(&k[..]));
@@ -527,6 +538,34 @@ pub fn create_first(
     if created {
         repo::bump_s3_generation();
         tracing::info!(instance = %instance_id, kind, key = %row.key_id, "s3 instance key created");
+    }
+    Ok(())
+}
+
+/// Makes the first key of every kind that has none yet, when another approved
+/// host waits for them and this node is the one that makes them
+/// (`repo::s3_makes_first_keys`). A host on its own makes each key on first
+/// use.
+pub fn ensure_first_keys(
+    db: &DbPool,
+    cipher: &crate::crypto::SettingsCipher,
+    instance_id: &str,
+) -> Result<()> {
+    let local = super::local_node_id();
+    let others = repo::s3_hosts(db, instance_id)?
+        .iter()
+        .any(|h| h.state == repo::HostState::Approved && h.node_id != local);
+    if !others || !repo::s3_makes_first_keys(db, instance_id, &local)? {
+        return Ok(());
+    }
+    let held = repo::s3_instance_key_list(db, Some(instance_id))?;
+    for kind in KINDS {
+        if !held
+            .iter()
+            .any(|k| k.kind == kind && k.retired_at.is_none())
+        {
+            create_first(db, cipher, instance_id, kind)?;
+        }
     }
     Ok(())
 }

@@ -20656,6 +20656,51 @@ pub mod resource_permissions {
         Ok(removed.len())
     }
 
+    /// Writes every row of one resource to the sync ledger again inside the
+    /// caller's transaction, as if it were set now. Returns how many.
+    pub(crate) fn publish_resource_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<usize> {
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT subject_type, subject_id, action, access_level FROM resource_permissions
+                 WHERE resource_type = ?1 AND resource_id = ?2",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![resource_type, resource_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (subject_type, subject_id, action, access_level) in &rows {
+            super::record_core_capture_tx(
+                tx,
+                crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
+                super::resource_permission_resource_id_for_action(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                ),
+                crate::sync::runtime::SqlWriteAction::Insert,
+                super::resource_permission_changed_fields(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                    Some(access_level),
+                ),
+                None,
+            )?;
+        }
+        Ok(rows.len())
+    }
+
     /// Removes every row of one subject, of every resource type, inside the
     /// caller's transaction, each replicated as its own Delete tombstone -
     /// used when the subject itself is deleted (a revoked API key). Returns

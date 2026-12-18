@@ -448,15 +448,18 @@ pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
 /// The key sealing a database's queued audit entries: an entry whose seal
 /// does not check was not queued by this instance on this node (a copy, a
 /// row written onto the volume) and is delivered as untrusted (audit
-/// S3-6-3 N25).
+/// S3-6-3 N25). Each bucket has its own, so an entry of one bucket moved
+/// into the database of another does not check there (audit S3-6-5 N39).
 #[derive(Clone, Copy)]
 pub struct AuditKey([u8; 32]);
 
 impl AuditKey {
-    /// Derived from the instance's token key, so the token key itself never
-    /// seals anything else.
-    pub fn derive(token_key: &[u8; 32]) -> Self {
-        Self(writer::mac(token_key, b"tentaflow-s3 audit outbox v1"))
+    /// Derived from the node's secret, so the secret itself never seals
+    /// anything.
+    pub fn derive(node_secret: &[u8; 32], bucket_id: &str) -> Self {
+        let mut what = b"tentaflow-s3 audit outbox v2\0".to_vec();
+        what.extend_from_slice(bucket_id.as_bytes());
+        Self(writer::mac(node_secret, &what))
     }
 }
 
@@ -465,8 +468,8 @@ impl AuditKey {
 pub struct PendingAudit {
     pub seq: i64,
     pub event: AuditEvent,
-    /// Its seal checks with this database's key.
-    pub sealed: bool,
+    /// Its seal, when it checks with this database's key.
+    pub seal: Option<String>,
 }
 
 impl MetaDb {
@@ -761,7 +764,7 @@ impl MetaDb {
             let mut out = Vec::new();
             for row in rows {
                 let (seq, time_ms, stored) = row?;
-                let (json, sealed) = writer::unseal(&key, time_ms, &stored);
+                let (json, seal) = writer::unseal(&key, seq, time_ms, &stored);
                 let event =
                     serde_json::from_str::<AuditEvent>(&json).unwrap_or_else(|e| AuditEvent {
                         action: "s3.audit.undecodable".into(),
@@ -771,7 +774,7 @@ impl MetaDb {
                         version_id: None,
                         details: serde_json::json!({ "error": e.to_string(), "entry": json }),
                     });
-                out.push(PendingAudit { seq, event, sealed });
+                out.push(PendingAudit { seq, event, seal });
             }
             Ok(out)
         })

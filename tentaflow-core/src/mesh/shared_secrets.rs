@@ -3,8 +3,9 @@
 // Purpose: Replication of fleet-wide secret settings (`hf_token`, `ngc_api_key`,
 //          `api_key_pepper`) between trusted nodes, and of the per-organization
 //          keys of hashed bus fields (`bus::field_hash_key`, TentaBus F4 B7).
-//          S3 access key secrets and S3 instance keys (KEK, STS) go only to
-//          nodes that host their instance.
+//          S3 access key secrets and S3 instance keys (KEK, STS, listing
+//          tokens) go only to nodes an administrator approved as hosts of
+//          their instance; the approvals travel here too.
 //          Each secret travels sealed for the one peer that receives it and
 //          never enters the sync ledger, whose operation bodies are stored and
 //          relayed in plaintext.
@@ -12,8 +13,8 @@
 
 use anyhow::Result;
 use tentaflow_protocol::mesh::{
-    BusBridgeSecretEntry, BusHashKeyEntry, S3InstanceKeyEntry, S3KeySecretEntry, SharedSecretEntry,
-    SharedSecretsSyncPayload,
+    BusBridgeSecretEntry, BusHashKeyEntry, S3HostDecisionEntry, S3InstanceKeyEntry,
+    S3KeySecretEntry, SharedSecretEntry, SharedSecretsSyncPayload,
 };
 use tracing::warn;
 use zeroize::Zeroizing;
@@ -151,9 +152,8 @@ fn s3_key_secret_seal_context(instance_id: &str, org_id: &str, access_key_id: &s
 }
 
 /// The S3 key secrets `peer_node_id` may hold: those of instances the peer
-/// hosts (it has per-node settings for them, plan LH01 section 7.1). Read at
-/// send time, so a node that starts hosting an instance gets the secrets on
-/// the next round.
+/// is an approved host of (plan LH01 section 7.1, S3-8). Read at send time, so
+/// a node that becomes one gets the secrets on the next round.
 fn s3_key_secret_entries(
     security: &MeshSecurity,
     peer_node_id: &str,
@@ -274,8 +274,8 @@ fn s3_instance_key_seal_context(instance_id: &str, kind: &str, key_id: &str) -> 
     format!("s3-instance-key-seal|{instance_id}|{kind}|{key_id}").into_bytes()
 }
 
-/// The S3 instance keys (KEKs, STS key) `peer_node_id` may hold: those of
-/// instances the peer hosts, like the key secrets.
+/// The S3 instance keys (KEKs, STS key, token key) `peer_node_id` may hold:
+/// those of instances the peer is an approved host of, like the key secrets.
 fn s3_instance_key_entries(
     security: &MeshSecurity,
     peer_node_id: &str,
@@ -343,7 +343,7 @@ fn adopt_s3_instance_key(
     if [&entry.instance_id, &entry.key_id]
         .iter()
         .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
-        || !matches!(entry.kind.as_str(), "kek" | "sts")
+        || !crate::s3::security::KINDS.contains(&entry.kind.as_str())
     {
         return Ok(false);
     }
@@ -588,12 +588,20 @@ pub fn build_for_peer(
             Vec::new()
         }
     };
+    let s3_hosts = match s3_host_entries(security) {
+        Ok(hosts) => hosts,
+        Err(e) => {
+            warn!(peer = %peer_node_id, "shared secrets: s3 host decisions not sent: {e}");
+            Vec::new()
+        }
+    };
     Ok((!entries.is_empty()
         || !bus_hash_keys.is_empty()
         || !bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
         || !s3_instance_keys.is_empty()
-        || !s3_purged_instances.is_empty())
+        || !s3_purged_instances.is_empty()
+        || !s3_hosts.is_empty())
     .then_some(SharedSecretsSyncPayload {
         entries,
         bus_hash_keys,
@@ -601,6 +609,7 @@ pub fn build_for_peer(
         s3_key_secrets,
         s3_instance_keys,
         s3_purged_instances,
+        s3_hosts,
     }))
 }
 
@@ -639,8 +648,87 @@ fn s3_purged_instances(security: &MeshSecurity, peer_node_id: &str) -> Result<Ve
     Ok(ids)
 }
 
-/// Only the bridge secrets, S3 key secrets and S3 instance keys
-/// `peer_node_id` may hold, for the periodic anti-entropy push (the fleet
+/// The decisions about the hosts of S3 instances this node knows. They carry
+/// no secret and go to every trusted peer; the receiver decides which count.
+fn s3_host_entries(security: &MeshSecurity) -> Result<Vec<S3HostDecisionEntry>> {
+    use repository::s3::HostState;
+    Ok(repository::s3::s3_host_decisions(&security.db)?
+        .into_iter()
+        .map(|h| S3HostDecisionEntry {
+            instance_id: h.instance_id,
+            node_id: h.node_id,
+            approved: h.state == HostState::Approved,
+            seen_at_ms: h.seen_at,
+            decided_at_ms: h.decided_at,
+            decided_by_node: h.decided_by_node,
+            decided_by_user: h.decided_by_user,
+        })
+        .collect())
+}
+
+/// Takes over what a peer knows about the hosts of S3 instances installed
+/// here (`repository::s3::s3_host_adopt_decision` says whose word counts).
+/// A decision may not claim to come from the future: it would win over every
+/// later one. Returns the instances for which the decision about this very
+/// node changed, and how many decisions changed.
+fn adopt_s3_hosts(
+    security: &MeshSecurity,
+    sender_node_id: &str,
+    mut entries: Vec<S3HostDecisionEntry>,
+    now_ms: i64,
+) -> (Vec<String>, usize) {
+    use repository::s3::{self, HostState};
+    let local = crate::s3::local_node_id();
+    // What the sender says about itself first: it decides whether the rest
+    // of its entries count.
+    entries.sort_by_key(|e| e.node_id != sender_node_id);
+    let (mut about_me, mut changed) = (Vec::new(), 0);
+    for e in entries {
+        if [&e.instance_id, &e.node_id]
+            .iter()
+            .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
+        {
+            continue;
+        }
+        if e.decided_at_ms > now_ms + MAX_VERSION_LEAD_MS {
+            warn!(peer = %sender_node_id, instance = %e.instance_id, node = %e.node_id, "shared secrets: s3 host decision dated ahead of the local clock, refused");
+            continue;
+        }
+        let host = s3::DbS3Host {
+            instance_id: e.instance_id,
+            node_id: e.node_id,
+            seen_at: e.seen_at_ms,
+            state: if e.approved {
+                HostState::Approved
+            } else {
+                HostState::Rejected
+            },
+            decided_at: e.decided_at_ms,
+            decided_by_node: e.decided_by_node,
+            decided_by_user: e.decided_by_user,
+            hosting: false,
+        };
+        let adopted = s3::s3_instance_installed(&security.db, &host.instance_id).and_then(|here| {
+            Ok(here && s3::s3_host_adopt_decision(&security.db, sender_node_id, &host, &local)?)
+        });
+        match adopted {
+            Ok(true) => {
+                changed += 1;
+                if host.node_id == local {
+                    about_me.push(host.instance_id);
+                }
+            }
+            Ok(false) => {}
+            Err(err) => {
+                warn!(peer = %sender_node_id, instance = %host.instance_id, "shared secrets: s3 host decision: {err}")
+            }
+        }
+    }
+    (about_me, changed)
+}
+
+/// Only the bridge secrets, S3 key secrets, S3 instance keys and host
+/// decisions `peer_node_id` may hold, for the periodic anti-entropy push (the fleet
 /// secrets and hash keys travel on connect and on change). `None` when there
 /// is nothing to send.
 pub fn build_bridge_secrets_for_peer(
@@ -651,10 +739,12 @@ pub fn build_bridge_secrets_for_peer(
     let s3_key_secrets = s3_key_secret_entries(security, peer_node_id)?;
     let s3_instance_keys = s3_instance_key_entries(security, peer_node_id)?;
     let s3_purged_instances = s3_purged_instances(security, peer_node_id)?;
+    let s3_hosts = s3_host_entries(security)?;
     Ok((!bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
         || !s3_instance_keys.is_empty()
-        || !s3_purged_instances.is_empty())
+        || !s3_purged_instances.is_empty()
+        || !s3_hosts.is_empty())
     .then_some(SharedSecretsSyncPayload {
         entries: Vec::new(),
         bus_hash_keys: Vec::new(),
@@ -662,6 +752,7 @@ pub fn build_bridge_secrets_for_peer(
         s3_key_secrets,
         s3_instance_keys,
         s3_purged_instances,
+        s3_hosts,
     }))
 }
 
@@ -771,6 +862,10 @@ pub fn ingest(
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: bridge secret: {e}"),
         }
     }
+    // Before the keys: a node approved in this frame takes the keys in it.
+    let (decided_here, decisions) =
+        adopt_s3_hosts(security, sender_node_id, payload.s3_hosts, now_ms);
+    adopted += decisions;
     for entry in payload.s3_key_secrets {
         match adopt_s3_key_secret(security, sender_node_id, entry) {
             Ok(true) => adopted += 1,
@@ -785,23 +880,29 @@ pub fn ingest(
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 instance key: {e}"),
         }
     }
-    // A purge an administrator made on another node deletes this node's
-    // copies of those keys too, with an audit entry naming the sender; an
-    // installed instance and keys this node does not hold are left alone
-    // (audit S3-6-3 N29).
+    for instance_id in decided_here {
+        crate::s3::host_state_changed(&security.db, &instance_id);
+    }
+    // A purge an administrator made on another host takes this node's copies
+    // of those keys too, but not at once and not from just anyone (audits
+    // S3-6-3 N29, S3-6-4 N36).
     let local = crate::s3::local_node_id();
     for instance_id in payload.s3_purged_instances.into_iter().take(MAX_S3_PURGES) {
         if instance_id.is_empty() || instance_id.len() > MAX_ORG_ID_BYTES {
             continue;
         }
-        match repository::s3::s3_removed_instance_purge_from_peer(
+        use repository::s3::PeerPurge;
+        match repository::s3::s3_key_purge_from_peer(
             &security.db,
             &instance_id,
             sender_node_id,
-            Some(&local),
+            &local,
+            now_ms,
         ) {
-            Ok(0) => {}
-            Ok(_) => adopted += 1,
+            Ok(PeerPurge::Nothing | PeerPurge::Scheduled) => {}
+            Ok(PeerPurge::Refused) => {
+                tracing::debug!(peer = %sender_node_id, instance = %instance_id, "shared secrets: s3 key purge from a node that was never an approved host, refused")
+            }
             Err(e) => warn!(peer = %sender_node_id, instance = %instance_id, "shared secrets: s3 purge: {e}"),
         }
     }
@@ -1067,7 +1168,21 @@ mod tests {
 
     const S3_INSTANCE: &str = "s3-0000aaaa";
 
-    /// The instance installed on `n`, hosted by the nodes listed.
+    /// A decision about a host, as `n` holds it.
+    fn s3_decided(n: &MeshSecurity, host: &str, state: &str, decided_at: i64) {
+        n.db.write()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO s3_host_announcements \
+                 (instance_id, node_id, seen_at, state, decided_at, decided_by_node) \
+                 VALUES (?1, ?2, 1, ?3, ?4, ?2)",
+                rusqlite::params![S3_INSTANCE, host, state, decided_at],
+            )
+            .unwrap();
+    }
+
+    /// The instance installed on `n`, hosted by the nodes listed, all of
+    /// them approved.
     fn s3_hosts(n: &MeshSecurity, hosts: &[&str]) {
         let conn = n.db.write().unwrap();
         conn.execute(
@@ -1085,6 +1200,126 @@ mod tests {
             )
             .unwrap();
         }
+        drop(conn);
+        for h in hosts {
+            s3_decided(n, h, "approved", 1);
+        }
+    }
+
+    /// Audits S3-6-2 N4, W7: a node that announced itself gets no key before
+    /// an administrator approved it; nobody can approve himself, through his
+    /// own word or that of another node nobody approved; the approval brings
+    /// the keys; a rejection takes the sending away again.
+    #[test]
+    fn a_host_gets_the_instance_keys_only_after_an_administrator_approved_it() {
+        use repository::s3::{s3_host_decide, s3_host_state, HostDecision, HostState};
+        let _home = crate::addon::fs_sandbox::test_home_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // The joining node calls itself `here`; the others know it by its
+        // mesh id too, as both run in this process.
+        let here = crate::s3::local_node_id();
+        let (origin, joiner) = (node(), node());
+        let (origin_id, joiner_id) = (
+            origin.ed25519_public_key_hex(),
+            joiner.ed25519_public_key_hex(),
+        );
+        trust(&origin, &joiner, true);
+        trust(&joiner, &origin, true);
+        s3_hosts(&origin, &[&origin_id, &joiner_id, &here]);
+        s3_hosts(&joiner, &[&origin_id, &here]);
+        for n in [&joiner_id, &here] {
+            s3_decided(&origin, n, "pending", 0);
+        }
+        for n in [&origin_id, &here] {
+            s3_decided(&joiner, n, "pending", 0);
+        }
+        crate::s3::security::create_first(&origin.db, origin.settings_cipher(), S3_INSTANCE, "kek")
+            .unwrap();
+        let from_origin = || {
+            build_for_peer(&origin, &joiner_id)
+                .unwrap()
+                .expect("payload")
+        };
+        let state = |n: &MeshSecurity, of: &str| s3_host_state(&n.db, S3_INSTANCE, of).unwrap();
+
+        // Waiting: the first host's word about itself arrives, no key does.
+        let waiting = from_origin();
+        assert!(waiting.s3_instance_keys.is_empty());
+        ingest(&joiner, &origin_id, waiting, now_ms()).unwrap();
+        assert_eq!(state(&joiner, &origin_id), HostState::Approved);
+        assert_eq!(state(&joiner, &here), HostState::Pending);
+        // It makes none of its own either: the instance has its keys.
+        crate::s3::security::ensure_first_keys(&joiner.db, joiner.settings_cipher(), S3_INSTANCE)
+            .unwrap();
+        assert!(s3_keys(&joiner).is_empty());
+
+        // The joiner's own word counts nowhere, however new it is, and an
+        // administrator there cannot approve it either.
+        let mut claim = from_origin();
+        claim.s3_hosts = [&joiner_id, &here]
+            .map(|n| S3HostDecisionEntry {
+                instance_id: S3_INSTANCE.into(),
+                node_id: n.clone(),
+                approved: true,
+                seen_at_ms: 1,
+                decided_at_ms: now_ms(),
+                decided_by_node: Some(origin_id.clone()),
+                decided_by_user: Some("u-admin".into()),
+            })
+            .to_vec();
+        assert_eq!(ingest(&origin, &joiner_id, claim, now_ms()).unwrap(), 0);
+        assert_eq!(state(&origin, &joiner_id), HostState::Pending);
+        assert_eq!(
+            s3_host_decide(&joiner.db, S3_INSTANCE, &here, true, "u", &here).unwrap(),
+            HostDecision::NotAHost
+        );
+        assert!(from_origin().s3_instance_keys.is_empty());
+
+        // Approved on the first host: decision and key travel together.
+        for n in [&joiner_id, &here] {
+            assert!(matches!(
+                s3_host_decide(&origin.db, S3_INSTANCE, n, true, "u-admin", &origin_id).unwrap(),
+                HostDecision::Done(_)
+            ));
+        }
+        let approved = from_origin();
+        assert_eq!(approved.s3_instance_keys.len(), 1);
+        ingest(&joiner, &origin_id, approved, now_ms()).unwrap();
+        assert_eq!(state(&joiner, &here), HostState::Approved);
+        assert_eq!(s3_keys(&joiner).len(), 1);
+
+        // A rejected host is sent nothing more.
+        s3_host_decide(
+            &origin.db,
+            S3_INSTANCE,
+            &joiner_id,
+            false,
+            "u-admin",
+            &origin_id,
+        )
+        .unwrap();
+        assert!(from_origin().s3_instance_keys.is_empty());
+        let audited: Vec<String> = origin
+            .db
+            .read()
+            .unwrap()
+            .prepare(
+                "SELECT action FROM audit_log WHERE action LIKE 's3.instance.host_%' ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            audited,
+            [
+                "s3.instance.host_approve",
+                "s3.instance.host_approve",
+                "s3.instance.host_reject"
+            ]
+        );
     }
 
     fn s3_keys(n: &MeshSecurity) -> Vec<repository::s3::DbS3InstanceKey> {
@@ -1135,7 +1370,7 @@ mod tests {
 
         // The receiver hosts the instance, the sender does not (as far as the
         // receiver knows): refused, nothing stored, nothing audited.
-        s3_hosts(&receiver, &[&here]);
+        s3_hosts(&receiver, &[&here, &receiver_id]);
         assert_eq!(
             ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
             0
@@ -1144,7 +1379,7 @@ mod tests {
         assert!(adopt_audits(&receiver).is_empty());
 
         // A key from a year ahead is refused even from a host.
-        s3_hosts(&receiver, &[&here, &origin_id]);
+        s3_hosts(&receiver, &[&here, &receiver_id, &origin_id]);
         let mut ahead = payload();
         ahead.s3_instance_keys[0].created_at_ms = now_ms() + 365 * 86_400_000;
         assert_eq!(ingest(&receiver, &origin_id, ahead, now_ms()).unwrap(), 0);
@@ -1259,10 +1494,12 @@ mod tests {
         );
     }
 
-    /// Audit S3-6-3 N29: a purge reaches the other nodes: the receiver
-    /// deletes its copies of the keys with an audit entry naming the
-    /// sender, and passes the purge on; an installed instance of that id
-    /// keeps its keys.
+    /// Audits S3-6-3 N29, S3-6-4 N36: a purge reaches the other nodes, from
+    /// a host of the instance only, and deletes nothing at once: after the
+    /// grace period the receiver deletes its copies of the keys with an
+    /// audit entry naming the sender, and passes the purge on, unless an
+    /// administrator stopped it; an installed instance of that id keeps its
+    /// keys.
     #[test]
     fn a_purge_of_removed_instance_keys_reaches_every_node() {
         let _home = crate::addon::fs_sandbox::test_home_lock()
@@ -1288,8 +1525,40 @@ mod tests {
         );
         let payload = build_for_peer(&origin, &receiver_id).unwrap().expect("payload");
         assert_eq!(payload.s3_purged_instances, vec![S3_INSTANCE.to_string()]);
+        let at = now_ms();
+        let grace = repository::s3::KEY_PURGE_GRACE_MS;
+        let pending = || {
+            repository::s3::s3_removed_instance_list(&receiver.db).unwrap()[0]
+                .pending_purge
+                .clone()
+        };
+        let carried_out =
+            |now: i64| repository::s3::s3_key_purges_due(&receiver.db, "here", now).unwrap();
+        // The sender never was an approved host of it.
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert_eq!(pending(), None);
+        // It was: the keys stay for the grace period.
+        s3_decided(&receiver, &origin_id, "approved", 1);
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert_eq!(pending().unwrap().from_node, origin_id);
+        assert!(carried_out(at + grace - 1).is_empty());
+        // Stopped, and the same request again does not start it again.
+        assert!(
+            repository::s3::s3_key_purge_stop(&receiver.db, S3_INSTANCE, scope, "u", "here")
+                .unwrap()
+        );
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert!(carried_out(at + 2 * grace).is_empty());
         assert_eq!(s3_keys(&receiver).len(), 1);
-        assert_eq!(ingest(&receiver, &origin_id, payload.clone(), now_ms()).unwrap(), 1);
+        // Not stopped: carried out when the time is over.
+        receiver
+            .db
+            .write()
+            .unwrap()
+            .execute("DELETE FROM s3_pending_key_purges", [])
+            .unwrap();
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert_eq!(carried_out(at + grace), [S3_INSTANCE]);
         assert!(s3_keys(&receiver).is_empty());
         assert!(repository::s3::s3_removed_instance_list(&receiver.db)
             .unwrap()
@@ -1373,7 +1642,7 @@ mod tests {
         trust(&origin, &receiver, true);
         trust(&receiver, &origin, true);
         s3_hosts(&origin, &[&here, &receiver_id]);
-        s3_hosts(&receiver, &[&here, &origin_id]);
+        s3_hosts(&receiver, &[&here, &receiver_id, &origin_id]);
         crate::s3::security::create_first(&origin.db, origin.settings_cipher(), S3_INSTANCE, "kek")
             .unwrap();
         let payload = || build_for_peer(&origin, &receiver_id).unwrap().expect("payload");

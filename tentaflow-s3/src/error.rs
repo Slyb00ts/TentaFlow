@@ -100,6 +100,13 @@ pub enum Error {
     /// request waits (503 SlowDown; clients retry).
     #[error("writes are paused for a snapshot")]
     WritesPaused,
+    /// Another node of the instance is needed and does not answer (503);
+    /// the text names it.
+    #[error("{0}")]
+    NodeUnavailable(String),
+    /// The same bucket name is being created elsewhere right now (409).
+    #[error("{0}")]
+    OperationAborted(String),
     /// The path is not this instance's volume (owner decision P14): its
     /// identity file is missing although the instance keeps buckets there
     /// (not mounted, not unlocked, another path), names another instance, or

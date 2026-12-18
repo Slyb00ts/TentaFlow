@@ -466,6 +466,9 @@ impl S3Access for PlatformAccess {
                     msg,
                 ))
             }
+            // The bucket whose rights were asked for is gone, or another one
+            // has its name by now.
+            Err(Error::NoSuchBucket) => return Err(s3_error!(NoSuchBucket)),
             Err(e) => {
                 tracing::warn!("s3 authorization failed: {e}");
                 return Err(s3_error!(InternalError));

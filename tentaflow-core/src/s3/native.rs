@@ -387,6 +387,7 @@ mod volume_location_tests {
                 None,
             )
             .unwrap();
+            repo::s3_host_join(&db, &instance, &super::super::local_node_id(), "u-admin").unwrap();
             // What the instance wrote while it ran on that path.
             write_result(&vol, &registry, &instance).await;
             for f in ["access_log.db", "token.key"] {
@@ -577,6 +578,7 @@ mod volume_location_tests {
             .unwrap()
         };
         store(&vol);
+        repo::s3_host_join(&db, &instance, &node, "u-admin").unwrap();
         let err = super::super::start(&db, &instance, &data_dir).unwrap_err();
         assert!(format!("{err:#}").contains("'..'"), "{err:#}");
         assert!(!a.join("volume").exists(), "the refused start wrote into A");

@@ -1957,10 +1957,31 @@ pub struct SharedSecretsSyncPayload {
     #[serde(default)]
     pub s3_instance_keys: Vec<S3InstanceKeyEntry>,
     /// Removed S3 instances whose keys an administrator purged on the
-    /// sender or one of its peers: the receiver deletes its copies too
-    /// (audit S3-6-3 N29). Ids only. Absent from a peer built before it.
+    /// sender or one of its peers: the receiver deletes its copies too,
+    /// after a grace period (audits S3-6-3 N29, S3-6-4 N36). Ids only.
+    /// Absent from a peer built before it.
     #[serde(default)]
     pub s3_purged_instances: Vec<String>,
+    /// Administrators' decisions about the hosts of S3 instances (S3-8). The
+    /// receiver takes them only from an approved host. Absent from a peer
+    /// built before them.
+    #[serde(default)]
+    pub s3_hosts: Vec<S3HostDecisionEntry>,
+}
+
+/// An administrator's decision about one host of an S3 instance inside
+/// `SharedSecretsSyncPayload`. It travels here and not in the sync ledger,
+/// where any trusted node writes: who sent it decides whether it counts.
+#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+pub struct S3HostDecisionEntry {
+    pub instance_id: String,
+    pub node_id: String,
+    /// `false` = rejected.
+    pub approved: bool,
+    pub seen_at_ms: i64,
+    pub decided_at_ms: i64,
+    pub decided_by_node: Option<String>,
+    pub decided_by_user: Option<String>,
 }
 
 /// One key of an S3 instance inside `SharedSecretsSyncPayload`: a KEK
@@ -1971,7 +1992,7 @@ pub struct SharedSecretsSyncPayload {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct S3InstanceKeyEntry {
     pub instance_id: String,
-    /// `kek` | `sts`.
+    /// `kek` | `sts` | `token` (seals listing continuation tokens).
     pub kind: String,
     pub key_id: String,
     pub created_at_ms: i64,

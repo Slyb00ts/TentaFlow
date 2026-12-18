@@ -3312,6 +3312,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 }
                 S::RemovedInstanceKeysPurgeRequest { .. } => "S3RemovedInstanceKeysPurgeRequest",
                 S::RemovedInstanceKeysPurgeResponse { .. } => "S3RemovedInstanceKeysPurgeResponse",
+                S::RemovedInstanceKeysPurgeStopRequest { .. } => {
+                    "S3RemovedInstanceKeysPurgeStopRequest"
+                }
+                S::RemovedInstanceKeysPurgeStopResponse { .. } => {
+                    "S3RemovedInstanceKeysPurgeStopResponse"
+                }
+                S::HostListRequest { .. } => "S3HostListRequest",
+                S::HostListResponse { .. } => "S3HostListResponse",
+                S::HostApproveRequest { .. } => "S3HostApproveRequest",
+                S::HostApproveResponse { .. } => "S3HostApproveResponse",
+                S::HostRejectRequest { .. } => "S3HostRejectRequest",
+                S::HostRejectResponse { .. } => "S3HostRejectResponse",
             }
         }
     }

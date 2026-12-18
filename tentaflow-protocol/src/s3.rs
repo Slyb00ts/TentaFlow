@@ -116,6 +116,10 @@ pub struct S3BucketInfo {
     /// The bucket's own quota.
     #[serde(default)]
     pub quota: S3QuotaLimits,
+    /// The node that holds the bucket's data and serves its requests; every
+    /// other host of the instance forwards them to it (S3-8).
+    #[serde(default)]
+    pub home_node: String,
 }
 
 /// Quota limits; `None` = no limit on that axis. Bytes count every version
@@ -352,12 +356,28 @@ pub struct S3UnreadableSettings {
     pub reason: String,
 }
 
-/// A node seen announcing itself as a host of the instance (it then gets
-/// the instance keys over the mesh; audit S3-6-2 N4).
+/// A node that announced itself as a host of an instance, with the decision
+/// about it (S3-8). A node that announces itself gets none of the instance's
+/// keys and serves nothing until an administrator approves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct S3HostAnnouncement {
+pub struct S3HostInfo {
     pub node_id: String,
+    /// `pending` | `approved` | `rejected`.
+    pub state: String,
+    /// When the answering node first saw the announcement; 0 = before they
+    /// were recorded.
     pub seen_at_ms: i64,
+    /// 0 while pending. 1 = a host the instance had before approvals.
+    pub decided_at_ms: i64,
+    /// Where and by whom (user id) it was decided.
+    pub decided_by_node: Option<String>,
+    pub decided_by_user: Option<String>,
+    /// The node has settings for the instance now.
+    pub hosting: bool,
+    /// The answering node itself.
+    pub local: bool,
+    /// The answering node has a connection to it now (always, for itself).
+    pub online: bool,
 }
 
 /// A key or bucket of the instance recorded for another organization than
@@ -440,6 +460,23 @@ pub struct S3RemovedInstanceKeys {
     /// shown to platform administrators only.
     #[serde(default)]
     pub org_trusted: bool,
+    /// An administrator purged the keys on another host: they go here too
+    /// after a grace period, unless it is stopped
+    /// (`RemovedInstanceKeysPurgeStopRequest`).
+    #[serde(default)]
+    pub pending_purge: Option<S3PendingPurge>,
+}
+
+/// A purge of a removed instance's keys another host asked for (S3-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3PendingPurge {
+    pub from_node: String,
+    pub requested_at_ms: i64,
+    /// When the answering node deletes its copies.
+    pub delete_after_ms: i64,
+    /// Set once an administrator stopped it: the keys stay here.
+    pub stopped_at_ms: Option<i64>,
+    pub stopped_by: Option<String>,
 }
 
 /// S3 message family (request + response). ciborium encodes variants
@@ -468,10 +505,16 @@ pub enum S3Payload {
         /// lists them); `None` when the instance does not run here.
         #[serde(default)]
         volume_orphans: Option<u64>,
-        /// Nodes that announced themselves as hosts of the instance in the
-        /// last 30 days, as seen by the answering node.
+        /// Every node that announced itself as a host of the instance, as
+        /// seen by the answering node, with the decision about it.
         #[serde(default)]
-        new_hosts: Vec<S3HostAnnouncement>,
+        hosts: Vec<S3HostInfo>,
+        /// The decision about the answering node: `approved`, `pending` (it
+        /// has settings, and serves nothing until an administrator approves
+        /// it on an approved host) or `rejected`; empty when it never
+        /// announced itself.
+        #[serde(default)]
+        host_state: String,
         /// Entries on the volume that are no bucket tree (a stray file),
         /// relative to the volume: reported, never removed (review D5).
         #[serde(default)]
@@ -519,6 +562,11 @@ pub enum S3Payload {
         name: String,
         /// Owner: a service key's identity; `None` = the caller.
         owner_access_key_id: Option<String>,
+        /// The host that keeps the bucket's data (S3-8); `None` = the host
+        /// with the most free space. Refused, naming the node, when that
+        /// node is not an approved host or cannot be reached.
+        #[serde(default)]
+        node_id: Option<String>,
     },
     BucketCreateResponse {
         instance_id: String,
@@ -967,10 +1015,56 @@ pub enum S3Payload {
     RemovedInstanceKeysPurgeResponse {
         instance_id: String,
         purged: u64,
-        /// The purge is recorded and sent to every node, which then deletes
-        /// its copies of these keys too (audit S3-6-3 N29).
+        /// The node whose copies were deleted. The other hosts are told and
+        /// delete theirs after a grace period (audits S3-6-3 N29, S3-6-4
+        /// N36).
         #[serde(default)]
         node_id: String,
+    },
+
+    // ---- S3-8 cluster ----
+    /// The hosts of the instance and the decisions about them (`s3.admin`).
+    HostListRequest {
+        instance_id: String,
+    },
+    HostListResponse {
+        instance_id: String,
+        hosts: Vec<S3HostInfo>,
+    },
+    /// Lets a node host the instance: it gets the instance's keys and serves
+    /// requests. Needs `s3.admin` and organization admin, on a node that is
+    /// an approved host itself.
+    HostApproveRequest {
+        instance_id: String,
+        node_id: String,
+    },
+    HostApproveResponse {
+        instance_id: String,
+        host: S3HostInfo,
+    },
+    /// Refuses a node, or takes an approval back: it gets no more keys and
+    /// nothing of the instance runs there. The keys it already received stay
+    /// known to it, see `rotate_keys`. Same rights as the approval; a node
+    /// cannot reject itself.
+    HostRejectRequest {
+        instance_id: String,
+        node_id: String,
+    },
+    HostRejectResponse {
+        instance_id: String,
+        host: S3HostInfo,
+        /// The node was an approved host and holds the instance's keys:
+        /// rotate the KEK and the STS key.
+        rotate_keys: bool,
+    },
+    /// Keeps the keys of a removed instance on the answering node although
+    /// another host purged its own (`S3RemovedInstanceKeys::pending_purge`).
+    /// Same rights as the purge.
+    RemovedInstanceKeysPurgeStopRequest {
+        instance_id: String,
+    },
+    RemovedInstanceKeysPurgeStopResponse {
+        instance_id: String,
     },
 }
 

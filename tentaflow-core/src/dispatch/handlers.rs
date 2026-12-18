@@ -1362,7 +1362,7 @@ fn validate_scope_resource(
         return Err(ProtocolError::bad_request("resource_id is empty"));
     }
     if resource_type == S3_BUCKET_RESOURCE_TYPE {
-        parse_s3_bucket_scope_id(resource_id)?;
+        check_s3_bucket_scope_id(resource_id)?;
         return s3_bucket_scope_action(action);
     }
     if resource_type == crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
@@ -1433,7 +1433,7 @@ fn clear_scope_action(
         };
     }
     if resource_type == S3_BUCKET_RESOURCE_TYPE {
-        parse_s3_bucket_scope_id(resource_id)?;
+        check_s3_bucket_scope_id(resource_id)?;
         return s3_bucket_scope_action(action).map(Some);
     }
     if resource_type != crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
@@ -1446,8 +1446,9 @@ fn clear_scope_action(
 }
 
 /// Bucket ACL rows of the "Magazyn danych" app (LH01 §6.2): `resource_id` is
-/// `<instance id>|<bucket>`. Kept here rather than in `crate::s3`, which is not
-/// compiled on mobile, while the scope API is.
+/// `<instance id>|id:<bucket id>` (`repository::s3::acl_resource_id`). Kept
+/// here rather than in `crate::s3`, which is not compiled on mobile, while the
+/// scope API is.
 pub(crate) const S3_BUCKET_RESOURCE_TYPE: &str = "s3_bucket";
 
 /// A bucket grant is per action; `'*'` would grant all three at once.
@@ -1465,19 +1466,16 @@ fn s3_bucket_scope_action(action: Option<&str>) -> Result<&'static str, Protocol
 /// Shape of an `s3_bucket` scope id. Whether the bucket exists is not checked:
 /// a grant must stay revocable after its bucket is gone, and a bucket deleted
 /// later takes its rows with it.
-fn parse_s3_bucket_scope_id(resource_id: &str) -> Result<(&str, &str), ProtocolError> {
-    match resource_id.split_once('|') {
-        Some((instance, bucket))
-            if instance.starts_with("s3-")
-                && !bucket.is_empty()
-                && !bucket.contains('|')
-                && bucket.len() <= 63 =>
-        {
-            Ok((instance, bucket))
-        }
-        _ => Err(ProtocolError::bad_request(
-            "s3_bucket resource_id must be '<instance id>|<bucket>'",
-        )),
+fn check_s3_bucket_scope_id(resource_id: &str) -> Result<(), ProtocolError> {
+    if resource_id.starts_with("s3-")
+        && resource_id.len() <= 128
+        && crate::db::repository::s3::is_acl_resource_id(resource_id)
+    {
+        Ok(())
+    } else {
+        Err(ProtocolError::bad_request(
+            "s3_bucket resource_id must be '<instance id>|id:<bucket id>'",
+        ))
     }
 }
 

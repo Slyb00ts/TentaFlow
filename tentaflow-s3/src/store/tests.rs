@@ -1776,7 +1776,7 @@ async fn security_changes_commit_with_their_audit_entry() {
         .put_bucket_encryption("b", Some(BucketEncryption::Off), None)
         .await
         .is_err());
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert!(cfg.policy.is_none(), "unaudited policy stayed");
     assert!(cfg.public_access_block.is_none(), "unaudited PAB stayed");
     assert!(cfg.encryption.is_none(), "unaudited opt-out stayed");
@@ -1905,7 +1905,7 @@ async fn a_stored_policy_that_no_longer_parses_can_be_replaced() {
             assert!(e.bucket_settings("b").await.is_err());
             assert_eq!(e.unreadable_settings().await.unwrap().len(), 1);
             e.put_bucket_policy("b", replacement, None).await.unwrap();
-            let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+            let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
             assert_eq!(cfg.policy.as_ref().map(|p| p.text.as_str()), replacement);
             let ev = platform.audited().pop().unwrap();
             assert_eq!(ev.details["previous_policy"], broken);
@@ -2569,8 +2569,11 @@ impl crate::platform::Platform for PausedRegistry {
             }
         }
     }
-    fn token_key(&self) -> [u8; 32] {
-        self.inner.token_key()
+    fn node_secret(&self) -> [u8; 32] {
+        self.inner.node_secret()
+    }
+    async fn listing_keys(&self) -> crate::Result<Vec<[u8; 32]>> {
+        self.inner.listing_keys().await
     }
     fn access_admit(&self) -> bool {
         self.inner.access_admit()
@@ -3276,7 +3279,7 @@ async fn an_adopted_bucket_brings_untrusted_audit_and_no_public_access() {
     assert!(audited
         .iter()
         .any(|a| a.action == "s3.volume.adopt.public_access_block"));
-    let cfg = e.bucket_settings("c").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("c").await.unwrap().unwrap().1;
     assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
     assert!(cfg.policy.is_none());
     let set_aside: Vec<_> = audited
@@ -3467,6 +3470,7 @@ async fn an_orphan_whose_schema_could_keep_its_policy_is_not_adopted() {
         .await
         .unwrap()
         .unwrap()
+        .1
         .policy
         .is_none());
     assert!(matches!(
@@ -3557,7 +3561,7 @@ async fn an_adoption_registers_only_what_the_database_kept() {
 
     rebuild(None, "");
     e.adopt_orphan(b.clone(), None, None).await.unwrap();
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
     assert!(audited("s3.volume.adopt.public_access_block"));
     e.close();
@@ -3699,12 +3703,12 @@ async fn a_registry_inside_a_volume_not_made_yet_keeps_its_token_key() {
         )
     };
     let p = platform();
-    let key = p.token_key();
+    let key = p.node_secret();
     let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
     e.create_bucket("b", &owner(), false).await.unwrap();
     e.close();
     let p = platform();
-    assert_eq!(p.token_key(), key);
+    assert_eq!(p.node_secret(), key);
     let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
     assert_eq!(e.list_buckets().await.unwrap().len(), 1);
     e.close();
@@ -4028,6 +4032,101 @@ async fn a_forged_outbox_row_reaches_the_log_only_as_untrusted() {
     e.close();
 }
 
+/// Audit S3-6-5 N39: the seal of a queued entry covers its bucket and its
+/// number, so a genuine entry put into another bucket's outbox, or queued
+/// once more in its own, is delivered as untrusted.
+#[tokio::test]
+async fn a_moved_or_repeated_outbox_entry_is_untrusted() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    let c = e.create_bucket("c", &owner(), false).await.unwrap();
+    platform.fail_audit(true);
+    e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+        .await
+        .unwrap();
+    let (time_ms, stored): (i64, String) = raw_db(&e, &b.bucket_id)
+        .query_row("SELECT time_ms, event FROM audit_outbox", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    for id in [&b.bucket_id, &c.bucket_id] {
+        raw_db(&e, id)
+            .execute(
+                "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+                rusqlite::params![time_ms, stored],
+            )
+            .unwrap();
+    }
+    platform.fail_audit(false);
+    e.sweep(Duration::ZERO).await.unwrap();
+    let mut seen: Vec<(String, String)> = platform
+        .audited()
+        .into_iter()
+        .map(|a| (a.bucket, a.action))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("b", "s3.bucket.public_access_block"),
+            ("b", "s3.volume.untrusted_audit_entry"),
+            ("c", "s3.volume.untrusted_audit_entry"),
+        ]
+        .map(|(b, a)| (b.to_string(), a.to_string()))
+    );
+    e.close();
+}
+
+/// Between the decision about a bucket and the operation another bucket can
+/// take its name (S3-8): the request reaches the bucket it was allowed to
+/// use or none.
+#[tokio::test]
+async fn a_request_never_reaches_a_bucket_made_after_its_decision() {
+    use crate::authz::{authorize, Decided, Question};
+    let dir = tempfile::tempdir().unwrap();
+    let (e, _platform) = open_platform(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let caller = crate::authz::Caller {
+        principal: Some(owner()),
+        session_policy: None,
+        conn: Default::default(),
+    };
+    let ask = |bucket: &'static str| Question {
+        operation: "HeadBucket",
+        bucket: Some(bucket),
+        ..Default::default()
+    };
+    Decided::scope(async {
+        authorize(&e, &caller, ask("b")).await.unwrap();
+        authorize(&e, &caller, ask("c")).await.unwrap();
+        // In between, outside this request.
+        let other = {
+            let e = e.clone();
+            tokio::spawn(async move {
+                e.delete_bucket("b").await.unwrap();
+                e.create_bucket("b", &owner(), false).await.unwrap();
+                e.create_bucket("c", &owner(), false).await.unwrap();
+            })
+        };
+        other.await.unwrap();
+        for bucket in ["b", "c"] {
+            assert!(matches!(
+                e.head_bucket(bucket).await,
+                Err(Error::NoSuchBucket)
+            ));
+        }
+        assert!(matches!(
+            authorize(&e, &caller, ask("b")).await,
+            Err(Error::NoSuchBucket)
+        ));
+    })
+    .await;
+    e.head_bucket("b").await.unwrap();
+    e.close();
+}
+
 /// Review S3-6-3 D7: a bucket database of S3-6 before its fixes (schema
 /// v5: no record of its registration, no audit outbox, no bound policy
 /// principals) found on a volume is registered again under a name given
@@ -4085,7 +4184,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
     assert_eq!(stored.bucket_id, rec.bucket_id);
     assert_eq!(read_all(&e, "b", "held").await, held);
     assert!(e.get_object_legal_hold("b", "held", None).await.unwrap());
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert!(cfg.object_lock && cfg.policy.is_none(), "{cfg:?}");
     let audited = platform.audited();
     let set_aside: Vec<_> = audited

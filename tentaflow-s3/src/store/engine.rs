@@ -28,7 +28,7 @@ use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
 use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
-use crate::platform::{AccessRecord, AuditEvent, BucketRecord, Platform, Principal};
+use crate::platform::{AccessRecord, AuditEvent, BucketRecord, OutboxEntry, Platform, Principal};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use rusqlite::types::Value;
 
@@ -413,7 +413,19 @@ impl Engine {
 
     // ---------------------------------------------------------------- buckets
 
+    /// The bucket `name`. Within a request only the one its rights were
+    /// decided for: a bucket made under that name since answers
+    /// `NoSuchBucket` ([`crate::authz::Decided`]).
     pub(crate) async fn bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
+        let h = self.open_bucket(name).await?;
+        if crate::authz::Decided::allows(name, &h.record.bucket_id) {
+            Ok(h)
+        } else {
+            Err(Error::NoSuchBucket)
+        }
+    }
+
+    async fn open_bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(Error::Stopped);
         }
@@ -442,7 +454,7 @@ impl Engine {
         // Opening may migrate the database or reset interrupted completes:
         // writes, so during a quiesce only a database that needs neither
         // opens at once (reads go on); the others wait for the gate.
-        let key = self.audit_key();
+        let key = self.audit_key(&record.bucket_id);
         let open = |may_write: bool| {
             let (path, gate) = (path.clone(), self.gate.clone());
             async move {
@@ -540,7 +552,7 @@ impl Engine {
         let p2 = path.clone();
         let gate = self.gate.clone();
         let w = self.write_permit().await?;
-        let key = self.audit_key();
+        let key = self.audit_key(&record.bucket_id);
         let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate, key))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
@@ -571,11 +583,32 @@ impl Engine {
         if let Some(c) = &lock_config {
             self.platform.bucket_updated(name, c, Some(owner)).await?;
         }
-        self.buckets.lock().insert(
+        let before = self.buckets.lock().insert(
             name.to_string(),
             Arc::new(BucketHandle::new(record.clone(), db)),
         );
+        // A bucket that had the name until another node's took it, opened
+        // here before that.
+        if let Some(old) = before {
+            old.db.close();
+        }
         Ok(record)
+    }
+
+    /// Closes the open handle of a bucket that is an orphan now (its name
+    /// went to another node's bucket): its database gets one writer.
+    fn close_orphan_handle(&self, bucket_id: &str) {
+        let held = {
+            let mut g = self.buckets.lock();
+            let name = g
+                .iter()
+                .find(|(_, h)| h.record.bucket_id == bucket_id)
+                .map(|(n, _)| n.clone());
+            name.and_then(|n| g.remove(&n))
+        };
+        if let Some(h) = held {
+            h.db.close();
+        }
     }
 
     /// A shared hold on the write gate for work outside the bucket writers
@@ -848,8 +881,13 @@ impl Engine {
         }
         orphan.refuse_untrusted()?;
         self.platform.check_adopt(&record, moved_from).await?;
+        self.close_orphan_handle(&record.bucket_id);
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
-        let (strict, gate, key) = (self.vol.strict(), self.gate.clone(), self.audit_key());
+        let (strict, gate, key) = (
+            self.vol.strict(),
+            self.gate.clone(),
+            self.audit_key(&record.bucket_id),
+        );
         let w = self.write_permit().await?;
         // A schema with triggers, views or virtual tables is refused here,
         // before the first write (audit S3-6-5 N38).
@@ -1046,10 +1084,11 @@ impl Engine {
     pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
         let _trees = self.trees.lock().await;
         let o = self.purgeable_locked(bucket_id).await?;
+        self.close_orphan_handle(bucket_id);
         let db_path = self.vol.meta_dir().join(format!("{bucket_id}.db"));
         if o.summary.as_ref().is_some_and(|s| s.audit_pending > 0) {
             let (strict, gate, p) = (self.vol.strict(), self.gate.clone(), db_path.clone());
-            let key = self.audit_key();
+            let key = self.audit_key(bucket_id);
             let w = self.write_permit().await?;
             let db = tokio::task::spawn_blocking(move || {
                 MetaDb::open_existing(&p, strict, gate, true, key)
@@ -1205,11 +1244,14 @@ impl Engine {
 
     // ------------------------------------------------- encryption, policy
 
-    /// The settings of a bucket (cached) for the per-request authorization;
-    /// `None` when the bucket does not exist.
-    pub async fn bucket_settings(&self, bucket: &str) -> Result<Option<Arc<BucketConfig>>> {
+    /// The id and the settings of a bucket (cached) for the per-request
+    /// authorization; `None` when the bucket does not exist.
+    pub async fn bucket_settings(
+        &self,
+        bucket: &str,
+    ) -> Result<Option<(String, Arc<BucketConfig>)>> {
         match self.bucket(bucket).await {
-            Ok(h) => h.settings().await.map(Some),
+            Ok(h) => Ok(Some((h.record.bucket_id.clone(), h.settings().await?))),
             Err(Error::NoSuchBucket) => Ok(None),
             Err(e) => Err(e),
         }
@@ -1280,7 +1322,7 @@ impl Engine {
             for super::meta::PendingAudit {
                 seq,
                 event: mut ev,
-                sealed,
+                mut seal,
             } in batch
             {
                 // An entry this engine did not queue (no valid seal: a row
@@ -1288,7 +1330,8 @@ impl Engine {
                 // an action a bucket never queues reaches the log only as
                 // an untrusted record of what the row said (audit S3-6-3
                 // N25).
-                if !sealed || !OUTBOX_ACTIONS.contains(&ev.action.as_str()) {
+                if seal.is_none() || !OUTBOX_ACTIONS.contains(&ev.action.as_str()) {
+                    let sealed = seal.take().is_some();
                     ev = AuditEvent {
                         action: "s3.volume.untrusted_audit_entry".into(),
                         principal: None,
@@ -1311,16 +1354,25 @@ impl Engine {
                     serde_json::Value::String(format!("{}/{seq}", h.record.bucket_id));
                 ev.details["source"] = serde_json::Value::String("bucket_outbox".into());
                 ev.details["bucket_id"] = serde_json::Value::String(h.record.bucket_id.clone());
-                self.platform.audit(ev).await?;
+                self.platform
+                    .audit_queued(
+                        OutboxEntry {
+                            bucket_id: &h.record.bucket_id,
+                            seq,
+                            seal: seal.as_deref(),
+                        },
+                        ev,
+                    )
+                    .await?;
                 h.db.ack_audit(seq).await?;
                 delivered += 1;
             }
         }
     }
 
-    /// The key sealing the audit entries of this instance's databases.
-    fn audit_key(&self) -> super::meta::AuditKey {
-        super::meta::AuditKey::derive(&self.platform.token_key())
+    /// The key sealing the audit entries queued in this bucket's database.
+    fn audit_key(&self, bucket_id: &str) -> super::meta::AuditKey {
+        super::meta::AuditKey::derive(&self.platform.node_secret(), bucket_id)
     }
 
     /// [`Engine::deliver_audit`] after a change that already committed with
@@ -1725,6 +1777,7 @@ impl Engine {
             session_parent: None,
             session_name: None,
             session_issued: None,
+            forwarded_by: None,
         });
     }
 
@@ -2775,16 +2828,20 @@ impl Engine {
 
     pub async fn seal_token(&self, bucket: &str, marker: &str) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        Ok(super::token::seal(
-            &self.platform.token_key(),
-            &h.record.bucket_id,
-            marker,
-        ))
+        let keys = self.platform.listing_keys().await?;
+        let key = keys
+            .first()
+            .ok_or_else(|| Error::Internal("no key for continuation tokens".into()))?;
+        Ok(super::token::seal(key, &h.record.bucket_id, marker))
     }
 
     pub async fn open_token(&self, bucket: &str, token: &str) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        super::token::open(&self.platform.token_key(), &h.record.bucket_id, token)
+        super::token::open(
+            &self.platform.listing_keys().await?,
+            &h.record.bucket_id,
+            token,
+        )
     }
 
     // -------------------------------------------------------------- multipart

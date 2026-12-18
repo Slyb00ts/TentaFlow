@@ -13,6 +13,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::forward::{ForwardRequest, Forwarded, Placement};
 use crate::store::lock::BucketConfig;
 use crate::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 
@@ -164,6 +165,10 @@ pub struct AuthzRequest<'a> {
     /// `prefix` query parameter of a listing (ListObjects, ListObjectsV2,
     /// ListObjectVersions, ListMultipartUploads), for prefix-scoped keys.
     pub prefix: Option<&'a str>,
+    /// Id of the bucket the engine holds under `bucket`; `None` = it holds
+    /// none. A platform whose registry names another bucket answers
+    /// `NoSuchBucket`: the rights it knows are not for this one.
+    pub bucket_id: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +205,17 @@ pub struct AuditEvent {
     pub details: serde_json::Value,
 }
 
+/// Where a queued audit entry comes from (audit S3-6-5 N39): its bucket and
+/// its number there, both covered by the seal. Numbers of one bucket follow
+/// one another without gaps.
+#[derive(Debug, Clone, Copy)]
+pub struct OutboxEntry<'a> {
+    pub bucket_id: &'a str,
+    pub seq: i64,
+    /// Hex seal of the entry; `None` = it did not check, the event says so.
+    pub seal: Option<&'a str>,
+}
+
 /// One served request, for the host's access log (plan §7.8). Recorded after
 /// the response body ended or the connection dropped it.
 #[derive(Debug, Clone)]
@@ -231,6 +247,9 @@ pub struct AccessRecord {
     pub session_name: Option<String>,
     /// AssumeRole: the session key it issued.
     pub session_issued: Option<String>,
+    /// Node that took the request and passed it to this one, the bucket's
+    /// home; `remote_ip` is still the caller's address.
+    pub forwarded_by: Option<String>,
 }
 
 #[async_trait]
@@ -241,7 +260,12 @@ pub trait Platform: Send + Sync + 'static {
     /// `Ok(())` allows, `Err(Error::AccessDenied)` denies.
     async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()>;
 
+    /// The buckets of this node.
     async fn list_buckets(&self) -> Result<Vec<BucketRecord>>;
+    /// The buckets of every node of the instance, for ListBuckets.
+    async fn list_all_buckets(&self) -> Result<Vec<BucketRecord>> {
+        self.list_buckets().await
+    }
     async fn get_bucket(&self, name: &str) -> Result<Option<BucketRecord>>;
     /// Registers a new bucket. Fails with `BucketAlreadyOwnedByYou` /
     /// `BucketAlreadyExists` when the name is taken.
@@ -276,8 +300,36 @@ pub trait Platform: Send + Sync + 'static {
         Ok(())
     }
 
-    /// 32-byte key sealing listing continuation tokens of this instance.
-    fn token_key(&self) -> [u8; 32];
+    /// 32 random bytes of this node's installation of the instance, never
+    /// shared: they seal the audit entries queued in the bucket databases.
+    fn node_secret(&self) -> [u8; 32];
+
+    /// Keys sealing the listing continuation tokens, shared by every node
+    /// of the instance, the one for new tokens first.
+    async fn listing_keys(&self) -> Result<Vec<[u8; 32]>>;
+
+    /// Where the requests of this bucket are served. Asked for every
+    /// request that names a bucket, so a host answers from memory. `Here`
+    /// also for a bucket nobody knows.
+    async fn placement(&self, _bucket: &str) -> Result<Placement> {
+        Ok(Placement::Here)
+    }
+
+    /// Where a bucket that does not exist yet is made when a client creates
+    /// it.
+    async fn place_new_bucket(&self, _bucket: &str) -> Result<Placement> {
+        Ok(Placement::Here)
+    }
+
+    /// Passes a request on to the bucket's home node and its answer back,
+    /// both bodies as streams. Never called for a request another node
+    /// forwarded here. An error means no answer came: nothing is known
+    /// about what the other node did.
+    async fn forward(&self, node: &str, _request: ForwardRequest) -> Result<Forwarded> {
+        Err(Error::NodeUnavailable(format!(
+            "node {node} cannot be reached from here"
+        )))
+    }
 
     /// Room for one more access record. `false` = the log is full and the
     /// request is refused with 503 instead of being served unlogged.
@@ -303,6 +355,14 @@ pub trait Platform: Send + Sync + 'static {
             "s3 audit"
         );
         Ok(())
+    }
+
+    /// Writes an entry a bucket queued in its outbox, like
+    /// [`Platform::audit`]. A host that remembers the last entry of each
+    /// bucket notices one that never came, or came twice
+    /// ([`OutboxEntry`]).
+    async fn audit_queued(&self, _entry: OutboxEntry<'_>, ev: AuditEvent) -> Result<()> {
+        self.audit(ev).await
     }
 
     /// The bucket settings changed (versioning, Object Lock, tags); the
@@ -750,8 +810,12 @@ impl Platform for StaticPlatform {
         self.persist(&g)
     }
 
-    fn token_key(&self) -> [u8; 32] {
+    fn node_secret(&self) -> [u8; 32] {
         self.token_key
+    }
+
+    async fn listing_keys(&self) -> Result<Vec<[u8; 32]>> {
+        Ok(vec![self.token_key])
     }
 
     fn access_admit(&self) -> bool {

@@ -75,6 +75,8 @@ pub(crate) fn s3err(e: Error) -> S3Error {
             e.set_status_code(http::StatusCode::FORBIDDEN);
             return e;
         }
+        Error::NodeUnavailable(m) => (C::ServiceUnavailable, Some(m)),
+        Error::OperationAborted(m) => (C::OperationAborted, Some(m)),
         Error::WritesPaused => (
             C::SlowDown,
             Some("Writes are paused for a snapshot; retry.".into()),

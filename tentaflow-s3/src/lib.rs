@@ -9,6 +9,7 @@ pub mod access;
 pub mod auth;
 pub mod authz;
 pub mod error;
+pub mod forward;
 pub mod platform;
 pub mod policy;
 pub mod server;
@@ -18,6 +19,6 @@ pub mod sts;
 
 pub use error::{Error, Result};
 pub use platform::{
-    AccessRecord, AuditEvent, AuthzRequest, BucketRecord, Grant, InstanceKey, KeyEntry, Platform,
-    Principal, SecuritySettings, StaticPlatform,
+    AccessRecord, AuditEvent, AuthzRequest, BucketRecord, Grant, InstanceKey, KeyEntry,
+    OutboxEntry, Platform, Principal, SecuritySettings, StaticPlatform,
 };

@@ -54,6 +54,68 @@ impl Caller {
     }
 }
 
+tokio::task_local! {
+    static DECIDED: Decided;
+}
+
+/// The buckets this request's rights were decided for, by name, with the id
+/// each had then (`None` = there was none). Between the decision and the
+/// operation a bucket can be deleted and another one made under its name;
+/// the operation must not reach that one.
+#[derive(Clone, Default)]
+pub(crate) struct Decided(Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>>);
+
+impl Decided {
+    /// Runs one request with its own record.
+    pub(crate) async fn scope<T>(f: impl std::future::Future<Output = T>) -> T {
+        DECIDED.scope(Decided::default(), f).await
+    }
+
+    /// `f` with the record of the current request, for a task of its own.
+    pub(crate) fn inherit<T>(
+        f: impl std::future::Future<Output = T> + Send,
+    ) -> impl std::future::Future<Output = T> + Send {
+        let held = DECIDED.try_with(Clone::clone).ok();
+        async move {
+            match held {
+                Some(d) => DECIDED.scope(d, f).await,
+                None => f.await,
+            }
+        }
+    }
+
+    /// Records the bucket a decision is for. `false` = an earlier decision
+    /// of this request was for another one.
+    fn record(name: &str, id: Option<&str>) -> bool {
+        DECIDED
+            .try_with(|d| {
+                let mut held = d.0.lock();
+                match held.iter().find(|(n, _)| n == name) {
+                    Some((_, first)) => first.as_deref() == id,
+                    None => {
+                        held.push((name.to_string(), id.map(str::to_string)));
+                        true
+                    }
+                }
+            })
+            .unwrap_or(true)
+    }
+
+    /// Whether this request may use the bucket `id` under `name`: always
+    /// when nothing was decided about the name (the quota of a neighbour,
+    /// the node's own work).
+    pub(crate) fn allows(name: &str, id: &str) -> bool {
+        DECIDED
+            .try_with(|d| {
+                d.0.lock()
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .is_none_or(|(_, held)| held.as_deref() == Some(id))
+            })
+            .unwrap_or(true)
+    }
+}
+
 /// One question: may the caller run `operation` on `bucket`/`key`.
 #[derive(Debug, Default)]
 pub struct Question<'a> {
@@ -132,10 +194,15 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     let action = iam_action(q.operation, facts.version_id.is_some());
     let resource = resource_arn(q.bucket, q.key);
 
-    let settings = match q.bucket {
-        Some(b) => engine.bucket_settings(b).await?,
-        None => None,
+    let (bucket_id, settings) = match q.bucket {
+        Some(b) => engine.bucket_settings(b).await?.unzip(),
+        None => (None, None),
     };
+    if let Some(b) = q.bucket.filter(|_| q.operation != "CreateBucket") {
+        if !Decided::record(b, bucket_id.as_deref()) {
+            return Err(Error::NoSuchBucket);
+        }
+    }
     let pab = PublicAccessBlock::effective(
         settings.as_ref().and_then(|c| c.public_access_block),
         platform.security().block_public_access,
@@ -152,6 +219,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
                     bucket: q.bucket,
                     key: q.key,
                     prefix: q.list_prefix,
+                    bucket_id: bucket_id.as_deref(),
                 })
                 .await?
         }
@@ -301,8 +369,11 @@ mod tests {
         async fn delete_bucket(&self, name: &str) -> Result<()> {
             self.inner.delete_bucket(name).await
         }
-        fn token_key(&self) -> [u8; 32] {
-            self.inner.token_key()
+        fn node_secret(&self) -> [u8; 32] {
+            self.inner.node_secret()
+        }
+        async fn listing_keys(&self) -> Result<Vec<[u8; 32]>> {
+            self.inner.listing_keys().await
         }
         fn access_admit(&self) -> bool {
             true

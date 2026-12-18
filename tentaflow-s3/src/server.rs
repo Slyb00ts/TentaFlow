@@ -18,7 +18,9 @@ use tokio::sync::{watch, Semaphore};
 use tokio_rustls::TlsAcceptor;
 
 use crate::access::AccessSlot;
+use crate::authz::{ConnInfo, Decided};
 use crate::error::{Error, Result};
+use crate::forward::{is_create_bucket, path_bucket, ForwardRequest, Forwarded, Placement};
 use crate::platform::{AccessRecord, Platform};
 use crate::store::cors::CorsRule;
 use crate::store::Engine;
@@ -91,38 +93,241 @@ impl Default for ServerOptions {
 /// s3s 0.17.0 serves a request with several `Authorization` headers as
 /// anonymous (fixed on its `main`, #934); such a request is refused here
 /// before it reaches s3s.
+///
+/// A request for a bucket another node of the instance keeps goes there
+/// unread ([`crate::forward`]); that node serves it through
+/// [`GuardedService::serve_forwarded`], which never passes it on again.
 #[derive(Clone)]
 pub struct GuardedService {
     inner: S3Service,
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
-    peer: Option<SocketAddr>,
-    /// The connection is TLS (`aws:SecureTransport`, SSE-C).
-    secure: bool,
+    conn: ConnInfo,
+}
+
+/// [`GuardedService::serve_forwarded`] did not serve the request: the bucket
+/// is not here. Nothing of its body was read.
+#[derive(Debug)]
+pub struct NotHome {
+    /// The node that keeps it, as far as this one knows.
+    pub home: Option<String>,
 }
 
 impl GuardedService {
-    pub fn new(inner: S3Service, engine: Arc<Engine>, peer: Option<SocketAddr>) -> Self {
+    /// `conn`: the client's connection (for a forwarded request the one it
+    /// has with the entry node).
+    pub fn new(inner: S3Service, engine: Arc<Engine>, conn: ConnInfo) -> Self {
         Self {
             inner,
             platform: engine.platform().clone(),
             engine,
-            peer,
-            secure: false,
+            conn,
         }
     }
 
-    /// Marks the connection as TLS.
-    pub fn with_secure(mut self, secure: bool) -> Self {
-        self.secure = secure;
-        self
+    /// Serves a client's request: here, or on the node that keeps its
+    /// bucket.
+    pub async fn serve(
+        self,
+        req: http::Request<s3s::Body>,
+    ) -> std::result::Result<HttpResponse, HttpError> {
+        if several_authorizations(req.headers()) {
+            return refuse_several_authorizations();
+        }
+        let request_id = new_request_id();
+        let Some(bucket) = path_bucket(req.uri()) else {
+            return self.serve_here(req, request_id, None).await;
+        };
+        let mut place = self.platform.placement(&bucket).await;
+        if matches!(place, Ok(Placement::Here)) && is_create_bucket(req.method(), req.uri()) {
+            place = match self.platform.get_bucket(&bucket).await {
+                Ok(None) => self.platform.place_new_bucket(&bucket).await,
+                Ok(Some(_)) => Ok(Placement::Here),
+                Err(e) => Err(e),
+            };
+        }
+        let started = Instant::now();
+        let seen = Seen::of(&req);
+        let (parts, body) = req.into_parts();
+        let mut request = Box::new(ForwardRequest {
+            parts,
+            body,
+            conn: self.conn,
+            request_id: request_id.clone(),
+        });
+        // A node that keeps the bucket no longer names the one that does:
+        // asked at most once more.
+        for _ in 0..2 {
+            let node = match place {
+                Ok(Placement::Here) => break,
+                Ok(Placement::Node(node)) => node,
+                Ok(Placement::Unavailable(why)) => {
+                    return self.unanswered(
+                        seen,
+                        started,
+                        &request_id,
+                        bucket,
+                        Error::NodeUnavailable(why),
+                    )
+                }
+                Err(e) => return self.unanswered(seen, started, &request_id, bucket, e),
+            };
+            match self.platform.forward(&node, *request).await {
+                Ok(Forwarded::Response(resp)) => return Ok(resp),
+                Ok(Forwarded::NotHome {
+                    home,
+                    request: back,
+                }) => {
+                    request = back;
+                    place = match home {
+                        Some(h) if h != node => Ok(Placement::Node(h)),
+                        _ => Ok(Placement::Here),
+                    };
+                }
+                Err(e) => return self.unanswered(seen, started, &request_id, bucket, e),
+            }
+        }
+        let req = http::Request::from_parts(request.parts, request.body);
+        self.serve_here(req, request_id, None).await
+    }
+
+    /// Serves a request the node `from` took for a bucket of this one,
+    /// exactly as if the client had sent it here: signature, rights, locks,
+    /// quotas, access log and audit are this node's, with the caller's
+    /// address.
+    pub async fn serve_forwarded(
+        self,
+        req: http::Request<s3s::Body>,
+        request_id: &str,
+        from: String,
+    ) -> std::result::Result<std::result::Result<HttpResponse, HttpError>, NotHome> {
+        if several_authorizations(req.headers()) {
+            return Ok(refuse_several_authorizations());
+        }
+        let Some(bucket) = path_bucket(req.uri()) else {
+            return Err(NotHome { home: None });
+        };
+        let home = match self.platform.placement(&bucket).await {
+            Ok(Placement::Here) => None,
+            Ok(Placement::Node(n)) => return Err(NotHome { home: Some(n) }),
+            Ok(Placement::Unavailable(_)) => return Err(NotHome { home: None }),
+            Err(e) => Some(e),
+        };
+        if let Some(e) = home {
+            tracing::warn!(bucket, "s3: placement of a bucket not read: {e}");
+            return Ok(error_response(
+                s3s::S3ErrorCode::InternalError,
+                "We encountered an internal error.",
+            ));
+        }
+        let known = matches!(self.platform.get_bucket(&bucket).await, Ok(Some(_)));
+        if !known && !is_create_bucket(req.method(), req.uri()) {
+            return Err(NotHome { home: None });
+        }
+        let request_id = if is_request_id(request_id) {
+            request_id.to_string()
+        } else {
+            new_request_id()
+        };
+        Ok(self.serve_here(req, request_id, Some(from)).await)
+    }
+
+    /// The answer to a request another node should have served and did not.
+    /// It is in no other log, so it goes into this node's.
+    fn unanswered(
+        &self,
+        seen: Seen,
+        started: Instant,
+        request_id: &str,
+        bucket: String,
+        e: Error,
+    ) -> std::result::Result<HttpResponse, HttpError> {
+        tracing::warn!(bucket, request_id, "s3: request not served: {e}");
+        let err = crate::service::convert::s3err(e);
+        let code = err.code().as_str().to_string();
+        let mut resp = err.to_http_response().map_err(|e| {
+            HttpError::from_std_error(Box::new(std::io::Error::other(e.to_string())))
+        })?;
+        if let Ok(v) = http::HeaderValue::from_str(request_id) {
+            resp.headers_mut().insert("x-amz-request-id", v);
+        }
+        if self.platform.access_admit() {
+            let mut rec = seen.record(request_id, self.conn.ip);
+            rec.access_key = seen.access_key;
+            rec.bucket = Some(bucket);
+            rec.status = resp.status().as_u16();
+            rec.error_code = Some(code);
+            rec.duration_us = started.elapsed().as_micros() as u64;
+            self.platform.record_access(rec);
+        }
+        Ok(resp)
     }
 }
 
-/// The bucket of a path-style request (`/<bucket>/<key>`).
-fn path_bucket(uri: &http::Uri) -> Option<String> {
-    let b = uri.path().trim_start_matches('/').split('/').next()?;
-    (!b.is_empty()).then(|| b.to_string())
+/// What the access log keeps of a request's head.
+struct Seen {
+    access_key: Option<String>,
+    bytes_in: u64,
+    user_agent: Option<String>,
+}
+
+impl Seen {
+    fn of<B>(req: &http::Request<B>) -> Self {
+        Self {
+            access_key: credential_key(req),
+            bytes_in: declared_length(req),
+            user_agent: req
+                .headers()
+                .get(http::header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.chars().take(256).collect()),
+        }
+    }
+
+    /// A record of the request without its outcome.
+    fn record(&self, request_id: &str, ip: Option<std::net::IpAddr>) -> AccessRecord {
+        AccessRecord {
+            time_ms: crate::store::volume::now_ms(),
+            request_id: request_id.to_string(),
+            access_key: None,
+            owner_id: None,
+            operation: None,
+            bucket: None,
+            key: None,
+            status: 0,
+            error_code: None,
+            bytes_in: self.bytes_in,
+            bytes_out: 0,
+            duration_us: 0,
+            remote_ip: ip,
+            user_agent: self.user_agent.clone(),
+            session_parent: None,
+            session_name: None,
+            session_issued: None,
+            forwarded_by: None,
+        }
+    }
+}
+
+fn several_authorizations(h: &http::HeaderMap) -> bool {
+    h.get_all(http::header::AUTHORIZATION).iter().count() > 1
+}
+
+fn refuse_several_authorizations() -> std::result::Result<HttpResponse, HttpError> {
+    error_response(
+        s3s::S3ErrorCode::InvalidArgument,
+        "Only one Authorization header is allowed.",
+    )
+}
+
+fn new_request_id() -> String {
+    let mut id = [0u8; 8];
+    let _ = getrandom::fill(&mut id);
+    hex::encode_upper(id)
+}
+
+fn is_request_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn header_str(h: &http::HeaderMap, name: impl http::header::AsHeaderName) -> Option<String> {
@@ -235,7 +440,7 @@ fn error_response(code: s3s::S3ErrorCode, msg: &'static str) -> Result<HttpRespo
 
 /// Access key named by the request's credential (header or presigned query),
 /// known before s3s verifies the signature.
-fn credential_key(req: &http::Request<hyper::body::Incoming>) -> Option<String> {
+fn credential_key<B>(req: &http::Request<B>) -> Option<String> {
     let from = |s: &str| {
         let s = &s[s.find("Credential=")? + "Credential=".len()..];
         let end = s.find(['/', ',', '&', ' ', '%']).unwrap_or(s.len());
@@ -253,7 +458,7 @@ fn credential_key(req: &http::Request<hyper::body::Incoming>) -> Option<String> 
         })
 }
 
-fn declared_length(req: &http::Request<hyper::body::Incoming>) -> u64 {
+fn declared_length<B>(req: &http::Request<B>) -> u64 {
     let h = req.headers();
     h.get("x-amz-decoded-content-length")
         .or_else(|| h.get(http::header::CONTENT_LENGTH))
@@ -337,65 +542,35 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
     type Error = HttpError;
     type Future = futures::future::BoxFuture<'static, std::result::Result<HttpResponse, HttpError>>;
 
-    fn call(&self, mut req: http::Request<hyper::body::Incoming>) -> Self::Future {
-        if req
-            .headers()
-            .get_all(http::header::AUTHORIZATION)
-            .iter()
-            .count()
-            > 1
-        {
-            return Box::pin(async {
-                error_response(
-                    s3s::S3ErrorCode::InvalidArgument,
-                    "Only one Authorization header is allowed.",
-                )
-            });
-        }
+    fn call(&self, req: http::Request<hyper::body::Incoming>) -> Self::Future {
+        Box::pin(self.clone().serve(req.map(s3s::Body::from)))
+    }
+}
+
+impl GuardedService {
+    /// Serves the request on this node, recorded in its access log.
+    async fn serve_here(
+        self,
+        mut req: http::Request<s3s::Body>,
+        request_id: String,
+        forwarded_by: Option<String>,
+    ) -> std::result::Result<HttpResponse, HttpError> {
         if !self.platform.access_admit() {
-            return Box::pin(async {
-                error_response(
-                    s3s::S3ErrorCode::SlowDown,
-                    "The access log is full; please retry.",
-                )
-            });
+            return error_response(
+                s3s::S3ErrorCode::SlowDown,
+                "The access log is full; please retry.",
+            );
         }
         let started = Instant::now();
-        let mut id = [0u8; 8];
-        let _ = getrandom::fill(&mut id);
-        let request_id = hex::encode_upper(id);
         let slot = Arc::new(AccessSlot::default());
-        if let Some(ak) = credential_key(&req) {
+        let seen = Seen::of(&req);
+        let mut rec = seen.record(&request_id, self.conn.ip);
+        rec.forwarded_by = forwarded_by;
+        if let Some(ak) = seen.access_key {
             slot.set_access_key(ak);
         }
-        let rec = AccessRecord {
-            time_ms: crate::store::volume::now_ms(),
-            request_id: request_id.clone(),
-            access_key: None,
-            owner_id: None,
-            operation: None,
-            bucket: None,
-            key: None,
-            status: 0,
-            error_code: None,
-            bytes_in: declared_length(&req),
-            bytes_out: 0,
-            duration_us: 0,
-            remote_ip: self.peer.map(|p| p.ip()),
-            user_agent: req
-                .headers()
-                .get(http::header::USER_AGENT)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.chars().take(256).collect()),
-            session_parent: None,
-            session_name: None,
-            session_issued: None,
-        };
         req.extensions_mut().insert(slot.clone());
-        req.extensions_mut().insert(crate::authz::ConnInfo {
-            ip: self.peer.map(|p| p.ip()),
-            secure: self.secure,
-        });
+        req.extensions_mut().insert(self.conn);
         let bucket = path_bucket(req.uri());
         if req.method() == http::Method::OPTIONS {
             slot.set_target("PreflightCORS", bucket.clone());
@@ -409,35 +584,7 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
         };
         let engine = self.engine.clone();
         if req.method() == http::Method::OPTIONS {
-            let headers = req.headers().clone();
-            return Box::pin(async move {
-                let resp = match preflight(&engine, bucket.as_deref(), &headers).await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        if let Some(rec) = finish.rec.as_mut() {
-                            rec.status = 500;
-                        }
-                        return Err(e);
-                    }
-                };
-                let (mut parts, body) = resp.into_parts();
-                if let Ok(v) = http::HeaderValue::from_str(&request_id) {
-                    parts.headers.entry("x-amz-request-id").or_insert(v);
-                }
-                if let Some(rec) = finish.rec.as_mut() {
-                    rec.status = parts.status.as_u16();
-                    rec.error_code = body.bytes().as_deref().and_then(error_code);
-                }
-                finish.bytes_out = body.bytes().map_or(0, |b| b.len() as u64);
-                drop(finish);
-                Ok(http::Response::from_parts(parts, body))
-            });
-        }
-        let origin = header_str(req.headers(), http::header::ORIGIN);
-        let method = req.method().as_str().to_string();
-        let fut = hyper::service::Service::call(&self.inner, req);
-        Box::pin(async move {
-            let resp = match fut.await {
+            let resp = match preflight(&engine, bucket.as_deref(), req.headers()).await {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(rec) = finish.rec.as_mut() {
@@ -446,37 +593,59 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
                     return Err(e);
                 }
             };
-            let (mut parts, mut body) = resp.into_parts();
+            let (mut parts, body) = resp.into_parts();
             if let Ok(v) = http::HeaderValue::from_str(&request_id) {
                 parts.headers.entry("x-amz-request-id").or_insert(v);
             }
-            // Cross-origin request: the headers of the bucket's matching
-            // rule, on errors too (a browser reads neither otherwise).
-            if let (Some(origin), Some(b)) = (origin, bucket) {
-                if let Ok(Some(cfg)) = engine.cors_of(&b).await {
-                    if let Some(rule) = cfg.actual(&origin, &method) {
-                        cors_headers(&mut parts.headers, rule, &origin);
-                    }
-                }
-            }
             if let Some(rec) = finish.rec.as_mut() {
                 rec.status = parts.status.as_u16();
-                if parts.status.as_u16() >= 300 {
-                    rec.error_code = body.bytes().as_deref().and_then(error_code);
+                rec.error_code = body.bytes().as_deref().and_then(error_code);
+            }
+            finish.bytes_out = body.bytes().map_or(0, |b| b.len() as u64);
+            drop(finish);
+            return Ok(http::Response::from_parts(parts, body));
+        }
+        let origin = header_str(req.headers(), http::header::ORIGIN);
+        let method = req.method().as_str().to_string();
+        let resp = match Decided::scope(self.inner.call(req)).await {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(rec) = finish.rec.as_mut() {
+                    rec.status = 500;
+                }
+                return Err(e);
+            }
+        };
+        let (mut parts, mut body) = resp.into_parts();
+        if let Ok(v) = http::HeaderValue::from_str(&request_id) {
+            parts.headers.entry("x-amz-request-id").or_insert(v);
+        }
+        // Cross-origin request: the headers of the bucket's matching
+        // rule, on errors too (a browser reads neither otherwise).
+        if let (Some(origin), Some(b)) = (origin, bucket) {
+            if let Ok(Some(cfg)) = engine.cors_of(&b).await {
+                if let Some(rule) = cfg.actual(&origin, &method) {
+                    cors_headers(&mut parts.headers, rule, &origin);
                 }
             }
-            // A body held in memory: no stream to count, record now.
-            if let Some(b) = body.bytes() {
-                finish.bytes_out = b.len() as u64;
-                drop(finish);
-                return Ok(http::Response::from_parts(parts, body));
+        }
+        if let Some(rec) = finish.rec.as_mut() {
+            rec.status = parts.status.as_u16();
+            if parts.status.as_u16() >= 300 {
+                rec.error_code = body.bytes().as_deref().and_then(error_code);
             }
-            let inner = std::mem::take(&mut body);
-            Ok(http::Response::from_parts(
-                parts,
-                s3s::Body::http_body(CountingBody { inner, finish }),
-            ))
-        })
+        }
+        // A body held in memory: no stream to count, record now.
+        if let Some(b) = body.bytes() {
+            finish.bytes_out = b.len() as u64;
+            drop(finish);
+            return Ok(http::Response::from_parts(parts, body));
+        }
+        let inner = std::mem::take(&mut body);
+        Ok(http::Response::from_parts(
+            parts,
+            s3s::Body::http_body(CountingBody { inner, finish }),
+        ))
     }
 }
 
@@ -520,8 +689,14 @@ pub async fn serve(
             }
         };
         let _ = tcp.set_nodelay(true);
-        let service = GuardedService::new(service.clone(), engine.clone(), Some(peer))
-            .with_secure(acceptor.is_some());
+        let service = GuardedService::new(
+            service.clone(),
+            engine.clone(),
+            ConnInfo {
+                ip: Some(peer.ip()),
+                secure: acceptor.is_some(),
+            },
+        );
         let acceptor = acceptor.clone();
         let opts = opts.clone();
         let stop = shutdown.clone();

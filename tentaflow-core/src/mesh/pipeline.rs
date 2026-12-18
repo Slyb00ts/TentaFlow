@@ -4260,6 +4260,19 @@ fn spawn_sync_repair_scheduler(qm: Arc<IrohMeshManager>, mesh_security: Arc<Mesh
                 // idle node that missed ops would never ask for them. Once a minute
                 // every connected peer is asked for each chain it may hold past ours.
                 if ticks % ANTI_ENTROPY_EVERY_TICKS == 0 {
+                    // Keys of removed S3 instances a peer asked to remove go
+                    // after their grace period, with or without peers.
+                    let (db, node) = (mesh_security.db.clone(), qm.node_id());
+                    tokio::task::spawn_blocking(move || {
+                        let now = chrono::Utc::now().timestamp_millis();
+                        match crate::db::repository::s3::s3_key_purges_due(&db, &node, now) {
+                            Ok(done) if !done.is_empty() => {
+                                info!("s3: keys of removed instances purged: {}", done.join(", "))
+                            }
+                            Ok(_) => {}
+                            Err(e) => warn!("s3: due key purges failed: {e:#}"),
+                        }
+                    });
                     let authors = mesh_security.trusted_node_ids_snapshot();
                     for peer_id in qm.connected_peers().await {
                         if mesh_security.is_trusted(&peer_id) {

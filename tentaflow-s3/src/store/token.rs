@@ -30,7 +30,9 @@ pub fn seal(key: &[u8; 32], bucket_id: &str, marker: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(out)
 }
 
-pub fn open(key: &[u8; 32], bucket_id: &str, token: &str) -> Result<String> {
+/// Opens a token sealed under any of `keys`: a node may have sealed it
+/// before the instance's shared key reached it.
+pub fn open(keys: &[[u8; 32]], bucket_id: &str, token: &str) -> Result<String> {
     let bad = || Error::InvalidArgument("The continuation token provided is incorrect".into());
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token.trim())
@@ -38,15 +40,19 @@ pub fn open(key: &[u8; 32], bucket_id: &str, token: &str) -> Result<String> {
     if raw.len() < 1 + 12 + 16 || raw[0] != VERSION {
         return Err(bad());
     }
-    let cipher = Aes256Gcm::new(key.into());
-    let pt = cipher
-        .decrypt(
-            Nonce::from_slice(&raw[1..13]),
-            Payload {
-                msg: &raw[13..],
-                aad: bucket_id.as_bytes(),
-            },
-        )
-        .map_err(|_| bad())?;
+    let pt = keys
+        .iter()
+        .find_map(|key| {
+            Aes256Gcm::new(key.into())
+                .decrypt(
+                    Nonce::from_slice(&raw[1..13]),
+                    Payload {
+                        msg: &raw[13..],
+                        aad: bucket_id.as_bytes(),
+                    },
+                )
+                .ok()
+        })
+        .ok_or_else(bad)?;
     String::from_utf8(pt).map_err(|_| bad())
 }

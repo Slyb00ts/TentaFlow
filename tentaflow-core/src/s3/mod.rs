@@ -13,11 +13,15 @@
 //       (`quota.rs`), space templates (`templates.rs`) and the write pause
 //       for array snapshots (`quiesce`, plan §6.8). S3-6 adds the instance
 //       keys (KEK, STS) with the background re-wrap after a KEK rotation and
-//       the instance security settings (`security.rs`).
+//       the instance security settings (`security.rs`). S3-8 runs one
+//       instance on several nodes: a node serves only once it is an approved
+//       host, each bucket has one home node, and the others pass its
+//       requests on (`cluster.rs`).
 // =============================================================================
 
 pub mod access_log;
 pub mod archive;
+pub mod cluster;
 pub mod events;
 pub mod key_bundle;
 pub mod keys;
@@ -37,6 +41,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3NodeSettings;
+use tentaflow_s3::forward::S3Service;
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
 use tentaflow_s3::store::volume::Durability;
 use tentaflow_s3::store::{Engine, EngineConfig};
@@ -366,6 +371,8 @@ pub fn node_settings(
 }
 
 /// Stores settings (replicated with the instance) and audits the change.
+/// This makes the node a host of the instance: the first one at once, every
+/// further one after an administrator approved it.
 pub fn set_node_settings(
     db: &DbPool,
     instance_id: &str,
@@ -409,6 +416,7 @@ pub fn set_node_settings(
         None,
         Some(node_id),
     )?;
+    repo::s3_host_join(db, instance_id, node_id, actor_user_id)?;
     Ok(())
 }
 
@@ -416,6 +424,9 @@ pub fn set_node_settings(
 pub struct Running {
     pub settings: S3NodeSettings,
     pub engine: Arc<Engine>,
+    /// Serves the requests other nodes pass on, as the listeners do theirs.
+    service: S3Service,
+    guests: cluster::Guests,
     pub platform: Arc<platform::CorePlatform>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
@@ -622,9 +633,11 @@ pub fn last_error(instance_id: &str) -> Option<String> {
     LAST_ERROR.lock().get(instance_id).cloned()
 }
 
-/// The 32-byte key sealing listing continuation tokens, kept in the instance
-/// data dir (node-local; the cluster mode of S3-8 shares it).
-fn token_key(data_dir: &Path) -> Result<[u8; 32]> {
+/// The 32-byte secret of this node's installation of the instance, kept in
+/// the instance data dir and never shared: it seals the audit entries queued
+/// in the bucket databases. (The file keeps the name it got when it also
+/// sealed the listing tokens; those have an instance key now.)
+fn node_secret(data_dir: &Path) -> Result<[u8; 32]> {
     let path = data_dir.join("token.key");
     if let Ok(bytes) = std::fs::read(&path) {
         if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
@@ -684,8 +697,44 @@ fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionC
     })
 }
 
+/// The decision about a host changed on this node (another node sent it):
+/// an approved one starts to serve, a rejected one stops. Off the caller's
+/// thread: a start opens the volume, a stop drains the requests.
+pub fn host_state_changed(db: &DbPool, instance_id: &str) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let (db, id) = (db.clone(), instance_id.to_string());
+    handle.spawn_blocking(move || {
+        let enabled = repository::get_addon(&db, &id)
+            .map(|a| a.is_some_and(|a| a.is_enabled))
+            .unwrap_or(false);
+        if !enabled {
+            return;
+        }
+        let started = instance_data_dir(&id).and_then(|dir| start(&db, &id, &dir));
+        if let Err(e) = started {
+            tracing::error!("s3 instance {id}: after a host decision: {e:#}");
+        }
+    });
+}
+
+/// Why a host that is not approved does not serve.
+fn not_approved(state: repo::HostState) -> Option<&'static str> {
+    match state {
+        repo::HostState::Approved => None,
+        repo::HostState::Pending => {
+            Some("this node waits for an administrator of the instance to approve it as a host")
+        }
+        repo::HostState::Rejected => {
+            Some("an administrator of the instance rejected this node as a host")
+        }
+    }
+}
+
 /// Starts the instance on this node, or restarts it when its settings
-/// changed. `Ok(false)` = this node does not host the instance (no settings).
+/// changed. `Ok(false)` = this node does not serve the instance: it has no
+/// settings for it, or is not an approved host ([`last_error`] says so).
 pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
     let _guard = LIFECYCLE.lock();
     let node_id = local_node_id();
@@ -694,6 +743,14 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
         LAST_ERROR.lock().remove(instance_id);
         return Ok(false);
     };
+    if let Some(why) = not_approved(repo::s3_host_state(db, instance_id, &node_id)?) {
+        stop_locked(instance_id);
+        tracing::warn!("s3 instance {instance_id}: not started: {why}");
+        LAST_ERROR
+            .lock()
+            .insert(instance_id.to_string(), why.to_string());
+        return Ok(false);
+    }
     if running(instance_id).is_some_and(|r| r.settings == settings) {
         return Ok(true);
     }
@@ -735,7 +792,7 @@ fn start_locked(
     let root = check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
-    let token_key = token_key(data_dir)?;
+    let node_secret = node_secret(data_dir)?;
     let log_path = data_dir.join("access_log.db");
     let log = access_log::AccessLog::open(
         &log_path,
@@ -743,9 +800,13 @@ fn start_locked(
         settings.access_log_retention_days,
     )?;
     let cipher = crate::addon::native_apps::global_settings_cipher();
-    if cipher.is_none() {
-        tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused");
+    match &cipher {
+        Some(cipher) => security::ensure_first_keys(db, cipher, instance_id)?,
+        None => {
+            tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused")
+        }
     }
+    repo::s3_publish_home_rows(db, instance_id, node_id)?;
     let platform = Arc::new(platform::CorePlatform::new(
         db.clone(),
         instance_id.to_string(),
@@ -753,7 +814,7 @@ fn start_locked(
         cipher,
         permission_checker(db),
         Arc::new(platform::project_membership),
-        token_key,
+        node_secret,
         Some(log.clone()),
     ));
     let mut cfg = EngineConfig::new(&root);
@@ -805,7 +866,7 @@ fn start_locked(
     }
     let plain_endpoint = settings.plain_bind.as_ref().map(|b| format!("http://{b}"));
     if let Some(listener) = plain_listener {
-        let (svc, p, rx) = (service, engine.clone(), rx);
+        let (svc, p, rx) = (service.clone(), engine.clone(), rx);
         let id = instance_id.to_string();
         let done = done_tx.clone();
         tasks.push(handle.spawn(async move {
@@ -849,6 +910,8 @@ fn start_locked(
     Ok(Running {
         settings,
         engine,
+        service,
+        guests: cluster::Guests::default(),
         platform,
         log,
         endpoint,
@@ -912,6 +975,9 @@ fn stop_locked(instance_id: &str) {
             }
         }
     }
+    if !run.guests.leave(deadline) {
+        tracing::warn!("s3 instance {instance_id}: requests of other nodes were cut");
+    }
     for t in run.tasks.lock().drain(..) {
         t.abort();
     }
@@ -958,6 +1024,7 @@ mod tests {
             None,
         )
         .unwrap();
+        repo::s3_host_join(&db, instance, &node, "root").unwrap();
         let row = repo::DbS3Bucket {
             instance_id: instance.into(),
             bucket: "wyniki".into(),
@@ -982,6 +1049,7 @@ mod tests {
             generation: 1,
             updated_at: 1,
             compliance_archive: false,
+            registered_at: 1,
         };
         repo::s3_bucket_insert(&db, &row, None, None).unwrap();
 
