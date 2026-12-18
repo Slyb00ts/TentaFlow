@@ -8550,6 +8550,9 @@ impl LedgerAdmission for SqliteLedgerAssignmentStore {
 }
 
 #[cfg(test)]
+mod simulation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::bus::replication::frames::{ReplLeoReply, ReplTruncate};

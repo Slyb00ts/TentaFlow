@@ -462,6 +462,8 @@ hex = { workspace = true, default-features = true }
 walkdir = { workspace = true }
 
 [dev-dependencies]
+# The protocol simulation stops a partition's disk between two durable steps.
+tentaflow-bus = { workspace = true, features = ["crash-points"] }
 rusqlite = { workspace = true, features = ["bundled", "blob"] }
 wasmtime = { workspace = true }
 tempfile = { workspace = true }
