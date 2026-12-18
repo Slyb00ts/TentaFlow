@@ -287,3 +287,18 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
   });
   return [header, ...rows].map((line) => line.map(cell).join(separator));
 }
+
+/**
+ * The line that says why a node is missing from an answer. `name` = the node as the console names it, `t` = a
+ * translation under `tentabus.`. A node that refused the question because its version differs from this one
+ * (TB-08 #11: `peerVersion` is the refusing node's, `requiredVersion` this node's) is named with both numbers,
+ * worded by which of the two is older; any other node by its reason.
+ */
+export function missingNodeLine(node, name, t) {
+  const version = node?.peerVersion;
+  const required = node?.requiredVersion;
+  if (Number.isInteger(version) && Number.isInteger(required) && version !== required) {
+    return t(`connections.node_version.${version < required ? 'older' : 'newer'}`, { node: name, version, required });
+  }
+  return `${name}: ${t(`stats.node_missing.${node?.reason || 'unreachable'}`)}`;
+}

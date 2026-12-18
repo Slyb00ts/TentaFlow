@@ -230,6 +230,10 @@ pub enum PeerFailure {
     NoAnswer(String),
     /// It answered with a refusal.
     Refused(String),
+    /// It refused a question of another version than its own, which it named
+    /// (`request_version`; a build from before TB-08 names none and is
+    /// `Refused`).
+    RefusedVersion(u32),
 }
 
 impl PeerFailure {
@@ -238,7 +242,15 @@ impl PeerFailure {
             PeerFailure::Unsupported => "unsupported",
             PeerFailure::Unreachable(_) => "unreachable",
             PeerFailure::NoAnswer(_) => "no_answer",
-            PeerFailure::Refused(_) => "refused",
+            PeerFailure::Refused(_) | PeerFailure::RefusedVersion(_) => "refused",
+        }
+    }
+
+    /// The version of the question the node speaks, when it said it.
+    pub fn version(&self) -> Option<u32> {
+        match self {
+            PeerFailure::RefusedVersion(version) => Some(*version),
+            _ => None,
         }
     }
 }
@@ -372,6 +384,20 @@ pub struct NodeMissing {
     /// `unsupported`, `unreachable`, `no_answer`, `refused`, `bad_reply`, or the
     /// reason a caller gave in `PeerTarget::unavailable`.
     pub reason: String,
+    /// The version of the question ([`WIRE_VERSION`]) the node speaks, when it
+    /// refused the console's for being of another (`refused`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+}
+
+impl NodeMissing {
+    pub fn new(node_id: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            node_id: node_id.into(),
+            reason: reason.into(),
+            version: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -399,10 +425,14 @@ pub struct ClusterAnswer {
     pub ship: Vec<(String, ShipState)>,
 }
 
+/// Why a peer gave no reply: the code of [`NodeMissing::reason`] and the
+/// version it named when it refused the question ([`NodeMissing::version`]).
+type Missed = (String, Option<u32>);
+
 struct Round {
     /// `None` when the caller did not want this node's own part.
     local: Option<PeerReply>,
-    peers: Vec<(String, Result<PeerReply, String>)>,
+    peers: Vec<(String, Result<PeerReply, Missed>)>,
 }
 
 /// How often a wait for the peers looks whether it was cancelled.
@@ -426,18 +456,19 @@ fn ask_all(
     let cut = request.traffic.as_ref().and_then(|t| t.query.cut);
     let (tx, rx) = mpsc::channel();
     let mut asked = 0usize;
-    let mut outcome: Vec<Option<Result<PeerReply, String>>> = vec![None; peers.len()];
+    let mut outcome: Vec<Option<Result<PeerReply, Missed>>> = vec![None; peers.len()];
+    let missed = |reason: &str| (reason.to_string(), None);
     for (index, peer) in peers.iter().enumerate() {
         if let Some(reason) = &peer.unavailable {
-            outcome[index] = Some(Err(reason.clone()));
+            outcome[index] = Some(Err(missed(reason)));
             continue;
         }
         if !encodable {
-            outcome[index] = Some(Err("unreachable".to_string()));
+            outcome[index] = Some(Err(missed("unreachable")));
             continue;
         }
         if cancel.is_cancelled() {
-            outcome[index] = Some(Err("cancelled".to_string()));
+            outcome[index] = Some(Err(missed("cancelled")));
             continue;
         }
         let (link, tx, node, bytes, cancel) = (
@@ -451,16 +482,16 @@ fn ask_all(
         std::thread::spawn(move || {
             let answer = link
                 .ask(&node, &bytes, timeout, &cancel)
-                .map_err(|failure| failure.code().to_string())
+                .map_err(|failure| (failure.code().to_string(), failure.version()))
                 .and_then(|reply| {
                     ciborium::de::from_reader::<PeerReply, _>(reply.as_slice())
-                        .map_err(|_| "bad_reply".to_string())
+                        .map_err(|_| ("bad_reply".to_string(), None))
                 })
                 .and_then(|reply| {
                     if reply.v == WIRE_VERSION && answers_as_asked(&reply, cut) {
                         Ok(reply)
                     } else {
-                        Err("bad_reply".to_string())
+                        Err(("bad_reply".to_string(), None))
                     }
                 });
             let _ = tx.send((index, answer));
@@ -499,7 +530,7 @@ fn ask_all(
             .map(|(peer, answer)| {
                 (
                     peer.node_id.clone(),
-                    answer.unwrap_or_else(|| Err(unanswered.to_string())),
+                    answer.unwrap_or_else(|| Err(missed(unanswered))),
                 )
             })
             .collect(),
@@ -548,7 +579,11 @@ pub fn bridges_blocking(
     for (node_id, outcome) in round.peers {
         match outcome {
             Ok(reply) => snapshots.extend(reply.bridges),
-            Err(reason) => missing.push(NodeMissing { node_id, reason }),
+            Err((reason, version)) => missing.push(NodeMissing {
+                node_id,
+                reason,
+                version,
+            }),
         }
     }
     (snapshots, missing)
@@ -599,7 +634,7 @@ async fn whole_files(
         // not their whole traffic.
         for (node, held) in round.peers.iter_mut() {
             if foreign.contains(node) {
-                *held = Err("no_answer".to_string());
+                *held = Err(("no_answer".to_string(), None));
             }
         }
         if let Some(reply) = round
@@ -811,10 +846,7 @@ pub async fn run(
             nodes_answered: Vec::new(),
             nodes_missing: peers
                 .iter()
-                .map(|p| NodeMissing {
-                    node_id: p.node_id.clone(),
-                    reason: "no_answer".to_string(),
-                })
+                .map(|p| NodeMissing::new(p.node_id.clone(), "no_answer"))
                 .collect(),
             rates: Vec::new(),
             bridges: Vec::new(),
@@ -841,9 +873,10 @@ pub async fn run(
                 reply.node_id = node.clone();
                 replies.push((node, reply));
             }
-            Err(reason) => missing.push(NodeMissing {
+            Err((reason, version)) => missing.push(NodeMissing {
                 node_id: node,
                 reason,
+                version,
             }),
         }
     }
@@ -852,10 +885,7 @@ pub async fn run(
             if !add_traffic(&mut traffic, result) {
                 // Checked when the reply came; a part of the round cut another
                 // way is the node's own then.
-                missing.push(NodeMissing {
-                    node_id: node,
-                    reason: "bad_reply".to_string(),
-                });
+                missing.push(NodeMissing::new(node, "bad_reply"));
                 continue;
             }
         } else if let Some(code) = reply.traffic_error {
@@ -1132,10 +1162,7 @@ pub(crate) mod tests {
         assert_eq!(answer.nodes_answered, ["node-a"]);
         assert_eq!(
             answer.nodes_missing,
-            [NodeMissing {
-                node_id: "node-b".into(),
-                reason: "no_answer".into()
-            }]
+            [NodeMissing::new("node-b", "no_answer")]
         );
         let total: u64 = answer
             .traffic

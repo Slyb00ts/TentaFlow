@@ -43,6 +43,10 @@ pub enum CoreSyncResourceKind {
     PiiRule,
     SttCorrection,
     TtsReadingRule,
+    DocumentFile,
+    DocumentBrandKit,
+    DocumentPurpose,
+    DocumentTemplate,
     ComplianceDataCategory,
     ComplianceProcessingActivity,
     ComplianceLegalBasis,
@@ -629,6 +633,46 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "speech",
+    },
+    // Document generation: the brand kit, purposes, their DOCX/PPTX templates
+    // and the files those point at (template, font and logo bytes travel as
+    // `core.blob` chunks routed like the `document_files` row). Admin config
+    // edited on any node, so LWW; generated documents stay node-local.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentFile,
+        table_name: "document_files",
+        resource_type: "core.document_file",
+        primary_key_column: "sha256",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentBrandKit,
+        table_name: "document_brand_kits",
+        resource_type: "core.document_brand_kit",
+        primary_key_column: "org_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentPurpose,
+        table_name: "document_purposes",
+        resource_type: "core.document_purpose",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentTemplate,
+        table_name: "document_templates",
+        resource_type: "core.document_template",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
     },
     // Compliance config (GDPR/RODO catalog). Seeded per-org and editable by
     // org_admin/dpo on any node, so each table is LWW. Runtime AI-audit event

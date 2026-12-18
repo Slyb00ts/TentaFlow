@@ -434,6 +434,12 @@ pub struct PgSettings {
     pub managed: bool,
     pub user: String,
     pub login: PgLogin,
+    /// The administrator allowed a connection without TLS
+    /// (`endpoint.allow_unencrypted`, off unless set). Without it a bridge
+    /// whose TLS is off is refused when saved and does not connect, on every
+    /// node and in every environment: the journal carries data about the
+    /// traffic of the hospital, and so does the password of its role.
+    pub allow_unencrypted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,6 +534,17 @@ pub fn check_table_name(
             STATISTICS_TABLES.join(", ")
         ),
     ))
+}
+
+/// Whether `config` is a PostgreSQL journal the administrator allowed to
+/// connect without TLS (`PgSettings::allow_unencrypted`). A journal in a file
+/// of the node has no connection to allow.
+pub fn allows_unencrypted(config: &BridgeConfig) -> bool {
+    config.kind == BridgeKind::MessageLog
+        && JournalSettings::parse(&config.endpoint, &config.auth)
+            .ok()
+            .and_then(|settings| settings.postgres)
+            .is_some_and(|pg| pg.allow_unencrypted)
 }
 
 fn text_setting(
@@ -628,6 +645,17 @@ impl JournalSettings {
                     user: text_setting(auth, "username", None)?
                         .ok_or_else(|| fault("auth.username", "setting_missing", "the role"))?,
                     login,
+                    allow_unencrypted: match endpoint.get("allow_unencrypted") {
+                        None | Some(Value::Null) => false,
+                        Some(Value::Bool(allowed)) => *allowed,
+                        Some(_) => {
+                            return Err(fault(
+                                "allow_unencrypted",
+                                "setting_invalid",
+                                "must be true or false",
+                            ))
+                        }
+                    },
                 })
             }
         };
@@ -647,6 +675,17 @@ pub fn validate_config(config: &BridgeConfig) -> Result<(), JournalConfigError> 
     if settings.backend == Backend::Postgres {
         super::supervisor::parse_hosts(&config.endpoint)
             .map_err(|e| fault("hosts", "hosts_invalid", e))?;
+    }
+    let allowed = settings
+        .postgres
+        .as_ref()
+        .is_some_and(|pg| pg.allow_unencrypted);
+    if settings.backend == Backend::Postgres && config.tls_off() && !allowed {
+        return Err(fault(
+            "tls",
+            "unencrypted_not_allowed",
+            "a connection without TLS is off: allow it (allow_unencrypted) or set up TLS",
+        ));
     }
     let mut topics = std::collections::BTreeSet::new();
     for route in &config.routes {

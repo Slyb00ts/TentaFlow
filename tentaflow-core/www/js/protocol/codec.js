@@ -1125,7 +1125,7 @@ const slaOrg = (payload) => {
   return org == null || org === '' ? null : String(org);
 };
 
-function rulesFrame(correlationId, sequence, body) {
+function bodyFrame(correlationId, sequence, body) {
   return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
 
@@ -2888,37 +2888,143 @@ export const encode = {
   /** RulesBody::ListRequest - every rule of the three sets. */
   rulesListRequest(correlationId, _payload = {}, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesListRequest());
+    return bodyFrame(correlationId, sequence, requests.encodeRulesListRequest());
   },
 
   /** RulesBody::SaveRequest - `set` is Stt | Tts | Pii, `rule` in wire (snake_case) form; empty id creates. */
   rulesSaveRequest(correlationId, { set, rule }, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesSaveRequest(set, rule));
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSaveRequest(set, rule));
   },
 
   /** RulesBody::DeleteRequest */
   rulesDeleteRequest(correlationId, { set, id }, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesDeleteRequest(set, String(id)));
+    return bodyFrame(correlationId, sequence, requests.encodeRulesDeleteRequest(set, String(id)));
   },
 
   /** RulesBody::PreviewRequest - rewrites `text` with the active rules, `draft` (wire form) in place of its stored rule. */
   rulesPreviewRequest(correlationId, { set, text, language = null, draft = null }, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesPreviewRequest(set, text, language, draft));
+    return bodyFrame(correlationId, sequence, requests.encodeRulesPreviewRequest(set, text, language, draft));
   },
 
   /** RulesBody::SttTestRequest - raw transcription of `audio` beside the corrected one. */
   rulesSttTestRequest(correlationId, { audio, filename = 'audio.wav', model, language = null }, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesSttTestRequest(audio, filename, model, language));
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSttTestRequest(audio, filename, model, language));
   },
 
   /** RulesBody::SpeakRequest - synthesizes `text` with the reading rules applied. */
   rulesSpeakRequest(correlationId, { text, model, voice = '' }, sequence = 1) {
     assertReady();
-    return rulesFrame(correlationId, sequence, requests.encodeRulesSpeakRequest(text, model, voice));
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSpeakRequest(text, model, voice));
+  },
+
+  // -------------------------------------------------------------------------
+  // Documents screen (purposes, templates, brand kit, generated files)
+  // -------------------------------------------------------------------------
+
+  /** DocumentsBody::PurposesListRequest - Purposes (all for an admin, usable ones for a user) and groups. */
+  documentsPurposesListRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposesListRequest());
+  },
+
+  /** DocumentsBody::PurposeSaveRequest - `purpose` in wire (snake_case) form; empty id creates. */
+  documentsPurposeSaveRequest(correlationId, { purpose }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposeSaveRequest(purpose));
+  },
+
+  /** DocumentsBody::PurposeDeleteRequest - Deletes a purpose and its templates. */
+  documentsPurposeDeleteRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposeDeleteRequest(String(id)));
+  },
+
+  /** DocumentsBody::TemplatesListRequest - Every template version of a purpose. */
+  documentsTemplatesListRequest(correlationId, { purposeId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplatesListRequest(String(purposeId)));
+  },
+
+  /** DocumentsBody::UploadChunkRequest - One chunk (Uint8Array) of a staged upload. */
+  documentsUploadChunkRequest(correlationId, { uploadId, seq, totalChunks, bytes }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsUploadChunkRequest(uploadId, seq, totalChunks, bytes));
+  },
+
+  /** DocumentsBody::TemplateCommitRequest - Stores a completed upload as a new template version. */
+  documentsTemplateCommitRequest(correlationId, { uploadId, purposeId, format, fileName }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateCommitRequest(uploadId, purposeId, format, fileName));
+  },
+
+  /** DocumentsBody::TemplateInspectRequest - Compatibility report of a stored template. */
+  documentsTemplateInspectRequest(correlationId, { templateId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateInspectRequest(String(templateId)));
+  },
+
+  /** DocumentsBody::TemplateLayoutSaveRequest - PPTX role -> layout part map. */
+  documentsTemplateLayoutSaveRequest(correlationId, { templateId, layoutMap }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateLayoutSaveRequest(String(templateId), layoutMap));
+  },
+
+  /** DocumentsBody::TemplateDeleteRequest - Removes one template version. */
+  documentsTemplateDeleteRequest(correlationId, { templateId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateDeleteRequest(String(templateId)));
+  },
+
+  /** DocumentsBody::BrandAssetCommitRequest - Stores a completed upload as a font or logo (`kind` Font | Logo). */
+  documentsBrandAssetCommitRequest(correlationId, { uploadId, kind, fileName }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandAssetCommitRequest(uploadId, kind, fileName));
+  },
+
+  /** DocumentsBody::BrandKitGetRequest - The organization's brand kit. */
+  documentsBrandKitGetRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandKitGetRequest());
+  },
+
+  /** DocumentsBody::BrandKitSaveRequest - `kit` in wire (snake_case) form; the reply lists issues, empty = saved. */
+  documentsBrandKitSaveRequest(correlationId, { kit }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandKitSaveRequest(kit));
+  },
+
+  /** DocumentsBody::BrandPreviewRequest - PNG of the first page of a sample PDF in `kit` (may be unsaved). */
+  documentsBrandPreviewRequest(correlationId, { kit, purposeId = null }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandPreviewRequest(kit, purposeId));
+  },
+
+  /** DocumentsBody::SampleRequest - Generates the sample document of a purpose in `format`. */
+  documentsSampleRequest(correlationId, { purposeId, format }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsSampleRequest(String(purposeId), format));
+  },
+
+  /** DocumentsBody::GeneratedListRequest - History of generated files; `all` = everyone's (admin). */
+  documentsGeneratedListRequest(correlationId, { all = false, offset = 0, limit = 50 }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedListRequest(!!all, offset, limit));
+  },
+
+  /** DocumentsBody::GeneratedReadRequest - A byte range (max 512 KiB) of a generated file. */
+  documentsGeneratedReadRequest(correlationId, { id, offset = 0, length = 524288 }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedReadRequest(String(id), offset, length));
+  },
+
+  /** DocumentsBody::GeneratedDeleteRequest - Deletes a generated file. */
+  documentsGeneratedDeleteRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedDeleteRequest(String(id)));
   },
 
   /**

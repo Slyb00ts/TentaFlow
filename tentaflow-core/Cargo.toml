@@ -200,6 +200,12 @@ calamine = { workspace = true, default-features = true }
 # Polish Excel saves as "CSV", rust_xlsxwriter writes the XLSX export.
 encoding_rs = { workspace = true }
 rust_xlsxwriter = { workspace = true }
+# Document generation (documents/): Typst lays out PDFs and renders chart
+# images in-process, so the same engine runs on servers and phones.
+typst = { workspace = true }
+typst-layout = { workspace = true }
+typst-pdf = { workspace = true }
+typst-render = { workspace = true }
 
 # Klasyczny ML on-device - smartcore to czysty Rust (drzewa cargo: num/rand,
 # zero C/Python/sys), wiec kompiluje sie tak samo na Androidzie jak na desktopie.

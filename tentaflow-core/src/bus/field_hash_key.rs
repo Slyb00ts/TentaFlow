@@ -84,7 +84,7 @@ impl FieldHashKey {
     }
 
     fn to_hex(&self) -> Zeroizing<String> {
-        Zeroizing::new(hex::encode(self.0.as_ref()))
+        Zeroizing::new(hex::encode(&self.0[..]))
     }
 
     /// The hash of `value` under this key: 64 lowercase hex characters.

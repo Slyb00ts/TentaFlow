@@ -4,8 +4,9 @@
 // SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md sections 3.13, 3.15 and 4.2 (D1):
 // the `pg` module over TLS with the CA of the bridge settings (verify-full:
 // the certificate is checked against the NAME while the connection goes to an
-// address), the refusal of foreign authorities, of plain text on a `prod`
-// node, and the class of a refused login.
+// address), the refusal of foreign authorities, of plain text on every node
+// unless the administrator allowed it (TB-08 #22), and the class of a
+// refused login.
 //
 //   scripts/bus-bridge-gates.sh          (BRIDGE_PROTOCOLS=postgres starts the
 //                                         `postgres` profile of tests/bridges/docker-compose.yml)
@@ -130,14 +131,19 @@ async fn a_foreign_ca_is_refused() {
 
 #[tokio::test]
 #[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
-async fn plain_text_is_refused_in_prod_and_by_the_server() {
-    // A `prod` node does not even open the socket.
-    let e = refused(options(None, NodeEnvironment::Prod, &good_password())).await;
-    assert_eq!(e.class, ErrorClass::Config);
-    assert_eq!(e.code, "tls_required");
-    // A node that may go without TLS meets `hostssl` only in the pg_hba file
-    // of the server: no rule for the plain connection (SQLSTATE 28000).
-    let e = refused(options(None, NodeEnvironment::Dev, &good_password())).await;
+async fn plain_text_is_refused_unless_allowed_and_then_by_the_server() {
+    // Without the administrator's leave no node opens the socket, whatever its
+    // environment (TB-08 #22: a `dev` node used to go without TLS).
+    for env in [NodeEnvironment::Prod, NodeEnvironment::Dev] {
+        let e = refused(options(None, env, &good_password())).await;
+        assert_eq!(e.class, ErrorClass::Config, "{env:?}");
+        assert_eq!(e.code, "tls_required", "{env:?}");
+    }
+    // Allowed, the connection goes out and meets `hostssl` only in the pg_hba
+    // file of the server: no rule for the plain connection (SQLSTATE 28000).
+    let mut allowed = options(None, NodeEnvironment::Prod, &good_password());
+    allowed.allow_unencrypted = true;
+    let e = refused(allowed).await;
     assert_eq!(e.class, ErrorClass::Auth);
 }
 

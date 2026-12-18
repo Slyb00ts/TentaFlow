@@ -73,6 +73,7 @@ pub mod system_event_broadcast;
 pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
+pub mod documents;
 pub mod text_rules;
 pub mod token_usage;
 pub mod ui_lanes;
@@ -1410,6 +1411,42 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::RulesPayload::SttTestResponse { .. } => "RulesSttTestResponse",
             tentaflow_protocol::RulesPayload::SpeakRequest { .. } => "RulesSpeakRequest",
             tentaflow_protocol::RulesPayload::SpeakResponse { .. } => "RulesSpeakResponse",
+        },
+        MessageBody::DocumentsBody(p) => match p {
+            tentaflow_protocol::DocumentsPayload::PurposesListRequest => "DocumentsPurposesListRequest",
+            tentaflow_protocol::DocumentsPayload::PurposesListResponse { .. } => "DocumentsPurposesListResponse",
+            tentaflow_protocol::DocumentsPayload::PurposeSaveRequest { .. } => "DocumentsPurposeSaveRequest",
+            tentaflow_protocol::DocumentsPayload::PurposeSaveResponse { .. } => "DocumentsPurposeSaveResponse",
+            tentaflow_protocol::DocumentsPayload::PurposeDeleteRequest { .. } => "DocumentsPurposeDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::PurposeDeleteResponse { .. } => "DocumentsPurposeDeleteResponse",
+            tentaflow_protocol::DocumentsPayload::TemplatesListRequest { .. } => "DocumentsTemplatesListRequest",
+            tentaflow_protocol::DocumentsPayload::TemplatesListResponse { .. } => "DocumentsTemplatesListResponse",
+            tentaflow_protocol::DocumentsPayload::UploadChunkRequest { .. } => "DocumentsUploadChunkRequest",
+            tentaflow_protocol::DocumentsPayload::UploadChunkResponse { .. } => "DocumentsUploadChunkResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateCommitRequest { .. } => "DocumentsTemplateCommitRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateCommitResponse { .. } => "DocumentsTemplateCommitResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateInspectRequest { .. } => "DocumentsTemplateInspectRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateInspectResponse { .. } => "DocumentsTemplateInspectResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateLayoutSaveRequest { .. } => "DocumentsTemplateLayoutSaveRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateLayoutSaveResponse { .. } => "DocumentsTemplateLayoutSaveResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateDeleteRequest { .. } => "DocumentsTemplateDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateDeleteResponse { .. } => "DocumentsTemplateDeleteResponse",
+            tentaflow_protocol::DocumentsPayload::BrandAssetCommitRequest { .. } => "DocumentsBrandAssetCommitRequest",
+            tentaflow_protocol::DocumentsPayload::BrandAssetCommitResponse { .. } => "DocumentsBrandAssetCommitResponse",
+            tentaflow_protocol::DocumentsPayload::BrandKitGetRequest => "DocumentsBrandKitGetRequest",
+            tentaflow_protocol::DocumentsPayload::BrandKitGetResponse { .. } => "DocumentsBrandKitGetResponse",
+            tentaflow_protocol::DocumentsPayload::BrandKitSaveRequest { .. } => "DocumentsBrandKitSaveRequest",
+            tentaflow_protocol::DocumentsPayload::BrandKitSaveResponse { .. } => "DocumentsBrandKitSaveResponse",
+            tentaflow_protocol::DocumentsPayload::BrandPreviewRequest { .. } => "DocumentsBrandPreviewRequest",
+            tentaflow_protocol::DocumentsPayload::BrandPreviewResponse { .. } => "DocumentsBrandPreviewResponse",
+            tentaflow_protocol::DocumentsPayload::SampleRequest { .. } => "DocumentsSampleRequest",
+            tentaflow_protocol::DocumentsPayload::SampleResponse { .. } => "DocumentsSampleResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedListRequest { .. } => "DocumentsGeneratedListRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedListResponse { .. } => "DocumentsGeneratedListResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedReadRequest { .. } => "DocumentsGeneratedReadRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedReadResponse { .. } => "DocumentsGeneratedReadResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedDeleteRequest { .. } => "DocumentsGeneratedDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedDeleteResponse { .. } => "DocumentsGeneratedDeleteResponse",
         },
         MessageBody::VisionBody(p) => match p {
             tentaflow_protocol::VisionInferPayload::InferRequest(_) => "VisionInferRequest",

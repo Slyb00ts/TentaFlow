@@ -186,6 +186,13 @@ const CORE_TOOL_GROUPS = [
     subKey: 'tools_core_skills_sub',
     names: ['core.skill_view'],
   },
+  {
+    id: 'documents',
+    icon: 'file-text',
+    titleKey: 'tools_core_documents',
+    subKey: 'tools_core_documents_sub',
+    names: ['core.document_purposes', 'core.document_create'],
+  },
 ];
 
 const state = {

@@ -405,6 +405,20 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::InvalidArgument(msg) => {
             ProtocolError::bad_request(format!("bus.invalid_argument: {msg}"))
         }
+        BusServiceError::SchemaInUse {
+            subject,
+            topics,
+            unnamed,
+        } => ProtocolError::bad_request(format!(
+            "bus.invalid_argument: {}",
+            bus::schema_in_use_text(&subject, &topics, unnamed)
+        )),
+        BusServiceError::SchemaDropsRequiredField { field, topic } => {
+            ProtocolError::bad_request(format!(
+                "bus.invalid_argument: {}",
+                bus::schema_drops_field_text(&field, topic.as_deref())
+            ))
+        }
         BusServiceError::NotSubscribed { topic, partition } => ProtocolError::bad_request(
             format!("bus.not_subscribed: '{topic}'/{partition}"),
         ),
@@ -2351,16 +2365,21 @@ async fn topic_list_v1(
     let org_id = g.org_id.clone();
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
-    let topics =
-        run_blocking(move || topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error))
-            .await?;
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
+    let org_admin = is_org_admin(ctx);
     // The topics of the bridges are the broker's own: not for a user to see,
-    // write to or delete (the authorizer refuses it all).
-    let wire: Vec<BusTopicSummaryWire> = topics
-        .iter()
-        .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
-        .map(topic_config_to_summary_wire)
-        .collect();
+    // write to or delete (the authorizer refuses it all). Of the rest, the
+    // caller sees the ones `topic_visible` lets it know about.
+    let topics = run_blocking(move || {
+        let topics = topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error)?;
+        Ok(topics
+            .into_iter()
+            .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+            .filter(|topic| topic_visible(svc.topic_access(&bctx, &topic.name), org_admin))
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    let wire: Vec<BusTopicSummaryWire> = topics.iter().map(topic_config_to_summary_wire).collect();
     Ok(BusPayload::TopicListResponse { topics: wire })
 }
 
@@ -2411,11 +2430,12 @@ async fn topic_delete_v1(
 }
 
 /// Config, per-partition figures and per-group lag of one topic, plus the
-/// caller's own rights on it. Everything below the config needs read access
-/// to the topic; without it the response still carries the config (the
-/// topic list shows it anyway) and `access`, so the UI can say why the rest
-/// is not shown. Lag comes from `BusService::group_lag`, which never writes
-/// the group's `bus_groups` row.
+/// caller's own rights on it. A topic the caller may not know about
+/// (`topic_visible`) is answered like one that does not exist. Everything
+/// below the config needs read access to the topic; its administrator without
+/// that access still gets the config and `access`, so the UI can say why the
+/// rest is not shown. Lag comes from `BusService::group_lag`, which never
+/// writes the group's `bus_groups` row.
 async fn topic_detail_v1(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -2427,24 +2447,24 @@ async fn topic_detail_v1(
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
     let name_for_cfg = name.clone();
-    let cfg = run_blocking(move || {
+    let org_admin = is_org_admin(ctx);
+    let svc = g.svc.clone();
+    let bctx_access = bctx.clone();
+    let (cfg, (can_read, can_write, topic_admin)) = run_blocking(move || {
+        let access = svc.topic_access(&bctx_access, &name_for_cfg);
         topics::get_topic(&db, &instance, &org_id, &name_for_cfg)
             .map_err(map_bus_error)?
+            .filter(|_| topic_visible(access, org_admin))
+            .map(|cfg| (cfg, access))
             .ok_or_else(|| {
                 ProtocolError::not_found(format!("bus.topic_not_found: '{name_for_cfg}'"))
             })
     })
     .await?;
-
-    let svc = g.svc.clone();
-    let bctx_access = bctx.clone();
-    let name_access = name.clone();
-    let (can_read, can_write, topic_admin) =
-        run_blocking(move || Ok(svc.topic_access(&bctx_access, &name_access))).await?;
     let access = BusTopicAccessWire {
         can_read,
         can_write,
-        can_admin: topic_admin && is_org_admin(ctx),
+        can_admin: topic_admin && org_admin,
     };
     let admin_labels = topic_admin_labels(ctx, &g, &name).await?;
     let mut topic_wire = topic_to_wire(ctx, cfg.clone()).await?;
@@ -2697,6 +2717,15 @@ fn is_org_admin(ctx: &HandlerContext) -> bool {
     ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin"))
 }
 
+/// Whether a caller with these rights (`BusService::topic_access`) may know
+/// that the topic exists: one that may read it, and one that administers it,
+/// who must still reach the topic to change its rules after denying itself
+/// the reading. Administering takes both locks of `gate_admin`, so `bus.admin`
+/// delegated by the instance matrix does not show a topic on its own.
+fn topic_visible((read, _, admin): (bool, bool, bool), org_admin: bool) -> bool {
+    read || (admin && org_admin)
+}
+
 /// The one check behind everything that changes who is restricted from what
 /// on a topic (its data-hiding rules, the schema derived from them, its access
 /// entries, and an API key's topic right) and behind listing the rules: the
@@ -2704,7 +2733,7 @@ fn is_org_admin(ctx: &HandlerContext) -> bool {
 /// and hold the organisation Admin role. The instance `bus.admin` tier alone
 /// is not enough; it is what an operator delegated by the matrix holds without
 /// being an administrator of every topic. Reading the access list itself
-/// (`acl_list_v1`) stays at `gate_read`.
+/// (`acl_list_v1`) takes `gate_read` and a topic the caller may know about.
 async fn require_topic_admin(
     ctx: &HandlerContext,
     g: &Gate,
@@ -3029,17 +3058,14 @@ async fn messages_browse_v1(
         }
     }
     let bctx = bus_ctx(&g);
-    let org_id = g.org_id.clone();
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
-    let topic_for_cfg = topic.clone();
+    let svc = g.svc.clone();
+    let (bctx_for_cfg, topic_for_cfg) = (bctx.clone(), topic.clone());
+    // The right to read comes before the partition check, whose refusal says
+    // how many partitions the topic has.
     let partitions = run_blocking(move || {
-        topics::get_topic(&db, &instance, &org_id, &topic_for_cfg)
-            .map_err(map_bus_error)?
+        svc.authorized_topic(&bctx_for_cfg, &topic_for_cfg, "peek")
             .map(|c| c.partitions)
-            .ok_or_else(|| {
-                ProtocolError::not_found(format!("bus.topic_not_found: '{topic_for_cfg}'"))
-            })
+            .map_err(map_bus_error)
     })
     .await?;
     validate_partition_filter(partition, partitions, &topic)?;
@@ -3097,19 +3123,18 @@ async fn dlq_list_v1(
         ));
     }
     let bctx = bus_ctx(&g);
-    let org_id = g.org_id.clone();
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
     let dlq_topic = dlq::dlq_topic_name(&source_topic);
-    let dlq_topic_for_cfg = dlq_topic.clone();
+    let svc = g.svc.clone();
+    let (bctx_for_cfg, dlq_topic_for_cfg) = (bctx.clone(), dlq_topic.clone());
+    // As in `messages_browse_v1`: the right to read first.
     let partitions = run_blocking(move || {
-        topics::get_topic(&db, &instance, &org_id, &dlq_topic_for_cfg)
-            .map_err(map_bus_error)?
+        svc.authorized_topic(&bctx_for_cfg, &dlq_topic_for_cfg, "peek")
             .map(|c| c.partitions)
-            .ok_or_else(|| {
-                ProtocolError::not_found(format!(
-                    "bus.topic_not_found: '{dlq_topic_for_cfg}' (DLQ never used yet)"
-                ))
+            .map_err(|e| match e {
+                BusServiceError::TopicNotFound { name } => ProtocolError::not_found(format!(
+                    "bus.topic_not_found: '{name}' (DLQ never used yet)"
+                )),
+                e => map_bus_error(e),
             })
     })
     .await?;
@@ -3379,12 +3404,19 @@ async fn acl_list_v1(
     instance_id: &str,
     topic: String,
 ) -> Result<BusPayload, ProtocolError> {
-    // §4.3: reading who may touch a topic is not itself privileged.
+    // §4.3: reading who may touch a topic is not itself privileged, but the
+    // entries of a topic the caller may not know about would confirm it: they
+    // are answered like a topic without entries.
     let g = gate_read(ctx, instance_id)?;
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
     let org_id = g.org_id.clone();
+    let org_admin = is_org_admin(ctx);
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let entries = run_blocking(move || {
+        if !topic_visible(svc.topic_access(&bctx, &topic), org_admin) {
+            return Ok(Vec::new());
+        }
         let resource_id =
             crate::services::bus_authorizer::topic_acl_resource_id(&instance, &org_id, &topic);
         let rows = repository::resource_permissions::list_for_resource(&db, "topic", &resource_id)
@@ -4699,6 +4731,8 @@ async fn schema_subject_list_v1(
     let org_id = g.org_id.clone();
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
+    let org_admin = is_org_admin(ctx);
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let subjects = run_blocking(move || {
         let subjects = schema_registry::registry::list_subjects(&db, &instance, &org_id)
             .map_err(map_bus_error)?;
@@ -4712,7 +4746,10 @@ async fn schema_subject_list_v1(
         Ok(subjects
             .into_iter()
             .map(|info| {
-                let topics = used_by.remove(&info.subject).unwrap_or_default();
+                // Only the topics the caller may know about; deleting a schema
+                // still checks all of them.
+                let mut topics = used_by.remove(&info.subject).unwrap_or_default();
+                topics.retain(|topic| topic_visible(svc.topic_access(&bctx, topic), org_admin));
                 schema_subject_to_wire(info, topics, &labels)
             })
             .collect())
@@ -4752,7 +4789,8 @@ async fn schema_version_list_v1(
 /// the names, types and documentation of the fields the rule hides. Such a
 /// caller reads the pattern through the record it reads (`SchemaForRecordGet`);
 /// the registry's own readers ask for the administrator of each topic the rule
-/// is on.
+/// is on. The refusal names that topic only to a caller that may know about it;
+/// to any other it names the pattern.
 async fn require_pattern_not_hidden(
     ctx: &HandlerContext,
     g: &Gate,
@@ -4761,15 +4799,31 @@ async fn require_pattern_not_hidden(
     let bctx = bus_ctx(g);
     let svc = g.svc.clone();
     let subject = subject.to_string();
-    let hiding = run_blocking(move || {
-        svc.topics_hiding_pattern_from(&bctx, &subject)
-            .map_err(map_bus_error)
+    let org_admin = is_org_admin(ctx);
+    run_blocking(move || {
+        for topic in svc
+            .topics_hiding_pattern_from(&bctx, &subject)
+            .map_err(map_bus_error)?
+        {
+            let access = svc.topic_access(&bctx, &topic);
+            if org_admin && access.2 {
+                continue;
+            }
+            return Err(map_bus_error(if topic_visible(access, org_admin) {
+                BusServiceError::PermissionDenied {
+                    action: bus::BusAction::Admin.as_str(),
+                    topic,
+                }
+            } else {
+                BusServiceError::PermissionDenied {
+                    action: "read_schema",
+                    topic: subject,
+                }
+            }));
+        }
+        Ok(())
     })
-    .await?;
-    for topic in hiding {
-        require_topic_admin(ctx, g, &topic).await?;
-    }
-    Ok(())
+    .await
 }
 
 async fn schema_get_v1(
@@ -4929,6 +4983,7 @@ async fn schema_register_v1(
     let instance = g.instance.as_str().to_string();
     let subject2 = subject.clone();
     let schema_type_for_audit = schema_type.clone();
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let outcome = run_blocking(move || {
         schema_registry::registry::register(
             &db,
@@ -4940,6 +4995,8 @@ async fn schema_register_v1(
             compat,
             Some(&actor_for_call),
         )
+        // Past `gate_admin` the caller has the org Admin role.
+        .map_err(|e| e.naming_only(|topic| topic_visible(svc.topic_access(&bctx, topic), true)))
         .map_err(map_bus_error)
     })
     .await?;
@@ -5013,6 +5070,7 @@ async fn schema_delete_v1(
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
     let subject2 = subject.clone();
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let removed_versions = run_blocking(move || {
         schema_registry::registry::delete(
             &db,
@@ -5022,6 +5080,8 @@ async fn schema_delete_v1(
             version,
             deprecate_only,
         )
+        // Past `gate_admin` the caller has the org Admin role.
+        .map_err(|e| e.naming_only(|topic| topic_visible(svc.topic_access(&bctx, topic), true)))
         .map_err(map_bus_error)
     })
     .await?;
@@ -6596,6 +6656,426 @@ mod tests {
             .expect("bus.read on instance A must still work");
     }
 
+    /// TB-08 #23: the topic list carries only the topics the caller may read.
+    /// A reader whose group is denied reading a topic does not see it while
+    /// another member of the organization does. A topic the reader's other
+    /// group may read stays listed although its first group is denied writing
+    /// to it: the list asks about reading, not about any rule of the topic.
+    /// (Reading is allowed unless denied, `topic_acl_allows`, so a group's
+    /// allow row is never what decides on its own.)
+    #[tokio::test]
+    async fn the_topic_list_shows_only_the_topics_the_caller_may_read() {
+        let (_guard, db) = bus_fixture();
+        let (admin, org_id, _) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (hidden, shown) = (format!("hidden.{tag}"), format!("shown.{tag}"));
+        make_topic(&admin, &hidden).await;
+        make_topic(&admin, &shown).await;
+        let (reader, other) = (format!("r-{tag}"), format!("o-{tag}"));
+        let (denied, readers) = (format!("gd-{tag}"), format!("gr-{tag}"));
+        for user in [&reader, &other] {
+            seed_user(&db, user, user);
+            seed_org_member(&db, &org_id, user);
+            seed_bus_permissions(&db, user, &["bus.read"]);
+        }
+        db.write()
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO user_groups (id, name) VALUES ('{denied}', 'Denied {tag}'); \
+                 INSERT INTO user_groups (id, name) VALUES ('{readers}', 'Readers {tag}'); \
+                 INSERT INTO group_members VALUES ('{denied}', '{reader}'); \
+                 INSERT INTO group_members VALUES ('{readers}', '{reader}');"
+            ))
+            .unwrap();
+        for (topic, group, level, action) in [
+            (&hidden, &denied, "deny", "read"),
+            (&shown, &denied, "deny", "write"),
+            (&shown, &readers, "allow", "read"),
+        ] {
+            acl_set_v1(
+                &admin,
+                inst.as_str(),
+                topic.clone(),
+                "group".to_string(),
+                group.clone(),
+                level.to_string(),
+                action.to_string(),
+            )
+            .await
+            .expect("acl set");
+        }
+        let listed = |user: &str| {
+            let ctx = handler_ctx(db.clone(), org_context(&org_id, user, &[]));
+            let tag = tag.clone();
+            async move {
+                let BusPayload::TopicListResponse { topics } =
+                    topic_list_v1(&ctx, fixture_instance_id().as_str())
+                        .await
+                        .expect("topic list")
+                else {
+                    panic!("unexpected response");
+                };
+                let mut names: Vec<String> = topics
+                    .into_iter()
+                    .map(|t| t.name)
+                    .filter(|name| name.ends_with(&tag))
+                    .collect();
+                names.sort();
+                names
+            }
+        };
+
+        assert_eq!(listed(&reader).await, [shown.clone()]);
+        assert_eq!(listed(&other).await, [hidden, shown]);
+    }
+
+    /// TB-08 #23: a topic refused to a caller is not confirmed by any answer.
+    /// The topic list, the "used by" of the schemas, the topic's details and
+    /// its access list answer as if it did not exist, to a reader and to an
+    /// operator whose `bus.admin` comes from the instance matrix without the
+    /// org Admin role. The administrator who denied itself the reading keeps
+    /// the topic everywhere, to be able to change its rules back.
+    #[tokio::test]
+    async fn a_topic_refused_to_the_caller_is_answered_like_a_missing_one() {
+        let (_guard, db) = bus_fixture();
+        let (admin, org_id, _) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let subject = format!("result-{tag}");
+        schema_register_v1(
+            &admin,
+            inst.as_str(),
+            subject.clone(),
+            "json_schema".to_string(),
+            r#"{"type":"object"}"#.to_string(),
+            None,
+        )
+        .await
+        .expect("schema register");
+        // With an unprocessed record, so that a DLQ named after it exists.
+        let hidden = topic_with_failed_records(&admin, 1).await;
+        let hidden_dlq = dlq::dlq_topic_name(&hidden);
+        let shown = format!("shown.{tag}");
+        make_topic(&admin, &shown).await;
+        for topic in [&hidden, &shown] {
+            topic_update_v1(
+                &admin,
+                inst.as_str(),
+                topic.clone(),
+                BusTopicOptionsWire {
+                    schema_id: Some(subject.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("bind the schema");
+        }
+        let (reader, operator, head) =
+            (format!("r-{tag}"), format!("op-{tag}"), format!("h-{tag}"));
+        for (user, perms) in [
+            (&reader, &["bus.read"][..]),
+            (&operator, &["bus.read", "bus.admin"][..]),
+            (&head, &["bus.read", "bus.admin"][..]),
+        ] {
+            seed_user(&db, user, user);
+            seed_org_member(&db, &org_id, user);
+            seed_bus_permissions(&db, user, perms);
+            acl_set_v1(
+                &admin,
+                inst.as_str(),
+                hidden.clone(),
+                "user".to_string(),
+                user.clone(),
+                "deny".to_string(),
+                "read".to_string(),
+            )
+            .await
+            .expect("deny read");
+        }
+
+        for (user, org_perms, sees) in [
+            (&reader, &[][..], false),
+            (&operator, &[][..], false),
+            (&head, &["org.admin"][..], true),
+        ] {
+            let ctx = handler_ctx(db.clone(), org_context(&org_id, user, org_perms));
+
+            let BusPayload::TopicListResponse { topics } = topic_list_v1(&ctx, inst.as_str())
+                .await
+                .expect("topic list")
+            else {
+                panic!("unexpected response");
+            };
+            let listed = |name: &str| topics.iter().any(|t| t.name == name);
+            assert!(listed(&shown), "{user}");
+            assert_eq!(listed(&hidden), sees, "{user}");
+            assert_eq!(listed(&hidden_dlq), sees, "{user}");
+
+            let BusPayload::SchemaSubjectListResponse { subjects } =
+                schema_subject_list_v1(&ctx, inst.as_str())
+                    .await
+                    .expect("schema list")
+            else {
+                panic!("unexpected response");
+            };
+            let used_by = &subjects
+                .iter()
+                .find(|s| s.subject == subject)
+                .expect("the schema itself is listed")
+                .used_by_topics;
+            assert!(used_by.contains(&shown), "{user}");
+            assert_eq!(used_by.contains(&hidden), sees, "{user}");
+            assert!(sees || used_by.len() == 1, "{user}: {used_by:?}");
+
+            let BusPayload::AclListResponse { entries } =
+                acl_list_v1(&ctx, inst.as_str(), hidden.clone())
+                    .await
+                    .expect("access list")
+            else {
+                panic!("unexpected response");
+            };
+            assert_eq!(entries.len(), if sees { 3 } else { 0 }, "{user}");
+
+            let missing = format!("missing.{tag}");
+            let gone = topic_detail_v1(&ctx, inst.as_str(), missing.clone())
+                .await
+                .expect_err("no such topic");
+            for topic in [&hidden, &hidden_dlq] {
+                let answer = topic_detail_v1(&ctx, inst.as_str(), topic.clone()).await;
+                if sees {
+                    let BusPayload::TopicDetailResponse {
+                        topic: config,
+                        partitions,
+                        access: Some(access),
+                        ..
+                    } = answer.expect("the administrator reaches the topic")
+                    else {
+                        panic!("unexpected response");
+                    };
+                    assert_eq!(&config.name, topic);
+                    assert!(partitions.is_empty());
+                    assert!(access.can_admin && !access.can_read);
+                } else {
+                    let err = answer.expect_err("the topic must not be confirmed");
+                    assert_eq!(err.code, gone.code, "{user}");
+                    assert_eq!(
+                        err.message.replace(topic.as_str(), ""),
+                        gone.message.replace(&missing, ""),
+                        "{user}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// TB-08 #23: what a request is refused with does not name a topic the
+    /// caller may not know about, nor tell how many partitions it has. The
+    /// reader is under a read rule of the topic and refused the topic itself;
+    /// the administrator is refused both reading and administering it.
+    #[tokio::test]
+    async fn a_refusal_does_not_describe_a_topic_the_caller_may_not_know_about() {
+        let (_guard, db) = bus_fixture();
+        let (admin, org_id, _) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (subject, hidden, shown) = (
+            format!("visit-{tag}"),
+            format!("hidden.{tag}"),
+            format!("shown.{tag}"),
+        );
+        let register = |ctx: HandlerContext, text: &'static str| {
+            let subject = subject.clone();
+            async move {
+                schema_register_v1(
+                    &ctx,
+                    fixture_instance_id().as_str(),
+                    subject,
+                    "avro".to_string(),
+                    text.to_string(),
+                    Some("none".to_string()),
+                )
+                .await
+            }
+        };
+        let session =
+            |user: &str, perms: &[&str]| handler_ctx(db.clone(), org_context(&org_id, user, perms));
+        register(
+            admin.clone(),
+            r#"{"type":"record","name":"V","fields":[{"name":"a","type":"int"},{"name":"b","type":"string"}]}"#,
+        )
+        .await
+        .expect("schema register");
+        for topic in [&hidden, &shown] {
+            topic_create_v1(
+                &admin,
+                inst.as_str(),
+                topic.clone(),
+                BusTopicOptionsWire {
+                    partitions: Some(3),
+                    content_type: Some("application/octet-stream".to_string()),
+                    schema_id: Some(subject.clone()),
+                    validation: Some("dlq".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("topic create");
+        }
+        let (reader, blind) = (format!("r-{tag}"), format!("b-{tag}"));
+        for (user, perms) in [
+            (&reader, &["bus.read"][..]),
+            (&blind, &["bus.read", "bus.admin"][..]),
+        ] {
+            seed_user(&db, user, user);
+            seed_org_member(&db, &org_id, user);
+            seed_bus_permissions(&db, user, perms);
+        }
+        for (subject_type, subject_id, direction, required) in [
+            ("user", reader.clone(), "read", vec![]),
+            ("any", "*".to_string(), "write", vec!["b".to_string()]),
+        ] {
+            let fields = match direction {
+                "read" => vec!["a".to_string()],
+                _ => vec!["a".to_string(), "b".to_string()],
+            };
+            field_policy_set_v1(
+                &admin,
+                inst.as_str(),
+                hidden.clone(),
+                subject_type.to_string(),
+                subject_id,
+                direction.to_string(),
+                fields,
+                required,
+                Some(vec![]),
+                Some(vec![]),
+                None,
+                false,
+            )
+            .await
+            .expect("field policy set");
+        }
+        for (user, action) in [(&reader, "read"), (&blind, "read"), (&blind, "admin")] {
+            acl_set_v1(
+                &admin,
+                inst.as_str(),
+                hidden.clone(),
+                "user".to_string(),
+                user.clone(),
+                "deny".to_string(),
+                action.to_string(),
+            )
+            .await
+            .expect("acl set");
+        }
+
+        let ctx = session(&reader, &[]);
+        for err in [
+            schema_get_v1(&ctx, inst.as_str(), subject.clone(), None)
+                .await
+                .expect_err("the rule hides a field of the pattern"),
+            schema_fields_get_v1(&ctx, inst.as_str(), subject.clone(), None)
+                .await
+                .expect_err("the rule hides a field of the pattern"),
+        ] {
+            assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+            assert!(!err.message.contains(&hidden), "{}", err.message);
+            assert!(err.message.contains(&subject), "{}", err.message);
+        }
+        for err in [
+            messages_browse_v1(
+                &ctx,
+                inst.as_str(),
+                hidden.clone(),
+                None,
+                vec![],
+                10,
+                Some(256),
+                None,
+            )
+            .await
+            .expect_err("no right to read"),
+            dlq_list_v1(
+                &ctx,
+                inst.as_str(),
+                hidden.clone(),
+                None,
+                vec![],
+                10,
+                Some(256),
+                true,
+            )
+            .await
+            .expect_err("no right to read"),
+        ] {
+            assert_eq!(err.code, ProtocolErrorCode::PolicyDenied, "{}", err.message);
+            assert!(!err.message.contains("partition"), "{}", err.message);
+        }
+        // Whoever may read the topic is still told the range it missed.
+        let err = messages_browse_v1(
+            &ctx,
+            inst.as_str(),
+            shown.clone(),
+            None,
+            vec![],
+            10,
+            Some(256),
+            None,
+        )
+        .await
+        .expect_err("no such partition");
+        assert!(err.message.contains("(3 partition(s))"), "{}", err.message);
+
+        let ctx = session(&blind, &["org.admin"]);
+        let without_b = r#"{"type":"record","name":"V","fields":[{"name":"a","type":"int"}]}"#;
+        let delete = |ctx: HandlerContext| {
+            let subject = subject.clone();
+            async move {
+                schema_delete_v1(&ctx, fixture_instance_id().as_str(), subject, None, false)
+                    .await
+                    .expect_err("topics use the pattern")
+                    .message
+            }
+        };
+        let refused = delete(ctx.clone()).await;
+        assert!(!refused.contains(&hidden), "{refused}");
+        assert!(
+            refused.contains("topics the caller may not see"),
+            "{refused}"
+        );
+        assert!(
+            refused.ends_with(&format!("is bound by topics: {shown}")),
+            "{refused}"
+        );
+        let refused = register(ctx.clone(), without_b)
+            .await
+            .expect_err("a write rule requires the field")
+            .message;
+        assert!(!refused.contains(&hidden), "{refused}");
+        assert!(
+            refused.contains(
+                "field 'b' is required by a write rule of a topic the caller may not see"
+            ),
+            "{refused}"
+        );
+
+        // The administrator of both topics is told which they are.
+        let refused = delete(admin.clone()).await;
+        assert!(
+            refused.ends_with(&format!("is bound by topics: {hidden}, {shown}")),
+            "{refused}"
+        );
+        let refused = register(admin.clone(), without_b)
+            .await
+            .expect_err("a write rule requires the field")
+            .message;
+        assert!(
+            refused.contains(&format!("by a write rule of topic '{hidden}'")),
+            "{refused}"
+        );
+    }
+
     /// Locates the next `fn <name>_v1(` (sync or async) definition at or
     /// after `search_from`, returning its name, its body (the balanced
     /// `{ ... }` after the signature), and the offset right after that
@@ -7843,7 +8323,7 @@ mod tests {
                 "UPDATE bus_bridges SET endpoint_json = ?1, auth_json = ?2 WHERE bridge_id = ?3",
                 rusqlite::params![
                     format!(
-                        r#"{{"backend":"postgres","hosts":["127.0.0.1"],"port":{port},"database":"journal"}}"#
+                        r#"{{"backend":"postgres","hosts":["127.0.0.1"],"port":{port},"database":"journal","allow_unencrypted":true}}"#
                     ),
                     r#"{"mechanism":"scram_sha_256","username":"svc"}"#,
                     bridge_id
@@ -8002,7 +8482,7 @@ mod tests {
         .bridge_id;
         let postgres = journal(
             format!("sp-{}", &tag[..8]),
-            r#"{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs"}"#,
+            r#"{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","allow_unencrypted":true}"#,
             r#"{"mechanism":"scram_sha_256","username":"journal"}"#,
         );
         let postgres = detail_of_response(
@@ -8124,7 +8604,7 @@ mod tests {
         make_topic(&admin, &topic).await;
         let endpoint = |schema: &str, table: &str, retention: u32| {
             format!(
-                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","schema":"{schema}","table":"{table}","retention_days":{retention}}}"#
+                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","schema":"{schema}","table":"{table}","retention_days":{retention},"allow_unencrypted":true}}"#
             )
         };
         let journal = |name: String, endpoint: String| {
@@ -8227,6 +8707,97 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&kept.config.endpoint_json).unwrap();
         assert_eq!(saved["table"], "traffic_stats_minute");
         assert_eq!(saved["retention_days"], 7);
+    }
+
+    /// TB-08 #22: a PostgreSQL journal without TLS is saved only when its
+    /// settings allow it (`endpoint.allow_unencrypted`), on a `dev` node too,
+    /// and the leave is audited the moment it is given. Taking it back while
+    /// TLS is still off is refused like a new journal without it.
+    #[tokio::test]
+    async fn a_postgres_journal_without_tls_is_saved_only_when_its_settings_allow_it() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (admin, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let endpoint = |allow: &str| {
+            format!(
+                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs"{allow}}}"#
+            )
+        };
+        let journal = |endpoint: String| {
+            let mut wire = bridge_wire(&format!("j-{}", &tag[..8]), &topic);
+            wire.kind = "message_log".to_string();
+            wire.endpoint_json = endpoint;
+            wire.auth_json = r#"{"mechanism":"scram_sha_256","username":"journal"}"#.to_string();
+            wire.routes[0].external_json = "{}".to_string();
+            wire
+        };
+        let refused = |result: Result<BusPayload, ProtocolError>, code: &str, label: &str| {
+            let error = result.expect_err(label);
+            assert!(
+                error.message.starts_with("bus.bridge_invalid")
+                    && error.message.ends_with(&format!("({code})")),
+                "{label}: {}",
+                error.message
+            );
+        };
+        for (allow, label) in [
+            ("", "no setting"),
+            (r#","allow_unencrypted":false"#, "not allowed"),
+        ] {
+            refused(
+                bridge::bridge_create_v1(&admin, inst, journal(endpoint(allow)), false).await,
+                "unencrypted_not_allowed",
+                label,
+            );
+        }
+        refused(
+            bridge::bridge_create_v1(
+                &admin,
+                inst,
+                journal(endpoint(r#","allow_unencrypted":"yes""#)),
+                false,
+            )
+            .await,
+            "setting_invalid",
+            "a text where true or false goes",
+        );
+
+        let created = detail_of_response(
+            bridge::bridge_create_v1(
+                &admin,
+                inst,
+                journal(endpoint(r#","allow_unencrypted":true"#)),
+                false,
+            )
+            .await
+            .expect("an allowed journal without TLS"),
+        );
+        let resource = format!("bridge:{}", created.bridge_id);
+        assert_eq!(
+            audit_rows(&db, "bus.bridge.unencrypted_confirmed", &resource).len(),
+            1,
+            "the leave is audited with the journal it was given to"
+        );
+
+        let mut wire = created.config.clone();
+        wire.endpoint_json = endpoint(r#","allow_unencrypted":false"#);
+        refused(
+            bridge::bridge_update_v1(
+                &admin,
+                inst,
+                created.bridge_id.clone(),
+                wire,
+                created.updated_at_ms,
+                false,
+            )
+            .await,
+            "unencrypted_not_allowed",
+            "the leave taken back while TLS is off",
+        );
     }
 
     /// The four rows, the recording switch and the audit entry are one write:
@@ -8706,7 +9277,8 @@ mod tests {
     // ---- TB-05 S4: traffic statistics ---------------------------------------
 
     /// The query and the stream show a caller only the topics they may read,
-    /// and a stream whose connection is gone leaves its hub.
+    /// the first live answer of the stream has its series, and a stream whose
+    /// connection is gone leaves its hub.
     #[tokio::test]
     async fn traffic_statistics_hide_unreadable_topics_and_a_stream_ends_with_its_connection() {
         use crate::dispatch::subscription::{
@@ -8823,7 +9395,12 @@ mod tests {
             .map(|t| t.topic)
             .collect();
         assert_eq!(shown, [open.clone()]);
-        assert_eq!(subjects(&live.expect("live rows").rows), [open]);
+        let live = live.expect("live rows");
+        assert_eq!(subjects(&live.rows), [open.clone()]);
+        // TB-08 #7: the first live answer of a stream has the series of its
+        // rows, not only the answers after it.
+        assert!(!live.series.is_empty(), "the first live answer has no series");
+        assert!(live.series.iter().all(|p| p.subject[0] == open));
 
         assert_eq!(stats::watchers_of(&org_id, inst.as_str()), 1);
         drop(rx);

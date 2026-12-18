@@ -366,8 +366,11 @@ fn literal(text: &str) -> String {
 }
 
 /// The advisory lock of the statistics of `schema`: the maintenance, the
-/// partitions every build makes and the migration all take it.
-fn lock_name(schema: &str) -> String {
+/// partitions every build makes and the migration all take it, and so does a
+/// message journal of the schema while it makes its tables
+/// (`bus::bridge::journal::postgres`): both make the schema and
+/// `schema_version`. The name stays as it is in every release.
+pub(crate) fn lock_name(schema: &str) -> String {
     format!("{schema}.traffic_stats")
 }
 
@@ -455,6 +458,32 @@ fn foreign_sql(schema: &str) -> String {
         }
     }
     format!("array_remove(ARRAY[{}]::text[], NULL)", checks.join(", "))
+}
+
+/// The names of the statistics that relations which are not theirs hold in
+/// `schema` (`foreign_sql`, what refuses the schema with `stats_name_taken`,
+/// SQLSTATE `TFS03`), without the schema. The connection test of a journal
+/// reads it, so the collision is said before the statistics are pointed at
+/// the schema, not raised as their alarm afterwards.
+pub(crate) async fn names_taken(
+    conn: &PgConnection,
+    schema: &str,
+) -> Result<Vec<String>, DriverError> {
+    let row = conn
+        .timed(
+            conn.client()
+                .query_one(&format!("SELECT {}", foreign_sql(schema)), &[]),
+        )
+        .await?;
+    let prefix = format!("{schema}.");
+    Ok(row
+        .get::<_, Vec<String>>(0)
+        .into_iter()
+        .map(|name| {
+            name.strip_prefix(&prefix)
+                .map_or(name.clone(), str::to_string)
+        })
+        .collect())
 }
 
 /// Refuses, before anything changes, a schema where a table that is not of

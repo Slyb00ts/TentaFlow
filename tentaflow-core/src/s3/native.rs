@@ -301,7 +301,9 @@ mod volume_location_tests {
             Some(registry.join("registry.json")),
         )
         .unwrap();
-        let mut cfg = EngineConfig::new(vol);
+        // As `start_locked` does: the engine refuses a database behind a link,
+        // and the temporary directory of macOS is one.
+        let mut cfg = EngineConfig::new(super::super::resolve(vol).unwrap());
         cfg.ids = Some((instance.to_string(), super::super::local_node_id()));
         Engine::open(cfg, Arc::new(platform)).unwrap()
     }

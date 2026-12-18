@@ -10,7 +10,7 @@
 // other than the input's own value.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, DEFAULT_COMPRESSION, HOPS_DEFAULT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
+import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, DEFAULT_COMPRESSION, HOPS_DEFAULT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel, TC } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-select.js';
@@ -108,8 +108,9 @@ export function connectionFieldsHtml(draft, opts = {}) {
     : kafka ? '' : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
     <div class="wizard-section-sub">${escapeHtml(TB('form.security'))}</div>
     ${choice('security', draft.security, [['off', 'unlock'], ['server', 'lock'], ['mutual', 'key']], 'form.security')}
-    <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(TB('form.plain_title'))}" message="${escapeAttr(TB('form.plain_text'))}"></tf-alert>
-      <tf-checkbox data-role="plain-ok" label="${escapeAttr(TB('form.plain_confirm'))}"></tf-checkbox></div>
+    ${journal ? `<tf-checkbox data-role="allow-plain" label="${escapeAttr(TC('encryption.allow'))}" description="${escapeAttr(TC('encryption.allow_desc'))}"></tf-checkbox>` : ''}
+    <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(journal ? TC('encryption.warn_title') : TB('form.plain_title'))}" message="${escapeAttr(journal ? TC('encryption.warn') : TB('form.plain_text'))}"></tf-alert>
+      ${journal ? '' : `<tf-checkbox data-role="plain-ok" label="${escapeAttr(TB('form.plain_confirm'))}"></tf-checkbox>`}</div>
     <div data-role="tls-files" class="stack">
       ${files ? fileRow('ca', 'form.ca', 'form.ca_hint', '.pem,.crt,.cer') : ''}
       <div data-role="mutual-files" class="stack">
@@ -263,14 +264,27 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     onChange();
   });
   const plainOk = q(root, 'plain-ok');
-  if (draft.confirmPlain) plainOk.setAttribute('checked', '');
+  if (plainOk && draft.confirmPlain) plainOk.setAttribute('checked', '');
+  // A PostgreSQL journal connects without TLS only with the administrator's leave (TB-08 #22): the leave is the
+  // confirmation, so there is no second box to tick, and taking it back moves the connection to TLS.
+  const allowPlain = q(root, 'allow-plain');
+  if (allowPlain) {
+    draft.confirmPlain = draft.allowPlain;
+    if (draft.allowPlain) allowPlain.setAttribute('checked', '');
+    allowPlain.addEventListener('change', (e) => {
+      draft.allowPlain = draft.confirmPlain = Boolean(e.detail?.checked ?? e.target.checked);
+      if (!draft.allowPlain && draft.security === 'off') { draft.security = 'server'; security.value = 'server'; }
+      show();
+      onChange();
+    });
+  }
   const passwordEl = field('password');
   if (passwordEl && draft.secrets.password) passwordEl.value = draft.secrets.password;
   for (const [role, name] of [['ca', draft.caName], ['cert', draft.certName]]) {
     const label = q(root, `${role}-name`);
     if (label && name) label.textContent = TB('form.file_loaded', { name });
   }
-  plainOk.addEventListener('change', (e) => { draft.confirmPlain = Boolean(e.detail?.checked ?? e.target.checked); onChange(); });
+  plainOk?.addEventListener('change', (e) => { draft.confirmPlain = Boolean(e.detail?.checked ?? e.target.checked); onChange(); });
 
   const fileHandler = (role, apply, check, nameKey) => {
     const input = q(root, role);
@@ -300,6 +314,13 @@ export function wireConnectionFields(root, draft, ctx = {}) {
 
   function show() {
     q(root, 'plain-warning').hidden = draft.security !== 'off';
+    const offCard = allowPlain && security.querySelector('tf-choice-card[value="off"]');
+    if (offCard) {
+      offCard.toggleAttribute('disabled', !draft.allowPlain);
+      offCard.setAttribute('pill', TC(draft.allowPlain ? 'encryption.pill_allowed' : 'encryption.pill_disabled'));
+      offCard.setAttribute('pill-tone', draft.allowPlain ? 'warn' : 'neutral');
+      offCard.setAttribute('description', TC(draft.allowPlain ? 'encryption.off_allowed' : 'encryption.off_disabled'));
+    }
     q(root, 'tls-files').hidden = draft.security === 'off';
     q(root, 'mutual-files').hidden = draft.security !== 'mutual';
     // A journal logs in as a database role, so a certificate login names it too.
