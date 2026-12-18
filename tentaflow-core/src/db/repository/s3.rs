@@ -2001,6 +2001,7 @@ pub fn s3_key_insert(
     new_api_key: Option<&str>,
     audit_action: &str,
     audit_details: &str,
+    rights: &[KeyRight],
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<DbS3AccessKey> {
@@ -2045,33 +2046,147 @@ pub fn s3_key_insert(
             )?;
             row.api_key_uid = Some(key_uid);
         }
-        s3_key_upsert_tx(tx, &row)?;
-        tx.execute(
-            "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                row.access_key_id,
-                row.instance_id,
-                row.org_id,
-                encrypted_secret,
-                now_ms()
-            ],
-        )?;
-        capture_key_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Insert)?;
-        log_audit_tx(
+        key_insert_tx(
             tx,
-            actor_user_id,
-            Some(&row.instance_id),
+            &row,
+            encrypted_secret,
             audit_action,
-            Some(&format!("s3_key:{}", row.access_key_id)),
-            Some(audit_details),
-            None,
+            audit_details,
+            actor_user_id,
             node_id,
         )?;
+        for right in rights {
+            let Some(uid) = &row.api_key_uid else {
+                anyhow::bail!("only a service key has rights of its own");
+            };
+            if !bucket_registered_tx(tx, &row.instance_id, &right.bucket, &right.bucket_id)? {
+                return Err(BucketGone(right.bucket.clone()).into());
+            }
+            for action in &right.actions {
+                let entry = AclRow {
+                    subject_type: "api_key".into(),
+                    subject_id: uid.clone(),
+                    action: action.clone(),
+                    effect: "allow".into(),
+                };
+                acl_put_tx(
+                    tx,
+                    &row.instance_id,
+                    &right.bucket,
+                    &right.bucket_id,
+                    &entry,
+                    actor_user_id,
+                    node_id,
+                )?;
+            }
+        }
         Ok(row)
     })?;
     bump_s3_generation();
     Ok(row)
+}
+
+/// What a new service key may do in one bucket.
+pub struct KeyRight {
+    pub bucket: String,
+    pub bucket_id: String,
+    pub actions: Vec<String>,
+}
+
+/// A bucket somebody deleted while rights in it were being given.
+#[derive(Debug, thiserror::Error)]
+#[error("the bucket {0} is gone")]
+pub struct BucketGone(pub String);
+
+/// A key and its secret, with the audit entry.
+fn key_insert_tx(
+    tx: &rusqlite::Transaction<'_>,
+    row: &DbS3AccessKey,
+    encrypted_secret: &str,
+    audit_action: &str,
+    audit_details: &str,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<()> {
+    s3_key_upsert_tx(tx, row)?;
+    tx.execute(
+        "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            row.access_key_id,
+            row.instance_id,
+            row.org_id,
+            encrypted_secret,
+            now_ms()
+        ],
+    )?;
+    capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)?;
+    log_audit_tx(
+        tx,
+        actor_user_id,
+        Some(&row.instance_id),
+        audit_action,
+        Some(&format!("s3_key:{}", row.access_key_id)),
+        Some(audit_details),
+        None,
+        node_id,
+    )
+}
+
+/// Puts `new` in the place of `old`, which ends at `old_end`, in one step:
+/// no key is left that nobody has the secret of. `false`, and nothing
+/// written, when the old key is not what the caller read any more (deleted,
+/// switched off, rotated by somebody else).
+#[allow(clippy::too_many_arguments)]
+pub fn s3_key_rotate(
+    pool: &DbPool,
+    old: &DbS3AccessKey,
+    old_end: i64,
+    new: &DbS3AccessKey,
+    encrypted_secret: &str,
+    audit_details: &str,
+    actor_user_id: &str,
+    node_id: Option<&str>,
+) -> Result<bool> {
+    let done = with_writer_tx(pool, |tx| {
+        let now = tx
+            .query_row(
+                &format!("SELECT {KEY_COLUMNS} FROM s3_access_keys WHERE access_key_id = ?1"),
+                rusqlite::params![old.access_key_id],
+                map_key_row,
+            )
+            .optional()?;
+        if !now.is_some_and(|k| k.status == old.status && k.expires_at == old.expires_at) {
+            return Ok(false);
+        }
+        key_insert_tx(
+            tx,
+            new,
+            encrypted_secret,
+            "s3.key.rotate",
+            audit_details,
+            Some(actor_user_id),
+            node_id,
+        )?;
+        let ending = DbS3AccessKey {
+            expires_at: Some(old_end),
+            updated_at: new.created_at,
+            ..old.clone()
+        };
+        key_update_tx(
+            tx,
+            &ending,
+            "s3.key.rotate_out",
+            &format!("rotated_to={} expires_at_ms={old_end}", new.access_key_id),
+            Some(actor_user_id),
+            node_id,
+        )?;
+        Ok(true)
+    })?;
+    if done {
+        bump_s3_generation();
+    }
+    Ok(done)
 }
 
 /// Writes a changed key row (status, expiry, scope, name).
@@ -2084,22 +2199,32 @@ pub fn s3_key_update(
     node_id: Option<&str>,
 ) -> Result<()> {
     with_writer_tx(pool, |tx| {
-        s3_key_upsert_tx(tx, row)?;
-        capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)?;
-        log_audit_tx(
-            tx,
-            actor_user_id,
-            Some(&row.instance_id),
-            audit_action,
-            Some(&format!("s3_key:{}", row.access_key_id)),
-            Some(audit_details),
-            None,
-            node_id,
-        )?;
-        Ok(())
+        key_update_tx(tx, row, audit_action, audit_details, actor_user_id, node_id)
     })?;
     bump_s3_generation();
     Ok(())
+}
+
+fn key_update_tx(
+    tx: &rusqlite::Transaction<'_>,
+    row: &DbS3AccessKey,
+    audit_action: &str,
+    audit_details: &str,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<()> {
+    s3_key_upsert_tx(tx, row)?;
+    capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)?;
+    log_audit_tx(
+        tx,
+        actor_user_id,
+        Some(&row.instance_id),
+        audit_action,
+        Some(&format!("s3_key:{}", row.access_key_id)),
+        Some(audit_details),
+        None,
+        node_id,
+    )
 }
 
 fn delete_key_tx(

@@ -163,6 +163,7 @@ impl<'a> Asked<'a> {
             Ground::HoldAclDeny => self.by_acl("acl_deny", "admin", "deny")?,
             Ground::OrgAdmin => reason("org_admin", []),
             Ground::Scope | Ground::MayNotCreate => reason("key_scope", []),
+            Ground::Address => reason("key_address", []),
             Ground::Role(a) => reason("role", [("permission", format!("s3.{a}"))]),
             Ground::Session | Ground::NotAPerson => reason("person_only", []),
             Ground::NotAdministrator => reason("not_administrator", []),
@@ -348,7 +349,10 @@ impl Who {
             .map_err(|_| ProtocolError::internal("the key's scope does not read"))?;
         let principal = run.platform.principal_of(&row).map_err(db_err)?;
         Ok(Self {
-            scope: S3KeyScope { ..scope },
+            scope: S3KeyScope {
+                source_ips: vec![],
+                ..scope
+            },
             caller: Caller {
                 principal: Some(principal),
                 session_policy: None,

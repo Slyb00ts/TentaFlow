@@ -9,7 +9,8 @@
 //       The caller's own rights, every layer must allow:
 //         1. key active and not expired, its owner active (user account,
 //            project membership, service API key), instance running here;
-//         2. key scope (`scope_json`): actions, buckets, `bucket/prefix`;
+//         2. key scope (`scope_json`): actions, buckets, `bucket/prefix`,
+//            client addresses;
 //         3. user, project and console keys: the instance matrix
 //            `s3.read` / `s3.write` / `s3.admin` (site admins pass it);
 //         4. the bucket: its owner may do everything, anyone else needs a
@@ -248,6 +249,8 @@ pub enum Ground {
     NoGrant,
     /// The key's scope leaves it out.
     Scope,
+    /// The key may not be used from this address.
+    Address,
     /// The instance matrix lacks `s3.<action>`.
     Role(&'static str),
     AclDeny,
@@ -273,6 +276,7 @@ impl Ground {
     fn refusal(self) -> &'static str {
         match self {
             Self::Scope => "The access key's scope does not allow this request.",
+            Self::Address => "The access key may not be used from this address.",
             Self::MayNotCreate => "The access key may not create buckets.",
             Self::Session => "A legal hold is not removed through a session: use your own key.",
             Self::HoldAclDeny | Self::NotAPerson | Self::NotAdministrator => {
@@ -281,6 +285,19 @@ impl Ground {
             _ => "Access Denied.",
         }
     }
+}
+
+/// Whether a key with this scope may be used from `ip`. An address that is
+/// not known, or a list that does not read, allows nothing.
+fn address_allowed(scope: &S3KeyScope, ip: Option<std::net::IpAddr>) -> bool {
+    scope.source_ips.is_empty()
+        || ip.is_some_and(|ip| {
+            scope
+                .source_ips
+                .iter()
+                .filter_map(|s| tentaflow_s3::policy::parse_cidr(s))
+                .any(|net| net.contains(ip))
+        })
 }
 
 fn denied(msg: &str) -> tentaflow_s3::Error {
@@ -975,6 +992,9 @@ impl CorePlatform {
         let action = op_action(op);
         if !scope_allows(scope, action, op, req.bucket, req.key, req.prefix) {
             return Ok(Ground::Scope);
+        }
+        if !address_allowed(scope, req.source_ip) {
+            return Ok(Ground::Address);
         }
         let user = (row.kind != "service")
             .then_some(row.user_id.as_deref())
@@ -1771,6 +1791,7 @@ mod tests {
             INSTANCE,
             "org-default",
             &spec(kind, scope),
+            &[],
             user,
             "root",
             None,
@@ -1892,6 +1913,7 @@ mod tests {
                         key: object.as_deref(),
                         prefix: prefix.as_deref(),
                         bucket_id: None,
+                        source_ip: None,
                     })
                     .await
                     .is_ok()
@@ -1920,6 +1942,7 @@ mod tests {
                     key: Some("x"),
                     prefix: None,
                     bucket_id: Some(held),
+                    source_ip: None,
                 })
                 .await;
             match rights {
@@ -1982,6 +2005,7 @@ mod tests {
             INSTANCE,
             "org-default",
             &spec("project", S3KeyScope::default()),
+            &[],
             Some("alice"),
             "root",
             None,
@@ -2126,6 +2150,7 @@ mod tests {
                     key: Some("x"),
                     prefix: None,
                     bucket_id: None,
+                    source_ip: None,
                 })
                 .await
             }
@@ -2158,6 +2183,7 @@ mod tests {
                 key: Some("x"),
                 prefix: None,
                 bucket_id: None,
+                source_ip: None,
             })
             .await
             .is_err());
@@ -2346,6 +2372,7 @@ mod tests {
             INSTANCE,
             "org-other",
             &spec("user", S3KeyScope::default()),
+            &[],
             Some("root"),
             "root",
             None,
@@ -2420,6 +2447,7 @@ mod tests {
                     key: Some("x"),
                     prefix: None,
                     bucket_id: None,
+                    source_ip: None,
                 })
                 .await
             }
@@ -2529,6 +2557,7 @@ mod tests {
                 key: Some("x"),
                 prefix: None,
                 bucket_id: None,
+                source_ip: None,
             })
             .await
             .is_err());
@@ -2764,13 +2793,14 @@ mod tests {
             INSTANCE,
             "org-default",
             &spec("service", S3KeyScope::default()),
+            &[],
             None,
             "root",
             None,
         )
         .unwrap();
         let (rotated, secret2, _) =
-            super::super::keys::rotate(&db, &cipher(), &row, 60, "root", None).unwrap();
+            super::super::keys::rotate(&db, &cipher(), &row, 60, None, "root", None).unwrap();
         let conn = db.read().unwrap();
         let tables: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

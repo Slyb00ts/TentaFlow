@@ -668,6 +668,7 @@ impl S3Engine {
                     bucket_id: None,
                     key: Some(key),
                     prefix: None,
+                    source_ip: c.conn.ip,
                 })
                 .await
                 .map_err(s3err)?;

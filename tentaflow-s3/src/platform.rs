@@ -169,6 +169,9 @@ pub struct AuthzRequest<'a> {
     /// none. A platform whose registry names another bucket answers
     /// `NoSuchBucket`: the rights it knows are not for this one.
     pub bucket_id: Option<&'a str>,
+    /// The client's address, for keys that may be used from some only;
+    /// `None` = not known.
+    pub source_ip: Option<std::net::IpAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,8 +9,9 @@
 //     `s3.admin`; changing node settings (paths, listeners) also needs the
 //     organization administrator, like other instance settings;
 //   * bucket list: `s3.read` (own buckets; `s3.admin` sees all);
-//   * keys: `s3.keys` for the caller's own user and project keys; service
-//     keys and other users' keys also need `s3.admin`;
+//   * keys: the caller's own user and project keys need what their data
+//     needs (`s3.read`, or any wider right); service keys and other users'
+//     keys need `s3.keys` and `s3.admin`;
 //   * bucket ACL: `s3.admin`, or the owner of the bucket with `s3.keys`.
 // Requests that touch the engine (bucket create/delete, node status, access
 // log) act on the node the frame is routed to; an instance that does not run
@@ -75,9 +76,9 @@
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
     S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3DefaultRetention,
-    S3ForeignOrgEntry, S3HostInfo, S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PendingPurge,
-    S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings,
-    S3SpaceSpec, S3UnreadableSettings, S3VolumeOrphan,
+    S3ForeignOrgEntry, S3HostInfo, S3InstanceKeyInfo, S3KeyGrant, S3LifecycleReport, S3Payload,
+    S3PendingPurge, S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys,
+    S3SecuritySettings, S3SpaceSpec, S3UnreadableSettings, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -85,6 +86,8 @@ use super::HandlerContext;
 use crate::db::repository::{self, s3 as repo};
 use crate::s3::{self as app, keys, PACKAGE_ID};
 
+#[cfg(test)]
+mod keys_tests;
 #[cfg(test)]
 mod live;
 mod objects;
@@ -114,6 +117,15 @@ fn require(ctx: &HandlerContext, instance_id: &str, perm: &str) -> Result<(), Pr
             ProtocolErrorCode::PolicyDenied => e.because("role", [("permission", perm)]),
             _ => e,
         })
+}
+
+/// The caller's own keys: whoever may read the data may have a key to it,
+/// which never does more than they may.
+fn require_own_keys(ctx: &HandlerContext, instance_id: &str) -> Result<(), ProtocolError> {
+    if has(ctx, instance_id, "s3.keys") {
+        return Ok(());
+    }
+    objects::require_files(ctx, instance_id)
 }
 
 fn has(ctx: &HandlerContext, instance_id: &str, perm: &str) -> bool {
@@ -250,14 +262,14 @@ fn key_of_instance(
         .ok_or_else(no_such_key)
 }
 
-/// The caller may manage this key: their own (with `s3.keys`), or any key
-/// with `s3.admin` too.
+/// The caller may manage this key: their own, or any key with `s3.keys` and
+/// `s3.admin`.
 fn require_key_owner(
     ctx: &HandlerContext,
     instance_id: &str,
     key: &repo::DbS3AccessKey,
 ) -> Result<(), ProtocolError> {
-    require(ctx, instance_id, "s3.keys")?;
+    require_own_keys(ctx, instance_id)?;
     // A key of another organization is never managed from this one, not by
     // its `s3.admin` either (audit S3-6-3 N23; owner decision P16).
     if key.org_id != org_of(ctx)? {
@@ -269,6 +281,7 @@ fn require_key_owner(
     if key.kind != "service" && key.user_id.as_deref() == Some(me) {
         return Ok(());
     }
+    require(ctx, instance_id, "s3.keys")?;
     require(ctx, instance_id, "s3.admin")
 }
 
@@ -583,7 +596,7 @@ fn bucket_delete(
 // ---- keys ---------------------------------------------------------------------
 
 fn key_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.keys")?;
+    require_own_keys(ctx, instance_id)?;
     let all = has(ctx, instance_id, "s3.admin");
     let me = user_id(ctx)?;
     let org = org_of(ctx)?;
@@ -600,27 +613,66 @@ fn key_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Protoc
     })
 }
 
+/// What was wrong with the key, as the screen says it.
+fn key_err(e: anyhow::Error) -> ProtocolError {
+    use app::keys::KeyError as K;
+    if let Some(repo::BucketGone(bucket)) = e.downcast_ref() {
+        return ProtocolError::not_found("no such bucket")
+            .because("no_such_bucket", [("bucket", bucket)]);
+    }
+    let Some(k) = e.downcast_ref::<K>() else {
+        return db_err(e);
+    };
+    match k {
+        K::Invalid(field) => {
+            ProtocolError::bad_request(k.to_string()).because("invalid", [("field", *field)])
+        }
+        K::PastProjectEnd(until) => ProtocolError::bad_request(k.to_string())
+            .because("past_project_end", [("until_ms", until.to_string())]),
+        K::Inactive => ProtocolError::new(ProtocolErrorCode::Conflict, k.to_string())
+            .because("key_inactive", NO_PARAMS),
+        K::Changed => ProtocolError::new(ProtocolErrorCode::Conflict, k.to_string())
+            .because("key_changed", NO_PARAMS),
+    }
+}
+
+/// The end of the person's part in the project, the last day of their
+/// project keys; refused when it is over.
+fn project_end(project: &str, user: &str) -> Result<Option<i64>, ProtocolError> {
+    crate::s3::platform::project_membership(project, user)
+        .map_err(db_err)?
+        .ok_or_else(|| {
+            ProtocolError::new(
+                ProtocolErrorCode::PolicyDenied,
+                "the key's person is not an active member of the project",
+            )
+            .because("not_in_project", NO_PARAMS)
+        })
+}
+
 fn key_create(
     ctx: &HandlerContext,
     instance_id: &str,
     spec: &tentaflow_protocol::s3::S3KeySpec,
+    grants: &[S3KeyGrant],
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.keys")?;
     let me = user_id(ctx)?;
+    let mut spec = spec.clone();
     match spec.kind.as_str() {
-        "service" => require(ctx, instance_id, "s3.admin")?,
-        "project" => {
-            let project = spec.project_id.as_deref().unwrap_or_default();
-            let member = crate::s3::platform::project_membership(project, me).map_err(db_err)?;
-            if member.is_none() {
-                return Err(ProtocolError::new(
-                    ProtocolErrorCode::PolicyDenied,
-                    "the caller is not an active member of the project",
-                ));
-            }
+        "service" => {
+            require(ctx, instance_id, "s3.keys")?;
+            require(ctx, instance_id, "s3.admin")?;
         }
-        _ => {}
+        "project" => {
+            require_own_keys(ctx, instance_id)?;
+            let project = spec.project_id.as_deref().unwrap_or_default();
+            let end = project_end(project, me)?;
+            spec.expires_at_ms = keys::key_end(spec.expires_at_ms, end, "expires_at_ms")
+                .map_err(|e| key_err(e.into()))?;
+        }
+        _ => require_own_keys(ctx, instance_id)?,
     }
+    let rights = key_rights(ctx, instance_id, &spec.kind, grants)?;
     let cipher = cipher(ctx)?;
     let node = app::local_node_id();
     // The key acts in the caller's organization: the buckets it creates and
@@ -630,12 +682,13 @@ fn key_create(
         &cipher,
         instance_id,
         org_of(ctx)?,
-        spec,
+        &spec,
+        &rights,
         (spec.kind != "service").then_some(me),
         me,
         Some(&node),
     )
-    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    .map_err(key_err)?;
     push_to_peers(ctx)?;
     Ok(S3Payload::KeyCreateResponse {
         instance_id: instance_id.to_string(),
@@ -644,28 +697,86 @@ fn key_create(
     })
 }
 
+/// The rights a new service key starts with. Giving them needs the same as
+/// an entry of each bucket's access list.
+fn key_rights(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    kind: &str,
+    grants: &[S3KeyGrant],
+) -> Result<Vec<repo::KeyRight>, ProtocolError> {
+    let wrong = || objects::refuse("invalid", [("field", "grants".to_string())]);
+    if kind != "service" && !grants.is_empty() {
+        return Err(wrong());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for g in grants {
+        let known = |a: &String| matches!(a.as_str(), "read" | "write" | "admin");
+        if g.actions.is_empty() || !g.actions.iter().all(known) || !seen.insert(&g.bucket) {
+            return Err(wrong());
+        }
+        let row = require_bucket_admin(ctx, instance_id, &g.bucket).map_err(|e| {
+            let reason = e.reason.clone().unwrap_or_default();
+            let mut params = reason.params;
+            params.insert("bucket".into(), g.bucket.clone());
+            e.because(&reason.code, params)
+        })?;
+        out.push(repo::KeyRight {
+            bucket: row.bucket,
+            bucket_id: row.bucket_id,
+            actions: g.actions.clone(),
+        });
+    }
+    Ok(out)
+}
+
 fn key_rotate(
     ctx: &HandlerContext,
     instance_id: &str,
     access_key_id: &str,
     overlap_secs: u32,
     revoke_sessions: bool,
+    new_expires_at_ms: Option<i64>,
 ) -> Result<S3Payload, ProtocolError> {
     let old = key_of_instance(ctx, instance_id, access_key_id)?;
     require_key_owner(ctx, instance_id, &old)?;
     let me = user_id(ctx)?;
+    if overlap_secs > keys::MAX_ROTATION_OVERLAP_SECS {
+        return Err(key_err(keys::KeyError::Invalid("overlap_secs").into()));
+    }
+    let limit = match (old.project_id.as_deref(), old.user_id.as_deref()) {
+        (Some(project), Some(user)) => project_end(project, user)?,
+        _ => None,
+    };
+    let end = keys::rotated_end(&old, new_expires_at_ms, limit).map_err(|e| key_err(e.into()))?;
     let cipher = cipher(ctx)?;
     let node = app::local_node_id();
     // A new secret does not end the sessions made with the old one; after a
     // leak they must end too (audit S3-6-2 N14). Revoked first: if the
-    // rotation then fails, the sessions are still gone.
+    // rotation then fails, the sessions are still gone, and the refusal says
+    // so.
     if revoke_sessions {
         app::security::revoke_sessions(&ctx.state.db, instance_id, Some(access_key_id), me, &node)
             .map_err(db_err)?;
     }
-    let (row, secret, old_end) =
-        keys::rotate(&ctx.state.db, &cipher, &old, overlap_secs, me, Some(&node))
-            .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let (row, secret, old_end) = keys::rotate(
+        &ctx.state.db,
+        &cipher,
+        &old,
+        overlap_secs,
+        end,
+        me,
+        Some(&node),
+    )
+    .map_err(|e| {
+        let e = key_err(e);
+        let reason = e.reason.clone().unwrap_or_default();
+        e.because(
+            reason.code,
+            [("sessions_ended", revoke_sessions.to_string())],
+        )
+    })?;
     push_to_peers(ctx)?;
     Ok(S3Payload::KeyRotateResponse {
         instance_id: instance_id.to_string(),
@@ -3050,18 +3161,24 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         )?,
         P::BucketDeleteRequest { instance_id, name } => bucket_delete(ctx, instance_id, name)?,
         P::KeyListRequest { instance_id } => key_list(ctx, instance_id)?,
-        P::KeyCreateRequest { instance_id, spec } => key_create(ctx, instance_id, spec)?,
+        P::KeyCreateRequest {
+            instance_id,
+            spec,
+            grants,
+        } => key_create(ctx, instance_id, spec, grants)?,
         P::KeyRotateRequest {
             instance_id,
             access_key_id,
             overlap_secs,
             revoke_sessions,
+            new_expires_at_ms,
         } => key_rotate(
             ctx,
             instance_id,
             access_key_id,
             *overlap_secs,
             *revoke_sessions,
+            *new_expires_at_ms,
         )?,
         P::KeySetStatusRequest {
             instance_id,
@@ -4069,10 +4186,12 @@ mod tests {
                 prefixes: vec![],
                 actions: vec![],
                 create_buckets: false,
+                source_ips: vec![],
             },
             expires_at_ms: None,
         };
-        let S3Payload::KeyCreateResponse { key, .. } = key_create(c, inst, &spec).unwrap() else {
+        let S3Payload::KeyCreateResponse { key, .. } = key_create(c, inst, &spec, &[]).unwrap()
+        else {
             panic!("wrong answer")
         };
         key.access_key_id
@@ -4114,7 +4233,7 @@ mod tests {
 
         // Rotating with `revoke_sessions` ends the sessions first.
         std::thread::sleep(std::time::Duration::from_millis(5));
-        key_rotate(&owner_c, &inst, &mine, 0, true).unwrap();
+        key_rotate(&owner_c, &inst, &mine, 0, true, None).unwrap();
         let later = app::security::session_revocations(&state.db, &inst).unwrap()[&mine];
         assert!(later > revoked_before_ms);
         let resources: Vec<(String, String)> = audit(&state, "s3.sts.revoke")
@@ -4361,6 +4480,7 @@ mod tests {
                 scope: Default::default(),
                 expires_at_ms: None,
             },
+            &[],
             Some(admin.as_str()),
             &admin,
             None,
@@ -4763,7 +4883,7 @@ mod tests {
         repo::bump_s3_generation();
         for e in [
             key_set_status(&c, &inst, &key, false).unwrap_err(),
-            key_rotate(&c, &inst, &key, 0, false).unwrap_err(),
+            key_rotate(&c, &inst, &key, 0, false, None).unwrap_err(),
             key_delete(&c, &inst, &key).unwrap_err(),
         ] {
             assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
@@ -4906,10 +5026,12 @@ mod tests {
                     prefixes: vec![],
                     actions: vec![],
                     create_buckets: false,
+                    source_ips: vec![],
                 },
                 expires_at_ms: None,
             };
-            let S3Payload::KeyCreateResponse { key, .. } = key_create(&c, &inst, &spec).unwrap()
+            let S3Payload::KeyCreateResponse { key, .. } =
+                key_create(&c, &inst, &spec, &[]).unwrap()
             else {
                 panic!("wrong answer")
             };

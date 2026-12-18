@@ -9,12 +9,16 @@
 //
 //       Rotation makes a new key for the same identity (same user, same
 //       service API key, so bucket ownership and ACL grants carry over) and
-//       gives the old key an end `overlap_secs` from now.
+//       gives the old key an end `overlap_secs` from now. Both happen or
+//       neither does.
+//
+//       A project key is its person in the project: it never ends later than
+//       their part in it ([`key_end`]).
 // =============================================================================
 
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use base64::Engine as _;
 use tentaflow_protocol::s3::{S3KeyInfo, S3KeyScope, S3KeySpec};
 use zeroize::Zeroizing;
@@ -29,6 +33,64 @@ pub const DEFAULT_ROTATION_OVERLAP_SECS: u32 = 24 * 3600;
 
 /// Longest overlap a rotation may ask for.
 pub const MAX_ROTATION_OVERLAP_SECS: u32 = 30 * 24 * 3600;
+
+/// What is wrong with the key somebody asked for.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    /// The field of the request.
+    #[error("the key's {0} is not valid")]
+    Invalid(&'static str),
+    /// The person's part in the project ends at this time (ms).
+    #[error("the key would outlive the project")]
+    PastProjectEnd(i64),
+    #[error("an inactive key cannot be rotated")]
+    Inactive,
+    #[error("the key changed while it was being rotated")]
+    Changed,
+}
+
+/// The end of a new key: what was asked for, but not in the past. `limit` is
+/// the end of the person's part in a project key's project: a later one is
+/// refused, and no end means that one.
+pub fn key_end(
+    asked: Option<i64>,
+    limit: Option<i64>,
+    field: &'static str,
+) -> std::result::Result<Option<i64>, KeyError> {
+    let now = chrono::Utc::now().timestamp_millis();
+    if asked.is_some_and(|e| e <= now) {
+        return Err(KeyError::Invalid(field));
+    }
+    match (asked, limit) {
+        (Some(e), Some(l)) if e > l => Err(KeyError::PastProjectEnd(l)),
+        (None, l) => Ok(l),
+        (e, _) => Ok(e),
+    }
+}
+
+/// The end of the key that replaces `old`: `asked` as in `KeyRotateRequest`
+/// (`None` = that of the old one, `Some(0)` = none), within `limit`.
+pub fn rotated_end(
+    old: &repo::DbS3AccessKey,
+    asked: Option<i64>,
+    limit: Option<i64>,
+) -> std::result::Result<Option<i64>, KeyError> {
+    // Rotating would hand out an active key for an identity someone switched
+    // off.
+    if old.status != "active" {
+        return Err(KeyError::Inactive);
+    }
+    let asked = match asked {
+        Some(0) => None,
+        Some(e) => Some(e),
+        // The project may end earlier now than when the old key was made.
+        None => match (old.expires_at, limit) {
+            (Some(e), Some(l)) => Some(e.min(l)),
+            (e, _) => e,
+        },
+    };
+    key_end(asked, limit, "new_expires_at_ms")
+}
 
 pub fn new_access_key_id() -> Result<String> {
     let mut raw = [0u8; 18];
@@ -65,20 +127,25 @@ pub fn to_info(row: &repo::DbS3AccessKey) -> S3KeyInfo {
     }
 }
 
-fn validate_scope(scope: &S3KeyScope) -> Result<()> {
+fn validate_scope(scope: &S3KeyScope) -> std::result::Result<(), KeyError> {
     for a in &scope.actions {
         if !matches!(a.as_str(), "read" | "write" | "admin") {
-            bail!("scope action must be read, write or admin");
+            return Err(KeyError::Invalid("actions"));
         }
     }
     for p in &scope.prefixes {
         match p.split_once('/') {
             Some((b, _)) if !b.is_empty() => {}
-            _ => bail!("scope prefix must be 'bucket/prefix'"),
+            _ => return Err(KeyError::Invalid("prefixes")),
         }
     }
     if scope.buckets.iter().any(|b| b.is_empty()) {
-        bail!("scope bucket name is empty");
+        return Err(KeyError::Invalid("buckets"));
+    }
+    // An entry that does not read would let the key in from nowhere.
+    let address = |a: &String| tentaflow_s3::policy::parse_cidr(a).is_some();
+    if !scope.source_ips.iter().all(address) {
+        return Err(KeyError::Invalid("source_ips"));
     }
     Ok(())
 }
@@ -95,7 +162,8 @@ fn seal(
 }
 
 /// Creates a key. `owner_user_id` is the user a `user`/`project` key acts
-/// as; a `service` key gets its own API key. Returns the row and the secret.
+/// as; a `service` key gets its own API key, with `rights` in the buckets
+/// they name. Returns the row and the secret.
 #[allow(clippy::too_many_arguments)]
 pub fn create(
     db: &DbPool,
@@ -103,19 +171,18 @@ pub fn create(
     instance_id: &str,
     org_id: &str,
     spec: &S3KeySpec,
+    rights: &[repo::KeyRight],
     owner_user_id: Option<&str>,
     actor_user_id: &str,
     node_id: Option<&str>,
 ) -> Result<(repo::DbS3AccessKey, Zeroizing<String>)> {
     let name = spec.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        bail!("key name must have 1-64 characters");
+        return Err(KeyError::Invalid("name").into());
     }
     validate_scope(&spec.scope)?;
+    let expires_at = key_end(spec.expires_at_ms, None, "expires_at_ms")?;
     let now = chrono::Utc::now().timestamp_millis();
-    if spec.expires_at_ms.is_some_and(|e| e <= now) {
-        bail!("expiry is in the past");
-    }
     let (user_id, project_id) = match spec.kind.as_str() {
         "user" => (Some(owner_user_id.ok_or_else(|| anyhow!("no user"))?), None),
         "project" => (
@@ -124,17 +191,17 @@ pub fn create(
                 spec.project_id
                     .as_deref()
                     .filter(|p| !p.is_empty())
-                    .ok_or_else(|| anyhow!("a project key needs project_id"))?,
+                    .ok_or(KeyError::Invalid("project_id"))?,
             ),
         ),
         "service" => (None, None),
-        _ => bail!("key kind must be user, project or service"),
+        _ => return Err(KeyError::Invalid("kind").into()),
     };
     // A project key is the user narrowed to the project's data (plan 7.1):
     // without a bucket or prefix list it would reach all of the user's
     // buckets.
     if project_id.is_some() && spec.scope.buckets.is_empty() && spec.scope.prefixes.is_empty() {
-        bail!("a project key needs the project's buckets or prefixes in its scope");
+        return Err(KeyError::Invalid("buckets").into());
     }
     let row = repo::DbS3AccessKey {
         access_key_id: new_access_key_id()?,
@@ -149,7 +216,7 @@ pub fn create(
         status: "active".into(),
         created_at: now,
         created_by: actor_user_id.to_string(),
-        expires_at: spec.expires_at_ms,
+        expires_at,
         last_used_at: None,
         updated_at: now,
     };
@@ -171,6 +238,7 @@ pub fn create(
         (spec.kind == "service").then_some(api_key_name.as_str()),
         "s3.key.create",
         &details,
+        rights,
         Some(actor_user_id),
         node_id,
     )?;
@@ -215,31 +283,25 @@ pub fn create_console(
         None,
         "s3.console_key.create",
         &format!("user={user_id} expires_at_ms={expires_at_ms}"),
+        &[],
         Some(user_id),
         Some(node_id),
     )?;
     Ok((row, secret))
 }
 
-/// A new key for the identity of `old`; the old key ends `overlap_secs` from
-/// now (or keeps an earlier end). Returns the new row, its secret and the
-/// old key's end.
+/// A new key for the identity of `old`, with the end [`rotated_end`] gave;
+/// the old key ends `overlap_secs` from now (or keeps an earlier end).
+/// Returns the new row, its secret and the old key's end.
 pub fn rotate(
     db: &DbPool,
     cipher: &Arc<crate::crypto::SettingsCipher>,
     old: &repo::DbS3AccessKey,
     overlap_secs: u32,
+    expires_at: Option<i64>,
     actor_user_id: &str,
     node_id: Option<&str>,
 ) -> Result<(repo::DbS3AccessKey, Zeroizing<String>, i64)> {
-    if overlap_secs > MAX_ROTATION_OVERLAP_SECS {
-        bail!("overlap is longer than 30 days");
-    }
-    // Rotating would hand out an active key for an identity someone switched
-    // off.
-    if old.status != "active" {
-        bail!("an inactive key cannot be rotated");
-    }
     let now = chrono::Utc::now().timestamp_millis();
     let new_row = repo::DbS3AccessKey {
         access_key_id: new_access_key_id()?,
@@ -247,39 +309,29 @@ pub fn rotate(
         created_by: actor_user_id.to_string(),
         last_used_at: None,
         updated_at: now,
-        status: "active".into(),
+        expires_at,
         ..old.clone()
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &new_row, &secret)?;
-    let new_row = repo::s3_key_insert(
-        db,
-        new_row,
-        &sealed,
-        None,
-        "s3.key.rotate",
-        &format!(
-            "rotated_from={} overlap_secs={overlap_secs}",
-            old.access_key_id
-        ),
-        Some(actor_user_id),
-        node_id,
-    )?;
     let end = now + i64::from(overlap_secs) * 1000;
     let old_end = old.expires_at.map_or(end, |e| e.min(end));
-    let mut updated = old.clone();
-    updated.expires_at = Some(old_end);
-    updated.updated_at = now;
-    repo::s3_key_update(
+    let done = repo::s3_key_rotate(
         db,
-        &updated,
-        "s3.key.rotate_out",
+        old,
+        old_end,
+        &new_row,
+        &sealed,
         &format!(
-            "rotated_to={} expires_at_ms={old_end}",
-            new_row.access_key_id
+            "rotated_from={} overlap_secs={overlap_secs} expires_at_ms={}",
+            old.access_key_id,
+            expires_at.map_or("-".to_string(), |e| e.to_string())
         ),
-        Some(actor_user_id),
+        actor_user_id,
         node_id,
     )?;
+    if !done {
+        return Err(KeyError::Changed.into());
+    }
     Ok((new_row, secret, old_end))
 }

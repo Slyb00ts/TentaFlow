@@ -283,6 +283,7 @@ async fn judge(
                 key: q.key,
                 prefix: q.list_prefix,
                 bucket_id: bucket_id.as_deref(),
+                source_ip: caller.conn.ip,
             };
             let grant = match own {
                 Some(own) => own(&req),

@@ -71,6 +71,9 @@ pub struct S3KeyScope {
     pub actions: Vec<String>,
     /// The key may create buckets (it then owns them).
     pub create_buckets: bool,
+    /// Addresses and networks (`10.20.0.0/16`) it may be used from; empty =
+    /// any.
+    pub source_ips: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +99,7 @@ pub struct S3KeyInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3KeySpec {
     /// `user` (the caller's own), `project` (the caller in a project) or
-    /// `service` (a technical account, needs `s3.keys`).
+    /// `service` (a technical account, needs `s3.keys` and `s3.admin`).
     pub kind: String,
     pub name: String,
     pub project_id: Option<String>,
@@ -784,6 +787,14 @@ pub struct S3BucketAccess {
     pub policy_is_public: bool,
 }
 
+/// The rights a new service key gets in one bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyGrant {
+    pub bucket: String,
+    /// Any of `read`, `write`, `admin`.
+    pub actions: Vec<String>,
+}
+
 /// S3 message family (request + response). ciborium encodes variants
 /// external-tagged by variant NAME: append only, never rename.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -896,9 +907,13 @@ pub enum S3Payload {
         instance_id: String,
         keys: Vec<S3KeyInfo>,
     },
+    /// `grants`: the rights of a service key, saved together with it: all of
+    /// them and the key, or nothing. Other keys have their person's rights.
     KeyCreateRequest {
         instance_id: String,
         spec: S3KeySpec,
+        #[serde(default)]
+        grants: Vec<S3KeyGrant>,
     },
     KeyCreateResponse {
         instance_id: String,
@@ -916,6 +931,11 @@ pub enum S3Payload {
         overlap_secs: u32,
         #[serde(default)]
         revoke_sessions: bool,
+        /// The end of the new key: `None` = that of the old one, `Some(0)` =
+        /// none. A project key never outlives its person's part in the
+        /// project: a later end is refused, no end means that one.
+        #[serde(default)]
+        new_expires_at_ms: Option<i64>,
     },
     KeyRotateResponse {
         instance_id: String,
