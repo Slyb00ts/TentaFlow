@@ -65,10 +65,10 @@
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
-    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3ForeignOrgEntry, S3HostInfo,
-    S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PendingPurge, S3PublicAccessBlock,
-    S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings, S3SpaceSpec,
-    S3UnreadableSettings, S3VolumeOrphan,
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3DefaultRetention,
+    S3ForeignOrgEntry, S3HostInfo, S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PendingPurge,
+    S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings,
+    S3SpaceSpec, S3UnreadableSettings, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -81,6 +81,9 @@ mod live;
 mod objects;
 #[cfg(test)]
 mod objects_tests;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
 
 /// A reason that needs no parameters.
 const NO_PARAMS: [(&str, &str); 0] = [];
@@ -93,7 +96,12 @@ fn user_id(ctx: &HandlerContext) -> Result<&str, ProtocolError> {
 }
 
 fn require(ctx: &HandlerContext, instance_id: &str, perm: &str) -> Result<(), ProtocolError> {
-    super::app_gate::require_instance_permission(ctx, PACKAGE_ID, instance_id, perm).map(|_| ())
+    super::app_gate::require_instance_permission(ctx, PACKAGE_ID, instance_id, perm)
+        .map(|_| ())
+        .map_err(|e| match e.code {
+            ProtocolErrorCode::PolicyDenied => e.because("role", [("permission", perm)]),
+            _ => e,
+        })
 }
 
 fn has(ctx: &HandlerContext, instance_id: &str, perm: &str) -> bool {
@@ -102,39 +110,41 @@ fn has(ctx: &HandlerContext, instance_id: &str, perm: &str) -> bool {
 
 fn db_err(e: anyhow::Error) -> ProtocolError {
     tracing::warn!("s3 dispatch: {e:#}");
-    ProtocolError::internal("storage error")
+    ProtocolError::internal("storage error").because("internal", NO_PARAMS)
 }
 
 fn engine_err(e: tentaflow_s3::Error) -> ProtocolError {
     use tentaflow_s3::Error as E;
-    match e {
-        E::NoSuchBucket => ProtocolError::not_found("no such bucket"),
-        E::BucketAlreadyExists | E::BucketAlreadyOwnedByYou => {
-            ProtocolError::new(ProtocolErrorCode::Conflict, "the bucket name is taken")
-        }
-        E::BucketNotEmpty => {
-            ProtocolError::new(ProtocolErrorCode::Conflict, "the bucket is not empty")
-        }
-        E::InvalidBucketName(m)
-        | E::InvalidArgument(m)
-        | E::InvalidRequest(m)
-        | E::MalformedXml(m)
-        | E::MalformedPolicy(m)
-        | E::InvalidTag(m) => ProtocolError::bad_request(m),
-        E::AccessDenied(m) | E::QuotaExceeded(m) => {
-            ProtocolError::new(ProtocolErrorCode::PolicyDenied, m)
-        }
-        E::WritesPaused => ProtocolError::new(
-            ProtocolErrorCode::Conflict,
-            "writes are paused for a snapshot",
-        ),
-        E::OperationAborted(m) => ProtocolError::new(ProtocolErrorCode::Conflict, m),
-        E::NodeUnavailable(m) => ProtocolError::new(ProtocolErrorCode::NodeUnreachable, m),
+    use ProtocolErrorCode as C;
+    let (code, reason) = match &e {
+        E::NoSuchBucket => (C::NotFound, "no_such_bucket"),
+        E::BucketAlreadyExists | E::BucketAlreadyOwnedByYou => (C::Conflict, "bucket_name_taken"),
+        E::BucketNotEmpty => (C::Conflict, "bucket_not_empty"),
+        E::InvalidBucketName(_) => (C::BadRequest, "bucket_name_invalid"),
+        E::MalformedPolicy(_) => (C::BadRequest, "policy_invalid"),
+        E::InvalidArgument(_)
+        | E::InvalidRequest(_)
+        | E::InvalidRetentionPeriod(_)
+        | E::MalformedXml(_)
+        | E::InvalidTag(_) => (C::BadRequest, "invalid"),
+        E::InvalidBucketState(_) => (C::Conflict, "bucket_state"),
+        E::AccessDenied(_) => (C::PolicyDenied, "refused_by_settings"),
+        E::QuotaExceeded(_) => (C::PolicyDenied, "quota_exceeded"),
+        E::WritesPaused => (C::Conflict, "writes_paused"),
+        E::OperationAborted(_) | E::Busy(_) => (C::Conflict, "busy"),
+        E::NodeUnavailable(_) => (C::NodeUnreachable, "node_unreachable"),
         other => {
             tracing::warn!("s3 dispatch: engine: {other}");
-            ProtocolError::internal("storage engine error")
+            return match tentaflow_s3::store::meta::unreadable_part(other) {
+                Some(part) => ProtocolError::internal("the bucket's settings do not read")
+                    .because("settings_unreadable", [("part", part)]),
+                None => {
+                    ProtocolError::internal("storage engine error").because("internal", NO_PARAMS)
+                }
+            };
         }
-    }
+    };
+    ProtocolError::new(code, e.to_string()).because(reason, NO_PARAMS)
 }
 
 fn not_running(instance_id: &str) -> ProtocolError {
@@ -207,6 +217,15 @@ fn org_of(ctx: &HandlerContext) -> Result<&str, ProtocolError> {
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::PolicyDenied, "no organization"))
 }
 
+fn no_such_key() -> ProtocolError {
+    ProtocolError::not_found("no such key").because("no_such_access_key", NO_PARAMS)
+}
+
+fn other_organization(message: &str) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::PolicyDenied, message)
+        .because("other_organization", NO_PARAMS)
+}
+
 fn key_of_instance(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -216,7 +235,7 @@ fn key_of_instance(
         .map_err(db_err)?
         // The key of a console session is nobody's to manage.
         .filter(|k| k.instance_id == instance_id && k.kind != app::console::KIND)
-        .ok_or_else(|| ProtocolError::not_found("no such key"))
+        .ok_or_else(no_such_key)
 }
 
 /// The caller may manage this key: their own (with `s3.keys`), or any key
@@ -230,8 +249,7 @@ fn require_key_owner(
     // A key of another organization is never managed from this one, not by
     // its `s3.admin` either (audit S3-6-3 N23; owner decision P16).
     if key.org_id != org_of(ctx)? {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
+        return Err(other_organization(
             "the key belongs to another organization",
         ));
     }
@@ -435,21 +453,42 @@ fn bucket_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
     })
 }
 
+/// How a new bucket keeps its files.
+struct Keeping<'a> {
+    versioning: bool,
+    object_lock: bool,
+    default_retention: Option<&'a S3DefaultRetention>,
+}
+
 fn bucket_create(
     ctx: &HandlerContext,
     instance_id: &str,
     name: &str,
     owner_access_key_id: Option<&str>,
+    keeping: &Keeping<'_>,
 ) -> Result<S3Payload, ProtocolError> {
+    use tentaflow_s3::store::lock::{LockMode, Versioning};
     require(ctx, instance_id, "s3.admin")?;
     validate_bucket_name(name)?;
+    let retention = keeping
+        .default_retention
+        .map(settings::default_retention)
+        .transpose()?;
+    if retention.is_some() && !keeping.object_lock {
+        return Err(objects::refuse("lock_off", []));
+    }
+    // COMPLIANCE is for a bucket marked as an archive, and none is at birth.
+    if retention.is_some_and(|d| d.mode == LockMode::Compliance) {
+        return Err(objects::refuse("archive_only", []));
+    }
     let (owner_id, tenant) = match owner_access_key_id {
         Some(akid) => {
             let key = key_of_instance(ctx, instance_id, akid)?;
             if key.kind != "service" {
                 return Err(ProtocolError::bad_request(
                     "a bucket can be given only to a service key",
-                ));
+                )
+                .because("invalid", [("field", "owner_access_key_id")]));
             }
             (key.subject(), key.org_id)
         }
@@ -463,8 +502,30 @@ fn bucket_create(
         tenant: Some(tenant),
         ..Default::default()
     };
-    let record =
-        block_on(run.engine.create_bucket(name, &principal, false))?.map_err(engine_err)?;
+    let record = block_on(
+        run.engine
+            .create_bucket(name, &principal, keeping.object_lock),
+    )?
+    .map_err(engine_err)?;
+    let caller = caller_principal(ctx)?;
+    let kept = block_on(async {
+        if keeping.versioning && !keeping.object_lock {
+            run.engine
+                .put_bucket_versioning(name, Versioning::Enabled, Some(&caller))
+                .await?;
+        }
+        if retention.is_some() {
+            run.engine
+                .put_object_lock_config(name, retention, Some(&caller))
+                .await?;
+        }
+        Ok(())
+    })?;
+    if let Err(e) = kept {
+        // Files would come to a bucket that keeps them less than asked for.
+        discard_new_bucket(instance_id, name);
+        return Err(engine_err(e));
+    }
     let row = repo::s3_bucket_get(&ctx.state.db, instance_id, &record.name)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::internal("bucket row missing after create"))?;
@@ -472,6 +533,15 @@ fn bucket_create(
         instance_id: instance_id.to_string(),
         bucket: bucket_info(&row, Some((0, 0))),
     })
+}
+
+/// Removes a bucket whose setup failed; it is still empty.
+fn discard_new_bucket(instance_id: &str, name: &str) {
+    if let Some(run) = app::running(instance_id) {
+        if let Ok(Err(e)) = block_on(run.engine.delete_bucket(name)) {
+            tracing::warn!("s3 {name}: cleanup after a failed setup: {e}");
+        }
+    }
 }
 
 fn bucket_delete(
@@ -672,10 +742,11 @@ fn require_bucket_admin(
             ProtocolErrorCode::PolicyDenied,
             "only the bucket owner, its ACL admin or an s3.admin may change its ACL",
         )
+        .because("not_administrator", NO_PARAMS)
     };
     let row = match repo::s3_bucket_get(&ctx.state.db, instance_id, bucket).map_err(db_err)? {
         Some(row) => row,
-        None if instance_admin => return Err(ProtocolError::not_found("no such bucket")),
+        None if instance_admin => return Err(objects::refuse("no_such_bucket", [])),
         // Whoever has no rights on a bucket is not told whether it exists.
         None => return Err(refused()),
     };
@@ -734,46 +805,59 @@ fn acl_subject(
     }
 }
 
+/// The entries as messages carry them: a program by its newest access key.
+fn acl_grants<'a>(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    rows: impl IntoIterator<Item = &'a repo::AclRow>,
+) -> Result<Vec<S3AclGrant>, ProtocolError> {
+    let keys = repo::s3_key_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    let grant = |r: &repo::AclRow| {
+        let (subject_type, subject_id) = if r.subject_type == "api_key" {
+            let akid = keys
+                .iter()
+                .filter(|k| k.api_key_uid.as_deref() == Some(r.subject_id.as_str()))
+                .max_by_key(|k| k.created_at)
+                .map_or(&r.subject_id, |k| &k.access_key_id);
+            ("key".to_string(), akid.clone())
+        } else {
+            (r.subject_type.clone(), r.subject_id.clone())
+        };
+        S3AclGrant {
+            subject_type,
+            subject_id,
+            action: r.action.clone(),
+            effect: r.effect.clone(),
+        }
+    };
+    Ok(rows.into_iter().map(grant).collect())
+}
+
 fn acl_list(
     ctx: &HandlerContext,
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
     let row = require_bucket_admin(ctx, instance_id, bucket)?;
-    let rows = repository::resource_permissions::list_for_resource(
-        &ctx.state.db,
-        repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, &row.bucket_id),
-    )
-    .map_err(db_err)?;
-    let keys = repo::s3_key_list(&ctx.state.db, instance_id).map_err(db_err)?;
-    let grants = rows
-        .into_iter()
-        .map(|r| {
-            let (subject_type, subject_id) = if r.subject_type == "api_key" {
-                let akid = keys
-                    .iter()
-                    .filter(|k| k.api_key_uid.as_deref() == Some(r.subject_id.as_str()))
-                    .max_by_key(|k| k.created_at)
-                    .map(|k| k.access_key_id.clone())
-                    .unwrap_or(r.subject_id.clone());
-                ("key".to_string(), akid)
-            } else {
-                (r.subject_type, r.subject_id)
-            };
-            S3AclGrant {
-                subject_type,
-                subject_id,
-                action: r.action,
-                effect: r.access_level,
-            }
-        })
-        .collect();
+    let rows = repo::s3_acl_rows(&ctx.state.db, instance_id, &row.bucket_id).map_err(db_err)?;
     Ok(S3Payload::AclListResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        grants,
+        grants: acl_grants(ctx, instance_id, &rows)?,
     })
+}
+
+/// What an entry of an access list may say.
+fn check_grant(grant: &S3AclGrant) -> Result<(), ProtocolError> {
+    if !matches!(grant.action.as_str(), "read" | "write" | "admin") {
+        return Err(ProtocolError::bad_request(
+            "action must be read, write or admin",
+        ));
+    }
+    if !matches!(grant.effect.as_str(), "allow" | "deny") {
+        return Err(ProtocolError::bad_request("effect must be allow or deny"));
+    }
+    Ok(())
 }
 
 fn acl_set(
@@ -783,14 +867,7 @@ fn acl_set(
     grant: &S3AclGrant,
 ) -> Result<S3Payload, ProtocolError> {
     let row = require_bucket_admin(ctx, instance_id, bucket)?;
-    if !matches!(grant.action.as_str(), "read" | "write" | "admin") {
-        return Err(ProtocolError::bad_request(
-            "action must be read, write or admin",
-        ));
-    }
-    if !matches!(grant.effect.as_str(), "allow" | "deny") {
-        return Err(ProtocolError::bad_request("effect must be allow or deny"));
-    }
+    check_grant(grant)?;
     let (stype, sid) = acl_subject(ctx, instance_id, &grant.subject_type, &grant.subject_id)?;
     repository::resource_permissions::set_with_action(
         &ctx.state.db,
@@ -1234,6 +1311,11 @@ fn space_create(
         instance_id,
         &spec.name,
         spec.owner_access_key_id.as_deref(),
+        &Keeping {
+            versioning: template.versioning,
+            object_lock: spec.object_lock,
+            default_retention: spec.default_retention.as_ref(),
+        },
     )?;
     let S3Payload::BucketCreateResponse { bucket, .. } = created else {
         return Err(ProtocolError::internal("unexpected bucket create reply"));
@@ -1244,14 +1326,7 @@ fn space_create(
             bucket: bucket_info(&row, bucket.objects.zip(bucket.bytes)),
         }),
         Err(e) => {
-            if let Some(run) = app::running(instance_id) {
-                if let Ok(Err(err)) = block_on(run.engine.delete_bucket(&spec.name)) {
-                    tracing::warn!(
-                        "s3 space {}: cleanup after a failed setup: {err}",
-                        spec.name
-                    );
-                }
-            }
+            discard_new_bucket(instance_id, &spec.name);
             Err(e)
         }
     }
@@ -1267,14 +1342,6 @@ fn space_setup(
     let principal = caller_principal(ctx)?;
     let e = &run.engine;
     let name = spec.name.as_str();
-    if template.versioning {
-        block_on(e.put_bucket_versioning(
-            name,
-            tentaflow_s3::store::lock::Versioning::Enabled,
-            Some(&principal),
-        ))?
-        .map_err(engine_err)?;
-    }
     block_on(e.put_bucket_lifecycle(
         name,
         Some(app::templates::lifecycle(template)),
@@ -2415,6 +2482,46 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             instance_id,
             bucket,
             ..
+        }
+        | P::BucketConfigGetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketVersioningSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketLockSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketCleanupSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketCorsSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketTagsSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketAccessGetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketAccessSetRequest {
+            instance_id,
+            bucket,
+            ..
         } => Some((instance_id, bucket)),
         _ => None,
     }
@@ -2437,7 +2544,15 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::AclClearRequest { .. }
         | P::BucketSecurityGetRequest { .. }
         | P::BucketEncryptionSetRequest { .. }
-        | P::BucketPublicAccessBlockSetRequest { .. } => {
+        | P::BucketPublicAccessBlockSetRequest { .. }
+        | P::BucketConfigGetRequest { .. }
+        | P::BucketVersioningSetRequest { .. }
+        | P::BucketLockSetRequest { .. }
+        | P::BucketCleanupSetRequest { .. }
+        | P::BucketCorsSetRequest { .. }
+        | P::BucketTagsSetRequest { .. }
+        | P::BucketAccessGetRequest { .. }
+        | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
         }
         P::ObjectListRequest { .. }
@@ -2518,7 +2633,7 @@ fn serving_node(
         }
         P::SpaceCreateRequest { instance_id, spec } => {
             require(ctx, instance_id, "s3.admin")?;
-            new_bucket_node(ctx, instance_id, &spec.name, None)
+            new_bucket_node(ctx, instance_id, &spec.name, spec.node_id.as_deref())
         }
         _ => Ok(None),
     }
@@ -2702,7 +2817,15 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectPurgeRequest { instance_id, .. }
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
-        | P::ObjectTagsSetRequest { instance_id, .. } => RequestScope::Instance(instance_id),
+        | P::ObjectTagsSetRequest { instance_id, .. }
+        | P::BucketConfigGetRequest { instance_id, .. }
+        | P::BucketVersioningSetRequest { instance_id, .. }
+        | P::BucketLockSetRequest { instance_id, .. }
+        | P::BucketCleanupSetRequest { instance_id, .. }
+        | P::BucketCorsSetRequest { instance_id, .. }
+        | P::BucketTagsSetRequest { instance_id, .. }
+        | P::BucketAccessGetRequest { instance_id, .. }
+        | P::BucketAccessSetRequest { instance_id, .. } => RequestScope::Instance(instance_id),
         P::RemovedInstanceKeysListRequest {}
         | P::RemovedInstanceKeysExportRequest { .. }
         | P::RemovedInstanceKeysPurgeRequest { .. }
@@ -2762,7 +2885,15 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectPurgeResponse { .. }
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
-        | P::ObjectTagsSetResponse { .. } => RequestScope::Reply,
+        | P::ObjectTagsSetResponse { .. }
+        | P::BucketConfigGetResponse { .. }
+        | P::BucketVersioningSetResponse { .. }
+        | P::BucketLockSetResponse { .. }
+        | P::BucketCleanupSetResponse { .. }
+        | P::BucketCorsSetResponse { .. }
+        | P::BucketTagsSetResponse { .. }
+        | P::BucketAccessGetResponse { .. }
+        | P::BucketAccessSetResponse { .. } => RequestScope::Reply,
     }
 }
 
@@ -2802,8 +2933,7 @@ fn require_instance_org(
         Some(&app::local_node_id()),
     )
     .map_err(db_err)?;
-    Err(ProtocolError::new(
-        ProtocolErrorCode::PolicyDenied,
+    Err(other_organization(
         "the instance belongs to another organization",
     ))
 }
@@ -2836,7 +2966,20 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             name,
             owner_access_key_id,
             node_id: _,
-        } => bucket_create(ctx, instance_id, name, owner_access_key_id.as_deref())?,
+            versioning,
+            object_lock,
+            default_retention,
+        } => bucket_create(
+            ctx,
+            instance_id,
+            name,
+            owner_access_key_id.as_deref(),
+            &Keeping {
+                versioning: *versioning,
+                object_lock: *object_lock,
+                default_retention: default_retention.as_ref(),
+            },
+        )?,
         P::BucketDeleteRequest { instance_id, name } => bucket_delete(ctx, instance_id, name)?,
         P::KeyListRequest { instance_id } => key_list(ctx, instance_id)?,
         P::KeyCreateRequest { instance_id, spec } => key_create(ctx, instance_id, spec)?,
@@ -3121,6 +3264,62 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             version_id,
             tags,
         } => objects::tags_set(ctx, instance_id, bucket, key, version_id.as_deref(), tags)?,
+        P::BucketConfigGetRequest {
+            instance_id,
+            bucket,
+        } => settings::config_get(ctx, instance_id, bucket)?,
+        P::BucketVersioningSetRequest {
+            instance_id,
+            bucket,
+            enabled,
+        } => settings::versioning_set(ctx, instance_id, bucket, *enabled)?,
+        P::BucketLockSetRequest {
+            instance_id,
+            bucket,
+            object_lock,
+            default_retention,
+            confirm,
+        } => settings::lock_set(
+            ctx,
+            instance_id,
+            bucket,
+            *object_lock,
+            default_retention.as_ref(),
+            confirm.as_deref(),
+        )?,
+        P::BucketCleanupSetRequest {
+            instance_id,
+            bucket,
+            rules,
+        } => settings::cleanup_set(ctx, instance_id, bucket, rules)?,
+        P::BucketCorsSetRequest {
+            instance_id,
+            bucket,
+            rules,
+        } => settings::cors_set(ctx, instance_id, bucket, rules)?,
+        P::BucketTagsSetRequest {
+            instance_id,
+            bucket,
+            tags,
+        } => settings::tags_set(ctx, instance_id, bucket, tags)?,
+        P::BucketAccessGetRequest {
+            instance_id,
+            bucket,
+        } => settings::access_get(ctx, instance_id, bucket)?,
+        P::BucketAccessSetRequest {
+            instance_id,
+            bucket,
+            revision,
+            grants,
+            policy,
+        } => settings::access_set(
+            ctx,
+            instance_id,
+            bucket,
+            revision,
+            grants,
+            policy.as_deref(),
+        )?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -3176,7 +3375,15 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::ObjectPurgeResponse { .. }
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
-        | P::ObjectTagsSetResponse { .. } => {
+        | P::ObjectTagsSetResponse { .. }
+        | P::BucketConfigGetResponse { .. }
+        | P::BucketVersioningSetResponse { .. }
+        | P::BucketLockSetResponse { .. }
+        | P::BucketCleanupSetResponse { .. }
+        | P::BucketCorsSetResponse { .. }
+        | P::BucketTagsSetResponse { .. }
+        | P::BucketAccessGetResponse { .. }
+        | P::BucketAccessSetResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -3366,6 +3573,38 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3ObjectTagsSetRequest",
     "tentaflow_ws_handler_s3_object_tags_set"
+);
+s3_handler_entry!(
+    "S3BucketConfigGetRequest",
+    "tentaflow_ws_handler_s3_bucket_config_get"
+);
+s3_handler_entry!(
+    "S3BucketVersioningSetRequest",
+    "tentaflow_ws_handler_s3_bucket_versioning_set"
+);
+s3_handler_entry!(
+    "S3BucketLockSetRequest",
+    "tentaflow_ws_handler_s3_bucket_lock_set"
+);
+s3_handler_entry!(
+    "S3BucketCleanupSetRequest",
+    "tentaflow_ws_handler_s3_bucket_cleanup_set"
+);
+s3_handler_entry!(
+    "S3BucketCorsSetRequest",
+    "tentaflow_ws_handler_s3_bucket_cors_set"
+);
+s3_handler_entry!(
+    "S3BucketTagsSetRequest",
+    "tentaflow_ws_handler_s3_bucket_tags_set"
+);
+s3_handler_entry!(
+    "S3BucketAccessGetRequest",
+    "tentaflow_ws_handler_s3_bucket_access_get"
+);
+s3_handler_entry!(
+    "S3BucketAccessSetRequest",
+    "tentaflow_ws_handler_s3_bucket_access_set"
 );
 
 #[cfg(test)]

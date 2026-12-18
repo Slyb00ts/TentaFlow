@@ -1083,6 +1083,17 @@ pub(crate) fn load_public_access_block(c: &Connection) -> Result<Option<PublicAc
     .transpose()
 }
 
+const UNREADABLE: &str = "bucket configuration unreadable: ";
+
+/// The part of the bucket's settings that does not read, when that is what
+/// the error says.
+pub fn unreadable_part(e: &Error) -> Option<&str> {
+    match e {
+        Error::Internal(m) => m.strip_prefix(UNREADABLE),
+        _ => None,
+    }
+}
+
 pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     type Row = (
         String,
@@ -1123,7 +1134,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     )?;
     let unreadable = |what: &str| {
         tracing::error!("s3: bucket configuration unreadable ({what})");
-        Error::Internal(format!("bucket configuration unreadable: {what}"))
+        Error::Internal(format!("{UNREADABLE}{what}"))
     };
     let versioning = Versioning::parse(&v).ok_or_else(|| unreadable("versioning"))?;
     let object_lock = match lock {

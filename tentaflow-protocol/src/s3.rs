@@ -225,6 +225,14 @@ pub struct S3SpaceSpec {
     pub group_id: Option<String>,
     /// Owner: a service key's identity; `None` = the caller.
     pub owner_access_key_id: Option<String>,
+    /// The host that keeps the data, as in `BucketCreateRequest`.
+    #[serde(default)]
+    pub node_id: Option<String>,
+    /// As in `BucketCreateRequest`.
+    #[serde(default)]
+    pub object_lock: bool,
+    #[serde(default)]
+    pub default_retention: Option<S3DefaultRetention>,
 }
 
 /// A secret in transit: an access key's secret, shown once, or a key bundle
@@ -590,6 +598,119 @@ pub struct S3KeptVersion {
     pub reason: ErrorReason,
 }
 
+/// The retention a new file gets when its upload names none: exactly one of
+/// `days` and `years`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3DefaultRetention {
+    /// `GOVERNANCE` | `COMPLIANCE`.
+    pub mode: String,
+    pub days: Option<u32>,
+    pub years: Option<u32>,
+}
+
+/// One rule of the automatic cleanup (a lifecycle rule of the S3 API). It
+/// names the files it is about (`prefix`, `tags`, sizes; nothing = all) and
+/// at least one thing it removes.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3CleanupRule {
+    /// Its name, unique in the bucket.
+    pub id: String,
+    pub enabled: bool,
+    pub prefix: String,
+    /// Files with all of these tags.
+    #[serde(default)]
+    pub tags: Vec<S3Pair>,
+    /// Files larger than this many bytes.
+    #[serde(default)]
+    pub larger_than: Option<u64>,
+    /// Files smaller than this many bytes.
+    #[serde(default)]
+    pub smaller_than: Option<u64>,
+    /// Files this many days after they were written. With versions on the
+    /// file is marked as deleted and its version stays.
+    #[serde(default)]
+    pub expire_days: Option<u32>,
+    /// Files from this day on (midnight UTC); set through the S3 API.
+    #[serde(default)]
+    pub expire_date_ms: Option<i64>,
+    /// Marks of deleted files with no version left.
+    #[serde(default)]
+    pub expire_delete_markers: bool,
+    /// Previous versions this many days after they were replaced or deleted.
+    #[serde(default)]
+    pub noncurrent_days: Option<u32>,
+    /// Keeps this many newest previous versions whatever their age.
+    #[serde(default)]
+    pub noncurrent_keep: Option<u32>,
+    /// Uploads not finished this many days after they began.
+    #[serde(default)]
+    pub abort_uploads_days: Option<u32>,
+}
+
+/// Web pages that may use the bucket from a browser (a CORS rule). It gives
+/// nobody access by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3CorsRule {
+    #[serde(default)]
+    pub id: Option<String>,
+    /// `https://host[:port]`, at most one `*` in each.
+    pub origins: Vec<String>,
+    /// `GET`, `PUT`, `POST`, `DELETE`, `HEAD`.
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+    #[serde(default)]
+    pub expose_headers: Vec<String>,
+    #[serde(default)]
+    pub max_age_secs: Option<i32>,
+}
+
+/// The settings of a bucket that are saved one by one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3BucketConfig {
+    /// `off` | `enabled` | `suspended`.
+    pub versioning: String,
+    /// Versions can be kept from deletion. Never off again once on.
+    pub object_lock: bool,
+    pub default_retention: Option<S3DefaultRetention>,
+    /// Marked as an archive without personal data: COMPLIANCE is allowed.
+    pub compliance_archive: bool,
+    pub cleanup: Vec<S3CleanupRule>,
+    pub cors: Vec<S3CorsRule>,
+    pub tags: Vec<S3Pair>,
+    /// The tags TentaFlow keeps itself (`tentaflow:`); not for changing.
+    pub system_tags: Vec<S3Pair>,
+}
+
+/// The name of somebody a bucket's access list speaks of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SubjectName {
+    /// `user` | `group` | `key`, as in [`S3AclGrant`].
+    pub subject_type: String,
+    pub subject_id: String,
+    /// Empty for one that is gone.
+    pub name: String,
+    /// How many people are in the group.
+    pub members: Option<u64>,
+}
+
+/// Who may use a bucket: its access list and its policy, as one thing that
+/// is read and saved together.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3BucketAccess {
+    /// Names this state of both. A save gives it back, and is refused when
+    /// somebody changed either in the meantime.
+    pub revision: String,
+    /// `user:<id>` or `key:<api key uid>`; may do everything.
+    pub owner: String,
+    pub owner_name: Option<String>,
+    pub grants: Vec<S3AclGrant>,
+    pub names: Vec<S3SubjectName>,
+    /// JSON, for rights in a folder and conditions.
+    pub policy: Option<String>,
+    pub policy_is_public: bool,
+}
+
 /// S3 message family (request + response). ciborium encodes variants
 /// external-tagged by variant NAME: append only, never rename.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,6 +792,16 @@ pub enum S3Payload {
         /// node is not a host or cannot be reached.
         #[serde(default)]
         node_id: Option<String>,
+        /// Keeps previous versions.
+        #[serde(default)]
+        versioning: bool,
+        /// Versions can be kept from deletion; turns versions on.
+        #[serde(default)]
+        object_lock: bool,
+        /// Needs `object_lock`. COMPLIANCE is refused: a new bucket is not
+        /// marked as an archive yet.
+        #[serde(default)]
+        default_retention: Option<S3DefaultRetention>,
     },
     BucketCreateResponse {
         instance_id: String,
@@ -1234,7 +1365,8 @@ pub enum S3Payload {
         /// At most 7 days (604800).
         ttl_secs: u32,
         /// Origin of the console page that will use the link from its own
-        /// script; `None` for a link a person gives to somebody.
+        /// script; `None` for a link a person gives to somebody. A link
+        /// without it, or valid for more than an hour, is in the audit log.
         origin: Option<String>,
     },
     ObjectPresignResponse {
@@ -1355,6 +1487,101 @@ pub enum S3Payload {
         bucket: String,
         key: String,
         tags: Vec<S3Pair>,
+    },
+    // ---- bucket settings (S3-7) ----
+    // Each part is saved by itself; every answer carries all of them.
+    BucketConfigGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketConfigGetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// Keeps previous versions from now on, or stops keeping new ones (those
+    /// there are stay).
+    BucketVersioningSetRequest {
+        instance_id: String,
+        bucket: String,
+        enabled: bool,
+    },
+    BucketVersioningSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The lock that keeps versions from deletion, and the retention new
+    /// files get. The lock needs versions on and is never off again. A
+    /// COMPLIANCE retention is for an archive without personal data only and
+    /// needs `confirm`, the name of the bucket.
+    BucketLockSetRequest {
+        instance_id: String,
+        bucket: String,
+        object_lock: bool,
+        default_retention: Option<S3DefaultRetention>,
+        confirm: Option<String>,
+    },
+    BucketLockSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// All the rules of the automatic cleanup; none = nothing is removed.
+    BucketCleanupSetRequest {
+        instance_id: String,
+        bucket: String,
+        rules: Vec<S3CleanupRule>,
+    },
+    BucketCleanupSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    BucketCorsSetRequest {
+        instance_id: String,
+        bucket: String,
+        rules: Vec<S3CorsRule>,
+    },
+    BucketCorsSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The user's tags of the bucket; TentaFlow's own stay.
+    BucketTagsSetRequest {
+        instance_id: String,
+        bucket: String,
+        tags: Vec<S3Pair>,
+    },
+    BucketTagsSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    BucketAccessGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketAccessGetResponse {
+        instance_id: String,
+        bucket: String,
+        access: S3BucketAccess,
+    },
+    /// Saves the access list and the policy as a whole. Refused with
+    /// `access_changed`, and nothing saved, when `revision` is not the
+    /// current one. A changed policy needs `s3.admin`.
+    BucketAccessSetRequest {
+        instance_id: String,
+        bucket: String,
+        revision: String,
+        grants: Vec<S3AclGrant>,
+        policy: Option<String>,
+    },
+    BucketAccessSetResponse {
+        instance_id: String,
+        bucket: String,
+        access: S3BucketAccess,
     },
 }
 

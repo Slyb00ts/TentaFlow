@@ -280,6 +280,9 @@ pub(crate) struct BucketHandle {
     /// One delivery of the audit outbox at a time (an entry is delivered
     /// once per attempt, not once per concurrent caller).
     audit_delivery: tokio::sync::Mutex<()>,
+    /// One change of the policy at a time: who read it before changing it
+    /// compares and writes in one step.
+    policy_change: tokio::sync::Mutex<()>,
 }
 
 impl BucketHandle {
@@ -289,6 +292,7 @@ impl BucketHandle {
             db,
             settings: Mutex::new((0, None)),
             audit_delivery: tokio::sync::Mutex::new(()),
+            policy_change: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -1459,6 +1463,38 @@ impl Engine {
     /// refused while public access is blocked (the instance switch or the
     /// bucket's BlockPublicPolicy).
     pub async fn put_bucket_policy(
+        &self,
+        bucket: &str,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        self.store_bucket_policy(bucket, policy, principal).await
+    }
+
+    /// [`Self::put_bucket_policy`] for somebody who read the policy before
+    /// and changes it: `None`, and nothing done, when it is not `expected`
+    /// any more.
+    pub async fn replace_bucket_policy(
+        &self,
+        bucket: &str,
+        expected: Option<&str>,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<Option<BucketConfig>> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        let now = h.db.config().await?.policy;
+        if now.as_ref().map(|p| p.text.as_str()) != expected {
+            return Ok(None);
+        }
+        self.store_bucket_policy(bucket, policy, principal)
+            .await
+            .map(Some)
+    }
+
+    async fn store_bucket_policy(
         &self,
         bucket: &str,
         policy: Option<&str>,

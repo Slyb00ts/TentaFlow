@@ -40,6 +40,7 @@ fn t(
                     "bronze" | "silver" | "gold" => id,
                     "export" => "export",
                     "projects" => "project",
+                    "other" => "other",
                     _ => "source",
                 }
                 .to_string(),
@@ -63,6 +64,8 @@ pub fn all() -> Vec<S3SpaceTemplate> {
         t("projects", true, Some(500 * GIB), Some(30), None),
         // Exports leave the system; what stays expires after 30 days.
         t("export", false, Some(TIB), None, Some(30)),
+        // Any other files: no limit, and a month to take a mistake back.
+        t("other", true, None, Some(30), None),
     ]
 }
 

@@ -20599,15 +20599,35 @@ pub mod resource_permissions {
             .write()
             .map_err(|_| anyhow::anyhow!("resource_permissions: db lock poisoned"))?;
         let tx = conn.unchecked_transaction()?;
-        let affected = tx.execute(
+        clear_with_action_tx(
+            &tx,
+            resource_type,
+            resource_id,
+            subject_type,
+            subject_id,
+            action,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// [`clear_with_action`] inside the caller's transaction.
+    pub(crate) fn clear_with_action_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+        subject_type: &str,
+        subject_id: &str,
+        action: &str,
+    ) -> Result<()> {
+        tx.execute(
             "DELETE FROM resource_permissions
              WHERE resource_type = ?1 AND resource_id = ?2
                AND subject_type = ?3 AND subject_id = ?4 AND action = ?5",
             rusqlite::params![resource_type, resource_id, subject_type, subject_id, action],
         )?;
-        let _ = affected;
         super::record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
             super::resource_permission_resource_id_for_action(
                 resource_type,
@@ -20627,7 +20647,6 @@ pub mod resource_permissions {
             ),
             None,
         )?;
-        tx.commit()?;
         Ok(())
     }
 

@@ -1796,6 +1796,160 @@ pub fn s3_bucket_set_archive(
 // Access keys
 // ---------------------------------------------------------------------------
 
+/// One entry of a bucket's access list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AclRow {
+    /// `user` | `group` | `api_key`.
+    pub subject_type: String,
+    pub subject_id: String,
+    /// `read` | `write` | `admin`.
+    pub action: String,
+    /// `allow` | `deny`.
+    pub effect: String,
+}
+
+fn acl_rows(
+    conn: &rusqlite::Connection,
+    instance_id: &str,
+    bucket_id: &str,
+) -> Result<BTreeSet<AclRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT subject_type, subject_id, action, access_level FROM resource_permissions \
+         WHERE resource_type = ?1 AND resource_id = ?2",
+    )?;
+    let rows = stmt.query_map(
+        rusqlite::params![S3_BUCKET_ACL_TYPE, acl_resource_id(instance_id, bucket_id)],
+        |r| {
+            Ok(AclRow {
+                subject_type: r.get(0)?,
+                subject_id: r.get(1)?,
+                action: r.get(2)?,
+                effect: r.get(3)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The access list of a bucket.
+pub fn s3_acl_rows(pool: &DbPool, instance_id: &str, bucket_id: &str) -> Result<BTreeSet<AclRow>> {
+    acl_rows(&*acquire_read(pool)?, instance_id, bucket_id)
+}
+
+/// Puts one entry into a bucket's access list, with its audit entry.
+fn acl_put_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket: &str,
+    bucket_id: &str,
+    row: &AclRow,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<()> {
+    resource_permissions::set_with_action_tx(
+        tx,
+        S3_BUCKET_ACL_TYPE,
+        &acl_resource_id(instance_id, bucket_id),
+        &row.subject_type,
+        &row.subject_id,
+        &row.action,
+        &row.effect,
+    )?;
+    log_audit_tx(
+        tx,
+        actor_user_id,
+        Some(instance_id),
+        "s3.acl.set",
+        Some(&format!("s3_bucket:{bucket}")),
+        Some(&format!(
+            "{}:{} {} {}",
+            row.subject_type, row.subject_id, row.action, row.effect
+        )),
+        None,
+        node_id,
+    )?;
+    Ok(())
+}
+
+/// Turns the access list somebody read (`before`) into `after`. `false`, and
+/// nothing written, when it is not `before` any more or the bucket is gone.
+pub fn s3_acl_replace(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket: &DbS3Bucket,
+    before: &BTreeSet<AclRow>,
+    after: &BTreeSet<AclRow>,
+    actor_user_id: &str,
+    node_id: &str,
+) -> Result<bool> {
+    let written = with_writer_tx(pool, |tx| {
+        if !bucket_registered_tx(tx, instance_id, &bucket.bucket, &bucket.bucket_id)?
+            || acl_rows(tx, instance_id, &bucket.bucket_id)? != *before
+        {
+            return Ok(false);
+        }
+        let entry = |r: &AclRow| {
+            (
+                r.subject_type.clone(),
+                r.subject_id.clone(),
+                r.action.clone(),
+            )
+        };
+        let stays: BTreeSet<_> = after.iter().map(entry).collect();
+        for r in before.iter().filter(|r| !stays.contains(&entry(r))) {
+            resource_permissions::clear_with_action_tx(
+                tx,
+                S3_BUCKET_ACL_TYPE,
+                &acl_resource_id(instance_id, &bucket.bucket_id),
+                &r.subject_type,
+                &r.subject_id,
+                &r.action,
+            )?;
+            log_audit_tx(
+                tx,
+                Some(actor_user_id),
+                Some(instance_id),
+                "s3.acl.clear",
+                Some(&format!("s3_bucket:{}", bucket.bucket)),
+                Some(&format!("{}:{} {}", r.subject_type, r.subject_id, r.action)),
+                None,
+                Some(node_id),
+            )?;
+        }
+        for r in after.difference(before) {
+            acl_put_tx(
+                tx,
+                instance_id,
+                &bucket.bucket,
+                &bucket.bucket_id,
+                r,
+                Some(actor_user_id),
+                Some(node_id),
+            )?;
+        }
+        Ok(true)
+    })?;
+    if written {
+        bump_s3_generation();
+    }
+    Ok(written)
+}
+
+/// The name still stands for the bucket with this id.
+fn bucket_registered_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket: &str,
+    bucket_id: &str,
+) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_buckets \
+         WHERE instance_id = ?1 AND bucket = ?2 AND bucket_id = ?3)",
+        rusqlite::params![instance_id, bucket, bucket_id],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn s3_key_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3AccessKey>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(

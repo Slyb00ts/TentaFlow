@@ -601,9 +601,8 @@ impl CorePlatform {
     /// `...:group-id/<group id>`, `key/<access key>` (a key of this instance
     /// in that organization) to itself. The ids never change, so a rename
     /// keeps the policy's meaning and a name taken later inherits nothing.
-    /// The organization must be one this instance's keys belong to; `None`
-    /// when this instance does not know the principal (`:root` names nobody
-    /// in TentaFlow).
+    /// The organization must be the instance's; `None` when this instance
+    /// does not know the principal (`:root` names nobody in TentaFlow).
     fn bind_principal(&self, arn: &str) -> anyhow::Result<Option<String>> {
         let Some(rest) = arn.strip_prefix("arn:aws:iam::") else {
             return Ok(None);
@@ -611,6 +610,11 @@ impl CorePlatform {
         let Some((org, who)) = rest.split_once(':') else {
             return Ok(None);
         };
+        // Whether anybody has a key yet does not matter: the console writes
+        // policies before the first one is made.
+        if repo::s3_instance_org(&self.db, &self.instance_id)?.as_deref() != Some(org) {
+            return Ok(None);
+        }
         let conn = self
             .db
             .read()
@@ -619,14 +623,6 @@ impl CorePlatform {
             use rusqlite::OptionalExtension;
             Ok(conn.query_row(sql, params, |r| r.get(0)).optional()?)
         };
-        if one(
-            "SELECT org_id FROM s3_access_keys WHERE instance_id = ?1 AND org_id = ?2 LIMIT 1",
-            &[&self.instance_id, &org],
-        )?
-        .is_none()
-        {
-            return Ok(None);
-        }
         Ok(match who.split_once('/') {
             Some(("user", login)) => one(
                 "SELECT id FROM user_accounts WHERE username = ?1",
