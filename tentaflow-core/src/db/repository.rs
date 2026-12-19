@@ -16233,7 +16233,55 @@ pub fn list_sync_targets_for_resource(
     }
 }
 
+/// The policy of the organization itself wins. `ensure_default_core_sync_policies`
+/// seeds the core policies for the default organization only, so a core resource
+/// of another organization that has no policy of its own for it (enabled or not)
+/// takes the default organization's one: an organization made in the console then
+/// reaches the same nodes as the default one. Sender (`list_sync_targets_for_resource`)
+/// and receiver (`peer_target_allowed`) both decide here, so they agree without
+/// any rows of their own.
 fn get_effective_sync_policy_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+    resource_id: &str,
+) -> Result<Option<SyncPolicy>> {
+    if let Some(policy) =
+        enabled_org_sync_policy_with_conn(conn, org_id, addon_id, resource_type, resource_id)?
+    {
+        return Ok(Some(policy));
+    }
+    if addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+        || org_id == crate::services::org::DEFAULT_ORG_ID
+    {
+        return Ok(None);
+    }
+    let has_disabled_own: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sync_policies \
+             WHERE org_id = ?1 \
+               AND addon_id = ?2 \
+               AND (resource_type = ?3 OR resource_type = '') \
+               AND (resource_id = ?4 OR resource_id = ''))",
+        )?
+        .query_row(
+            rusqlite::params![org_id, addon_id, resource_type, resource_id],
+            |row| row.get(0),
+        )?;
+    if has_disabled_own {
+        return Ok(None);
+    }
+    enabled_org_sync_policy_with_conn(
+        conn,
+        crate::services::org::DEFAULT_ORG_ID,
+        addon_id,
+        resource_type,
+        resource_id,
+    )
+}
+
+fn enabled_org_sync_policy_with_conn(
     conn: &rusqlite::Connection,
     org_id: &str,
     addon_id: &str,

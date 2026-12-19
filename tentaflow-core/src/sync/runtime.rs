@@ -7390,6 +7390,123 @@ mod tests {
         });
     }
 
+    /// Regression (TB-08 S1): the core policies are seeded for the default
+    /// organization only, so an organization made in the console stayed on the
+    /// node it was made on: the sender had no target and the receiver no right
+    /// to apply. It and a change to it now reach the other node, while a policy
+    /// the organization sets for itself still keeps it at home.
+    #[test]
+    fn an_organization_made_on_one_node_reaches_the_other() {
+        with_tmp_home(|| {
+            let source = make_runtime(251);
+            let receiver = make_runtime(252);
+            trust_each_other(&source.runtime, &receiver.runtime);
+            for node in [&source.runtime, &receiver.runtime] {
+                repository::ensure_default_core_sync_policies(&node.db)
+                    .expect("default core policies");
+                for peer in [&source.runtime, &receiver.runtime] {
+                    repository::upsert_sync_node_identity(
+                        &node.db,
+                        &peer.local_node_id,
+                        "pub",
+                        "ed25519",
+                        "Node",
+                        "server",
+                        "trusted",
+                        None,
+                        "standard",
+                    )
+                    .expect("sync node");
+                }
+            }
+            let ship = || {
+                crate::sync::core_capture::drain_pending_core_captures_with(
+                    &source.runtime.db,
+                    256,
+                    |capture| {
+                        source
+                            .runtime
+                            .record_core_capture(capture)
+                            .map(|record| Some(record.op_id))
+                    },
+                )
+                .expect("drain captures");
+                for _ in 0..8 {
+                    let Some(push) = source
+                        .runtime
+                        .build_push_payload_for_target(&receiver.runtime.local_node_id, 256)
+                        .expect("push")
+                    else {
+                        break;
+                    };
+                    let ack = receiver
+                        .runtime
+                        .handle_push_payload(&source.runtime.local_node_id, push)
+                        .expect("handle push");
+                    source
+                        .runtime
+                        .handle_ack_payload(&receiver.runtime.local_node_id, ack)
+                        .expect("ack");
+                }
+            };
+            let name_on_receiver = |org_id: &str| {
+                crate::services::org::repo::get_organization(&receiver.runtime.db, org_id)
+                    .expect("read organization")
+                    .map(|org| org.name)
+            };
+            let rename = |org_id: &str, name: &str| {
+                let patch = crate::services::org::repo::OrgPatch {
+                    name: Some(name.to_string()),
+                    contact_email: None,
+                    dpo_contact: None,
+                    retention_policy_json: None,
+                    status: None,
+                };
+                crate::services::org::repo::update_organization(&source.runtime.db, org_id, &patch)
+                    .expect("rename organization");
+            };
+
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            ship();
+            assert_eq!(name_on_receiver(&org_id).as_deref(), Some("Klinika"));
+
+            rename(&org_id, "Klinika Główna");
+            ship();
+            assert_eq!(name_on_receiver(&org_id).as_deref(), Some("Klinika Główna"));
+
+            repository::upsert_sync_policy(
+                &source.runtime.db,
+                "policy-own-organization",
+                &org_id,
+                crate::sync::core_registry::CORE_SYNC_ADDON_ID,
+                Some("core.organization"),
+                None,
+                "local_only",
+                None,
+                None,
+                true,
+            )
+            .expect("own policy");
+            rename(&org_id, "Klinika Lokalna");
+            ship();
+            assert_eq!(
+                name_on_receiver(&org_id).as_deref(),
+                Some("Klinika Główna"),
+                "a policy of the organization itself wins over the default one"
+            );
+        });
+    }
+
     #[test]
     fn pull_redacts_unsubscribed_op_and_advances_chain() {
         // Regression for the per-node chain serving deadlock: one authority chain
