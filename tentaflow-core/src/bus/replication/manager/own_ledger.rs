@@ -89,8 +89,11 @@ impl ReplicationManager {
 
     /// Takes over `row`, which settles a change of the set this copy agreed to
     /// and which it has from another copy, maybe the one that leaves. Written
-    /// down before it is gone by, so that no record is acknowledged under a row
-    /// this node would not find after a restart.
+    /// down before it is gone by when the ledger takes it; when the write
+    /// fails, the row is gone by anyway and the write is tried again on the
+    /// lease tick (`record_rows_taken_over`). Until it lands, this copy does not
+    /// count as one that has the row: a leaving copy waits only for copies
+    /// whose database holds it.
     pub(super) async fn take_over_settled(&self, row: PartitionAssignment) {
         self.record_in_ledger(&row);
         self.apply_assignment(row).await;
