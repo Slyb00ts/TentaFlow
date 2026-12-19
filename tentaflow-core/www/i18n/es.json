@@ -13959,7 +13959,7 @@
       "fill_failed": "No todas las particiones recibieron sus copias.",
       "fill_failed_line": "Partición {partition}: {reason}",
       "filled_title": "Se están completando las copias",
-      "filled_text": "{count} {n|partición del topic {topic} recibió|particiones del topic {topic} recibieron|particiones del topic {topic} recibieron} copias nuevas. Cuentan para las confirmaciones cuando se ponen al día con el node principal.",
+      "filled_text": "{count} {n|partición|particiones} del topic {topic} {n|recibió|recibieron} copias nuevas. Cuentan para las confirmaciones cuando se ponen al día con el node principal.",
       "blocked_just_moved": "El rol de nodo principal de este topic se movió hace un momento. Podrás cambiarlo de nuevo tras actualizar la página.",
       "blocked_loading": "Esperando el estado de las copias de esta partición.",
       "blocked_checking": "Consultando al nodo líder qué nodo tiene una copia sincronizada.",

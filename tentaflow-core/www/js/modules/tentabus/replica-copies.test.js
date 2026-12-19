@@ -23,6 +23,7 @@ const { shortOfCopies, computeAlerts } = await import('./alerts.js');
 const { fillPlan, openFillCopies, runFill } = await import('./partitions.js');
 const { shortCopiesHtml } = await import('./topic-detail.js');
 const { drawOverview } = await import('./overview.js');
+const { T } = await import('./format.js');
 
 const norm = (s) => String(s).replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -367,4 +368,13 @@ test('the topic notice offers "Uzupełnij kopie" to an administrator only', () =
   assert.ok(host.querySelector('[data-go="fill-copies"]'));
   host.innerHTML = shortCopiesHtml(short, false);
   assert.equal(host.querySelector('[data-go="fill-copies"]'), null);
+});
+
+test('the notice after filling the copies names the topic in a whole sentence', () => {
+  // Regression (TB-08): the topic sat inside the plural forms and the notice showed them raw.
+  assert.equal(
+    T('partitions.filled_text', { count: '3', n: 3, topic: 'zlecenia-rtg' }),
+    '3 partycje topiku zlecenia-rtg dostały nowe kopie. Liczą się do potwierdzeń, gdy dogonią node prowadzący.',
+  );
+  assert.match(T('partitions.filled_text', { count: '1', n: 1, topic: 'orders' }), /^1 partycja topiku orders dostała nowe kopie\./);
 });

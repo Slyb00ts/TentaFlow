@@ -13959,7 +13959,7 @@
       "fill_failed": "Not every partition got its copies.",
       "fill_failed_line": "Partition {partition}: {reason}",
       "filled_title": "Copies are being added",
-      "filled_text": "{count} {n|partition of topic {topic} got|partitions of topic {topic} got|partitions of topic {topic} got} new copies. They count toward confirmations once they catch up with the leading node.",
+      "filled_text": "{count} {n|partition|partitions} of topic {topic} got new copies. They count toward confirmations once they catch up with the leading node.",
       "blocked_just_moved": "Leadership of this topic was moved a moment ago. You can change it again after refreshing the page.",
       "blocked_loading": "Waiting for the state of this partition’s copies.",
       "blocked_checking": "Checking with the leading node which node has an in-sync copy.",

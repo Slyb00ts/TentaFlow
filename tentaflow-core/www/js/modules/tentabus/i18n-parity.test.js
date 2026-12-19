@@ -5,7 +5,8 @@
 // uses the words the owner banned from the screen: "DLQ" (it is
 // "Nieprzetworzone wiadomości"), "węzeł" (it is "node"), the technical names
 // of consumer groups / field policies / the schema registry, or markers of
-// what is new or coming.
+// what is new or coming. A plural form holds no other placeholder: the
+// interpolation picks the forms first and would leave it raw on screen.
 // =============================================================================
 
 import { WWW_ROOT } from './_test-setup.js';
@@ -31,3 +32,10 @@ test('the tentabus namespace has the same key set in all five locales', () => {
   }
 });
 
+test('no plural form of a tentabus text holds another placeholder', () => {
+  // Regression (TB-08): "3 partycja topiku {topic dostała|partycje topiku zlecenia-rtg dostały|...}" after filling copies.
+  for (const l of LOCALES) {
+    const nested = entries(l).filter(([, v]) => /\{\w+\|[^}]*\{/.test(String(v))).map(([k]) => k);
+    assert.deepEqual(nested, [], `plural forms with a placeholder inside in ${l}`);
+  }
+});
