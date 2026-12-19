@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use futures::future::LocalBoxFuture;
 use parking_lot::Mutex;
 use tentaflow_bus::disk::SimulatedDisk;
 use tentaflow_bus::{BatchBuilder, BatchView, Partition, RecordInput};
@@ -42,6 +43,7 @@ use crate::bus::ReplicationCoordinator;
 mod ledger;
 mod network;
 mod node;
+mod scenarios;
 
 const INSTANCE: &str = "tentabus-00000001";
 const ORG: &str = "org-1";
@@ -686,6 +688,10 @@ struct Run {
     leaning: Leaning,
 }
 
+/// What happens in a directed run, in order, on the nodes a, b and c with a
+/// copy each. `None` when something it waits for did not come about.
+type Scenario = for<'a> fn(&'a Run) -> LocalBoxFuture<'a, Option<()>>;
+
 impl Run {
     fn any_node(&self) -> usize {
         roll(self.world.names.len() as u64) as usize
@@ -1319,19 +1325,34 @@ struct Outcome {
     removed: u64,
     /// Logs whose cut was stopped halfway.
     cut_short: u64,
+    /// The scenario came to its end.
+    played: bool,
 }
 
-async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
+async fn run(
+    seed: u64,
+    stores: FollowerStores,
+    root: PathBuf,
+    scenario: Option<Scenario>,
+) -> Outcome {
     let _simulation = Machine::install(seed);
-    let nodes = 3 + roll(3) as usize;
-    let copies = 1 + roll(nodes as u64) as usize;
+    let (nodes, copies) = match scenario {
+        Some(_) => (3, 3),
+        None => {
+            let nodes = 3 + roll(3) as usize;
+            (nodes, 1 + roll(nodes as u64) as usize)
+        }
+    };
     let mut names: Vec<String> = ["a", "b", "c", "d", "e"][..nodes]
         .iter()
         .map(|name| name.to_string())
         .collect();
-    // The first leader is not always the one that wins every tie.
-    for at in (1..nodes).rev() {
-        names.swap(at, roll(at as u64 + 1) as usize);
+    // The first leader is not always the one that wins every tie. A scenario
+    // names its nodes.
+    if scenario.is_none() {
+        for at in (1..nodes).rev() {
+            names.swap(at, roll(at as u64 + 1) as usize);
+        }
     }
     let configured_rf = copies as u32 + roll(2) as u32 * roll((nodes - copies) as u64 + 1) as u32;
     let world = Arc::new(World {
@@ -1396,7 +1417,15 @@ async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
     drop(creator);
 
     let run = Run { world, leaning };
-    let _ = run.chaos().await && run.recover().await;
+    let mut played = false;
+    let whole = match scenario {
+        Some(scenario) => {
+            played = scenario(&run).await.is_some();
+            run.world.broken().is_none()
+        }
+        None => run.chaos().await,
+    };
+    let _ = whole && run.recover().await;
     let world = &run.world;
     world.observe();
     if let Some(panic) = seam::simulated::current().and_then(|machine| machine.panicked()) {
@@ -1431,6 +1460,7 @@ async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
         grew,
         removed: world.removed.load(Ordering::SeqCst),
         cut_short: world.cut_short.load(Ordering::SeqCst),
+        played,
     };
     drop(history);
     outcome
@@ -1460,7 +1490,7 @@ fn open_stores(dir: &std::path::Path) -> FollowerStores {
     }
 }
 
-fn run_seed(seed: u64, stores: &FollowerStores) -> Outcome {
+fn run_seed(seed: u64, stores: &FollowerStores, scenario: Option<Scenario>) -> Outcome {
     let root = tempfile::Builder::new()
         .prefix("tentabus-sim-")
         .tempdir_in(scratch())
@@ -1470,7 +1500,8 @@ fn run_seed(seed: u64, stores: &FollowerStores) -> Outcome {
         .start_paused(true)
         .build()
         .expect("a runtime");
-    let outcome = runtime.block_on(run(seed, stores.clone(), root.path().to_path_buf()));
+    let root_dir = root.path().to_path_buf();
+    let outcome = runtime.block_on(run(seed, stores.clone(), root_dir, scenario));
     drop(runtime);
     for disk in &outcome.disks {
         disk.remove();
@@ -1526,7 +1557,7 @@ fn run_seeds(first: u64, count: u64) {
                         return;
                     }
                     running.lock().insert(seed, std::time::Instant::now());
-                    let outcome = run_seed(seed, &stores);
+                    let outcome = run_seed(seed, &stores, None);
                     running.lock().remove(&seed);
                     acknowledged.fetch_add(outcome.acknowledged as u64, Ordering::SeqCst);
                     epochs.fetch_add(outcome.epochs as u64, Ordering::SeqCst);
@@ -1588,7 +1619,7 @@ fn a_seed_always_runs_the_same_way() {
     let store_dir = tempfile::tempdir_in(scratch()).expect("a directory for the stores");
     let stores = open_stores(store_dir.path());
     for seed in 1..=10 {
-        let (first, again) = (run_seed(seed, &stores), run_seed(seed, &stores));
+        let [first, again] = [(); 2].map(|()| run_seed(seed, &stores, None));
         let parted = first
             .trace
             .iter()

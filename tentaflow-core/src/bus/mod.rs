@@ -2182,7 +2182,7 @@ fn check_readable_role(
 /// The offset a read stops at. A leader shows what its high watermark
 /// covers. A replica shows less: under `acks=leader` (and at RF=2) the
 /// leader's watermark runs ahead of any majority, while a replica can be cut
-/// back to its `committed_offset` (`kept_end`), so only what is below that is
+/// back to its `committed_offset` (`kept_end_in`), so only what is below that is
 /// certain to survive a failover.
 fn served_by_of(replica: bool) -> ReadServedBy {
     if replica {

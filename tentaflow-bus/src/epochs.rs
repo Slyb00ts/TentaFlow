@@ -124,6 +124,16 @@ impl EpochTable {
         Some((self.entries[idx].1, end))
     }
 
+    /// The entries that hold the records of a log ending at `log_end`, from the
+    /// one with the record right below `offset` on. A claim is left out: it
+    /// holds no record.
+    pub fn records_from(&self, offset: u64, log_end: u64) -> Vec<(u32, u64)> {
+        let starting_below = |end: u64| self.entries.partition_point(|&(_, start)| start < end);
+        let to = starting_below(log_end);
+        let from = starting_below(offset).saturating_sub(1).min(to);
+        self.entries[from..to].to_vec()
+    }
+
     /// The table after a record of `epoch` lands at `offset` (the log
     /// end), or `None` when the table does not change (same epoch as the
     /// last entry). An epoch below the last record's is refused: records of
@@ -313,6 +323,17 @@ mod tests {
         assert_eq!(fed, table(&[(3, 2)]));
         assert_eq!(fed.span_of(3, 8), Some((2, 8)));
         assert_eq!(EpochTable::decode(&fed.encode()), Some(fed));
+    }
+
+    #[test]
+    fn the_records_from_an_offset_on_begin_with_the_one_below_it() {
+        let t = table(&[(2, 3), (5, 6), (7, 9)]);
+        assert_eq!(t.records_from(6, 12), [(2, 3), (5, 6), (7, 9)]);
+        assert_eq!(t.records_from(7, 12), [(5, 6), (7, 9)]);
+        assert_eq!(t.records_from(12, 12), [(7, 9)]);
+        assert_eq!(t.records_from(2, 12), t.entries(), "epoch 0 has no entry");
+        assert_eq!(t.records_from(9, 9), [(5, 6)], "a claim holds no record");
+        assert_eq!(table(&[]).records_from(0, 0), []);
     }
 
     #[test]

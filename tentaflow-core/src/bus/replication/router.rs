@@ -594,6 +594,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         follower_log_epoch: None,
                         follower_committed: None,
                         bus_features: frames::LOCAL_BUS_FEATURES,
+                        follower_epochs: None,
                     };
                     let _ = frames::write_frame(&mut send, &ReplFrame::HelloAck(ack)).await;
                 }

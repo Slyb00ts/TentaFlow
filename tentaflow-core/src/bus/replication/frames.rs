@@ -258,21 +258,29 @@ pub struct ReplHelloAck {
     /// read BEFORE it stamped this Hello's epoch (`follower_epoch` is
     /// after). A log of another epoch than the leader's may diverge from the
     /// leader's chain below the leader's `leo` too, so the leader cuts it
-    /// back to its `hw` (`election::LogPosition::kept_end`). A claim
+    /// where the two part (`election::LogPosition::kept_end_in`). A claim
     /// (`tentaflow_bus::epochs`) is left out: it holds no record, and the
     /// first record the leader feeds at its offset replaces it. Appended:
     /// `None` from a follower that predates it, which is judged by offsets
     /// alone as before.
     #[serde(default)]
     pub follower_log_epoch: Option<u32>,
-    /// The follower's `Partition::committed_offset`, the bound a log of
-    /// another epoch is cut back to. Appended: `None` from a follower that
-    /// predates it, which is judged by `follower_hw`.
+    /// The follower's `Partition::committed_offset`: every record below it is
+    /// on a majority, so no cut reaches there. Appended: `None` from a
+    /// follower that predates it, which is judged by `follower_hw`.
     #[serde(default)]
     pub follower_committed: Option<u64>,
     /// As `ReplHello::bus_features`, for the follower.
     #[serde(default)]
     pub bus_features: u32,
+    /// The epochs of the follower's records from its last committed one on,
+    /// as `(epoch, first offset)` (`Partition::record_epochs_from`). Records
+    /// above the committed offset may be acknowledged too, the follower only
+    /// has not heard of it, and the leader finds here up to where its own log
+    /// holds them. Appended: `None` from a follower that predates it, of which
+    /// the leader knows only the last epoch.
+    #[serde(default)]
+    pub follower_epochs: Option<Vec<(u32, u64)>>,
 }
 
 /// Why a follower refused a `ReplHello` (PLAN-M2 §1b). `Deserialize` is
@@ -1535,6 +1543,7 @@ mod tests {
             follower_log_epoch: None,
             follower_committed: None,
             bus_features: 0,
+            follower_epochs: None,
         }
     }
 
@@ -1693,7 +1702,10 @@ mod tests {
         )
         .unwrap()
         {
-            ReplFrame::HelloAck(a) => assert_eq!(a.bus_features, 0),
+            ReplFrame::HelloAck(a) => {
+                assert_eq!(a.bus_features, 0);
+                assert_eq!(a.follower_epochs, None);
+            }
             other => panic!("expected HelloAck, got {other:?}"),
         }
 
@@ -1707,7 +1719,13 @@ mod tests {
         }
         let mut featured_ack = hello_ack(None);
         featured_ack.bus_features = BUS_FEATURE_PRODUCE_FORWARD;
-        assert!(decode_cbor::<HelloAckBefore>(&encode_cbor(&featured_ack).unwrap()).is_ok());
+        featured_ack.follower_epochs = Some(vec![(7, 40), (71, 98)]);
+        let bytes = encode_cbor(&featured_ack).unwrap();
+        assert!(decode_cbor::<HelloAckBefore>(&bytes).is_ok());
+        match decode_frame(KIND_HELLO_ACK, &bytes, Bytes::new()).unwrap() {
+            ReplFrame::HelloAck(a) => assert_eq!(a, featured_ack),
+            other => panic!("expected HelloAck, got {other:?}"),
+        }
     }
 
     fn forward_request() -> ProduceForward {

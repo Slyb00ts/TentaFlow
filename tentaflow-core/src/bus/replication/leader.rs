@@ -716,6 +716,10 @@ impl PartitionLeader {
     /// that holds acknowledged records this log lacks and is left to refuse
     /// the cut.
     ///
+    /// No exception to "a leader never orders away a record its own chain
+    /// holds": what this chain has above `start_leo` was written after it, so
+    /// the follower's record there is another one under the same name.
+    ///
     /// A follower counts as fed only once nothing is left to cut: at once
     /// when no cut applies, otherwise when it acknowledged a position that
     /// shows the `Truncate` applied (`note_cut_applied`). A stream that drops
@@ -1735,9 +1739,16 @@ where
 
     // K-M2-1 truncate-on-divergence. What this replica holds becomes visible
     // here, in what its ack reports, and it is cut back BEFORE the first feed
-    // by the election's own rule (`LogPosition::kept_end`). Nowhere else: a cut
-    // worked out from what the replica told the election would reach it after
-    // this, and take away records it holds and may have acknowledged since.
+    // to where the two logs part (`LogPosition::kept_end_in`). Nowhere else: a
+    // cut worked out from what the replica told the election would reach it
+    // after this, and take away records it holds and may have acknowledged
+    // since.
+    //
+    // The rule: a leader never orders away a record that its own chain holds
+    // at the same offset and epoch. The replica may be one of the majority that
+    // acknowledged it, whether it has heard so or not, and between the cut and
+    // the feed the record would be on one disk fewer than a write answered as
+    // stored was.
     //
     // - a log written under this leader's epoch is a prefix or an extension
     //   of this chain; anything above our own `leo` is outside it, and
@@ -1745,21 +1756,21 @@ where
     //   arrives as an `OffsetGap` - an endless reconnect loop;
     // - a log written under ANOTHER epoch may differ from this chain below
     //   our `leo` as well (an old leader's tail at the offsets this term
-    //   wrote its own records to), which no offset comparison can see, so it
-    //   goes back to its own committed offset - every record below that is
-    //   on a majority, this chain included - and is fed again from there.
-    //   Unless this chain holds records of the follower's last epoch: those
-    //   are one leader's, so it agrees with this chain up to where they end
-    //   (`LogPosition::kept_end_in`), and only what lies past that goes. A
-    //   replica that was ahead of its committed offset by records this leader
-    //   holds too is not cut back to be fed what it had.
+    //   wrote its own records to), which no offset comparison can see. The
+    //   epochs it reports can: it agrees with this chain up to where the
+    //   records of the latest epoch both hold run out, and only what lies past
+    //   that goes;
+    // - with no epoch in common it goes back to its own committed offset -
+    //   every record below that is on a majority, this chain included - and is
+    //   fed again from there.
     //
     // Epochs here are RECORD epochs (`Partition::record_epoch`) on both
     // sides, the epoch the last record was written under - not the term a
     // Hello stamped, and not a claim (`tentaflow_bus::epochs`): a claim holds
     // no record to diverge, and the first record fed at its offset replaces
-    // it. A follower from before `follower_log_epoch` is judged by offsets
-    // alone, one from before `follower_committed` by its `hw`.
+    // it. A follower from before `follower_epochs` names only its last epoch,
+    // one from before `follower_log_epoch` is judged by offsets alone, one from
+    // before `follower_committed` by its `hw`.
     //
     // A replica whose committed offset is past our `leo` holds acknowledged
     // records this leader lacks. It refuses the `Truncate`
@@ -1777,7 +1788,10 @@ where
         leo: ack.follower_leo,
         committed: ack.follower_committed.unwrap_or(ack.follower_hw),
     };
-    let mut kept = follower_log.kept_end_in(&authority, leader.epoch_span(follower_log.epoch));
+    let held = ack
+        .follower_epochs
+        .unwrap_or_else(|| vec![(follower_log.epoch, 0)]);
+    let mut kept = follower_log.kept_end_in(&authority, &held, |epoch| leader.epoch_span(epoch));
     if let Some(to) = leader.previous_incarnation_cut(&follower_node_id, &follower_log) {
         kept = kept.min(to);
     }
@@ -2241,6 +2255,7 @@ mod tests {
                 follower_log_epoch: None,
                 follower_committed: None,
                 bus_features: 0,
+                follower_epochs: None,
             }),
         )
         .await
@@ -2291,6 +2306,7 @@ mod tests {
                 follower_log_epoch: Some(TEST_EPOCH - 1),
                 follower_committed: None,
                 bus_features: 0,
+                follower_epochs: None,
             }),
         )
         .await
@@ -2311,6 +2327,60 @@ mod tests {
             .follower_state("f1")
             .expect("follower registered at handshake");
         assert_eq!(fs.leo, 1);
+
+        drop(foll_r);
+        drop(foll_w);
+        let _ = handle.await;
+    }
+
+    /// A follower that led a term nobody heard of: records this chain holds
+    /// too, its own on top. It is cut to where the two logs part, not back to
+    /// its committed offset: the records between may be acknowledged, with
+    /// this follower one of the copies that hold them.
+    #[tokio::test]
+    async fn a_follower_that_reports_its_epochs_keeps_what_this_chain_holds_too() {
+        let part = temp_partition("rejoin-own-term");
+        part.set_hw_tracking(HwTracking::Manual);
+        part.set_leader_epoch(TEST_EPOCH - 2).unwrap();
+        for _ in 0..3 {
+            part.append_batch_async(one_record_batch(TEST_EPOCH - 2))
+                .await
+                .unwrap();
+        }
+        part.set_leader_epoch(TEST_EPOCH).unwrap();
+        let leader = make_leader(part, &["leader", "f1"], Acks::Quorum, fast_config());
+        let ((leader_r, leader_w), (mut foll_r, mut foll_w)) = split_duplex();
+        let leader2 = leader.clone();
+        let handle = tokio::spawn(async move {
+            run_follower_stream(leader2, "f1".into(), leader_r, leader_w, None, None).await
+        });
+
+        let _hello = read_frame(&mut foll_r).await.unwrap();
+        write_frame(
+            &mut foll_w,
+            &ReplFrame::HelloAck(ReplHelloAck {
+                accepted: true,
+                follower_leo: 5,
+                follower_hw: 1,
+                follower_epoch: TEST_EPOCH,
+                environment: NodeEnvironment::Prod,
+                reject: None,
+                follower_log_epoch: Some(TEST_EPOCH - 1),
+                follower_committed: Some(1),
+                bus_features: 0,
+                follower_epochs: Some(vec![(TEST_EPOCH - 2, 0), (TEST_EPOCH - 1, 3)]),
+            }),
+        )
+        .await
+        .unwrap();
+        match next_frame_where(&mut foll_r, "the cut", |f| {
+            matches!(f, ReplFrame::Truncate(_))
+        })
+        .await
+        {
+            ReplFrame::Truncate(t) => assert_eq!(t.to_offset, 3),
+            other => panic!("expected Truncate, got {other:?}"),
+        }
 
         drop(foll_r);
         drop(foll_w);
@@ -2410,6 +2480,7 @@ mod tests {
                 follower_log_epoch: Some(TEST_EPOCH - 1),
                 follower_committed: Some(3),
                 bus_features: 0,
+                follower_epochs: None,
             }),
         )
         .await

@@ -1436,6 +1436,7 @@ fn reject_ack(environment: NodeEnvironment, reject: ReplReject) -> ReplHelloAck 
         follower_log_epoch: None,
         follower_committed: None,
         bus_features: frames::LOCAL_BUS_FEATURES,
+        follower_epochs: None,
     }
 }
 
@@ -4012,7 +4013,7 @@ impl ReplicationManager {
             // behind (its own commits are saved now and then, and a leader
             // learns what its predecessors committed only once its own term
             // is). The next leader cuts what its log does not have
-            // (`LogPosition::kept_end`); until then the tail counts for what
+            // (`LogPosition::kept_end_in`); until then the tail counts for what
             // it is, the end of a log of its epoch (`LogPosition::rank`).
             let Some(assignment) = self.registry.get(&key).map(|e| e.assignment.clone()) else {
                 return;
@@ -6929,7 +6930,7 @@ impl ReplicationManager {
     /// `TRANSFER_CATCH_UP_MAX`) until it has that whole log: without that a
     /// target that is behind takes over a log missing records the leader
     /// acknowledged (`acks=leader`), and the old leader cuts its own tail to
-    /// match (`election::LogPosition::kept_end`). A target that does not catch
+    /// match (`election::LogPosition::kept_end_in`). A target that does not catch
     /// up is refused with `TransferTargetBehind` and the writes are opened
     /// again, as they are for any failure before the row is proposed.
     ///
@@ -9445,6 +9446,7 @@ mod tests {
                 follower_log_epoch: None,
                 follower_committed: None,
                 bus_features: 0,
+                follower_epochs: None,
             };
             // `spawn` is sync and the frame write is not, so the ack goes out
             // on its own task - the same shape the real factory has (it hands

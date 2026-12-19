@@ -3027,6 +3027,16 @@ impl Partition {
         self.record_end().0
     }
 
+    /// Which epochs the records from the one right below `offset` on were
+    /// written in, as `(epoch, first offset)` (`EpochTable::records_from`), and
+    /// `log_end_offset`, read as one. What a replica tells its leader, which
+    /// looks for the place where the two logs part.
+    pub fn record_epochs_from(&self, offset: u64) -> (Vec<(u32, u64)>, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        (epochs.records_from(offset, log_end), log_end)
+    }
+
     /// Stamps a claim (`epochs.rs`) that this log is a prefix of the chain
     /// of `epoch`'s leader and ends where that leader's own records begin,
     /// at `at`. Only a replica that knows it: the serving leader of `epoch`

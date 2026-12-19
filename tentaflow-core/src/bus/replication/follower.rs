@@ -620,11 +620,12 @@ where
     }
 
     // The stamp fences older leaders; it says nothing about the records
-    // here, whose epoch (`Partition::log_epoch`) is what the leader
-    // reconciles by - and stays what it was until the leader's first batch
-    // or its Truncate lands, however often this stream is re-established.
+    // here, whose epochs are what the leader reconciles by - and stay what
+    // they were until the leader's first batch or its Truncate lands, however
+    // often this stream is re-established.
     partition.set_leader_epoch(hello.leader_epoch)?;
-    let (record_epoch, log_end) = partition.record_end();
+    let committed = partition.committed_offset();
+    let (epochs, log_end) = partition.record_epochs_from(committed);
     let ack = ReplHelloAck {
         accepted: true,
         follower_leo: log_end,
@@ -632,9 +633,10 @@ where
         follower_epoch: partition.leader_epoch(),
         environment: local_env,
         reject: None,
-        follower_log_epoch: Some(record_epoch),
-        follower_committed: Some(partition.committed_offset()),
+        follower_log_epoch: Some(epochs.last().map_or(0, |&(epoch, _)| epoch)),
+        follower_committed: Some(committed),
         bus_features: LOCAL_BUS_FEATURES,
+        follower_epochs: Some(epochs),
     };
     write_frame(&mut writer, &ReplFrame::HelloAck(ack)).await?;
 
@@ -1029,6 +1031,7 @@ async fn reject_hello<W: AsyncWrite + Unpin>(
         follower_log_epoch: None,
         follower_committed: None,
         bus_features: LOCAL_BUS_FEATURES,
+        follower_epochs: None,
     };
     write_frame(writer, &ReplFrame::HelloAck(ack)).await?;
     Ok(FollowerExit::HelloRejected {

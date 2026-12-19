@@ -15,12 +15,15 @@
 //           starts from ITS OWN persisted `hw`, never `min(leo of ISR)`
 //           (that would move `hw` backwards past records a consumer already
 //           read). `Truncate` cuts a replica back only to what it keeps
-//           under the new leader (`LogPosition::kept_end`): a tail past the
-//           leader's `leo` in the leader's own epoch, everything above its
-//           own `hw` in any other (in practice: the old leader, rejoining
-//           with an un-replicated tail). The leader's handshake does it, the
-//           one place that sees the log as it is (`leader::run_follower_stream`),
-//           never the election, whose replies are old by the time it wins.
+//           under the new leader (`LogPosition::kept_end_in`): up to where
+//           its log and the leader's part (in practice: the old leader,
+//           rejoining with an un-replicated tail). A leader never orders away
+//           a record that its own chain holds at the same offset and epoch:
+//           the record may be acknowledged with this very replica counted, and
+//           until it is fed again the leader would hold one copy too few of
+//           it. The leader's handshake does it, the one place that sees the
+//           log as it is (`leader::run_follower_stream`), never the election,
+//           whose replies are old by the time it wins.
 //   K-M2-2: `min_isr_required(rf) = floor(rf/2)+1`, computed from the
 //           REPLICA SET, not the (fast-shrinking) ISR - so `acks=quorum`
 //           never silently degrades to `acks=leader` as ISR shrinks.
@@ -219,40 +222,59 @@ impl LogPosition {
         (self.epoch, self.leo)
     }
 
-    /// How much of this replica's log a new leader at `leader` keeps. A log
-    /// last written in the leader's own epoch is a prefix or an extension of
-    /// the leader's chain, so only a tail past the leader's `leo` goes. A log
-    /// of another epoch may diverge from the leader's anywhere above the
-    /// offset it knew committed, so it goes back to its own committed
-    /// offset: every record below it is on a majority, and a leader chosen
-    /// from a majority of replies that ranks at least as high as each of
-    /// them holds all of those (Raft's election restriction).
+    /// How much of this replica's log is sure to stay under a new leader at
+    /// `leader`, from the two ends alone. A log last written in the leader's
+    /// own epoch is a prefix or an extension of the leader's chain, so only a
+    /// tail past the leader's `leo` goes. A log of another epoch may part from
+    /// the leader's anywhere above the offset it knew committed, so no more
+    /// than that is sure: every record below it is on a majority, and a leader
+    /// chosen from a majority of replies that ranks at least as high as each
+    /// of them holds all of those (Raft's election restriction).
     ///
     /// Never below `self.committed` while `leader.leo` reaches it - which is
     /// what an election guarantees (`PromotionState::step` abandons against
     /// any reply committed past the winner's `leo`) and what a replica
     /// enforces (`BusError::TruncateBelowCommitted`).
+    ///
+    /// A lower bound, for an election choosing its in-sync set. The cut itself
+    /// goes by `kept_end_in`.
     pub fn kept_end(&self, leader: &LogPosition) -> u64 {
-        self.kept_end_in(leader, None)
+        self.kept_end_in(leader, &[], |_| None)
     }
 
-    /// `kept_end`, given where the leader's chain holds the records of this
-    /// log's last epoch (`Partition::epoch_span`): `[start, end)`. Records of
-    /// one epoch are one leader's, written once each, so a log that has any
-    /// record of that epoch agrees with the leader's chain up to where the
-    /// leader's records of it end, and only what lies past that diverges. A
-    /// follower that was a few records ahead of its committed offset when its
-    /// leader went, and whose records the new leader holds as well, keeps
-    /// them. `None` (or a log with no record in that span) judges as
-    /// `kept_end` always did.
-    pub fn kept_end_in(&self, leader: &LogPosition, leader_span: Option<(u64, u64)>) -> u64 {
+    /// Where this log and the leader's part, which is what a leader at
+    /// `leader` cuts this replica back to. `held` is what the replica says of
+    /// its records above its committed offset (`Partition::record_epochs_from`)
+    /// and `span_of` where the leader's chain holds the records of an epoch
+    /// (`Partition::epoch_span`): `[start, end)`.
+    ///
+    /// Records of one epoch are one leader's, written once each on top of one
+    /// prefix, so two logs that both hold records of it agree up to where the
+    /// first of them runs out of those. Past the highest epoch both hold they
+    /// share nothing. The replica's last epoch alone does not tell: one that
+    /// led a term nobody heard of has its own records on top of a tail the
+    /// leader holds too, acknowledged perhaps without this replica knowing.
+    ///
+    /// Without an epoch both hold - a replica that says nothing of its own, or
+    /// records from before epochs were kept - the committed offset is all
+    /// that is sure, as in `kept_end`.
+    pub fn kept_end_in(
+        &self,
+        leader: &LogPosition,
+        held: &[(u32, u64)],
+        span_of: impl Fn(u32) -> Option<(u64, u64)>,
+    ) -> u64 {
         if self.epoch == leader.epoch {
-            self.leo.min(leader.leo)
-        } else if let Some((_, end)) = leader_span.filter(|&(start, _)| self.leo > start) {
-            self.leo.min(end).min(leader.leo)
-        } else {
-            self.committed.min(self.leo).min(leader.leo)
+            return self.leo.min(leader.leo);
         }
+        let mut end = self.leo;
+        for &(epoch, start) in held.iter().rev() {
+            if let Some((_, leader_end)) = span_of(epoch).filter(|&(from, _)| end > from) {
+                return end.min(leader_end).min(leader.leo);
+            }
+            end = start;
+        }
+        self.committed.min(self.leo).min(leader.leo)
     }
 }
 
@@ -1014,6 +1036,103 @@ mod tests {
         assert_eq!(copies_every_majority_meets(5), 3);
         assert_eq!(copies_every_majority_meets(4), 2);
         assert_eq!(copies_every_majority_meets(2), 1);
+    }
+
+    // ---- kept_end_in ------------------------------------------------------
+
+    /// The epochs of a chain's records from the one right below `from` on,
+    /// with where each begins, as `Partition::record_epochs_from` gives them.
+    fn epochs_from(chain: &[u32], from: u64) -> Vec<(u32, u64)> {
+        let mut spans: Vec<(u32, u64)> = Vec::new();
+        for (offset, &epoch) in chain.iter().enumerate() {
+            if spans.last().is_none_or(|&(last, _)| last != epoch) {
+                spans.push((epoch, offset as u64));
+            }
+        }
+        let kept = spans
+            .iter()
+            .rposition(|&(_, start)| start < from.max(1))
+            .unwrap_or(0);
+        spans.split_off(kept.min(spans.len()))
+    }
+
+    /// Where a chain holds the records of `epoch`, as `Partition::epoch_span`.
+    fn span_in(chain: &[u32], epoch: u32) -> Option<(u64, u64)> {
+        let from = chain.iter().position(|e| *e == epoch)?;
+        let to = chain.iter().rposition(|e| *e == epoch)? + 1;
+        Some((from as u64, to as u64))
+    }
+
+    /// The replica that wrote records of its own term on top of records the
+    /// leader holds too: only its own term goes. Told its last epoch alone,
+    /// the leader takes it back to its committed offset, record 3 and 4 with
+    /// it, which may be acknowledged on those two copies only.
+    #[test]
+    fn a_tail_the_leader_holds_too_stays_under_records_of_a_term_nobody_heard_of() {
+        let leader_chain = [1, 1, 1, 1, 1];
+        let replica = log(65, 6, 3);
+        let leader = log(1, 5, 3);
+        let span_of = |epoch| span_in(&leader_chain, epoch);
+        assert_eq!(replica.kept_end_in(&leader, &[(1, 0), (65, 5)], span_of), 5);
+        assert_eq!(replica.kept_end_in(&leader, &[(65, 0)], span_of), 3);
+    }
+
+    /// The cut goes exactly where two logs part, for every pair of chains of
+    /// up to four records in four terms: no record both hold is ordered away,
+    /// and none of the replica's own stays. A record is its offset and epoch,
+    /// and one leader writes all records of an epoch on top of one prefix, so
+    /// two chains holding the same epoch are equal up to where it first ends;
+    /// pairs no two logs could be are passed over.
+    #[test]
+    fn the_cut_is_where_the_two_logs_part() {
+        let mut chains: Vec<Vec<u32>> = vec![Vec::new()];
+        for length in 1..=4usize {
+            let longer: Vec<Vec<u32>> = chains
+                .iter()
+                .filter(|chain| chain.len() == length - 1)
+                .flat_map(|chain| {
+                    let from = chain.last().copied().unwrap_or(1);
+                    (from..=4).map(move |epoch| [chain.as_slice(), &[epoch]].concat())
+                })
+                .collect();
+            chains.extend(longer);
+        }
+        let mut pairs = 0;
+        for replica in &chains {
+            for leader in &chains {
+                let parting = replica.iter().zip(leader).take_while(|(a, b)| a == b);
+                let parting = parting.count() as u64;
+                let one_leader_per_epoch =
+                    (1..=4).all(
+                        |epoch| match (span_in(replica, epoch), span_in(leader, epoch)) {
+                            (Some((_, a)), Some((_, b))) => a.min(b) <= parting,
+                            _ => true,
+                        },
+                    );
+                if !one_leader_per_epoch {
+                    continue;
+                }
+                for committed in 0..=parting {
+                    pairs += 1;
+                    let at = |chain: &[u32]| {
+                        log(
+                            chain.last().copied().unwrap_or(0),
+                            chain.len() as u64,
+                            committed,
+                        )
+                    };
+                    let held = epochs_from(replica, committed);
+                    let span_of = |epoch| span_in(leader, epoch);
+                    let kept = at(replica).kept_end_in(&at(leader), &held, span_of);
+                    assert_eq!(
+                        kept, parting,
+                        "replica {replica:?}, leader {leader:?}, committed {committed}"
+                    );
+                    assert!(at(replica).kept_end(&at(leader)) <= parting);
+                }
+            }
+        }
+        assert!(pairs > 1_000, "{pairs} pairs");
     }
 
     // ---- choose_candidate --------------------------------------------------
