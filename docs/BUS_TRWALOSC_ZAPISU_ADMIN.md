@@ -188,6 +188,8 @@ Powód: wolumen, który nie został zamontowany, wygląda jak pusty katalog. Nod
 
 Pliku nie ma, nie da się go odczytać albo jest to plik innego katalogu, innej instancji lub innego noda. Dotyczy to całego katalogu danych instancji i samego podkatalogu `log`, więc wolumen może być zamontowany na jednym albo na drugim.
 
+Nie dotyczy to noda, na którym instancja jeszcze nigdy nie działała. Gdy jego pierwszy start się nie udał, na przykład katalogu danych nie dało się utworzyć, node to pamięta i po usunięciu przyczyny startuje zwyczajnie, także gdy w międzyczasie dostał kopie partycji.
+
 Instancja na tym nodzie wtedy nie działa i niczego w katalogu nie tworzy. Reszta noda działa. Pozostałe kopie traktują ten node jak wyłączony: partycje z większością działających kopii pracują dalej.
 
 ### Gdzie to widać
@@ -208,6 +210,8 @@ Usunięcie instancji usuwa też pamięć o jej katalogu, więc instancja zainsta
 
 Node sprzed tej zmiany nie ma ani pliku, ani pamięci. Jeśli przy pierwszym starcie nowej wersji dane są na miejscu, dostaje jedno i drugie sam. Jeśli katalog jest pusty, a według rejestru node trzyma partycje tej instancji, TentaBus nie startuje i czeka na wolumen. **Przed aktualizacją sprawdź, że wolumen z danymi jest zamontowany.**
 
+Jeden przypadek wymaga uwagi: node, na którym TentaBus nie uruchomił się ani razu już w wersji v0.6.0-beta (plakietka błędu od początku), a który ma w rejestrze kopie partycji. Po aktualizacji wygląda tak samo jak node, który działał i stracił wolumen, więc TentaBus na nim nie startuje. Usuń przyczynę i uruchom go jeszcze przed aktualizacją. Po aktualizacji pozostaje nowy node.
+
 ## Zmiana środowiska noda
 
 Nody różnych środowisk nie wymieniają ze sobą danych TentaBus. Node, który zmienia środowisko, musi więc najpierw opuścić zestawy kopii, w których jest.
@@ -218,7 +222,9 @@ Zanim zmieni środowisko, node przez najwyżej 20 s:
 
 1. przekazuje partycje, które prowadzi, kopii zgodnej z nim (ISR);
 2. prosi node prowadzący każdej partycji, żeby usunął jego kopię z zestawu;
-3. czeka, aż pozostałe kopie pracują już na nowym zestawie (na to ma co najmniej 4 s, więc całość trwa najwyżej około 25 s).
+3. czeka, aż większość pozostałych kopii ma nowy zestaw zapisany we własnej bazie, a nie tylko w pamięci (na to ma co najmniej 6 s, więc całość trwa najwyżej około 27 s).
+
+Punkt 3 chroni przed sytuacją, w której odchodzący node zabiera ze sobą jedyny zapis nowego zestawu, a pozostałe po wspólnym restarcie wracają do starego. Kopia, która poznała nowy zestaw od innej kopii, a jej baza nie dostała go w 2 s, zapisuje go tam sama.
 
 Usunięcie kopii idzie tą samą drogą co dodanie: zgadza się na nie większość dotychczasowych kopii razem z liderem, a nowy zestaw zaczyna działać dopiero potem. Dodatkowo większość kopii, które **zostają**, musi mieć cały log: 1 z 1, 2 z 2, 2 z 3. Dzięki temu żaden potwierdzony zapis nie zależy od kopii, która odeszła.
 
@@ -239,9 +245,19 @@ Gdy zgody nie da się uzyskać (kopie nie odpowiadają, żadna inna nie jest zgo
 Tylko gdy pozostałe kopie mogłyby bez tego noda nie dokończyć zmiany zestawu i zostać bez noda prowadzącego:
 
 - node zgodził się już na zmianę zestawu kopii, a nowy przydział jeszcze nie przyszedł;
-- nowy przydział zna już ten node, a pozostałe kopie jeszcze go nie dostały.
+- nowy przydział zna już ten node, a większość pozostałych kopii nie ma go jeszcze zapisanego.
 
 Komunikat: „the environment was not changed, because the copies of a bus partition are still being changed ...; try again in a minute”. Nic się wtedy nie zmienia; ponów po minucie.
+
+### Partycja bez lidera po odejściu noda
+
+Zdarza się tylko po wersji rozwojowej, która usuwała już kopie, ale nie sprawdzała zapisu nowego zestawu (punkt 3 wyżej). Objaw: pozostałe nody uruchomiły się ponownie w tym samym czasie i od tej pory partycja nie ma lidera, a „Partycje i kopie” pokazuje w zestawie node, który odszedł.
+
+1. Przywróć temu nodowi poprzednie środowisko, razem z jego katalogiem danych. Partycja dostaje lidera w ciągu kilkunastu sekund.
+2. Zaktualizuj wszystkie nody i poczekaj, aż kopie będą w ISR.
+3. Zmień środowisko noda jeszcze raz.
+
+Gdy tego noda nie da się już przywrócić, nie ma bezpiecznej drogi ręcznej. Nie usuwaj plików partycji ani wpisów w bazie: pliki pamiętają zgodę na nowy zestaw. Zachowaj katalogi danych pozostałych nodów i zgłoś problem.
 
 ### Przed zmianą
 
@@ -261,6 +277,31 @@ Gdy plik jest uszkodzony na stałe:
 - **Topik z kilkoma kopiami:** nie usuwaj pliku. Kopia bez niego zachowałaby się jak node przywrócony ze starego obrazu. Potraktuj ją jak kopię na straconym dysku i postępuj jak w „Co zrobić” w rozdziale „Node przywrócony ze starego obrazu dysku”.
 - **Topik z jedną kopią:** nikt inny o tej partycji nie głosuje. Zatrzymaj node, zachowaj kopię katalogu partycji, usuń uszkodzony plik i uruchom node.
 
+## Partycja zatrzymana po błędzie dysku
+
+Pojedynczy nieudany zapis nie szkodzi: partycja go wycofuje, producent dostaje błąd, a następne zapisy działają. Gdy nie uda się też wycofanie, gdy zawiedzie skracanie logu kopii albo okresowe utrwalanie danych, node nie wie już na pewno, co jest na dysku. Partycja na tym nodzie **zatrzymuje się** i nie przyjmuje niczego do ponownego otwarcia, nawet jeśli dysk działa już dobrze.
+
+### Co się dzieje z partycją
+
+- **Kopia, która nie prowadzi:** wypada z ISR i nie nadrabia. Nie głosuje i nie zostanie liderem. Pozostałe kopie działają dalej.
+- **Node prowadzący, RF 3 lub więcej:** gdy większość zestawu jest zgodna (ISR) bez niego, oddaje prowadzenie w ciągu kilku sekund, a zapisy przejmuje inna kopia. Przy RF 3 znaczy to, że obie pozostałe kopie są w ISR.
+- **Node prowadzący, RF 1 lub 2 albo za mało zgodnych kopii:** prowadzi dalej, żeby dało się czytać, a zapisy odrzuca z kodem `bus.partition_poisoned`.
+
+### Gdzie to widać
+
+- Dziennik noda: ERROR ze ścieżką partycji i słowami „partition is now poisoned” albo „the partition stops until it is reopened”. Gdy node oddał prowadzenie: ERROR „stepped down - a disk error stopped the log of this partition; its copy here takes part in nothing until the node restarts”.
+- Konsola, „Przegląd”: alert „Kopia na nodzie <node> jest w tyle”; w „Partycje i kopie” kopia jest poza ISR.
+- Producent: błąd `bus.partition_poisoned`, gdy partycja nie ma komu oddać prowadzenia.
+
+### Co zrobić
+
+1. Sprawdź dysk noda: dziennik systemu, SMART, wolne miejsce, stan wolumenu sieciowego.
+2. Gdy dysk jest zdrowy, uruchom ponownie **całą maszynę**, nie tylko usługę. System może trzymać w pamięci dane, których nieudany zapis nie przeniósł na dysk. Po restarcie samej usługi node odczytałby je z pamięci i uznał za zapisane.
+3. Po starcie kopia dogania lidera sama i wraca do ISR.
+4. Gdy błędy się powtarzają, potraktuj dysk jak stracony: „Co zrobić” w rozdziale „Node przywrócony ze starego obrazu dysku”.
+
+Node nie otwiera takiej partycji sam właśnie z powodu z punktu 2.
+
 ## Zmiany na drucie i w bazie (dla wdrożenia)
 
 - Migracja bazy 238 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`).
@@ -268,5 +309,6 @@ Gdy plik jest uszkodzony na stałe:
 - Nowe kody błędów: `bus.replica_plan_stale`, `bus.replica_removal_unsupported`, `bus.replica_add_too_many`, `bus.replica_add_copies_not_ready`, `bus.replica_add_node_outdated`, `bus.replica_add_unconfirmed`, `bus.replica_audit_failed`, `bus.replication_needs_mesh`, `bus.dlq_guarantee_fixed`.
 - Replikacja między nodami: dwie nowe ramki (`SetChange`, `SetChangeReply`), bit funkcji `BUS_FEATURE_SET_CHANGE` i pola dopisane na końcu (`candidate_set` w pytaniu kandydata, `withheld` i `placed` w odpowiedzi, `epoch_slots` w `Hello`). Starszy node ich nie zna i nie dostaje nowych ramek; liczby kopii partycji, którą trzyma, nie da się zmienić, dopóki nie zostanie zaktualizowany.
 - Usuwanie kopii przy zmianie środowiska: nowa ramka `RemoveCopy`, wysyłana tylko do nodów z bitem `BUS_FEATURE_SET_CHANGE`. Serwer przyjmuje ją tylko od noda, który prosi o usunięcie własnej kopii.
+- Dwa pola dopisane na końcu: `follower_epochs` w `HelloAck` (pod którymi liderami powstał niepotwierdzony koniec logu kopii; bez niego lider ucina log do ostatniego wspólnego numeru lidera) i `ledger_epoch` w odpowiedzi `LeoReply` (przydział zapisany w bazie noda, a nie tylko w pamięci).
 - Nowy plik `log/_identity.json` w katalogu danych instancji i wpis `bus.data_dir:<instancja>` w tabeli `settings` bazy noda. Bez migracji bazy.
 - Nowy plik `set-change` w katalogu partycji i ślad po nim na końcu `partition.meta` (starszy node go pomija). Migracji bazy nie wymaga. Kopii partycji z kopii zapasowej nie wolno podkładać działającemu klastrowi: patrz „Node przywrócony ze starego obrazu dysku”.
