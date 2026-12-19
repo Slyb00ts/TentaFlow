@@ -74,6 +74,24 @@ test('the write card says what the guarantee means at the topic\'s copies', () =
   assert.doesNotMatch(norm(host.querySelector('[data-card="write"]').textContent), /Gwarancja zapisu/);
 });
 
+test('under the majority guarantee the leading node alone does not confirm a write, and the card does not say it does', () => {
+  // Regression (TB-08): a topic with 2 copies read "a write does not wait for the copies on other nodes"
+  // above "confirmed only when the message is on 2 of 2 nodes".
+  const host = document.createElement('div');
+  host.innerHTML = S.settingsHtml(view({ replicationFactor: 2, acks: 'leader', ackGuarantee: 'majority' }));
+  const text = norm(host.querySelector('[data-card="write"]').textContent);
+  assert.doesNotMatch(text, /nie czeka na kopie/);
+  assert.match(text, /i tak każe czekać, aż wiadomość będzie co najmniej na 2 z 2 nodów/);
+  host.innerHTML = S.settingsHtml(view({ replicationFactor: 2, acks: 'leader', ackGuarantee: 'available' }));
+  assert.match(norm(host.querySelector('[data-card="write"]').textContent), /Zapis nie czeka na kopie na innych nodach/);
+
+  const current = { partitions: 3, acks: 'quorum', compression: 'lz4', ackGuarantee: 'majority' };
+  const toLeader = S.writeImpact({ current, next: { ...current, acks: 'leader' }, rf: 3 });
+  assert.deepEqual(toLeader, ['Gwarancja zapisu „większość kopii” zostaje, więc każdy zapis dalej poczeka, aż wiadomość będzie co najmniej na 2 z 3 nodów.']);
+  const both = S.writeImpact({ current, next: { ...current, acks: 'leader', ackGuarantee: 'available' }, rf: 3 });
+  assert.match(both[0], /przestanie czekać na kopie/);
+});
+
 test('the impact of a guarantee change names the copies a write waits for, or the risk', () => {
   const current = { partitions: 3, acks: 'quorum', compression: 'lz4', ackGuarantee: 'majority' };
   assert.deepEqual(S.writeImpact({ current, next: { ...current }, rf: 3 }), []);

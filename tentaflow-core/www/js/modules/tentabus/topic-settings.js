@@ -153,9 +153,17 @@ export function retentionImpact({ current, next, facts, nowMs = Date.now() }) {
   return lines;
 }
 
-/** What `acks` makes a write wait for at `rf` copies, in words. */
-export function acksHint(acks, rf) {
+/**
+ * Whether the write guarantee, not `acks`, sets what a write waits for: under
+ * `majority` every write needs a majority of the copies (`WriteRule::copies_floor`),
+ * so "the leading node" and "every copy in step" wait for that too.
+ */
+const floorRules = (acks, rf, guarantee) => Number(rf) > 1 && guarantee === 'majority' && acks !== 'quorum';
+
+/** What `acks` makes a write wait for at `rf` copies under the write guarantee, in words. */
+export function acksHint(acks, rf, guarantee = null) {
   if (Number(rf) <= 1) return T('settings.write.acks_hint_single');
+  if (floorRules(acks, rf, guarantee)) return T('settings.write.acks_hint_floor', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) });
   if (acks === 'quorum') return T('settings.write.acks_hint_quorum', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) });
   if (acks === 'all') return T('settings.write.acks_hint_all');
   return T('settings.write.acks_hint_leader');
@@ -181,6 +189,7 @@ export function writeImpact({ current, next, rf }) {
   }
   if (next.acks !== current.acks) {
     if (Number(rf) <= 1) lines.push(T('settings.write.impact_acks_single'));
+    else if (floorRules(next.acks, rf, next.ackGuarantee ?? current.ackGuarantee)) lines.push(T('settings.write.impact_acks_floor', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) }));
     else if (next.acks === 'quorum') lines.push(T('settings.write.impact_acks_quorum', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) }));
     else if (next.acks === 'all') lines.push(T('settings.write.impact_acks_all'));
     else lines.push(T('settings.write.impact_acks_leader'));
@@ -320,7 +329,7 @@ export function settingsHtml(view) {
   const write = [
     valueRow(T('settings.write.partitions_label'), fmtCount(topic.partitions), T('settings.write.partitions_hint')),
     valueRow(T('settings.write.copies_label'), fmtCount(rf), T('settings.write.copies_lock'), true),
-    valueRow(T('settings.write.acks_label'), T(`settings.write.acks_${ACKS.includes(topic.acks) ? topic.acks : 'leader'}`), acksHint(topic.acks, rf)),
+    valueRow(T('settings.write.acks_label'), T(`settings.write.acks_${ACKS.includes(topic.acks) ? topic.acks : 'leader'}`), acksHint(topic.acks, rf, guaranteeOf(topic))),
   ];
   const guarantee = guaranteeOf(topic);
   if (guarantee) write.push(valueRow(T('settings.write.guarantee_label'), T(`settings.write.guarantee_${guarantee}`), guaranteeHint(guarantee, rf)));
