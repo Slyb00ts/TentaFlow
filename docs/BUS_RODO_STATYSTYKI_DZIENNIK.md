@@ -207,13 +207,19 @@ czytania, klucze rozpoznawania powtórzeń oraz wiersze statystyk tego topiku.
 Node, który był wyłączony, robi to sam po powrocie.
 
 - Topik utworzony ponownie pod tą samą nazwą zaczyna pusty. Node, który wraca po
-  przerwie, usuwa dane starego topiku i zostawia dane nowego.
+  przerwie, usuwa dane starego topiku i zostawia dane nowego. Ponowione żądanie
+  usunięcia (np. po zerwanym połączeniu z konsolą) nie usuwa nowego topiku.
 - **Zostają:** wiersze topiku w dzienniku komunikatów (znikają z retencją albo z
   organizacją), wpisy audytu oraz sama nazwa topiku w znaczniku usunięcia, dzięki
   któremu wracający node wie, co usunąć.
-- Gdy topik powstaje ponownie w środku godziny, node usuwa ze swojego pliku cały
-  wiersz tej godziny, razem z pierwszymi minutami nowego topiku. We wspólnej
-  historii w PostgreSQL taki wiersz zostaje, bo piszą do niego też inne nody.
+- **Statystyki nie są dzielone między kolejne topiki o tej samej nazwie.** Minuta,
+  w której topik usunięto i utworzono ponownie, zostaje cała, razem z tym, co
+  policzył w niej jeszcze stary topik. Wiersz tej godziny node liczy od nowa z
+  minut, które zostały w jego pliku.
+- We wspólnej historii w PostgreSQL node usuwa swoje wiersze starego topiku, a z
+  wierszy innych nodów tylko te, których minuta lub godzina skończyła się przed
+  usunięciem: inny node mógł już utworzyć topik ponownie. Wiersz godziny, w której
+  topik powstał ponownie, może tam zostać z liczbami obu topików.
 - Ze wspólnej historii statystyk w PostgreSQL wiersze znikają tylko w trybie
   `managed`. W trybie `external` konto mostka nie ma prawa `DELETE`, więc znikają
   z retencją, którą prowadzi administrator bazy.
@@ -235,6 +241,17 @@ przepisanie nazwy. **Tego nie da się cofnąć.**
    na potwierdzenie, że został wykonany. Skrypt usuwa tylko wiersze tej
    organizacji i można go uruchomić kilka razy. TentaFlow nie sprawdza tej bazy:
    opiera się na potwierdzeniu, które trafia do audytu.
+   - Skrypt i potwierdzenie są dostępne dopiero wtedy, gdy **każdy** node klastra
+     zgłosił, że przestał zapisywać dane tej organizacji. Wiersz dopisany po
+     wykonaniu skryptu zostałby w bazie na zawsze. Do tego czasu strona podaje
+     nazwę serwera, na który czeka. Serwer usunięty z klastra już się nie liczy:
+     jeśli nadal działa i ma dostęp do bazy, najpierw go wyłącz.
+   - Każda baza to osobny wiersz i osobne potwierdzenie, także gdy dwa nody w
+     czasie podziału sieci zapisywały statystyki do dwóch różnych baz.
+
+Liczba „co najmniej” na stronie i w audycie znaczy, że usunięto tyle lub więcej:
+część danych nie dała się odczytać albo serwer zatrzymał się między usunięciem
+danych a zapisaniem ich liczby.
 
 Nieudany krok jest ponawiany sam, w odstępach od 5 sekund do godziny; stan i
 powód widać na stronie, a Zabbix dostaje alarm (patrz „Monitorowanie” w
