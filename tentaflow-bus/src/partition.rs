@@ -655,11 +655,19 @@ fn roll(
     handles.active_time_index.sync()?;
     handles.active_segment.truncate_to_len()?;
 
-    let new_segment = Segment::create_new(dir, next_base_offset, prealloc_bytes(roll_policy))?;
-    let new_offset_index =
-        OffsetIndex::open_or_create(segment::offset_index_path(dir, next_base_offset))?;
-    let new_time_index =
-        TimeIndex::open_or_create(segment::time_index_path(dir, next_base_offset))?;
+    let (new_segment, new_offset_index, new_time_index) =
+        start_segment(dir, roll_policy, next_base_offset).inspect_err(|e| {
+            // The next append rolls to the same offset and takes over no file
+            // it finds there, so what this attempt made has to go.
+            if let Err(left) = segment::remove_unstarted(dir, next_base_offset, e) {
+                state.fsync_poisoned.store(true, Ordering::Release);
+                tracing::error!(
+                    path = %dir.display(), error = %left,
+                    "a segment that could not be started could not be removed either; \
+                     partition is now poisoned, reopen it to resume writing"
+                );
+            }
+        })?;
 
     state.segments.write().push(Arc::new(SegmentDescriptor {
         base_offset: next_base_offset,
@@ -689,6 +697,19 @@ fn roll(
         );
     }
     Ok(())
+}
+
+/// The files of a new segment at `base_offset`, all or an error.
+fn start_segment(
+    dir: &Path,
+    roll_policy: &RollPolicy,
+    base_offset: u64,
+) -> Result<(Segment, OffsetIndex, TimeIndex)> {
+    Ok((
+        Segment::create_new(dir, base_offset, prealloc_bytes(roll_policy))?,
+        OffsetIndex::open_or_create(segment::offset_index_path(dir, base_offset))?,
+        TimeIndex::open_or_create(segment::time_index_path(dir, base_offset))?,
+    ))
 }
 
 /// Snapshots `high_watermark`/`leader_epoch`/`log_end_offset` and writes
@@ -1385,6 +1406,8 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
             }
             let claimed = state.epochs.read().with_claim(epoch, at);
             if let Some(claimed) = claimed {
+                // The term itself may be in memory alone, after an error.
+                persist_if_dirty(dir, state)?;
                 write_epochs(dir, &claimed)?;
                 *state.epochs.write() = claimed;
                 state.epochs_dirty.store(false, Ordering::Release);
@@ -2911,6 +2934,14 @@ impl Partition {
 
     pub fn log_end_offset(&self) -> u64 {
         self.inner.state.log_end_offset.load(Ordering::Acquire)
+    }
+
+    /// Whether a failure left this handle unsure of what is on the disk
+    /// (`BusError::PartitionPoisoned`, `WriterPoisoned`). It takes nothing more,
+    /// and where its log ends is no longer evidence of anything.
+    pub fn has_stopped(&self) -> bool {
+        self.inner.state.poisoned.load(Ordering::Acquire)
+            || self.inner.state.fsync_poisoned.load(Ordering::Acquire)
     }
 
     /// How many fsyncs of the active segment the writer has completed -

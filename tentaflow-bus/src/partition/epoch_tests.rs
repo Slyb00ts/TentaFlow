@@ -420,4 +420,70 @@ mod crash {
             }
         }
     }
+
+    /// The disk refuses one operation, or two in a row, at every place of an
+    /// append that starts a new segment, and works again. The next append
+    /// lands, unless the partition says that it has stopped: one that refuses
+    /// every write and passes for a healthy one keeps its leader leading.
+    #[test]
+    fn a_passing_error_inside_an_append_never_blocks_the_next_one() {
+        let (mut refused, mut stopped) = (0, 0);
+        for failing in 1..=2 {
+            for before in 0.. {
+                let dir = temp_dir("epoch-passing-error");
+                let part = open(&dir, true);
+                feed(&part, 3, &[3, 3]);
+                let disk = SimulatedDisk::install(&dir);
+                disk.fail_after(before, failing);
+                let first = part.append_replicated(batch_at(2), 2, 3, 3);
+                let due = disk.error_is_due();
+                disk.keep_running();
+                let what = format!("{failing} refused after {before} more");
+                let leo = part.log_end_offset();
+                assert_eq!(leo, if first.is_ok() { 3 } else { 2 }, "{what}");
+                let next = part.append_replicated(batch_at(leo), leo, 3, 3);
+                assert_eq!(next.is_err(), part.has_stopped(), "{what}: {next:?}");
+                refused += usize::from(first.is_err());
+                stopped += usize::from(part.has_stopped());
+                drop(part);
+                disk.remove();
+
+                let after = open(&dir, true);
+                let end = after.log_end_offset();
+                if next.is_ok() {
+                    assert_eq!(end, leo + 1, "{what}");
+                } else {
+                    // It stopped because the refused record may still be there.
+                    assert!(end == leo || end == leo + 1, "{what}: ends at {end}");
+                }
+                assert_epochs(&after, &[3; 4], &what);
+                if !due {
+                    break;
+                }
+            }
+        }
+        assert!(
+            refused >= 4 && stopped >= 1,
+            "{refused} refused, {stopped} stopped"
+        );
+    }
+
+    /// A log that names a term its own partition does not recognize after a
+    /// restart would let the leader of an earlier one write over it.
+    #[test]
+    fn a_term_the_disk_refused_is_stored_before_the_log_names_it() {
+        let dir = temp_dir("epoch-claim-after-error");
+        let part = open(&dir, false);
+        feed(&part, 3, &[3, 3]);
+        let disk = SimulatedDisk::install(&dir);
+        disk.fail_after(0, 1);
+        assert!(part.set_leader_epoch(4).is_err());
+        assert!(part.confirm_epoch(4, 2).unwrap());
+        disk.stop();
+        drop(part);
+        disk.remove();
+
+        let after = open(&dir, false);
+        assert_eq!((after.leader_epoch(), after.log_epoch()), (4, 4));
+    }
 }

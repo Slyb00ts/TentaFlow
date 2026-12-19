@@ -648,6 +648,10 @@ impl PartitionLeader {
         self.partition.log_end_offset()
     }
 
+    pub fn log_stopped(&self) -> bool {
+        self.partition.has_stopped()
+    }
+
     pub fn open_reader(&self) -> PartitionReader {
         self.partition.open_reader()
     }

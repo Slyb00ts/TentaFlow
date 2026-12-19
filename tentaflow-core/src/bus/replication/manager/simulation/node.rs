@@ -199,8 +199,9 @@ pub(super) async fn start(
         max_batches: world.batches_per_segment,
         preallocate: false,
     };
-    let partition =
-        Partition::open(&dir, roll_policy, Durability::Os, 16).expect("opening the partition");
+    // A simulated disk keeps all it was given: the flush is there to fail.
+    let partition = Partition::open(&dir, roll_policy, Durability::FsyncBatch, 16)
+        .expect("opening the partition");
     let provider = Arc::new(Provider {
         dir: dir.clone(),
         partition: partition.clone(),

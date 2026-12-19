@@ -319,6 +319,24 @@ pub(crate) fn delete_segment_files(dir: &Path, base_offset: u64) -> Result<()> {
         .map_err(|e| BusError::io(&log, e))
 }
 
+/// Removes the files of a segment that could not be started, `why` being the
+/// error. A log file that was there before the attempt is history and stays.
+/// Durable, so that a later cut below `base_offset` is not followed, after a
+/// crash, by an empty segment it no longer leads into.
+pub(crate) fn remove_unstarted(dir: &Path, base_offset: u64, why: &BusError) -> Result<()> {
+    let found = std::io::ErrorKind::AlreadyExists;
+    let was_there = matches!(why, BusError::Io { source, .. } if source.kind() == found);
+    let log = log_path(dir, base_offset);
+    if was_there || !exists(&log)? {
+        return Ok(());
+    }
+    disk::step(&log).map_err(|e| BusError::io(&log, e))?;
+    remove_if_present(&offset_index_path(dir, base_offset))?;
+    remove_if_present(&time_index_path(dir, base_offset))?;
+    remove_if_present(&log)?;
+    fsync_dir(dir)
+}
+
 /// Brings every interrupted segment rewrite in `dir` to one end before the
 /// partition reads any segment (`Partition::open`): a rewrite whose log
 /// reached `<base>.log.swap` was committed and is finished

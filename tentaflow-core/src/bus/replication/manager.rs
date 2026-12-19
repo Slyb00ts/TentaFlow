@@ -85,6 +85,7 @@ use crate::sync::ledger::{OperationId, SyncLedgerStore};
 mod leaving;
 mod own_ledger;
 mod set_change;
+mod stopped_log;
 
 use crate::bus::replication::set_change::SetChange;
 use own_ledger::RowInLedger;
@@ -492,6 +493,11 @@ pub trait LeaderHandle: Send + Sync {
     /// stopped hearing its quorum - hung feeders, a partition - must stop
     /// holding candidates off, or it could never be replaced.
     fn holds_quorum_lease(&self) -> bool;
+    /// A disk error stopped the local log (`Partition::has_stopped`): this
+    /// leader can take no more writes (`check_leader_logs`).
+    fn log_stopped(&self) -> bool {
+        false
+    }
     /// This handle became the one serving its partition: publishes admitted
     /// through it may now land (`Partition::open_leader_writes`). Called
     /// under the registry guard that installs it, and only for that one
@@ -532,6 +538,11 @@ pub trait FollowerRunner: Send + Sync {
     fn log_end(&self) -> (u32, u64);
     /// `Partition::committed_offset` of the followed partition.
     fn committed(&self) -> u64;
+    /// `Partition::has_stopped` of the followed partition: `log_end` and
+    /// `committed` say nothing any more.
+    fn log_stopped(&self) -> bool {
+        false
+    }
     /// `IrohMeshEvent::PeerDisconnected` accelerator (PLAN-M2 §1b) - a
     /// hint, not a verdict: the real lease timer is still authoritative,
     /// this just lets a runner treat the lease as expired sooner than
@@ -2071,7 +2082,7 @@ impl ReplicationManager {
                                 }
                             }
                         },
-                        _ => match entry.follower.as_ref() {
+                        _ => match entry.follower.as_ref().filter(|f| !f.log_stopped()) {
                             Some(f) => {
                                 let (log_epoch, leo) = f.log_end();
                                 ReplLeoReply {
@@ -2095,13 +2106,19 @@ impl ReplicationManager {
             }
         };
         if let Some(assignment) = read_local {
-            if let Ok(local) = self.local_log_position(&assignment).await {
-                reply.leo = local.leo;
-                // A peer that predates `committed` reads `hw` in its place.
-                reply.hw = local.committed;
-                reply.committed = Some(local.committed);
-                reply.log_epoch = Some(local.epoch);
-                reply.log_known = true;
+            match self.local_log_position(&assignment).await {
+                Ok(local) => {
+                    reply.leo = local.leo;
+                    // A peer that predates `committed` reads `hw` in its place.
+                    reply.hw = local.committed;
+                    reply.committed = Some(local.committed);
+                    reply.log_epoch = Some(local.epoch);
+                    reply.log_known = true;
+                }
+                // Without this the candidate would take the epoch of the row
+                // for that of the log, and leave the term to a log that nobody
+                // can read.
+                Err(_) => reply.log_epoch = Some(0),
             }
         }
         // Asked for a promise, the answer carries exactly what was promised
@@ -4915,7 +4932,7 @@ impl ReplicationManager {
             }
         }
         let runner_log = self.registry.get(key).and_then(|e| {
-            e.follower.as_ref().map(|f| {
+            e.follower.as_ref().filter(|f| !f.log_stopped()).map(|f| {
                 let (epoch, leo) = f.log_end();
                 LogPosition {
                     epoch,
@@ -8477,6 +8494,7 @@ mod tests {
     mod own_ledger;
     mod placement;
     mod set_change;
+    mod stopped_log;
 
     fn assignment(
         org: &str,
@@ -8959,6 +8977,7 @@ mod tests {
         stop_grace: Mutex<Duration>,
         truncations: AtomicU64,
         quorum_lease: AtomicBool,
+        log_stopped: AtomicBool,
         log_epoch: AtomicU32,
         committed: AtomicU64,
         /// When set, the replicas `await_acks` reports as acked instead of
@@ -9012,6 +9031,7 @@ mod tests {
                 stop_grace: Mutex::new(Duration::ZERO),
                 truncations: AtomicU64::new(0),
                 quorum_lease: AtomicBool::new(true),
+                log_stopped: AtomicBool::new(false),
                 log_epoch: AtomicU32::new(0),
                 committed: AtomicU64::new(hw),
                 acked_override: Mutex::new(None),
@@ -9156,6 +9176,9 @@ mod tests {
         fn holds_quorum_lease(&self) -> bool {
             self.quorum_lease.load(Ordering::SeqCst)
         }
+        fn log_stopped(&self) -> bool {
+            self.log_stopped.load(Ordering::SeqCst)
+        }
         fn open_writes(&self) {
             self.writes_opened.store(true, Ordering::SeqCst);
         }
@@ -9275,6 +9298,9 @@ mod tests {
         }
         fn log_epoch(&self) -> u32 {
             self.0.log_epoch()
+        }
+        fn log_stopped(&self) -> bool {
+            self.0.log_stopped()
         }
         fn committed_offset(&self) -> u64 {
             self.0.committed_offset()

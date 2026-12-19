@@ -56,9 +56,29 @@ mod simulated {
         /// Steps left before the disk stops; `None` for a disk with no stop
         /// planned.
         left: Option<u64>,
+        /// Writes and flushes left before an error that passes, and how many
+        /// of them it fails.
+        error: Option<(u64, u64)>,
         stopped: bool,
         /// What the step that met the stopped disk was about to change.
         stopped_at: Option<PathBuf>,
+    }
+
+    impl DiskState {
+        /// Counts down to an error that passes, and through it.
+        fn pass_error(&mut self) -> io::Result<()> {
+            match self.error {
+                None => Ok(()),
+                Some((0, failing)) => {
+                    self.error = (failing > 1).then_some((0, failing - 1));
+                    Err(io::Error::other("the simulated disk refuses one operation"))
+                }
+                Some((before, failing)) => {
+                    self.error = Some((before - 1, failing));
+                    Ok(())
+                }
+            }
+        }
     }
 
     /// The disk under one directory tree. Steps count from its creation; once
@@ -111,9 +131,22 @@ mod simulated {
             self.state.lock().left = Some(steps);
         }
 
-        /// Takes back a stop that has not come yet.
+        /// Fails the `failing` writes and flushes that come after the next
+        /// `before`, and works again.
+        pub fn fail_after(&self, before: u64, failing: u64) {
+            self.state.lock().error = Some((before, failing));
+        }
+
+        /// Whether what was to pass before the error of `fail_after` has passed.
+        pub fn error_is_due(&self) -> bool {
+            !matches!(self.state.lock().error, Some((1.., _)))
+        }
+
+        /// Takes back a stop or an error that has not come yet.
         pub fn keep_running(&self) {
-            self.state.lock().left = None;
+            let mut state = self.state.lock();
+            state.left = None;
+            state.error = None;
         }
 
         pub fn stop(&self) {
@@ -137,6 +170,7 @@ mod simulated {
         /// Takes one step, for what is kept beside the partition as well.
         pub fn step(&self, path: &Path) -> io::Result<()> {
             let mut state = self.state.lock();
+            state.pass_error()?;
             if !state.stopped {
                 match &mut state.left {
                     Some(0) => state.stopped = true,
@@ -164,8 +198,8 @@ mod simulated {
 
     /// A step that returned is durable on a simulated disk already.
     pub(crate) fn sync(path: &Path, flush: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-        if disk_of(path).is_some() {
-            return Ok(());
+        if let Some(disk) = disk_of(path) {
+            return disk.state.lock().pass_error();
         }
         flush()
     }

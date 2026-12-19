@@ -395,6 +395,7 @@ impl GlueLeaderFactory {
             deferred_epoch: Mutex::new(deferred_epoch),
             stamp_lock: tokio::sync::Mutex::new(()),
             stamped: AtomicBool::new(false),
+            claim_failed: AtomicBool::new(false),
             stale_epoch: AtomicU32::new(0),
             row_missing: AtomicBool::new(false),
         });
@@ -483,6 +484,9 @@ struct GlueLeaderShared {
     /// task or the first supervisor) performs it while the others wait.
     stamp_lock: tokio::sync::Mutex<()>,
     stamped: AtomicBool,
+    /// `claim_term` has failed and said so. It is tried again on every lease
+    /// tick.
+    claim_failed: AtomicBool,
     /// Highest `leader_epoch` a peer has PROVED to be newer than this
     /// node's own claim, by refusing this leader's `Hello` with
     /// `ReplReject::StaleEpoch { have }`; `0` while no peer ever has.
@@ -568,11 +572,14 @@ impl GlueLeaderShared {
         let epoch = self.leader.epoch();
         let at = self.partition.log_end_offset();
         if let Err(e) = self.partition.confirm_epoch(epoch, at) {
+            if self.claim_failed.swap(true, Ordering::SeqCst) {
+                return;
+            }
             tracing::warn!(
                 org_id = %self.leader.org_id(), topic = %self.leader.topic(),
                 partition = self.leader.partition_id(), epoch, error = %e,
                 "replication: failed to claim the leader's term; earlier-term records stay \
-                 hidden until a record of this term is on a majority"
+                 hidden until this succeeds or a record of this term is on a majority"
             );
         }
     }
@@ -844,6 +851,10 @@ impl LeaderHandle for GlueLeaderHandle {
 
     fn holds_quorum_lease(&self) -> bool {
         self.0.leader.has_quorum_lease()
+    }
+
+    fn log_stopped(&self) -> bool {
+        self.0.leader.log_stopped()
     }
 
     fn alone_cleared(&self) -> bool {
@@ -1275,7 +1286,14 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
         &self,
         assignment: &PartitionAssignment,
     ) -> Result<LogPosition, ReplError> {
-        Ok(log_position(&self.open_partition(assignment)?))
+        let partition = self.open_partition(assignment)?;
+        if partition.has_stopped() {
+            return Err(ReplError::Internal(
+                "the partition stopped after a disk error; a restart of the node opens it again"
+                    .to_string(),
+            ));
+        }
+        Ok(log_position(&partition))
     }
 
     fn leader_lease(&self) -> Duration {
@@ -1555,6 +1573,10 @@ impl FollowerRunner for GlueFollowerRunner {
 
     fn committed(&self) -> u64 {
         self.partition.committed_offset()
+    }
+
+    fn log_stopped(&self) -> bool {
+        self.partition.has_stopped()
     }
 
     fn mark_leader_disconnected(&self) {

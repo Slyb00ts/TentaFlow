@@ -504,6 +504,7 @@ pub(super) fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval:
                     // that no quorum has acknowledged for a whole lease.
                     manager.check_stale_leadership().await;
                     manager.check_quorum_leases().await;
+                    manager.check_leader_logs();
                     manager.check_alone_rules().await;
                     manager.publish_lost_rows().await;
                     // A follower whose leader stopped refreshing the lease

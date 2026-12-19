@@ -180,6 +180,8 @@ struct World {
     removed: AtomicU64,
     /// Former leaders that stopped while their log was being cut back.
     cut_short: AtomicU64,
+    /// Logs that a disk error stopped.
+    logs_stopped: AtomicU64,
     /// Every disk of the run: a stopped one stays stopped to the end.
     disks: Mutex<Vec<Arc<SimulatedDisk>>>,
 }
@@ -271,6 +273,8 @@ impl World {
             .stopped_at()
             .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
         running.disk.stop();
+        self.logs_stopped
+            .fetch_add(u64::from(running.partition.has_stopped()), Ordering::SeqCst);
         running.manager.shutdown();
         self.net.stopped(running.process, noticed);
         self.note(format!(
@@ -611,9 +615,11 @@ enum Event {
     Slow,
     /// Every node that runs stops at once and comes back: `all_restart`.
     RestartAll,
+    /// An error that passes: it may stop the log of a copy for good.
+    DiskError,
 }
 
-const EVENTS: [(Event, u64); 19] = [
+const EVENTS: [(Event, u64); 20] = [
     (Event::Publish, 30),
     (Event::CutOneWay, 4),
     (Event::CutBothWays, 6),
@@ -633,6 +639,7 @@ const EVENTS: [(Event, u64); 19] = [
     (Event::Reorder, 3),
     (Event::Slow, 4),
     (Event::RestartAll, 2),
+    (Event::DiskError, 4),
 ];
 
 /// What one seed does more and less of: every seed leans its own way, so some
@@ -1207,6 +1214,17 @@ impl Run {
                 world.net.set_latency(a, b, limit);
             }
             Event::RestartAll => self.all_restart().await,
+            Event::DiskError => {
+                let Some(node) = world.node(self.any_node()) else {
+                    return;
+                };
+                let (before, failing) = (roll(8), 1 + roll(3));
+                node.disk.fail_after(before, failing);
+                world.note(format!(
+                    "{} fails {failing} disk operations after {before} more",
+                    names[node.process.node]
+                ));
+            }
         }
     }
 
@@ -1241,7 +1259,8 @@ impl Run {
     /// Every node comes back and the network heals: a leader must take a write
     /// in bounded time, and then every copy must agree with it. A node that
     /// left stays away until that write, for as long as no set names it: the
-    /// others must do without it.
+    /// others must do without it. A node whose log a disk error stopped is
+    /// restarted, which is what the administrator is told to do.
     async fn recover(&self) -> bool {
         let world = &self.world;
         world.note("every node comes back and the network heals".to_string());
@@ -1250,6 +1269,9 @@ impl Run {
         for node in 0..world.names.len() {
             if let Some(running) = world.node(node) {
                 running.disk.keep_running();
+                if running.partition.has_stopped() {
+                    world.crash(node, true);
+                }
             }
         }
         self.look();
@@ -1363,6 +1385,7 @@ struct Outcome {
     removed: u64,
     /// Logs whose cut was stopped halfway.
     cut_short: u64,
+    logs_stopped: u64,
     /// The scenario came to its end.
     played: bool,
 }
@@ -1416,6 +1439,7 @@ async fn run(
         gone: Mutex::default(),
         removed: AtomicU64::new(0),
         cut_short: AtomicU64::new(0),
+        logs_stopped: AtomicU64::new(0),
         disks: Mutex::default(),
         names,
     });
@@ -1498,6 +1522,7 @@ async fn run(
         grew,
         removed: world.removed.load(Ordering::SeqCst),
         cut_short: world.cut_short.load(Ordering::SeqCst),
+        logs_stopped: world.logs_stopped.load(Ordering::SeqCst),
         played,
     };
     drop(history);
@@ -1581,6 +1606,7 @@ fn run_seeds(first: u64, count: u64) {
     let failed: Mutex<Vec<(u64, Outcome)>> = Mutex::default();
     let (acknowledged, epochs, grown) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let (removed, cut_short) = (AtomicU64::new(0), AtomicU64::new(0));
+    let logs_stopped = AtomicU64::new(0);
     let threads = std::thread::available_parallelism().map_or(2, |cores| cores.get().min(8));
     let running: Mutex<BTreeMap<u64, std::time::Instant>> = Mutex::default();
     std::thread::scope(|watch| {
@@ -1602,6 +1628,7 @@ fn run_seeds(first: u64, count: u64) {
                     grown.fetch_add(u64::from(outcome.grew), Ordering::SeqCst);
                     removed.fetch_add(outcome.removed, Ordering::SeqCst);
                     cut_short.fetch_add(outcome.cut_short, Ordering::SeqCst);
+                    logs_stopped.fetch_add(outcome.logs_stopped, Ordering::SeqCst);
                     if let Some(what) = &outcome.broken {
                         eprintln!("seed {seed}: {what}");
                         failed.lock().push((seed, outcome));
@@ -1621,13 +1648,14 @@ fn run_seeds(first: u64, count: u64) {
     });
     eprintln!(
         "{count} seeds from {first} in {:?}: {} writes acknowledged over {} epochs, {} sets grown, \
-         {} copies removed, {} cuts stopped halfway",
+         {} copies removed, {} cuts stopped halfway, {} logs stopped by the disk",
         started.elapsed(),
         acknowledged.load(Ordering::SeqCst),
         epochs.load(Ordering::SeqCst),
         grown.load(Ordering::SeqCst),
         removed.load(Ordering::SeqCst),
         cut_short.load(Ordering::SeqCst),
+        logs_stopped.load(Ordering::SeqCst),
     );
     let mut failed = failed.into_inner();
     failed.sort_by_key(|(seed, _)| *seed);

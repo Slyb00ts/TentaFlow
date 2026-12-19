@@ -208,6 +208,47 @@ async fn a_row_is_refused_for_its_clock(run: &Run) -> Option<()> {
     run.stop_the_two_that_stay().await
 }
 
+/// A write of the leader fails on its disk, which is well again at once. Taken
+/// back, it is forgotten; `twice`, when that fails too, the log stops, and the
+/// others take writes before anyone restarts the node.
+async fn the_disk_of_the_leader_errs(run: &Run, twice: bool) -> Option<()> {
+    let world = &run.world;
+    run.settled().await?;
+    let a = world.node(A)?;
+    let first = run.leads(A);
+    a.disk.fail_after(1, 1 + u64::from(twice));
+    (!run.write(A, 1_000).await?).then_some(())?;
+    (a.partition.has_stopped() == twice).then_some(())?;
+    if !twice {
+        return run.written(A).await;
+    }
+    let others = || run.leading(|leader| leader != A);
+    run.until(30, || others() > first).await?;
+    run.written(world.newest_leader()?.process.node).await
+}
+
+/// One step of cutting a former leader back fails. Its copy is out until a
+/// restart, and holds up neither the writes nor, after that, anything else.
+async fn the_disk_errs_in_a_cut(run: &Run) -> Option<()> {
+    let world = &run.world;
+    run.settled().await?;
+    let a = world.node(A)?;
+    let before = run.end(A);
+    run.isolate(A);
+    run.write(A, 200).await?;
+    (run.end(A) > before).then_some(())?;
+    run.until(90, || run.leading(|leader| leader != A) > 1)
+        .await?;
+    let second = run.leading(|leader| leader != A);
+    run.reconnect(A);
+    run.until(60, || a.partition.leader_epoch() >= second)
+        .await?;
+    (run.end(A) > before).then_some(())?;
+    a.disk.fail_after(0, 1);
+    run.until(10, || a.partition.has_stopped()).await?;
+    run.written(world.newest_leader()?.process.node).await
+}
+
 const SEEDS: u64 = 60;
 /// How many of them must get to the end of a scenario: more than half do, and
 /// one that nobody plays any more would pass for ever.
@@ -260,4 +301,19 @@ fn the_copies_that_stay_go_on_without_the_ledger_of_the_one_that_left() {
 #[test]
 fn the_copies_that_stay_go_on_by_a_row_their_ledgers_refused() {
     play(|run| a_row_is_refused_for_its_clock(run).boxed_local());
+}
+
+#[test]
+fn a_leader_whose_log_a_disk_error_stopped_leaves_the_writes_to_the_others() {
+    play(|run| the_disk_of_the_leader_errs(run, true).boxed_local());
+}
+
+#[test]
+fn a_write_the_disk_refused_once_costs_nothing_else() {
+    play(|run| the_disk_of_the_leader_errs(run, false).boxed_local());
+}
+
+#[test]
+fn a_copy_whose_cut_the_disk_refused_is_back_after_a_restart() {
+    play(|run| the_disk_errs_in_a_cut(run).boxed_local());
 }
