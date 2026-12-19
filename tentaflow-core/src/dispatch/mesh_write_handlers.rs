@@ -6,7 +6,7 @@
 //       AdminError -> ProtocolError.
 // =============================================================================
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tentaflow_macros::{handler, observed, policy};
@@ -315,15 +315,9 @@ pub async fn mesh_connect(
         ProtocolError::bad_request("Niepoprawny format adresu (oczekiwany IP:port)")
     })?;
 
-    // SSRF guard - blokuj loopback / unspecified / link-local.
-    let ip = addr.ip();
-    if ip.is_loopback() || ip.is_unspecified() {
+    // SSRF guard: loopback, unspecified and link-local, also as IPv4-mapped IPv6.
+    if !crate::mesh::admin_ops::is_safe_remote_ip(addr.ip()) {
         return Err(ProtocolError::bad_request("Niedozwolony adres docelowy"));
-    }
-    if let IpAddr::V4(v4) = ip {
-        if v4.is_link_local() {
-            return Err(ProtocolError::bad_request("Niedozwolony adres docelowy"));
-        }
     }
 
     let temp_node_id = format!("manual-{}", addr);
