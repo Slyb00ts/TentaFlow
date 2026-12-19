@@ -118,7 +118,7 @@ function fullHtml() {
 /**
  * Builds the tab body for its current state (once per state change) and
  * wires the one delegated click handler. `ctx.go(action)` performs the
- * navigation: `{ kind: 'tab', tab }`, `{ kind: 'topic', topic }`,
+ * navigation: `{ kind: 'tab', tab }`, `{ kind: 'topic', topic, section? }`,
  * `{ kind: 'group', group, topic }`, `{ kind: 'dlq', topic }`, `{ kind: 'retry' }`.
  */
 export function drawOverview(body, ctx) {
@@ -128,7 +128,7 @@ export function drawOverview(body, ctx) {
     const act = (el) => {
       const d = el.dataset;
       if (d.go === 'tab') ctx.go({ kind: 'tab', tab: d.tab });
-      else if (d.go === 'topic') ctx.go({ kind: 'topic', topic: d.topic });
+      else if (d.go === 'topic') ctx.go(d.section ? { kind: 'topic', topic: d.topic, section: d.section } : { kind: 'topic', topic: d.topic });
       else if (d.go === 'group') ctx.go({ kind: 'group', group: d.group, topic: d.topic });
       else if (d.go === 'dlq') ctx.go({ kind: 'dlq', topic: d.topic });
       else if (d.go === 'retry') ctx.go({ kind: 'retry' });
@@ -365,7 +365,8 @@ function alertSkeleton(a) {
     go = `data-go="dlq" data-topic="${escapeAttr(a.topic)}"`;
     action = T('alerts.act_dlq');
   } else if (a.kind === 'short-of-copies') {
-    go = `data-go="topic" data-topic="${escapeAttr(a.topic)}"`;
+    // The copies are added in the topic's own partitions section.
+    go = `data-go="topic" data-topic="${escapeAttr(a.topic)}" data-section="partitions"`;
     action = T('alerts.act_topic');
   } else {
     go = 'data-go="tab" data-tab="replication"';

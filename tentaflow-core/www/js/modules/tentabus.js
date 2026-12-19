@@ -984,7 +984,7 @@ const tabContext = {
   go(action) {
     if (action.kind === 'bridge') { setTab('bridges'); openBridge(action.name); }
     else if (action.kind === 'tab' && TABS.includes(action.tab)) setTab(action.tab);
-    else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(action.topic, DEFAULT_SECTION); }
+    else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(action.topic, action.section || DEFAULT_SECTION); }
     else if (action.kind === 'group') openConsumer(action.group, action.topic);
     else if (action.kind === 'dlq') {
       // A topic's unprocessed messages are dealt with in its own section.

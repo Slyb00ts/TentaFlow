@@ -77,7 +77,7 @@ test('the alerts name a failed replication start first and each topic short of c
   assert.equal(computeAlerts({ replication: { state: 'init_failed', failedAttempts: 1 }, nowMs: NOW })[0].state, 'init_failed');
 });
 
-test('Przegląd shows both alerts in words, the topic one opening the topic', () => {
+test('Przegląd shows both alerts in words, the topic one opening the topic where its copies are added', () => {
   const body = document.createElement('div');
   document.body.appendChild(body);
   const went = [];
@@ -107,7 +107,7 @@ test('Przegląd shows both alerts in words, the topic one opening the topic', ()
   assert.match(text, /Topik hl7-adt ma mniej kopii, niż ustawiono/);
   assert.match(text, /2 partycje: 1 z 3 kopii/);
   body.querySelector('[data-alert="short:hl7-adt"] tf-button').click();
-  assert.deepEqual(went, [{ kind: 'topic', topic: 'hl7-adt' }]);
+  assert.deepEqual(went, [{ kind: 'topic', topic: 'hl7-adt', section: 'partitions' }]);
   body.remove();
 });
 
