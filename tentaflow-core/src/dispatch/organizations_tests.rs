@@ -356,6 +356,7 @@ fn node(label: &str, answer: Answer) -> Node {
         label: label.to_string(),
         this_node: false,
         answer,
+        finished: Vec::new(),
     }
 }
 
@@ -453,6 +454,38 @@ fn the_deletion_is_done_only_when_every_node_and_database_is() {
         (heard[0].state.as_str(), heard[0].rows_deleted),
         ("confirmed", 3)
     );
+}
+
+/// Regression (TB-08 S2): a finished deletion went back to waiting for a node as
+/// soon as that node was switched off. What it said once it was done stands for
+/// it while it does not answer, and it writes nothing any more.
+#[test]
+fn a_node_that_said_it_was_done_stays_done_when_it_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::init(&dir.path().join("test.db")).unwrap();
+    let word = |nodes: Vec<Node>| {
+        let nodes = recall_finished(&db, nodes).unwrap();
+        let wire: Vec<OrganizationNode> = nodes
+            .iter()
+            .map(|node| node.wire("o", |org| org.data.clone()))
+            .collect();
+        let state = overall(&wire, &merged_databases(&nodes, "o")).state;
+        (state, still_writing(&nodes, "o").map(str::to_string))
+    };
+    let off = || {
+        node(
+            "b",
+            Answer::Off {
+                last_seen_ms: None,
+                why: None,
+            },
+        )
+    };
+    let done = |label: &str| cleared(label, "done", vec![database("done", 1)]);
+    let waiting = ("waiting_node".to_string(), Some("b".to_string()));
+    assert_eq!(word(vec![done("a"), off()]), waiting);
+    assert_eq!(word(vec![done("a"), done("b")]), ("done".to_string(), None));
+    assert_eq!(word(vec![done("a"), off()]), ("done".to_string(), None));
 }
 
 #[test]

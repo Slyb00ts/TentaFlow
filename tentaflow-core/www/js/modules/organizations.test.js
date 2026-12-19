@@ -150,6 +150,7 @@ test('the progress says what each server does and takes the word that a script w
       node('C', { answer: 'off' }),
       node('D', { answer: 'unsupported' }),
       node('E', { state: 'running' }),
+      node('F', { answer: 'off', state: 'done', finishedAtMs: Date.now(), data: data({ topics: 2 }) }),
     ],
     databases: [database({ managed: false }), database({ targetId: 'db2', state: 'confirmed', confirmedBy: 'Jan', confirmedAtMs: Date.now() })],
   };
@@ -165,8 +166,9 @@ test('the progress says what each server does and takes the word that a script w
   assert.match(rows[2], /Czeka na serwer serwer-c.*Nie odpowiada/);
   assert.match(rows[3], /Czeka na serwer serwer-d.*po aktualizacji/);
   assert.match(rows[4], /Trwa/);
-  assert.match(rows[5], /Czeka na administratora bazy/);
-  assert.match(rows[6], /Gotowe.*potwierdzono: Jan/);
+  assert.match(rows[5], /Gotowe.*2 topiki.*Zakończono dziś/, 'a server that is off now and was done stays done');
+  assert.match(rows[6], /Czeka na administratora bazy/);
+  assert.match(rows[7], /Gotowe.*potwierdzono: Jan/);
   const scripts = buttonsOf(table(root, 'steps')).filter((b) => b.dataset.act === 'script');
   assert.equal(scripts.length, 1);
   scripts[0].click();

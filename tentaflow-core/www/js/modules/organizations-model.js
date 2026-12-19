@@ -113,6 +113,8 @@ export function previewRows(preview) {
 const DONE = { tone: 'ok', state: 'step.done' };
 
 function nodeStep(node) {
+  // A server that is off now and said earlier that it was done stays done.
+  if (node.state === 'done') return { ...DONE, note: isMs(node.finishedAtMs) ? O('step.note_finished', { when: when(node.finishedAtMs) }) : '' };
   if (node.answer === 'unsupported') return { tone: 'warn', state: 'step.waiting_node', note: O('place.old_note') };
   if (node.answer !== 'ok') {
     return {
@@ -120,7 +122,6 @@ function nodeStep(node) {
       note: isMs(node.lastSeenMs) ? O('step.note_off_since', { when: when(node.lastSeenMs) }) : O('step.note_off'),
     };
   }
-  if (node.state === 'done') return { ...DONE, note: isMs(node.finishedAtMs) ? O('step.note_finished', { when: when(node.finishedAtMs) }) : '' };
   if (node.state === 'failed') return { tone: 'err', state: 'step.failed', note: O('step.note_failed'), reason: node.error };
   if (node.state === 'waiting') return { tone: 'warn', state: 'step.waiting_node', note: O('step.note_not_told') };
   return { tone: 'info', state: 'step.running', note: '' };
@@ -148,7 +149,7 @@ export function progressRows(progress) {
   });
   return [
     ...progress.nodes.map((node) => {
-      const removed = node.answer === 'ok' && node.state !== 'waiting' ? heldText(node.data) : '-';
+      const removed = node.state === 'done' || (node.answer === 'ok' && node.state !== 'waiting') ? heldText(node.data) : '-';
       return row(node.nodeId, nodeName(node), '', removed, nodeStep(node), node.label);
     }),
     ...progress.databases.map((database) => (

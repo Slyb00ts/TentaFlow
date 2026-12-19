@@ -289,6 +289,9 @@ struct Node {
     label: String,
     this_node: bool,
     answer: Answer,
+    /// What the node said of the organizations it had cleared, when it answered
+    /// before (`recall_finished`): that holds while it does not answer.
+    finished: Vec<OrganizationOnNode>,
 }
 
 enum Answer {
@@ -304,7 +307,7 @@ impl Node {
     fn of(&self, org_id: &str) -> Option<&OrganizationOnNode> {
         match &self.answer {
             Answer::Ok(orgs) => orgs.iter().find(|org| org.org_id == org_id),
-            _ => None,
+            _ => self.finished.iter().find(|org| org.org_id == org_id),
         }
     }
 
@@ -371,6 +374,7 @@ async fn ask_every_node(
                 label,
                 this_node: false,
                 answer,
+                finished: Vec::new(),
             }
         }
     });
@@ -381,8 +385,62 @@ async fn ask_every_node(
         node_id: here,
         this_node: true,
         answer: Answer::Ok(mine?),
+        finished: Vec::new(),
     }];
     nodes.extend(others);
+    let db = ctx.state.db.clone();
+    blocking(move || recall_finished(&db, nodes).map_err(internal)).await
+}
+
+/// Where this node keeps what another one said once it had cleared an
+/// organization: `<prefix><org_id>:<node_id>`. Local, never replicated: the
+/// erasure tables keep only this node's own account.
+const FINISHED_PREFIX: &str = "org_erasure.finished:";
+
+/// A node that has cleared an organization stays done when it is off later:
+/// its first answer that says so is kept, and stands for it while it does not
+/// answer.
+fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node>> {
+    let mut kept: BTreeMap<(String, String), OrganizationOnNode> = BTreeMap::new();
+    for (key, value) in repository::list_settings_with_prefix(db, FINISHED_PREFIX)? {
+        let Some((org_id, node_id)) = key[FINISHED_PREFIX.len()..].split_once(':') else {
+            continue;
+        };
+        if let Ok(org) = serde_json::from_str::<OrganizationOnNode>(&value) {
+            kept.insert((node_id.to_string(), org_id.to_string()), org);
+        }
+    }
+    for node in nodes.iter_mut().filter(|node| !node.this_node) {
+        let Answer::Ok(orgs) = &node.answer else {
+            node.finished = kept
+                .iter()
+                .filter(|((node_id, _), _)| *node_id == node.node_id)
+                .map(|(_, org)| org.clone())
+                .collect();
+            continue;
+        };
+        let done = orgs
+            .iter()
+            .filter(|org| org.erasure.as_ref().is_some_and(|e| e.state == "done"));
+        for org in done {
+            let key = (node.node_id.clone(), org.org_id.clone());
+            if kept.contains_key(&key) {
+                continue;
+            }
+            // Only the account of the deletion: what is there now is asked anew.
+            let finished = OrganizationOnNode {
+                data: OrganizationData::default(),
+                kept_s3_keys: Vec::new(),
+                ..org.clone()
+            };
+            repository::set_setting(
+                db,
+                &format!("{FINISHED_PREFIX}{}:{}", org.org_id, node.node_id),
+                &serde_json::to_string(&finished)?,
+            )?;
+            kept.insert(key, finished);
+        }
+    }
     Ok(nodes)
 }
 
@@ -556,9 +614,10 @@ fn overall(
     if let Some(node) = answered("running") {
         return state("running", &node.label);
     }
+    // A node that is off and said earlier that it was done stays done.
     if let Some(node) = nodes
         .iter()
-        .find(|node| node.answer != "ok" || node.state == "waiting")
+        .find(|node| node.state == "waiting" || (node.answer != "ok" && node.state != "done"))
     {
         return state("waiting_node", &node.label);
     }
