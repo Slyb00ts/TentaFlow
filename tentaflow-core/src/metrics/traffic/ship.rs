@@ -109,7 +109,7 @@ pub struct ShipError {
 }
 
 impl ShipError {
-    fn local(code: &str, detail: impl Into<String>) -> Self {
+    pub(crate) fn local(code: &str, detail: impl Into<String>) -> Self {
         Self {
             code: code.to_string(),
             class: "local",
@@ -298,10 +298,14 @@ pub async fn erasure_target(
 /// one the node may delete from (`schema_mode = managed`); in a database of the
 /// administrator they go with the retention. Call it after the file of the node
 /// is cleared: a batch read from the file before that is waited out here.
-pub async fn erase_topic(
+///
+/// `rows` is asked once nothing is on its way: what this node counted for a topic
+/// made again before that is known by then, and nothing more is sent until the
+/// delete is done. `None` leaves everything.
+pub async fn erase_topic<'a>(
     source: &dyn TargetSource,
     store: &StatsStore,
-    rows: &super::store::TopicRows<'_>,
+    rows: impl FnOnce() -> Result<Option<super::store::TopicRows<'a>>, ShipError>,
 ) -> Result<u64, ShipError> {
     let settings = store.settings();
     if settings.storage != StatsStorage::Postgres {
@@ -312,7 +316,10 @@ pub async fn erase_topic(
         return Ok(0);
     }
     let _shipping = store.hold_shipping().await;
-    Ok(pg::erase_topic(&target, rows, store.node_id()).await?)
+    let Some(rows) = rows()? else {
+        return Ok(0);
+    };
+    Ok(pg::erase_topic(&target, &rows, store.node_id()).await?)
 }
 
 /// The node's environment, read from the database: blocking. A setting that

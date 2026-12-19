@@ -370,7 +370,8 @@ fn place(settings: &crate::bus::bridge::journal::PgSettings, hosts: &[String]) -
     )
 }
 
-/// The settings of a journal in PostgreSQL with its hosts (`host:port`). `None`
+/// The settings of a journal in PostgreSQL with its hosts (`host:port`), in the
+/// order they are tried: the first that answers is written to. `None`
 /// for a bridge that is none. A row that no longer reads as one was never one
 /// that wrote.
 fn postgres_settings(
@@ -385,12 +386,11 @@ fn postgres_settings(
         .ok()
         .filter(|settings| settings.backend == Backend::Postgres)?
         .postgres?;
-    let mut hosts: Vec<String> = crate::bus::bridge::supervisor::parse_hosts(&config.endpoint)
+    let hosts = crate::bus::bridge::supervisor::parse_hosts(&config.endpoint)
         .unwrap_or_default()
         .into_iter()
         .map(|(host, port)| format!("{}:{port}", host.to_lowercase()))
         .collect();
-    hosts.sort();
     Some((settings, hosts))
 }
 
@@ -825,13 +825,21 @@ fn removed_tx(tx: &Transaction<'_>, org_id: &str) -> Result<OrgErasureRemoved> {
         .unwrap_or_default())
 }
 
-/// Nothing on this node writes rows of the organization any more.
+/// Nothing on this node writes rows of the organization any more, so nothing
+/// hashes with its key either: the key goes with that. It does not come back
+/// from a node that still holds it (`bus_field_hash_key_write`).
 pub fn org_erasure_writes_ended(pool: &DbPool, org_id: &str) -> Result<()> {
-    acquire(pool)?.execute(
-        "UPDATE org_erasures SET writes_ended = 1 WHERE org_id = ?1",
-        params![org_id],
-    )?;
-    Ok(())
+    with_writer_tx(pool, |tx| {
+        tx.execute(
+            "DELETE FROM bus_field_hash_keys WHERE org_id = ?1",
+            params![org_id],
+        )?;
+        tx.execute(
+            "UPDATE org_erasures SET writes_ended = 1 WHERE org_id = ?1",
+            params![org_id],
+        )?;
+        Ok(())
+    })
 }
 
 /// This node is clear: the state and its audit entry, or neither. `None` when it

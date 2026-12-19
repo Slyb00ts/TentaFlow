@@ -45,6 +45,13 @@ use crate::metrics::traffic;
 /// How often the records are looked at without being woken.
 const TICK: Duration = Duration::from_secs(10);
 
+/// The longest a statement already sent to PostgreSQL goes on there: the server
+/// ends it at the time limit of the session. A phone has no such journals.
+#[cfg(not(any(test, target_os = "ios", target_os = "android")))]
+const LAST_INSERT: Duration = crate::pg::QUERY_TIMEOUT.saturating_add(Duration::from_secs(1));
+#[cfg(any(test, target_os = "ios", target_os = "android"))]
+const LAST_INSERT: Duration = Duration::from_millis(50);
+
 /// An organization turned `deleted` here, by a local call or an operation from
 /// the mesh: everything that runs on it stops now, its data goes right after.
 pub(crate) fn organization_deleted(org_id: &str) {
@@ -253,7 +260,7 @@ impl Eraser {
                 })
                 .await
             }
-            Step::WritesEnded => self.writes_ended(&job.org_id).await,
+            Step::WritesEnded => self.writes_ended(job).await,
             Step::Databases => self.erase_databases(&job.org_id).await,
         }
     }
@@ -319,12 +326,23 @@ impl Eraser {
     }
 
     /// The bridges have ended and the statistics count nothing of it any more; a
-    /// batch of them read before that is on its way at most, and is waited for.
-    async fn writes_ended(&self, org_id: &str) -> anyhow::Result<()> {
+    /// batch of them read before that is on its way at most, and is waited for. So
+    /// is the last `INSERT` of a journal in PostgreSQL: the server finishes it
+    /// although the bridge that sent it is gone, and its rows would come after the
+    /// delete that is meant to find them.
+    async fn writes_ended(&self, job: &OrgErasure) -> anyhow::Result<()> {
         if let Some(store) = traffic::service::store() {
             drop(store.hold_shipping().await);
         }
-        erasures::org_erasure_writes_ended(&self.pool, org_id)
+        let journals = erasures::org_erasure_databases(&self.pool, &job.org_id)?
+            .iter()
+            .any(|database| database.kind == erasures::ErasureDatabaseKind::Journal);
+        if journals && !job.writes_ended {
+            tokio::time::sleep(LAST_INSERT).await;
+        }
+        #[cfg(test)]
+        topics::test_hooks::reach("org_writes_ended", &job.org_id, "");
+        erasures::org_erasure_writes_ended(&self.pool, &job.org_id)
     }
 
     #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -467,14 +485,11 @@ impl Eraser {
             pool: self.pool.clone(),
             cipher: self.cipher.clone(),
         };
-        let rows = traffic::store::TopicRows {
-            instance_id,
-            org_id: &left.mark.org_id,
-            topic: &left.mark.topic,
-            before_ms: left.before_ms,
-            deleted_at_ms: left.mark.deleted_at_ms,
+        let rows = || {
+            topics::statistics_left(&self.pool, instance_id, left)
+                .map_err(|e| traffic::ship::ShipError::local("topic_unreadable", e.to_string()))
         };
-        traffic::ship::erase_topic(&source, store, &rows)
+        traffic::ship::erase_topic(&source, store, rows)
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
