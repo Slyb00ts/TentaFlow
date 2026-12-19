@@ -11,6 +11,7 @@ use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
 use crate::authz::{self, Caller, Question};
 use crate::forward::Placement;
+use crate::local::Expected;
 use crate::platform::{self, AuthzRequest, Principal};
 use crate::policy::Facts;
 use crate::store::engine::{
@@ -21,7 +22,7 @@ use crate::store::lock::{
     parse_tagging_header, validate_bucket_tags, validate_object_tags, DefaultRetention, LockMode,
     LockRequest, Retention, Tags, Versioning,
 };
-use crate::store::meta::{ObjectMeta, ObjectRecord};
+use crate::store::meta::{Deletion, ObjectMeta, ObjectRecord};
 use crate::store::security::{BucketEncryption, PublicAccessBlock};
 use crate::store::sse::{CustomerKey, SseMode};
 use crate::store::Engine;
@@ -91,6 +92,11 @@ fn caller<T>(req: &S3Request<T>) -> Caller {
             session_policy: None,
             conn: Default::default(),
         })
+}
+
+/// What the console's own request is for, when it says so.
+fn expected<T>(req: &S3Request<T>) -> Expected {
+    req.extensions.get().cloned().unwrap_or_default()
 }
 
 /// Did the request come over TLS?
@@ -1066,6 +1072,7 @@ impl S3 for S3Engine {
     ) -> S3Result<S3Response<DeleteObjectsOutput>> {
         let p = principal(&req)?;
         let c = caller(&req);
+        let mut expected = expected(&req);
         let i = req.input;
         if i.delete.objects.len() > 1000 {
             return Err(S3Error::with_message(
@@ -1087,7 +1094,14 @@ impl S3 for S3Engine {
                 Ok(()) => {
                     let asked = i.bypass_governance_retention;
                     let bypass = self.bypass(&c, &i.bucket, Some(&o.key), asked).await?;
-                    keys.push((o.key, vid, bypass));
+                    let named = (o.key, vid);
+                    let expects = expected.each.remove(&named);
+                    keys.push(Deletion {
+                        key: named.0,
+                        version_id: named.1,
+                        bypass,
+                        expects,
+                    });
                 }
                 Err(e) => {
                     let e = s3err(e);
@@ -1100,13 +1114,17 @@ impl S3 for S3Engine {
                 }
             }
         }
+        let named: Vec<_> = keys
+            .iter()
+            .map(|d| (d.key.clone(), d.version_id.clone()))
+            .collect();
         let results = self
             .engine
-            .delete_objects(&i.bucket, keys, Some(&p))
+            .delete_objects(&i.bucket, keys, expected.versions, Some(&p))
             .await
             .map_err(s3err)?;
         let mut deleted = Vec::new();
-        for (key, vid, r) in results {
+        for ((key, vid), r) in named.into_iter().zip(results) {
             match r {
                 Ok(out) => {
                     if !quiet {
@@ -2128,12 +2146,15 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<PutObjectTaggingInput>,
     ) -> S3Result<S3Response<PutObjectTaggingOutput>> {
+        let mut expected = expected(&req);
         let i = req.input;
         let tags = tags_from_dto(&i.tagging);
         validate_object_tags(&tags).map_err(s3err)?;
+        let vid = version_arg(i.version_id.as_ref());
+        let expects = expected.each.remove(&(i.key.clone(), vid.clone()));
         let vid = self
             .engine
-            .put_object_tags(&i.bucket, &i.key, version_arg(i.version_id.as_ref()), tags)
+            .put_object_tags(&i.bucket, &i.key, vid, tags, expects)
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(PutObjectTaggingOutput {
@@ -2145,15 +2166,13 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<DeleteObjectTaggingInput>,
     ) -> S3Result<S3Response<DeleteObjectTaggingOutput>> {
+        let mut expected = expected(&req);
         let i = req.input;
+        let vid = version_arg(i.version_id.as_ref());
+        let expects = expected.each.remove(&(i.key.clone(), vid.clone()));
         let vid = self
             .engine
-            .put_object_tags(
-                &i.bucket,
-                &i.key,
-                version_arg(i.version_id.as_ref()),
-                Tags::new(),
-            )
+            .put_object_tags(&i.bucket, &i.key, vid, Tags::new(), expects)
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(DeleteObjectTaggingOutput {

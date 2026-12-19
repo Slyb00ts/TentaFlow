@@ -101,6 +101,8 @@ mod rights_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod together_tests;
 
 /// A reason that needs no parameters.
 const NO_PARAMS: [(&str, &str); 0] = [];
@@ -1225,7 +1227,7 @@ fn bucket_quota_set(
     ctx: &HandlerContext,
     instance_id: &str,
     bucket: &str,
-    limits: S3QuotaLimits,
+    limits: Option<S3QuotaLimits>,
     project_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_instance_bucket(ctx, instance_id, bucket)?;
@@ -1238,8 +1240,7 @@ fn bucket_quota_set(
         &ctx.state.db,
         instance_id,
         bucket,
-        limits.bytes,
-        limits.objects,
+        limits.map(|l| (l.bytes, l.objects)),
         project,
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
@@ -1591,8 +1592,7 @@ fn space_setup(
         &ctx.state.db,
         instance_id,
         name,
-        quota,
-        None,
+        Some((quota, None)),
         Some(spec.project_id.as_deref()),
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
@@ -1730,15 +1730,24 @@ fn bucket_policy_set(
     instance_id: &str,
     bucket: &str,
     policy: Option<&str>,
+    only_if_unreadable: bool,
 ) -> Result<S3Payload, ProtocolError> {
     require_instance_bucket(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    let principal = caller_principal(ctx)?;
-    block_on(
+    let who = caller_principal(ctx)?;
+    let saved = block_on(async {
+        if only_if_unreadable {
+            let repair = run.engine.repair_bucket_policy(bucket, policy, Some(&who));
+            return repair.await;
+        }
         run.engine
-            .put_bucket_policy(bucket, policy, Some(&principal)),
-    )?
-    .map_err(engine_err)?;
+            .put_bucket_policy(bucket, policy, Some(&who))
+            .await
+    })?;
+    saved.map_err(|e| match e {
+        tentaflow_s3::Error::PreconditionFailed => objects::refuse("policy_readable", []),
+        e => engine_err(e),
+    })?;
     Ok(S3Payload::BucketPolicySetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -2728,6 +2737,11 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::ObjectPurgeStatusRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::ObjectRetentionSetRequest {
             instance_id,
             bucket,
@@ -2827,6 +2841,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectDeleteRequest { .. }
         | P::ObjectRestoreRequest { .. }
         | P::ObjectPurgeRequest { .. }
+        | P::ObjectPurgeStatusRequest { .. }
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
         | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
@@ -3099,6 +3114,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDeleteRequest { instance_id, .. }
         | P::ObjectRestoreRequest { instance_id, .. }
         | P::ObjectPurgeRequest { instance_id, .. }
+        | P::ObjectPurgeStatusRequest { instance_id, .. }
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
         | P::ObjectTagsSetRequest { instance_id, .. }
@@ -3372,7 +3388,14 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             bucket,
             policy,
-        } => bucket_policy_set(ctx, instance_id, bucket, policy.as_deref())?,
+            only_if_unreadable,
+        } => bucket_policy_set(
+            ctx,
+            instance_id,
+            bucket,
+            policy.as_deref(),
+            *only_if_unreadable,
+        )?,
         P::BucketPublicAccessBlockSetRequest {
             instance_id,
             bucket,
@@ -3481,6 +3504,8 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             download_name,
             ttl_secs,
             origin,
+            only_new,
+            expected_etag,
         } => objects::presign(
             ctx,
             instance_id,
@@ -3494,13 +3519,16 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             download_name.as_deref(),
             *ttl_secs,
             origin.as_deref(),
+            *only_new,
+            expected_etag.as_deref(),
         )?,
         P::ObjectDeleteRequest {
             instance_id,
             bucket,
             keys,
             permanent,
-        } => objects::delete(ctx, instance_id, bucket, keys, *permanent)?,
+            expected,
+        } => objects::delete(ctx, instance_id, bucket, keys, *permanent, expected)?,
         P::ObjectRestoreRequest {
             instance_id,
             bucket,
@@ -3515,6 +3543,7 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             bypass_governance,
             dry_run,
             confirm,
+            plan,
         } => objects::purge(
             ctx,
             instance_id,
@@ -3524,7 +3553,15 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             *bypass_governance,
             *dry_run,
             confirm,
+            plan.as_deref(),
+            objects::ANSWER_WITHIN,
         )?,
+        P::ObjectPurgeStatusRequest {
+            instance_id,
+            bucket,
+            key,
+            work,
+        } => objects::purge_status(ctx, instance_id, bucket, key, work)?,
         P::ObjectRetentionSetRequest {
             instance_id,
             bucket,
@@ -3565,7 +3602,16 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             key,
             version_id,
             tags,
-        } => objects::tags_set(ctx, instance_id, bucket, key, version_id.as_deref(), tags)?,
+            expected_etag,
+        } => objects::tags_set(
+            ctx,
+            instance_id,
+            bucket,
+            key,
+            version_id.as_deref(),
+            tags,
+            expected_etag.as_deref(),
+        )?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -3606,17 +3652,20 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             bucket,
             rules,
-        } => settings::cleanup_set(ctx, instance_id, bucket, rules)?,
+            revision,
+        } => settings::cleanup_set(ctx, instance_id, bucket, rules, revision.as_deref())?,
         P::BucketCorsSetRequest {
             instance_id,
             bucket,
             rules,
-        } => settings::cors_set(ctx, instance_id, bucket, rules)?,
+            revision,
+        } => settings::cors_set(ctx, instance_id, bucket, rules, revision.as_deref())?,
         P::BucketTagsSetRequest {
             instance_id,
             bucket,
             tags,
-        } => settings::tags_set(ctx, instance_id, bucket, tags)?,
+            revision,
+        } => settings::tags_set(ctx, instance_id, bucket, tags, revision.as_deref())?,
         P::BucketAccessGetRequest {
             instance_id,
             bucket,
@@ -3885,6 +3934,10 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3ObjectPurgeRequest",
     "tentaflow_ws_handler_s3_object_purge"
+);
+s3_handler_entry!(
+    "S3ObjectPurgeStatusRequest",
+    "tentaflow_ws_handler_s3_object_purge_status"
 );
 s3_handler_entry!(
     "S3ObjectRetentionSetRequest",
@@ -4191,7 +4244,7 @@ mod tests {
         test_support::grant(&state, &inst, &holder, "s3.keys");
         let holder = ctx(&state, &holder, false);
         for e in [
-            bucket_policy_set(&holder, &inst, "b1", Some("{}")).unwrap_err(),
+            bucket_policy_set(&holder, &inst, "b1", Some("{}"), false).unwrap_err(),
             bucket_encryption_set(&holder, &inst, "b1", "none").unwrap_err(),
         ] {
             assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");

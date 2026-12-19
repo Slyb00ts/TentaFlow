@@ -27,6 +27,7 @@ use tentaflow_s3::store::lifecycle::{
     AndFilter, Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration, RuleFilter,
 };
 use tentaflow_s3::store::lock::{BucketConfig, DefaultRetention, LockMode, Versioning};
+use tentaflow_s3::store::meta::{self, ConfigChange};
 use tentaflow_s3::store::Engine;
 
 use super::objects::{refuse, subject_name};
@@ -90,6 +91,9 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
             .collect(),
         tags,
         system_tags,
+        cleanup_revision: meta::revision(&cfg.lifecycle),
+        cors_revision: meta::revision(&cfg.cors),
+        tags_revision: meta::revision(&cfg.tags),
     }
 }
 
@@ -206,6 +210,28 @@ where
     config_of(ctx, instance_id, bucket)
 }
 
+/// [`save`] for a part that has a revision. `seen` is the one the person
+/// changes; by now it may be another, saved by somebody else meanwhile.
+fn save_seen(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    change: ConfigChange,
+    seen: Option<&str>,
+    changed: &str,
+) -> Result<S3BucketConfig, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let who = caller_principal(ctx)?;
+    let seen = seen.map(str::to_string);
+    let saved = run.engine.change_config(bucket, change, seen, Some(&who));
+    block_on(saved)?.map_err(|e| match e {
+        tentaflow_s3::Error::PreconditionFailed => refuse(changed, []),
+        e => engine_err(e),
+    })?;
+    config_of(ctx, instance_id, bucket)
+}
+
 pub(super) fn config_get(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -311,6 +337,7 @@ pub(super) fn cleanup_set(
     instance_id: &str,
     bucket: &str,
     rules: &[S3CleanupRule],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     let mut names = BTreeSet::new();
@@ -350,9 +377,8 @@ pub(super) fn cleanup_set(
             .map_err(|e| invalid_by_engine("rules", e))?;
         Some(config)
     };
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_lifecycle(bucket, config, Some(&who)).await
-    })?;
+    let change = ConfigChange::Lifecycle(config);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "cleanup_changed")?;
     Ok(S3Payload::BucketCleanupSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -365,6 +391,7 @@ pub(super) fn cors_set(
     instance_id: &str,
     bucket: &str,
     rules: &[S3CorsRule],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     for (i, r) in rules.iter().enumerate() {
@@ -406,9 +433,8 @@ pub(super) fn cors_set(
             .map_err(|e| invalid_by_engine("rules", e))?;
         Some(config)
     };
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_cors(bucket, config, Some(&who)).await
-    })?;
+    let change = ConfigChange::Cors(config);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "cors_changed")?;
     Ok(S3Payload::BucketCorsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -421,6 +447,7 @@ pub(super) fn tags_set(
     instance_id: &str,
     bucket: &str,
     tags: &[S3Pair],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     if let Some(i) = tags.iter().position(|t| t.name.starts_with(SYSTEM_TAG)) {
@@ -431,9 +458,8 @@ pub(super) fn tags_set(
     tentaflow_s3::store::lock::validate_bucket_tags(&all)
         .map_err(|e| invalid_by_engine("tags", e))?;
     let all = (!all.is_empty()).then_some(all);
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_tags(bucket, all, Some(&who)).await
-    })?;
+    let change = ConfigChange::Tags(all);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "tags_changed")?;
     Ok(S3Payload::BucketTagsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

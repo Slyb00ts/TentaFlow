@@ -570,6 +570,22 @@ pub struct S3ObjectEntry {
     /// When the cleanup rules take this previous version for good, if
     /// nothing protects it longer.
     pub removed_at_ms: Option<i64>,
+    /// Who wrote it; of a deleted file, the hidden version. `None` = written
+    /// before this was kept, or by somebody who is gone.
+    #[serde(default)]
+    pub by_name: Option<String>,
+}
+
+/// The file somebody means by its name: the version and the contents they
+/// saw. A part that is not given is not compared.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3ExpectedFile {
+    pub key: String,
+    #[serde(default)]
+    pub version_id: Option<String>,
+    /// With or without its quotes.
+    #[serde(default)]
+    pub etag: Option<String>,
 }
 
 /// One version in full.
@@ -803,6 +819,14 @@ pub struct S3BucketConfig {
     pub tags: Vec<S3Pair>,
     /// The tags TentaFlow keeps itself (`tentaflow:`); not for changing.
     pub system_tags: Vec<S3Pair>,
+    /// The state of each part as it was read, for the request that changes
+    /// it.
+    #[serde(default)]
+    pub cleanup_revision: String,
+    #[serde(default)]
+    pub cors_revision: String,
+    #[serde(default)]
+    pub tags_revision: String,
 }
 
 /// Somebody who has, or may be given, access to a bucket.
@@ -1071,7 +1095,9 @@ pub enum S3Payload {
     BucketQuotaSetRequest {
         instance_id: String,
         bucket: String,
-        limits: S3QuotaLimits,
+        /// `None` keeps the limits the bucket has.
+        #[serde(default)]
+        limits: Option<S3QuotaLimits>,
         /// `None` keeps the bucket's project, `""` clears it.
         project_id: Option<String>,
     },
@@ -1202,6 +1228,10 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         policy: Option<String>,
+        /// The repair of a policy that does not read: refused with
+        /// `policy_readable`, and nothing changed, when it does.
+        #[serde(default)]
+        only_if_unreadable: bool,
     },
     BucketPolicySetResponse {
         instance_id: String,
@@ -1524,6 +1554,14 @@ pub enum S3Payload {
         /// script; `None` for a link a person gives to somebody. A link
         /// without it, or valid for more than an hour, is in the audit log.
         origin: Option<String>,
+        /// `upload`, `upload_complete`: the link writes the file only while
+        /// there is none of this name. The store answers 412 otherwise.
+        #[serde(default)]
+        only_new: bool,
+        /// `upload`, `upload_complete`: the link replaces only the file with
+        /// this ETag (412, or 404 when there is none any more).
+        #[serde(default)]
+        expected_etag: Option<String>,
     },
     ObjectPresignResponse {
         instance_id: String,
@@ -1540,6 +1578,10 @@ pub enum S3Payload {
         bucket: String,
         keys: Vec<String>,
         permanent: bool,
+        /// The files the person saw, for any of the keys. One whose current
+        /// file is another by now stays: `object_changed`.
+        #[serde(default)]
+        expected: Vec<S3ExpectedFile>,
     },
     ObjectDeleteResponse {
         instance_id: String,
@@ -1568,7 +1610,9 @@ pub enum S3Payload {
     /// when none is. `confirm` must repeat the file name (the part of the key
     /// after the last `/`); a `dry_run` needs none and only counts.
     /// `bypass_governance`: also versions under a GOVERNANCE retention, for
-    /// whoever may bypass it.
+    /// whoever may bypass it. `plan` is the one a `dry_run` answered with:
+    /// refused with `plan_changed`, and nothing removed, when the versions it
+    /// counted are not the ones there any more.
     ObjectPurgeRequest {
         instance_id: String,
         bucket: String,
@@ -1577,21 +1621,43 @@ pub enum S3Payload {
         bypass_governance: bool,
         dry_run: bool,
         confirm: String,
+        #[serde(default)]
+        plan: Option<String>,
     },
     ObjectPurgeResponse {
         instance_id: String,
         bucket: String,
         key: String,
-        /// Versions and deletions removed (or that would be).
+        /// Versions with contents removed (or that would be).
         removed: u64,
+        /// Deletions (delete markers) removed. The one that hides the file
+        /// stays, and is not counted, while a version of it stays.
+        #[serde(default)]
+        markers: u64,
         bytes: u64,
-        /// The versions that stay, at most 1000 of them by name.
+        /// What was to be removed and stays, at most 1000 of them by name.
         kept: Vec<S3KeptVersion>,
         kept_total: u64,
         dry_run: bool,
         /// `false` = there is much to remove; it goes on without the console
-        /// and the numbers are not known yet.
+        /// and the numbers are those of this moment.
         done: bool,
+        /// Of a `dry_run`: the versions it counted, for the confirmation.
+        #[serde(default)]
+        plan: Option<String>,
+        /// What to ask about by `ObjectPurgeStatusRequest` while `done` is
+        /// `false`.
+        #[serde(default)]
+        work: Option<String>,
+    },
+    /// How a purge that goes on without the console is getting on; answered
+    /// with `ObjectPurgeResponse`, for an hour after its end. `work_unknown`
+    /// = the node does not know of it (any more): look at the file itself.
+    ObjectPurgeStatusRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        work: String,
     },
     /// Sets how long a version is kept; `mode` and `until_ms` `None` lifts the
     /// retention. Shortening, lifting or changing the mode of one in force
@@ -1637,6 +1703,10 @@ pub enum S3Payload {
         key: String,
         version_id: Option<String>,
         tags: Vec<S3Pair>,
+        /// Refused with `object_changed` when the version meant has another
+        /// ETag.
+        #[serde(default)]
+        expected_etag: Option<String>,
     },
     ObjectTagsSetResponse {
         instance_id: String,
@@ -1760,6 +1830,10 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         rules: Vec<S3CleanupRule>,
+        /// `cleanup_revision` of the configuration the person changes:
+        /// refused with `cleanup_changed` when it is another one now.
+        #[serde(default)]
+        revision: Option<String>,
     },
     BucketCleanupSetResponse {
         instance_id: String,
@@ -1770,6 +1844,9 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         rules: Vec<S3CorsRule>,
+        /// `cors_revision`, as in the cleanup: `cors_changed`.
+        #[serde(default)]
+        revision: Option<String>,
     },
     BucketCorsSetResponse {
         instance_id: String,
@@ -1781,6 +1858,9 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         tags: Vec<S3Pair>,
+        /// `tags_revision`, as in the cleanup: `tags_changed`.
+        #[serde(default)]
+        revision: Option<String>,
     },
     BucketTagsSetResponse {
         instance_id: String,

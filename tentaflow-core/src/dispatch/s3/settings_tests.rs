@@ -117,6 +117,7 @@ fn cleanup(rules: Vec<S3CleanupRule>) -> impl FnOnce(String, String) -> S3Payloa
         instance_id,
         bucket,
         rules,
+        revision: None,
     }
 }
 
@@ -125,6 +126,7 @@ fn tags(tags: Vec<S3Pair>) -> impl FnOnce(String, String) -> S3Payload {
         instance_id,
         bucket,
         tags,
+        revision: None,
     }
 }
 
@@ -245,6 +247,7 @@ async fn each_part_of_the_settings_is_saved_by_itself() {
             instance_id,
             bucket,
             rules,
+            revision: None,
         }
     };
     assert_eq!(l.save(&owner, B, cors(pages.clone())).unwrap().cors, pages);
@@ -718,7 +721,7 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
         S3Payload::BucketQuotaSetRequest {
             instance_id: i(),
             bucket: b(),
-            limits: Default::default(),
+            limits: Some(Default::default()),
             project_id: None,
         },
         S3Payload::BucketEventsGetRequest {
@@ -738,6 +741,7 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
             instance_id: i(),
             bucket: b(),
             policy: None,
+            only_if_unreadable: false,
         },
         S3Payload::BucketConfigGetRequest {
             instance_id: i(),

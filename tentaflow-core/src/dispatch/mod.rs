@@ -3405,6 +3405,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectRestoreResponse { .. } => "S3ObjectRestoreResponse",
                 S::ObjectPurgeRequest { .. } => "S3ObjectPurgeRequest",
                 S::ObjectPurgeResponse { .. } => "S3ObjectPurgeResponse",
+                S::ObjectPurgeStatusRequest { .. } => "S3ObjectPurgeStatusRequest",
                 S::ObjectRetentionSetRequest { .. } => "S3ObjectRetentionSetRequest",
                 S::ObjectRetentionSetResponse { .. } => "S3ObjectRetentionSetResponse",
                 S::ObjectLegalHoldSetRequest { .. } => "S3ObjectLegalHoldSetRequest",

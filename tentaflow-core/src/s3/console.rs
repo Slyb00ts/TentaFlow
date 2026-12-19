@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use quick_xml::events::Event;
 use tentaflow_protocol::s3::S3NodeSettings;
 use tentaflow_s3::authz::Question;
-use tentaflow_s3::local::{Answer, LocalClient};
+use tentaflow_s3::local::{Answer, Expected, LocalClient};
 use tentaflow_s3::policy::Facts;
 use tentaflow_s3::sign::{Unsigned, MAX_LINK_SECS};
 use zeroize::Zeroizing;
@@ -165,8 +165,19 @@ impl Person {
         call: Unsigned<'_>,
         body: String,
     ) -> tentaflow_s3::Result<std::result::Result<Answer, Refused>> {
+        self.send_if(call, body, None).await
+    }
+
+    /// [`Self::send`] for files that still are what the person saw:
+    /// `PreconditionFailed` when they are not.
+    pub async fn send_if(
+        &self,
+        call: Unsigned<'_>,
+        body: String,
+        expected: Option<Expected>,
+    ) -> tentaflow_s3::Result<std::result::Result<Answer, Refused>> {
         let call = Unsigned { host: HERE, ..call };
-        let answer = self.client.send(&call, body.into_bytes()).await?;
+        let answer = self.client.send(&call, body.into_bytes(), expected).await?;
         let xml = || Xml::parse(&answer.body).ok();
         // An operation that answers before it is done may still fail in the
         // body of a 200.

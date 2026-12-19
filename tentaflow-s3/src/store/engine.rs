@@ -20,8 +20,9 @@ use super::lock::{
     BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
 };
 use super::meta::{
-    BucketStats, ConfigChange, DataRef, LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord,
-    PartRecord, PutResult, StoredChecksum, UploadRecord, WriteCond, WriteGate,
+    BucketStats, ConfigChange, ConfigCond, DataRef, DeleteResult, Deletion, Expects,
+    LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult, StoredChecksum,
+    UploadRecord, VersionSet, WriteCond, WriteGate,
 };
 use super::quota::{Counted, QuotaBook, QuotaHold};
 use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
@@ -572,7 +573,7 @@ impl Engine {
         }
         let mut lock_config = None;
         if object_lock {
-            match db.set_config(ConfigChange::CreatedWithLock).await {
+            match db.set_config(ConfigChange::CreatedWithLock, None).await {
                 Ok(c) => lock_config = Some(c),
                 Err(e) => {
                     db.close();
@@ -920,7 +921,7 @@ impl Engine {
                         "policy_len": len,
                     }),
                 };
-                h.db.set_config_audited(ConfigChange::Policy(None), Some(ev))
+                h.db.set_config_audited(ConfigChange::Policy(None), None, Some(ev))
                     .await?;
                 h.settings_changed();
             }
@@ -942,6 +943,7 @@ impl Engine {
                 };
                 h.db.set_config_audited(
                     ConfigChange::PublicAccessBlock(Some(PublicAccessBlock::ALL)),
+                    None,
                     Some(ev),
                 )
                 .await?;
@@ -1285,10 +1287,7 @@ impl Engine {
         config: Option<LifecycleConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        if let Some(c) = &config {
-            c.validate()?;
-        }
-        self.change_config(bucket, ConfigChange::Lifecycle(config), principal)
+        self.change_config(bucket, ConfigChange::Lifecycle(config), None, principal)
             .await
     }
 
@@ -1298,10 +1297,7 @@ impl Engine {
         config: Option<CorsConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        if let Some(c) = &config {
-            c.validate()?;
-        }
-        self.change_config(bucket, ConfigChange::Cors(config), principal)
+        self.change_config(bucket, ConfigChange::Cors(config), None, principal)
             .await
     }
 
@@ -1311,7 +1307,7 @@ impl Engine {
         config: Option<EventsConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Events(config), principal)
+        self.change_config(bucket, ConfigChange::Events(config), None, principal)
             .await
     }
 
@@ -1343,6 +1339,7 @@ impl Engine {
             "s3.bucket.encryption",
             principal,
             serde_json::json!({ "encryption": setting.map(|e| e.as_str()).unwrap_or("default") }),
+            None,
         )
         .await
     }
@@ -1359,6 +1356,7 @@ impl Engine {
         action: &str,
         principal: Option<&Principal>,
         details: serde_json::Value,
+        cond: Option<ConfigCond>,
     ) -> Result<BucketConfig> {
         let h = self.bucket(bucket).await?;
         let ev = AuditEvent {
@@ -1369,7 +1367,7 @@ impl Engine {
             version_id: None,
             details,
         };
-        let cfg = h.db.set_config_audited(change, Some(ev)).await;
+        let cfg = h.db.set_config_audited(change, cond, Some(ev)).await;
         h.settings_changed();
         let cfg = cfg?;
         self.deliver_audit_logged(&h).await;
@@ -1470,7 +1468,23 @@ impl Engine {
     ) -> Result<BucketConfig> {
         let h = self.bucket(bucket).await?;
         let _one = h.policy_change.lock().await;
-        self.store_bucket_policy(bucket, policy, principal).await
+        self.store_bucket_policy(bucket, policy, principal, None)
+            .await
+    }
+
+    /// [`Self::put_bucket_policy`] in place of a policy that does not read:
+    /// `PreconditionFailed`, and nothing done, when it does.
+    pub async fn repair_bucket_policy(
+        &self,
+        bucket: &str,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        let cond = Some(ConfigCond::PolicyUnreadable);
+        self.store_bucket_policy(bucket, policy, principal, cond)
+            .await
     }
 
     /// [`Self::put_bucket_policy`] for somebody who read the policy before
@@ -1489,7 +1503,7 @@ impl Engine {
         if now.as_ref().map(|p| p.text.as_str()) != expected {
             return Ok(None);
         }
-        self.store_bucket_policy(bucket, policy, principal)
+        self.store_bucket_policy(bucket, policy, principal, None)
             .await
             .map(Some)
     }
@@ -1499,6 +1513,7 @@ impl Engine {
         bucket: &str,
         policy: Option<&str>,
         principal: Option<&Principal>,
+        cond: Option<ConfigCond>,
     ) -> Result<BucketConfig> {
         let policy = match policy {
             None => None,
@@ -1543,6 +1558,7 @@ impl Engine {
             "s3.bucket.policy",
             principal,
             details,
+            cond,
         )
         .await
     }
@@ -1560,6 +1576,7 @@ impl Engine {
             "s3.bucket.public_access_block",
             principal,
             serde_json::json!({ "public_access_block": pab }),
+            None,
         )
         .await
     }
@@ -2573,8 +2590,13 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<DeleteOutcome> {
         let h = self.bucket(bucket).await?;
-        self.delete_one(&h, key.to_string(), version_id, bypass, principal)
-            .await
+        let item = Deletion {
+            key: key.to_string(),
+            version_id,
+            bypass,
+            expects: None,
+        };
+        self.delete_one(&h, item, principal).await
     }
 
     /// Lifecycle expiration (S3-5): the same delete as a client's, through the
@@ -2586,51 +2608,55 @@ impl Engine {
         version_id: Option<String>,
     ) -> Result<DeleteOutcome> {
         let h = self.bucket(bucket).await?;
-        let r =
-            h.db.delete(
-                key.to_string(),
-                version_id,
-                false,
-                Origin::new(Via::Lifecycle, None),
-            )
-            .await?;
+        let item = Deletion {
+            key: key.to_string(),
+            version_id,
+            ..Default::default()
+        };
+        let origin = Origin::new(Via::Lifecycle, None);
+        let r = h.db.delete(item, origin).await?;
+        Ok(self.deleted(&h, r))
+    }
+
+    /// Drops the data a committed delete left without a version.
+    fn deleted(&self, h: &Arc<BucketHandle>, r: DeleteResult) -> DeleteOutcome {
         if let Some(old) = &r.removed {
-            self.remove_data(&h, old);
+            self.remove_data(h, old);
         }
-        Ok(DeleteOutcome {
+        DeleteOutcome {
             version_id: r.version_id,
             delete_marker: r.delete_marker,
-        })
+        }
     }
 
     async fn delete_one(
         &self,
         h: &Arc<BucketHandle>,
-        key: String,
-        version_id: Option<String>,
-        bypass: bool,
+        item: Deletion,
         principal: Option<&Principal>,
     ) -> Result<DeleteOutcome> {
-        // The writer may bypass only what was audited first: a lock set
-        // after the pre-read refuses the delete, and the client's retry sees
-        // it and audits it.
-        let audited = if bypass {
-            self.audit_bypass(h, &key, version_id.as_deref(), principal, "delete")
-                .await?
-        } else {
-            false
-        };
+        let item = self.audited(h, item, principal).await?;
         let origin = Origin::new(Via::Delete, principal.map(|p| p.owner_id.as_str()));
-        let r =
-            h.db.delete(key.clone(), version_id, audited, origin)
+        let r = h.db.delete(item, origin).await?;
+        Ok(self.deleted(h, r))
+    }
+
+    /// The writer may bypass only what was audited first: a lock set after
+    /// the pre-read refuses the delete, and the client's retry sees it and
+    /// audits it.
+    async fn audited(
+        &self,
+        h: &Arc<BucketHandle>,
+        mut item: Deletion,
+        principal: Option<&Principal>,
+    ) -> Result<Deletion> {
+        if item.bypass {
+            let version_id = item.version_id.as_deref();
+            item.bypass = self
+                .audit_bypass(h, &item.key, version_id, principal, "delete")
                 .await?;
-        if let Some(old) = &r.removed {
-            self.remove_data(h, old);
         }
-        Ok(DeleteOutcome {
-            version_id: r.version_id,
-            delete_marker: r.delete_marker,
-        })
+        Ok(item)
     }
 
     /// Before a request with `x-amz-bypass-governance-retention` removes or
@@ -2673,26 +2699,34 @@ impl Engine {
         Ok(true)
     }
 
-    /// DeleteObjects: `(key, version id, GOVERNANCE bypass)`, each its own
-    /// result.
+    /// DeleteObjects: each of the items has its own result, in their order.
+    /// With `versions` they are versions of one file, and nothing is deleted
+    /// (`PreconditionFailed`) when the file does not have those any more.
     pub async fn delete_objects(
         &self,
         bucket: &str,
-        items: Vec<(String, Option<String>, bool)>,
+        items: Vec<Deletion>,
+        versions: Option<VersionSet>,
         principal: Option<&Principal>,
-    ) -> Result<Vec<(String, Option<String>, Result<DeleteOutcome>)>> {
+    ) -> Result<Vec<Result<DeleteOutcome>>> {
         let h = self.bucket(bucket).await?;
-        // All deletes are queued at once, so the writer commits them in a few batches.
-        let futs = items.into_iter().map(|(k, v, bypass)| {
-            let h = h.clone();
-            async move {
-                let r = self
-                    .delete_one(&h, k.clone(), v.clone(), bypass, principal)
-                    .await;
-                (k, v, r)
+        if let Some(versions) = versions {
+            let mut audited = Vec::with_capacity(items.len());
+            for item in items {
+                audited.push(self.audited(&h, item, principal).await?);
             }
-        });
-        Ok(futures::future::join_all(futs).await)
+            let origin = Origin::new(Via::Delete, principal.map(|p| p.owner_id.as_str()));
+            let done = h.db.delete_many(audited, versions, origin).await?;
+            return Ok(done
+                .into_iter()
+                .map(|r| r.map(|r| self.deleted(&h, r)))
+                .collect());
+        }
+        // All deletes are queued at once, so the writer commits them in a few batches.
+        let each = items
+            .into_iter()
+            .map(|item| self.delete_one(&h, item, principal));
+        Ok(futures::future::join_all(each).await)
     }
 
     /// ListObjectVersions; `version_id_marker` resumes inside `key_marker`.
@@ -2720,14 +2754,25 @@ impl Engine {
         self.bucket(bucket).await?.db.config().await
     }
 
-    async fn change_config(
+    /// Changes a part of the settings. `seen` (for the cleanup rules, the
+    /// CORS rules and the tags) is the revision of it that whoever asks has
+    /// read ([`super::meta::revision`]): `PreconditionFailed`, and nothing
+    /// done, when it is another one now.
+    pub async fn change_config(
         &self,
         bucket: &str,
         change: ConfigChange,
+        seen: Option<String>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
+        match &change {
+            ConfigChange::Lifecycle(Some(c)) => c.validate()?,
+            ConfigChange::Cors(Some(c)) => c.validate()?,
+            _ => {}
+        }
         let h = self.bucket(bucket).await?;
-        let cfg = h.db.set_config(change).await;
+        let cond = seen.map(ConfigCond::Revision);
+        let cfg = h.db.set_config(change, cond).await;
         h.settings_changed();
         let cfg = cfg?;
         self.platform
@@ -2742,7 +2787,7 @@ impl Engine {
         state: Versioning,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Versioning(state), principal)
+        self.change_config(bucket, ConfigChange::Versioning(state), None, principal)
             .await
     }
 
@@ -2755,7 +2800,7 @@ impl Engine {
         if default.is_some_and(|d| d.mode == LockMode::Compliance) {
             self.require_compliance_archive(bucket).await?;
         }
-        self.change_config(bucket, ConfigChange::ObjectLock(default), principal)
+        self.change_config(bucket, ConfigChange::ObjectLock(default), None, principal)
             .await
     }
 
@@ -2765,7 +2810,7 @@ impl Engine {
         tags: Option<Tags>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Tags(tags), principal)
+        self.change_config(bucket, ConfigChange::Tags(tags), None, principal)
             .await
     }
 
@@ -2916,9 +2961,11 @@ impl Engine {
         key: &str,
         version_id: Option<String>,
         tags: Tags,
+        expects: Option<Expects>,
     ) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        h.db.set_tags(key.to_string(), version_id, tags).await
+        h.db.set_tags(key.to_string(), version_id, tags, expects)
+            .await
     }
 
     pub async fn list_objects(

@@ -168,7 +168,10 @@ impl GuardedService {
                 Err(e) => Err(e),
             };
         }
-        if matches!(place, Ok(Placement::Here)) {
+        // What a request of the console expects stays on this node, so the
+        // request does too: it finds no bucket here.
+        let bound = req.extensions().get::<crate::local::Expected>().is_some();
+        if bound || matches!(place, Ok(Placement::Here)) {
             return self.serve_here(req, request_id, None).await;
         }
         // The head alone answers a request the other node does not serve.

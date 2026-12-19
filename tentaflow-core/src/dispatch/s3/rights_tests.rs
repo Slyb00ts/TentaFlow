@@ -368,16 +368,19 @@ async fn a_right_to_one_folder_is_told_action_by_action() {
         assert_eq!(r.folders, folders, "{action}");
     }
     // One request with files of both folders: each has its own answer.
-    let done = l.delete(&writer, &["a/f", "b/f"], false).unwrap();
+    let done = l.delete(&writer, &["a/f", "b/f"], false, vec![]).unwrap();
     let codes: Vec<_> = done
         .iter()
         .map(|r| (r.key.as_str(), r.error.as_ref().map(|e| e.code.as_str())))
         .collect();
     assert_eq!(codes, [("a/f", None), ("b/f", Some("access_denied"))]);
-    assert_eq!(why(l.delete(&writer, &["b/f"], false)), "access_denied");
+    assert_eq!(
+        why(l.delete(&writer, &["b/f"], false, vec![])),
+        "access_denied"
+    );
     assert!(l.restore(&writer, "a/f", None).unwrap().is_some());
     assert_eq!(why(l.restore(&writer, "b/f", None)), "access_denied");
-    let purge = l.purge(&writer, "a/f", &[], false, Some("f"));
+    let purge = l.purge(&writer, "a/f", &[], false, Some("f"), None);
     assert_eq!(why(purge), "access_denied");
 }
 

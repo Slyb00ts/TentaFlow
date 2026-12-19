@@ -1,6 +1,6 @@
 //! The files of a bucket in the console, against an instance that runs.
 
-use tentaflow_protocol::s3::{S3ObjectDetail, S3ObjectEntry, S3Pair};
+use tentaflow_protocol::s3::{S3ExpectedFile, S3Link, S3ObjectDetail, S3ObjectEntry, S3Pair};
 use tentaflow_s3::sign::Unsigned;
 use tentaflow_s3::store::lock::DAY_MS;
 
@@ -8,11 +8,11 @@ use super::live::{why, Got, Live};
 use super::objects::refuse;
 use super::*;
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn iso(ms: i64) -> String {
+pub(super) fn iso(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .unwrap()
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -24,7 +24,7 @@ fn pairs(q: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn call<'a>(
+pub(super) fn call<'a>(
     method: &'a str,
     bucket: &'a str,
     key: &'a str,
@@ -41,7 +41,60 @@ fn call<'a>(
     }
 }
 
-const B: &str = "wyniki";
+pub(super) const B: &str = "wyniki";
+
+/// What a deletion for good did, or would do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Gone {
+    pub removed: u64,
+    pub markers: u64,
+    pub bytes: u64,
+    /// Version ids with the reason codes.
+    pub kept: Vec<(String, String)>,
+    pub done: bool,
+    pub plan: Option<String>,
+    pub work: Option<String>,
+}
+
+impl Gone {
+    pub fn of(p: S3Payload) -> Self {
+        match p {
+            S3Payload::ObjectPurgeResponse {
+                removed,
+                markers,
+                bytes,
+                kept,
+                kept_total,
+                done,
+                plan,
+                work,
+                dry_run,
+                ..
+            } => {
+                assert_eq!(kept_total, kept.len() as u64);
+                assert_eq!(plan.is_some(), dry_run);
+                assert_eq!(work.is_some(), !done);
+                Self {
+                    removed,
+                    markers,
+                    bytes,
+                    kept: kept
+                        .into_iter()
+                        .map(|k| (k.version_id, k.reason.code))
+                        .collect(),
+                    done,
+                    plan,
+                    work,
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn counts(&self) -> (u64, u64, Vec<(String, String)>) {
+        (self.removed, self.markers, self.kept.clone())
+    }
+}
 
 impl Live {
     /// A file written by its owner; the version id.
@@ -53,7 +106,7 @@ impl Live {
         got.headers["x-amz-version-id"].clone()
     }
 
-    fn list(&self, user: &str, prefix: &str, view: &str) -> Result<S3Payload, ProtocolError> {
+    pub fn list(&self, user: &str, prefix: &str, view: &str) -> Result<S3Payload, ProtocolError> {
         self.ask(
             user,
             S3Payload::ObjectListRequest {
@@ -67,14 +120,14 @@ impl Live {
         )
     }
 
-    fn listed(&self, user: &str, prefix: &str, view: &str) -> Vec<S3ObjectEntry> {
+    pub fn listed(&self, user: &str, prefix: &str, view: &str) -> Vec<S3ObjectEntry> {
         match self.list(user, prefix, view).unwrap() {
             S3Payload::ObjectListResponse { objects, .. } => objects,
             other => panic!("{other:?}"),
         }
     }
 
-    fn version_list(&self, user: &str, key: &str) -> Result<Vec<S3ObjectEntry>, ProtocolError> {
+    pub fn version_list(&self, user: &str, key: &str) -> Result<Vec<S3ObjectEntry>, ProtocolError> {
         let asked = self.ask(
             user,
             S3Payload::ObjectVersionListRequest {
@@ -91,11 +144,11 @@ impl Live {
         }
     }
 
-    fn versions(&self, user: &str, key: &str) -> Vec<S3ObjectEntry> {
+    pub fn versions(&self, user: &str, key: &str) -> Vec<S3ObjectEntry> {
         self.version_list(user, key).unwrap()
     }
 
-    fn head(
+    pub fn head(
         &self,
         user: &str,
         key: &str,
@@ -116,13 +169,13 @@ impl Live {
         }
     }
 
-    fn link(
+    pub fn link(
         &self,
         user: &str,
         key: &str,
         operation: &str,
         change: impl FnOnce(&mut S3Payload),
-    ) -> Result<Vec<tentaflow_protocol::s3::S3Link>, ProtocolError> {
+    ) -> Result<Vec<S3Link>, ProtocolError> {
         let mut p = S3Payload::ObjectPresignRequest {
             instance_id: self.inst.clone(),
             bucket: B.into(),
@@ -135,6 +188,8 @@ impl Live {
             download_name: None,
             ttl_secs: 3600,
             origin: None,
+            only_new: false,
+            expected_etag: None,
         };
         change(&mut p);
         match self.ask(user, p)? {
@@ -143,6 +198,7 @@ impl Live {
         }
     }
 
+    /// `confirm` `None` = only counting.
     pub fn purge(
         &self,
         user: &str,
@@ -150,7 +206,8 @@ impl Live {
         version_ids: &[&str],
         bypass_governance: bool,
         confirm: Option<&str>,
-    ) -> Result<(u64, Vec<(String, String)>), ProtocolError> {
+        plan: Option<&str>,
+    ) -> Result<Gone, ProtocolError> {
         let asked = self.ask(
             user,
             S3Payload::ObjectPurgeRequest {
@@ -161,27 +218,13 @@ impl Live {
                 bypass_governance,
                 dry_run: confirm.is_none(),
                 confirm: confirm.unwrap_or_default().into(),
+                plan: plan.map(str::to_string),
             },
-        )?;
-        match asked {
-            S3Payload::ObjectPurgeResponse {
-                removed,
-                kept,
-                done,
-                ..
-            } => {
-                assert!(done);
-                let kept = kept
-                    .into_iter()
-                    .map(|k| (k.version_id, k.reason.code))
-                    .collect();
-                Ok((removed, kept))
-            }
-            other => panic!("{other:?}"),
-        }
+        );
+        asked.map(Gone::of)
     }
 
-    fn retention(
+    pub fn retention(
         &self,
         user: &str,
         key: &str,
@@ -204,7 +247,7 @@ impl Live {
         )
     }
 
-    fn hold(
+    pub fn hold(
         &self,
         user: &str,
         key: &str,
@@ -230,6 +273,7 @@ impl Live {
         user: &str,
         keys: &[&str],
         permanent: bool,
+        expected: Vec<S3ExpectedFile>,
     ) -> Result<Vec<tentaflow_protocol::s3::S3DeleteResult>, ProtocolError> {
         let asked = self.ask(
             user,
@@ -238,6 +282,7 @@ impl Live {
                 bucket: B.into(),
                 keys: keys.iter().map(|k| k.to_string()).collect(),
                 permanent,
+                expected,
             },
         )?;
         match asked {
@@ -267,11 +312,12 @@ impl Live {
         }
     }
 
-    fn tag(
+    pub fn tag(
         &self,
         user: &str,
         key: &str,
         tags: &[(&str, &str)],
+        expected_etag: Option<&str>,
     ) -> Result<S3Payload, ProtocolError> {
         self.ask(
             user,
@@ -287,6 +333,7 @@ impl Live {
                         value: value.to_string(),
                     })
                     .collect(),
+                expected_etag: expected_etag.map(str::to_string),
             },
         )
     }
@@ -389,11 +436,12 @@ impl Live {
     }
 
     /// The same through the links of the console; the answer to the last.
-    async fn links_in_parts(
+    pub async fn links_in_parts(
         &self,
         user: &str,
         name: &str,
         data: &[u8],
+        last: impl FnOnce(&mut S3Payload),
     ) -> Result<Got, ProtocolError> {
         let of = |id: &str, parts: &[u32], p: &mut S3Payload| {
             if let S3Payload::ObjectPresignRequest {
@@ -414,7 +462,10 @@ impl Live {
         let part = self.link(user, name, "upload_part", |p| of(&id, &[1], p))?;
         let got = self.follow(&part[0], data).await;
         assert!(got.ok(), "{got:?}");
-        let end = self.link(user, name, "upload_complete", |p| of(&id, &[], p))?;
+        let end = self.link(user, name, "upload_complete", |p| {
+            of(&id, &[], p);
+            last(p);
+        })?;
         let body = parts_list(&got.headers["etag"]);
         Ok(self.follow(&end[0], body.as_bytes()).await)
     }
@@ -537,6 +588,7 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
         ("delete in a batch", &[]),
         ("restore", &[]),
         ("delete version", &[]),
+        ("delete all versions", &[]),
         ("delete version GOVERNANCE", &governance),
         ("bypass version GOVERNANCE", &governance),
         ("bypass version COMPLIANCE", &compliance),
@@ -582,12 +634,19 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                     async move { l.s3(key, c, body.as_bytes()).await }
                 };
                 let none = String::new;
-                let purged = |bypass: bool| {
-                    l.purge(user, &con, &[&v_con], bypass, Some(file))
-                        .and_then(|(_, kept)| match kept.first() {
-                            None => Ok(()),
-                            Some((_, code)) => Err(refuse(code, [])),
-                        })
+                let purged = |versions: &[&str], bypass: bool| {
+                    let told = l.purge(user, &con, versions, bypass, None, None);
+                    let done = l.purge(user, &con, versions, bypass, Some(file), None);
+                    let code = |e: &ProtocolError| e.reason.as_ref().unwrap().code.clone();
+                    assert_eq!(
+                        told.as_ref().map(Gone::counts).map_err(code),
+                        done.as_ref().map(Gone::counts).map_err(code),
+                        "{who}, {folder}, {op}: counted is not done"
+                    );
+                    done.and_then(|gone| match gone.kept.first() {
+                        None => Ok(()),
+                        Some((_, code)) => Err(refuse(code, [])),
+                    })
                 };
                 let later = until + DAY_MS;
                 let sooner = until - DAY_MS;
@@ -662,11 +721,11 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                                        </TagSet></Tagging>";
                             sent("PUT", &[("tagging", "")], &[], set.into()).await
                         },
-                        l.tag(user, &con, &[("k", "v")]).map(|_| ()),
+                        l.tag(user, &con, &[("k", "v")], None).map(|_| ()),
                     ),
                     "upload in parts" => (
                         l.in_parts(&key, &s3).await,
-                        l.links_in_parts(user, &con, b"new")
+                        l.links_in_parts(user, &con, b"new", |_| {})
                             .await
                             .map(|got| assert!(got.ok(), "{who}: {got:?}")),
                     ),
@@ -675,7 +734,7 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                             "delete" => sent("DELETE", &[], &[], none()).await,
                             _ => l.batch(&key, &[(&s3, None)], &[]).await,
                         },
-                        l.delete(user, &[&con], false)
+                        l.delete(user, &[&con], false, vec![])
                             .and_then(|r| match &r[0].error {
                                 None => Ok(()),
                                 Some(e) => Err(refuse(&e.code, [])),
@@ -685,14 +744,21 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                         l.bring_back(&key, &s3, &v_s3, &marker).await,
                         l.restore(user, &con, None).map(|_| ()),
                     ),
-                    "delete version" | "delete version GOVERNANCE" => {
-                        (sent("DELETE", &version, &[], none()).await, purged(false))
+                    "delete version" | "delete version GOVERNANCE" => (
+                        sent("DELETE", &version, &[], none()).await,
+                        purged(&[&v_con], false),
+                    ),
+                    "delete all versions" => {
+                        let second = l.file(&owner_key, &s3, &[]).await;
+                        l.file(&owner_key, &con, &[]).await;
+                        let every = [(s3.as_str(), Some(v_s3.as_str())), (&s3, Some(&second))];
+                        (l.batch(&key, &every, &[]).await, purged(&[], false))
                     }
                     "bypass version GOVERNANCE"
                     | "bypass version COMPLIANCE"
                     | "bypass version held" => (
                         sent("DELETE", &version, &[bypass], none()).await,
-                        purged(true),
+                        purged(&[&v_con], true),
                     ),
                     "extend" => (
                         {
@@ -802,7 +868,7 @@ async fn a_deleted_file_comes_back_only_for_those_who_see_versions() {
     };
 
     set(r#""s3:ListBucket""#).await;
-    let gone = l.delete(&jan, &["a/f"], false).unwrap();
+    let gone = l.delete(&jan, &["a/f"], false, vec![]).unwrap();
     assert!(gone[0].marker_version_id.is_some(), "{gone:?}");
     let refused = l.restore(&jan, "a/f", None).unwrap_err().reason.unwrap();
     assert_eq!(refused.code, "access_denied");
@@ -889,7 +955,7 @@ async fn a_deleted_file_is_shown_and_comes_back() {
     assert!(!d.entry.latest && d.entry.removed_at_ms.is_some());
     assert_eq!(why(head(Some("nothing"))), "no_such_version");
 
-    let gone = l.delete(&owner, &[name], false).unwrap();
+    let gone = l.delete(&owner, &[name], false, vec![]).unwrap();
     let marker = gone[0].marker_version_id.clone().unwrap();
     assert_eq!(l.listed(&owner, "p&q/", "current").len(), 1);
     let shown = l.listed(&owner, "p&q/", "latest");
@@ -943,6 +1009,7 @@ async fn a_deleted_file_is_shown_and_comes_back() {
                 bucket: "plain".into(),
                 keys: vec!["f".into()],
                 permanent,
+                expected: vec![],
             },
         )
     };
@@ -990,7 +1057,7 @@ async fn a_purge_keeps_what_is_protected_and_brings_nothing_back() {
 
     for typed in ["", "d/f", "F"] {
         assert_eq!(
-            why(l.purge(&owner, "d/f", &[], false, Some(typed))),
+            why(l.purge(&owner, "d/f", &[], false, Some(typed), None)),
             "confirm_required"
         );
     }
@@ -1004,29 +1071,31 @@ async fn a_purge_keeps_what_is_protected_and_brings_nothing_back() {
         (old.clone(), "retention".to_string()),
         (held.clone(), "legal_hold".to_string()),
     ];
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], false, None).unwrap(),
-        (1, kept.clone())
-    );
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], true, None).unwrap(),
-        (2, vec![kept[1].clone()])
-    );
+    // What the count says is what is then done.
+    let count = |bypass: bool| {
+        let told = l.purge(&owner, "d/f", &[], bypass, None, None).unwrap();
+        told.counts()
+    };
+    let purge = |bypass: bool| {
+        let told = count(bypass);
+        let done = l.purge(&owner, "d/f", &[], bypass, Some("f"), None);
+        let done = done.unwrap();
+        assert!(done.done);
+        assert_eq!(done.counts(), told);
+        told
+    };
+    assert_eq!(count(false), (1, 0, kept.clone()));
+    assert_eq!(count(true), (2, 0, vec![kept[1].clone()]));
     assert_eq!(get("d/f").await, 200, "counting deletes nothing");
 
-    let done = l.purge(&owner, "d/f", &[], false, Some("f")).unwrap();
-    assert_eq!(done, (1, kept.clone()));
+    assert_eq!(purge(false), (1, 0, kept.clone()));
     assert_eq!(get("d/f").await, 404, "an older version took its place");
     assert_eq!(l.versions(&owner, "d/f").len(), 3);
-    let done = l.purge(&owner, "d/f", &[], true, Some("f")).unwrap();
-    assert_eq!(done, (1, vec![kept[1].clone()]));
+    assert_eq!(purge(true), (1, 0, vec![kept[1].clone()]));
     assert_eq!(get("d/f").await, 404);
     l.hold(&owner, "d/f", &held, false, Some("f")).unwrap();
-    // The deletion goes last, with the version it hid.
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], false, Some("f")).unwrap(),
-        (2, vec![])
-    );
+    // The deletion goes last, after the version it hid, and counts apart.
+    assert_eq!(purge(false), (1, 1, vec![]));
     assert_eq!(why(l.restore(&owner, "d/f", None)), "no_such_key");
     assert_eq!(get("d/f2").await, 200, "another file lost its versions");
 
@@ -1397,12 +1466,15 @@ async fn file_messages_are_refused_at_the_door() {
                 download_name: None,
                 ttl_secs: 60,
                 origin: None,
+                only_new: false,
+                expected_etag: None,
             },
             S3Payload::ObjectDeleteRequest {
                 instance_id: instance_id.clone(),
                 bucket: bucket.clone(),
                 keys: vec![key.clone()],
                 permanent: false,
+                expected: vec![],
             },
             S3Payload::ObjectRestoreRequest {
                 instance_id: instance_id.clone(),
@@ -1418,6 +1490,13 @@ async fn file_messages_are_refused_at_the_door() {
                 bypass_governance: false,
                 dry_run: false,
                 confirm: "k".into(),
+                plan: None,
+            },
+            S3Payload::ObjectPurgeStatusRequest {
+                instance_id: instance_id.clone(),
+                bucket: bucket.clone(),
+                key: key.clone(),
+                work: "w".into(),
             },
             S3Payload::ObjectRetentionSetRequest {
                 instance_id: instance_id.clone(),
@@ -1442,6 +1521,7 @@ async fn file_messages_are_refused_at_the_door() {
                 key,
                 version_id: None,
                 tags: vec![],
+                expected_etag: None,
             },
         ]
     };
