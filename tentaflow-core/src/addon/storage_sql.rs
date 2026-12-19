@@ -77,13 +77,11 @@ pub(crate) struct SchemaNames {
 }
 
 impl AddonDbPool {
-    /// Pobiera polaczenie z pool. Zwraca `AbiError::Timeout`, gdy pool nie
-    /// wyda polaczenia w czasie. Caller dostaje `PooledConnection` ktore
-    /// wraca do pool po dropie.
+    /// A connection of the pool, returned to it on drop. A pool that hands
+    /// out none in time answers [`AbiError::Timeout`]: the node is busy, the
+    /// addon's call did nothing wrong.
     pub fn get(&self) -> Result<r2d2::PooledConnection<SqliteConnectionManager>, AbiError> {
-        // r2d2::Error z `get_timeout` reprezentuje wylacznie wait timeout
-        // (jedyna gałąź errora w bibliotece - patrz lib.rs r2d2 0.8.10).
-        // Addon dostaje Timeout zamiast generycznego Operation.
+        // In r2d2 0.8.10 `get_timeout` fails only when the wait timed out.
         self.inner
             .get_timeout(POOL_GET_TIMEOUT)
             .map_err(|_| AbiError::Timeout)
@@ -153,17 +151,17 @@ impl AddonDbPool {
     pub fn set_local_tables(&self, names: &[String]) -> Result<(), AbiError> {
         let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
         let mut conn = self.get()?;
-        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_local_tables", [])
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         for name in &normalized {
             tx.execute(
                 "INSERT INTO __tentaflow_local_tables (name) VALUES (?1)",
                 [name],
             )
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         }
-        tx.commit().map_err(|_| AbiError::Operation)?;
+        tx.commit().map_err(|e| sqlite_abi_error(&e))?;
         *self.local_tables.write() = Arc::new(normalized);
         Ok(())
     }
@@ -174,17 +172,17 @@ impl AddonDbPool {
     pub fn set_collab_tables(&self, names: &[String]) -> Result<(), AbiError> {
         let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
         let mut conn = self.get()?;
-        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_collab_tables", [])
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         for name in &normalized {
             tx.execute(
                 "INSERT INTO __tentaflow_collab_tables (name) VALUES (?1)",
                 [name],
             )
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         }
-        tx.commit().map_err(|_| AbiError::Operation)?;
+        tx.commit().map_err(|e| sqlite_abi_error(&e))?;
         *self.collab_tables.write() = Arc::new(normalized);
         Ok(())
     }
@@ -196,18 +194,18 @@ impl AddonDbPool {
         decls: &[crate::addon::files::FileStoreDecl],
     ) -> Result<(), AbiError> {
         let mut conn = self.get()?;
-        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_file_stores", [])
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         for decl in decls {
             let json = serde_json::to_string(decl).map_err(|_| AbiError::Operation)?;
             tx.execute(
                 "INSERT INTO __tentaflow_file_stores (name, decl_json) VALUES (?1, ?2)",
                 rusqlite::params![decl.name, json],
             )
-            .map_err(|_| AbiError::Operation)?;
+            .map_err(|e| sqlite_abi_error(&e))?;
         }
-        tx.commit().map_err(|_| AbiError::Operation)?;
+        tx.commit().map_err(|e| sqlite_abi_error(&e))?;
         *self.file_stores.write() = Arc::new(decls.to_vec());
         Ok(())
     }
@@ -229,6 +227,64 @@ fn registry() -> &'static DashMap<(String, String), AddonDbPool> {
     REGISTRY.get_or_init(DashMap::new)
 }
 
+const OPEN_LOCK_STRIPES: usize = 64;
+
+/// Locks held while a pool is created, one stripe per hash of (org, addon).
+/// Two connections switching a new file to WAL at once get an immediate
+/// "database is locked" that `busy_timeout` does not wait out, so the first
+/// open of a database runs once and every concurrent caller takes its pool.
+/// A storage freeze takes every stripe, so no open is between its check of
+/// the freeze and the publication of its pool while the freeze happens.
+fn open_locks() -> &'static [parking_lot::Mutex<()>; OPEN_LOCK_STRIPES] {
+    static LOCKS: OnceLock<[parking_lot::Mutex<()>; OPEN_LOCK_STRIPES]> = OnceLock::new();
+    LOCKS.get_or_init(|| std::array::from_fn(|_| parking_lot::Mutex::new(())))
+}
+
+fn open_lock(key: &(String, String)) -> &'static parking_lot::Mutex<()> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    &open_locks()[(hasher.finish() as usize) % OPEN_LOCK_STRIPES]
+}
+
+/// Why a database did not serve a call, where the cause is the state of the
+/// node and neither the statement, its data nor the schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoreOutage {
+    /// A lock was not granted in time.
+    Busy,
+    /// The disk, the file or memory failed.
+    Failing,
+}
+
+/// The outage `e` reports, `None` for an error a later attempt would repeat on
+/// a healthy node. Read from SQLite's result code, never from message text.
+pub(crate) fn store_outage(e: &rusqlite::Error) -> Option<StoreOutage> {
+    use rusqlite::ErrorCode;
+    match e.sqlite_error_code()? {
+        ErrorCode::DatabaseBusy
+        | ErrorCode::DatabaseLocked
+        | ErrorCode::FileLockingProtocolFailed => Some(StoreOutage::Busy),
+        ErrorCode::DiskFull
+        | ErrorCode::SystemIoFailure
+        | ErrorCode::CannotOpen
+        | ErrorCode::ReadOnly
+        | ErrorCode::OutOfMemory => Some(StoreOutage::Failing),
+        _ => None,
+    }
+}
+
+/// The code a failed SQLite call of the storage setup answers with: an outage
+/// is [`AbiError::Timeout`], the database not answering, so its callers retry
+/// instead of blaming the package. Guest calls never reach the setup, they
+/// take the pool it opened.
+pub(crate) fn sqlite_abi_error(e: &rusqlite::Error) -> AbiError {
+    match store_outage(e) {
+        Some(_) => AbiError::Timeout,
+        None => AbiError::Operation,
+    }
+}
+
 /// Otwiera (lub zwraca istniejacy) pool dla danego addona w danej organizacji.
 ///
 /// Pierwsze wywolanie:
@@ -244,14 +300,25 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
     if addon_storage_frozen() {
         // Migracja katalogu danych addonow w toku - pliki wlasnie sa
         // przenoszone; otwarcie poola trzymaloby uchwyt na starej sciezce.
-        return Err(AbiError::Operation);
+        return Err(AbiError::Timeout);
     }
     let key = (org_id.to_string(), addon_id.to_string());
     if let Some(existing) = registry().get(&key) {
         return Ok(existing.clone());
     }
-
-    let db_path = addon_db_path(org_id, addon_id)?;
+    // Ids only: the path is taken under the lock, after the freeze check, so
+    // an open paused across a storage move never creates the old directory.
+    crate::addon::fs_sandbox::addon_data_dir_path(org_id, addon_id)?;
+    let _opening = open_lock(&key).lock();
+    if addon_storage_frozen() {
+        return Err(AbiError::Timeout);
+    }
+    if let Some(existing) = registry().get(&key) {
+        return Ok(existing.clone());
+    }
+    // The ids passed the check above, so what fails here is the directory: the
+    // disk does not take it.
+    let db_path = addon_db_path(org_id, addon_id).map_err(|_| AbiError::Timeout)?;
 
     // The pool opens its connections concurrently on r2d2 helper threads. Switching
     // the file to WAL and running the schema DDL there made them race for the
@@ -259,7 +326,7 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
     // "database is locked" that the busy handler never sees. The file-level setup
     // therefore runs once on a single connection before the pool exists.
     let (local_tables, collab_tables, file_stores) =
-        bootstrap_addon_db(&db_path).map_err(|_| AbiError::Operation)?;
+        bootstrap_addon_db(&db_path).map_err(|e| sqlite_abi_error(&e))?;
 
     let manager = SqliteConnectionManager::file(&db_path)
         .with_flags(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)
@@ -383,6 +450,11 @@ fn bootstrap_addon_db(
             ON __tentaflow_sync_conflicts(status, created_at_ms);
         CREATE INDEX IF NOT EXISTS idx_tentaflow_sync_conflicts_resource
             ON __tentaflow_sync_conflicts(resource_type, resource_id);
+        CREATE TABLE IF NOT EXISTS __tentaflow_migrations (
+            name TEXT PRIMARY KEY,
+            hash TEXT NOT NULL,
+            applied_at_ms INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS __tentaflow_local_tables (
             name TEXT PRIMARY KEY
         );
@@ -519,6 +591,7 @@ pub fn get_addon_pool(org_id: &str, addon_id: &str) -> Option<AddonDbPool> {
 /// sa zrzucane z rejestru - polaczenia zamykaja sie gdy ostatnie uchwyty
 /// opadna, a nowe otwarcia sa odrzucane do odmrozenia.
 pub fn set_addon_storage_frozen(frozen: bool) {
+    let _opens: Vec<_> = open_locks().iter().map(|lock| lock.lock()).collect();
     ADDON_STORAGE_FROZEN.store(frozen, std::sync::atomic::Ordering::SeqCst);
     if frozen {
         registry().clear();
@@ -684,6 +757,40 @@ mod tests {
                 .unwrap();
             assert_eq!(rows, 8 * 50);
             close_addon_db("org-default", &id);
+        });
+    }
+
+    /// Regression: the first open of an addon database ran its setup on
+    /// every caller at once. Two connections switching the new file to WAL
+    /// together get "database is locked" past `busy_timeout`, so a first call
+    /// of an addon could fail for a user while another one opened it. Every
+    /// concurrent first open now succeeds with the one pool of that database.
+    #[test]
+    fn concurrent_first_opens_share_one_pool() {
+        with_tmp_home(|| {
+            for _ in 0..64 {
+                let id = super::super::fs_sandbox::unique_test_addon_id("first-open");
+                let barrier = Arc::new(std::sync::Barrier::new(16));
+                let pools: Vec<AddonDbPool> = (0..16)
+                    .map(|_| {
+                        let (id, barrier) = (id.clone(), barrier.clone());
+                        std::thread::spawn(move || {
+                            barrier.wait();
+                            open_addon_db("org-default", &id)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|t| t.join().unwrap().expect("a concurrent first open failed"))
+                    .collect();
+                assert!(
+                    pools
+                        .iter()
+                        .all(|p| Arc::ptr_eq(&p.local_tables, &pools[0].local_tables)),
+                    "one database got several pools"
+                );
+                close_addon_db("org-default", &id);
+            }
         });
     }
 

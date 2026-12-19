@@ -14,7 +14,8 @@
 /// with the verb (no CTE), has no `FROM` before its `WHERE`, and the `WHERE` is
 /// only `column = ?` terms joined by `AND`, naming every primary-key column (or
 /// the rowid of a table without one). Any other shape returns `None`: its row
-/// set may drift between two runs.
+/// set may drift between two runs. The row is the one the text names, which is
+/// not always the only one written: see `may_write_another_row`.
 pub(crate) fn statement_key_params(query: &str, primary_key: &[String]) -> Option<Vec<usize>> {
     let tokens = tokenize(query)?;
     let verb = match tokens.first()? {
@@ -60,15 +61,51 @@ pub(crate) fn statement_key_params(query: &str, primary_key: &[String]) -> Optio
         params.push(param);
     }
     if primary_key.is_empty() {
-        let rowid = columns
-            .iter()
-            .position(|c| matches!(c.as_str(), "rowid" | "oid" | "_rowid_"))?;
+        let rowid = columns.iter().position(|c| is_rowid(c))?;
         return Some(vec![params[rowid]]);
     }
     primary_key
         .iter()
         .map(|pk| columns.iter().position(|c| c == pk).map(|i| params[i]))
         .collect()
+}
+
+pub(crate) fn is_rowid(column: &str) -> bool {
+    matches!(column, "rowid" | "oid" | "_rowid_")
+}
+
+/// Whether the first `SET` in `tokens` assigns a key column or the rowid. A
+/// `(a, b) = (...)` assignment counts as one: it is too rare to read.
+fn assigns_key(tokens: &[Token], primary_key: &[String]) -> bool {
+    let mut depth = 0i32;
+    let mut in_set = false;
+    let mut starts = false;
+    for token in tokens {
+        if starts {
+            match token {
+                Token::Word(name) | Token::Ident(name) => {
+                    let name = name.to_ascii_lowercase();
+                    if is_rowid(&name) || primary_key.contains(&name) {
+                        return true;
+                    }
+                }
+                _ => return true,
+            }
+            starts = false;
+            continue;
+        }
+        match token {
+            Token::Open => depth += 1,
+            Token::Close => depth -= 1,
+            Token::Comma if in_set && depth == 0 => starts = true,
+            Token::Word(word) if !in_set && word.eq_ignore_ascii_case("set") => {
+                in_set = true;
+                starts = true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The parameter numbers (1-based) that carry the primary-key values of a
@@ -138,6 +175,43 @@ pub(crate) fn insert_key_params(query: &str, primary_key: &[String]) -> Option<V
                 .map(|index| values[index])
         })
         .collect()
+}
+
+/// Whether a write may touch a row other than the one `statement_key_params`
+/// or `insert_key_params` names: an `UPDATE` assigning a key column, or an
+/// `INSERT` whose `ON CONFLICT ... DO UPDATE` has a conflict target that is not
+/// the primary key or assigns a key column.
+pub(crate) fn may_write_another_row(query: &str, primary_key: &[String]) -> bool {
+    let Some(tokens) = tokenize(query) else {
+        return true;
+    };
+    let is_word = |token: &Token, expected: &str| matches!(token, Token::Word(word) if word.eq_ignore_ascii_case(expected));
+    if tokens.first().is_some_and(|token| is_word(token, "update")) {
+        return assigns_key(&tokens, primary_key);
+    }
+    tokens
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| is_word(&pair[0], "on") && is_word(&pair[1], "conflict"))
+        .any(|(index, _)| {
+            let mut at = index + 2;
+            let target = parenthesized_list(&tokens, &mut at, |token| match token {
+                Token::Word(name) | Token::Ident(name) => Some(name.to_ascii_lowercase()),
+                _ => None,
+            });
+            let Some(action) = tokens[at..].iter().position(|token| is_word(token, "do")) else {
+                return true;
+            };
+            let action = &tokens[at + action + 1..];
+            if !action.first().is_some_and(|token| is_word(token, "update")) {
+                return false;
+            }
+            let names_the_key = target.is_some_and(|columns| {
+                columns.len() == primary_key.len()
+                    && primary_key.iter().all(|pk| columns.contains(pk))
+            });
+            !names_the_key || assigns_key(action, primary_key)
+        })
 }
 
 /// Reads `( item, item, ... )` at `*at`, every item a single token accepted
@@ -289,7 +363,7 @@ fn tokenize(query: &str) -> Option<Vec<Token>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{insert_key_params, statement_key_params};
+    use super::{insert_key_params, may_write_another_row, statement_key_params};
 
     fn pk(cols: &[&str]) -> Vec<String> {
         cols.iter().map(|c| c.to_string()).collect()
@@ -371,6 +445,38 @@ mod tests {
             insert_key_params("REPLACE INTO notes(id, title) VALUES(?2, ?1)", &pk(&["id"])),
             Some(vec![2])
         );
+    }
+
+    /// An upsert may land on the row another unique key picks, and either
+    /// statement may move the row to another primary key.
+    #[test]
+    fn a_write_may_touch_a_row_other_than_the_one_it_names() {
+        let id = pk(&["id"]);
+        for (tail, other) in [
+            ("", false),
+            ("ON CONFLICT DO NOTHING", false),
+            ("ON CONFLICT (name) DO NOTHING", false),
+            (
+                "ON CONFLICT(\"ID\") DO UPDATE SET name = excluded.name",
+                false,
+            ),
+            ("ON CONFLICT(name) DO UPDATE SET hits = hits + 1", true),
+            ("ON CONFLICT DO UPDATE SET hits = hits + 1", true),
+            ("ON CONFLICT(id) DO UPDATE SET id = ?3", true),
+        ] {
+            let query = format!("INSERT INTO tags (id, name) VALUES (?1, ?2) {tail}");
+            assert_eq!(may_write_another_row(&query, &id), other, "{query}");
+        }
+        for (set, other) in [
+            ("a = max(id, ?1), b = ?2", false),
+            ("a = max(a, ?1), \"ID\" = ?2", true),
+            ("rowid = ?1", true),
+            ("(a, id) = (?1, ?2)", true),
+        ] {
+            let query = format!("UPDATE t SET {set} WHERE id = ?3");
+            assert_eq!(may_write_another_row(&query, &id), other, "{query}");
+            assert_eq!(statement_key_params(&query, &id), Some(vec![3]), "{query}");
+        }
     }
 
     #[test]

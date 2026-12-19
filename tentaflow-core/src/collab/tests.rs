@@ -1499,6 +1499,179 @@ fn a_refused_batch_confirms_nothing_built_on_it() {
         .all(|(_, f)| matches!(f, CollabFrame::Reset { .. })));
 }
 
+/// Regression (round 3, item 3): a batch the execution budget cut short, or
+/// (round 6) one that failed with an unclassified error, went back to the head of the queue on every attempt and held every later
+/// edit of the room behind it forever. Past the bound it is dropped like a
+/// refused batch and the tabs resync; a busy store is still retried.
+/// Round 4, item 2: a retry took the whole queue, so another author's edit
+/// queued before the last attempt was dropped with the batch on its first
+/// attempt. A retried batch keeps its boundary.
+#[test]
+fn a_batch_past_the_execution_budget_is_not_retried_forever() {
+    use super::handles::Handle;
+    use super::room::{NoteSize, Room, MAX_BATCH_FAILURE_RETRIES};
+    use crate::addon::storage_sql_exec::StorageSqlError;
+    use std::time::Instant;
+
+    let key = RoomKey {
+        org_id: "org-default".into(),
+        addon_id: "collab-timeout".into(),
+        doc_id: "d1".into(),
+    };
+    let room = Room::new(key.clone(), decl());
+    let _ = room.install(
+        super::store::LoadedDoc {
+            doc: client(1, &[]),
+            upto_rowid: 0,
+            state_stale: false,
+            newest: None,
+            epoch: 0,
+            initial_written: false,
+        },
+        0,
+        NoteSize::default(),
+        &HashMap::new(),
+    );
+    let handle = |id: u64, user: &str| {
+        let h = Arc::new(Handle::new(
+            id,
+            user.into(),
+            user.into(),
+            id,
+            key.clone(),
+            Origin::Addon(panel(&key)),
+            CollabAccess::Write,
+            id,
+        ));
+        room.add_handle(h.clone(), None).expect("add");
+        room.activate(id).expect("activate");
+        h
+    };
+    let (a, b) = (handle(11, "a"), handle(12, "b"));
+    room.client_update(&a, 0, create(&client(11, &[]), "Tekst"), 0, Instant::now());
+
+    let attempt = |error: StorageSqlError| {
+        let batch = room.take_batch().expect("the batch is still queued");
+        room.finish_batch(batch, Err(CollabError::Write(error)))
+    };
+    for _ in 0..2 * MAX_BATCH_FAILURE_RETRIES {
+        assert!(attempt(StorageSqlError::Unavailable).retry);
+    }
+    assert!(attempt(StorageSqlError::Timeout).retry);
+    for _ in 1..MAX_BATCH_FAILURE_RETRIES {
+        assert!(attempt(StorageSqlError::Internal("unclassified".into())).retry);
+    }
+    room.client_update(&b, 0, create(&client(12, &[]), "Inny"), 0, Instant::now());
+    let batch = room.take_batch().expect("the batch is still queued");
+    let authors: Vec<&str> = batch.runs.iter().map(|r| r.author.as_str()).collect();
+    assert_eq!(authors, vec!["a"], "a later edit joined the retried batch");
+    let unclassified = StorageSqlError::Internal("unclassified".into());
+    let fx = room.finish_batch(batch, Err(CollabError::Write(unclassified)));
+    assert!(!fx.retry, "a batch past the budget is retried without end");
+    assert!(fx.reload);
+    assert!(fx
+        .frames
+        .iter()
+        .any(|(_, f)| matches!(f, CollabFrame::Reset { .. })));
+    assert!(room.has_queued(), "the other author's edit was dropped");
+}
+
+/// Regression (round 5): a retried batch is written alone, and the edit
+/// queued behind it stayed in the queue when the room went right after (a
+/// release, a shutdown), so it was never stored.
+#[test]
+fn an_edit_queued_behind_a_retried_batch_is_stored_when_the_room_goes() {
+    with_tmp_home(|| {
+        let (_pool, key) = addon("collab-retry-tail");
+        let (connection, handle, client_id) = open(&key, "u1", CollabAccess::Write);
+        let update = |seq: u64, data: Vec<u8>| {
+            global()
+                .on_frame(
+                    connection,
+                    CollabFrame::Update {
+                        handle,
+                        seq,
+                        data,
+                        epoch: 0,
+                    },
+                )
+                .expect("frame");
+        };
+        super::store::injected_failures::set(
+            &key.addon_id,
+            super::store::injected_failures::Op::Persist,
+            1,
+        );
+        let first = create(&client(client_id, &[]), "Pierwsza");
+        update(1, first.clone());
+        // Queued behind the failed batch, which waits for its retry.
+        update(2, append(&client(client_id, &[first]), "Druga"));
+        let room = global().room_of_key(&key).expect("room");
+        assert!(
+            room.has_queued(),
+            "the failed write keeps its update queued"
+        );
+        {
+            let _first = room.first_write_lock();
+            let (fx, stored) = super::persist_queue(&room);
+            assert!(stored && !room.has_queued(), "the tail stayed queued");
+            // Round 6: the first batch's flush for that tail outlived it.
+            assert!(
+                !fx.flush_now && !fx.flush_later,
+                "a flush with nothing left"
+            );
+        }
+        assert!(global().release(&key), "something stayed unwritten");
+        let stored = stored_markdown(&key);
+        assert!(
+            stored.contains("Pierwsza") && stored.contains("Druga"),
+            "{stored}"
+        );
+    });
+}
+
+/// Regression (rounds 4 to 6): a draft's parent-row statement that does
+/// not fit its parameters or the table fails the same way on every attempt,
+/// but it was classified as an internal store error and its batch retried
+/// forever.
+#[test]
+fn a_parent_row_statement_that_cannot_run_is_not_retried() {
+    use super::store::{persist, CreateRow, NewRow};
+    with_tmp_home(|| {
+        let (pool, key) = addon("collab-create-params");
+        pool.get()
+            .expect("conn")
+            .execute_batch("ALTER TABLE docs ADD COLUMN title TEXT")
+            .expect("title");
+        let rows = [NewRow {
+            kind: UpdateKind::Edit,
+            data: create(&client(5, &[]), "Tekst"),
+        }];
+        for (query, params) in [
+            (
+                "INSERT INTO docs (id) VALUES (?1)",
+                vec![key.doc_id.clone().into(), "extra".into()],
+            ),
+            (
+                "INSERT INTO docs (id, missing) VALUES (?1, ?2)",
+                vec![key.doc_id.clone().into(), "extra".into()],
+            ),
+            (
+                "INSERT INTO docs (id) VALUES (?1) ON CONFLICT(title) DO NOTHING",
+                vec![key.doc_id.clone().into()],
+            ),
+        ] {
+            let create_row = CreateRow {
+                query: query.into(),
+                params,
+            };
+            let error = persist(&key, &decl(), &[("u1", &rows)], Some(&create_row))
+                .expect_err("the statement cannot run");
+            assert!(!error.is_retryable(), "{query} retried: {}", error.kind());
+        }
+    });
+}
+
 /// A write without a client against a base the document moved past is
 /// stale and writes nothing; against the current base it lands.
 #[test]

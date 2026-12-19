@@ -1436,9 +1436,159 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
         ),
         (233, "document_generation", MigrationStep::Sql(DOCUMENT_GENERATION)),
-        (234, "s3_cluster", MigrationStep::Rust(s3_cluster)),
+        (234, "addon_idempotency", MigrationStep::Sql(ADDON_IDEMPOTENCY)),
+        (
+            235,
+            "addon_reply_erasure",
+            MigrationStep::Sql(ADDON_REPLY_ERASURE),
+        ),
+        (
+            236,
+            "org_membership_backfill",
+            MigrationStep::Sql(ORG_MEMBERSHIP_BACKFILL),
+        ),
+        (
+            237,
+            "legal_documents_author_as_text",
+            MigrationStep::RustSelfManaged(legal_documents_author_as_text),
+        ),
+        (238, "s3_cluster", MigrationStep::Rust(s3_cluster)),
     ]
 }
+
+// v236 - the last backfill of memberships in the default organization. It used to
+// run on every start and gave back what an administrator had removed; since this
+// version every path that creates or activates an account gives it its membership,
+// so an inactive one waits for that. A removal made since the last start has a
+// version and no row, and is left alone. Nothing is captured: every node runs
+// this for itself.
+const ORG_MEMBERSHIP_BACKFILL: &str = r#"
+INSERT OR IGNORE INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by)
+SELECT 'org-default', u.id,
+       CASE
+           WHEN u.is_admin = 1 OR u.role = 'admin' THEN 'role-org-admin'
+           WHEN u.role = 'power_user' THEN 'role-org-operator'
+           ELSE 'role-org-viewer'
+       END,
+       strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'system'
+FROM user_accounts u
+WHERE u.is_active = 1 AND NOT EXISTS (
+    SELECT 1 FROM core_resource_versions v
+    WHERE v.resource_type = 'core.org_membership' AND v.resource_id = 'org-default:' || u.id
+);
+"#;
+
+const LEGAL_DOCUMENTS_AUTHOR_AS_TEXT: &str = r#"
+CREATE TABLE legal_documents_237 (
+    id TEXT NOT NULL PRIMARY KEY
+        CHECK (length(id) = 36 AND id LIKE '________-____-____-____-____________'),
+    org_id TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE RESTRICT,
+    variant TEXT NOT NULL CHECK (variant IN ('short','standard','full')),
+    generated_at INTEGER NOT NULL,
+    generated_by_user_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL
+        CHECK (length(content_hash) = 64 AND content_hash GLOB '[0-9a-f]*'),
+    pdf_path TEXT NOT NULL,
+    signed_url_ref TEXT NULL,
+    revoked_at INTEGER NULL
+);
+INSERT INTO legal_documents_237
+    (id, org_id, variant, generated_at, generated_by_user_id, content_hash, pdf_path,
+     signed_url_ref, revoked_at)
+SELECT id, org_id, variant, generated_at, generated_by_user_id, content_hash, pdf_path,
+       signed_url_ref, revoked_at
+FROM legal_documents;
+"#;
+
+const LEGAL_DOCUMENTS_AUTHOR_AS_TEXT_SWAP: &str = r#"
+DROP TABLE legal_documents;
+ALTER TABLE legal_documents_237 RENAME TO legal_documents;
+CREATE INDEX idx_legal_documents_org_id_generated_at
+    ON legal_documents(org_id, generated_at DESC);
+"#;
+
+/// v237 - the author of a legal document is history, not access: the foreign key
+/// to their membership refused to end it, whether an administrator removed it,
+/// the account was deleted or another node said so. SQLite drops a foreign key
+/// only with its table, and the drop must not reach `compliance_documents`,
+/// whose rows refer to the documents.
+fn legal_documents_author_as_text(conn: &Connection, version: i64, name: &str) -> Result<()> {
+    let enforced: i64 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let rebuilt = (|| -> Result<()> {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(LEGAL_DOCUMENTS_AUTHOR_AS_TEXT)?;
+        let lost: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (SELECT * FROM legal_documents \
+                                   EXCEPT SELECT * FROM legal_documents_237)",
+            [],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(lost == 0, "legal documents changed by the rebuild: {lost}");
+        tx.execute_batch(LEGAL_DOCUMENTS_AUTHOR_AS_TEXT_SWAP)?;
+        for table in ["legal_documents", "compliance_documents"] {
+            let violations = foreign_key_check_table(&tx, table)?;
+            anyhow::ensure!(
+                violations.is_empty(),
+                "legal documents rebuild: {}",
+                violations.join("; ")
+            );
+        }
+        tx.execute(
+            "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+            rusqlite::params![version, name],
+        )?;
+        Ok(tx.commit()?)
+    })();
+    conn.execute_batch(&format!("PRAGMA foreign_keys = {enforced};"))?;
+    rebuilt
+}
+
+// These keys outlive an uninstall and must never cascade with addon or account rows.
+const ADDON_IDEMPOTENCY: &str = r#"
+CREATE TABLE addon_idempotency_floor (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    accept_floor_ms INTEGER NOT NULL
+);
+INSERT INTO addon_idempotency_floor VALUES (1, 0);
+CREATE TABLE addon_idempotency (
+    org_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    function_name TEXT NOT NULL,
+    key BLOB NOT NULL CHECK (length(key) = 16),
+    key_time_ms INTEGER NOT NULL,
+    args_hash BLOB NOT NULL CHECK (length(args_hash) = 32),
+    session_id BLOB NOT NULL CHECK (length(session_id) = 16),
+    bundle_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running','done','failed','unknown')),
+    result BLOB CHECK (length(result) <= 65536),
+    CHECK ((status = 'done') = (result IS NOT NULL)),
+    PRIMARY KEY (org_id, user_id, addon_id, function_name, key)
+) WITHOUT ROWID;
+CREATE INDEX addon_idempotency_expiry ON addon_idempotency(key_time_ms) WHERE status <> 'running';
+CREATE INDEX addon_idempotency_quota ON addon_idempotency(user_id, addon_id);
+"#;
+
+// Both local operations and sync can delete these rows. Retire running
+// reservations too so a concurrent finish cannot restore the erased data.
+const ADDON_REPLY_ERASURE: &str = r#"
+CREATE TRIGGER erase_user_addon_replies AFTER DELETE ON user_accounts
+BEGIN
+    UPDATE addon_idempotency SET status='unknown', result=NULL
+    WHERE user_id=OLD.id AND status IN ('done','running');
+END;
+CREATE TRIGGER erase_uninstalled_addon_replies AFTER DELETE ON addons
+BEGIN
+    UPDATE addon_idempotency SET status='unknown', result=NULL
+    WHERE addon_id=OLD.addon_id AND status IN ('done','running');
+END;
+UPDATE addon_idempotency SET status='unknown', result=NULL
+WHERE status='done' AND (
+    NOT EXISTS (SELECT 1 FROM user_accounts WHERE id=addon_idempotency.user_id)
+    OR NOT EXISTS (SELECT 1 FROM addons WHERE addon_id=addon_idempotency.addon_id)
+);
+"#;
 
 // Document generation: purposes with their Word/PowerPoint templates, the
 // brand kit and the files they name (templates, fonts, logos) replicate to every
@@ -2903,7 +3053,7 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
     WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
 "#;
 
-/// v234 - the cluster mode of an S3 instance (SUM/lakehouse/
+/// v238 - the cluster mode of an S3 instance (SUM/lakehouse/
 /// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N36, N39).
 /// `token`: the listing token key, shared by the hosts of an instance.
 /// `registered_at` orders two registrations of one bucket name made apart;
@@ -2914,6 +3064,9 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
 /// `s3_pending_key_purges`: a purge of a removed instance's keys a peer
 /// asked for, carried out after a grace period unless it is stopped.
 /// `s3_outbox_audits`: the last audit entry each bucket's outbox delivered.
+/// `s3_deleted_keys`: the ids of deleted access keys, which no row another node
+/// still holds brings back; `status_version` orders the changes of a key's
+/// status over all nodes.
 fn s3_cluster(tx: &Connection) -> Result<()> {
     tx.execute_batch(S3_CLUSTER)?;
     s3_grants_by_bucket_id(tx)
@@ -3054,6 +3207,13 @@ CREATE TABLE IF NOT EXISTS s3_outbox_audits (
     last_seq    INTEGER NOT NULL,
     last_seal   TEXT NOT NULL,
     PRIMARY KEY (instance_id, bucket_id)
+);
+ALTER TABLE s3_access_keys ADD COLUMN status_version TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS s3_deleted_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    deleted_at    INTEGER NOT NULL
 );
 "#;
 
@@ -9988,8 +10148,8 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         t(
             "legal_documents",
             "generated_by_user_id",
-            "composite FK to org_memberships(org_id,user_id); the user_id half is already \
-             org-scoped TEXT, remapped via org_memberships, not user_accounts.id directly",
+            "author kept as plain TEXT: a document outlives the account and the membership \
+             of who generated it (v237 dropped the FK to org_memberships)",
         ),
         t(
             "sync_explicit_shares",
@@ -10299,6 +10459,11 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "bpmn_events",
             "actor_user_id",
             "attribution of the user behind an event; born TEXT in v183, kept after the account row is gone",
+        ),
+        t(
+            "addon_idempotency",
+            "user_id",
+            "mutation owner stored as TEXT since v234, independent of account deletion",
         ),
         t(
             "bpmn_commands",
@@ -16413,7 +16578,11 @@ mod tests {
                 (231, "speech_text_rules_sync".into()),
                 (232, "s3_removed_instances_and_host_announcements".into()),
                 (233, "document_generation".into()),
-                (234, "s3_cluster".into()),
+                (234, "addon_idempotency".into()),
+                (235, "addon_reply_erasure".into()),
+                (236, "org_membership_backfill".into()),
+                (237, "legal_documents_author_as_text".into()),
+                (238, "s3_cluster".into()),
             ]
         );
         conn.execute(
@@ -16545,7 +16714,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 234);
+        assert_eq!(head, 238);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16566,7 +16735,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 55);
+        assert_eq!(applied_after_179.len(), 59);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16612,7 +16781,11 @@ mod tests {
             "s3_removed_instances_and_host_announcements"
         );
         assert_eq!(applied_after_179[53], "document_generation");
-        assert_eq!(applied_after_179[54], "s3_cluster");
+        assert_eq!(applied_after_179[54], "addon_idempotency");
+        assert_eq!(applied_after_179[55], "addon_reply_erasure");
+        assert_eq!(applied_after_179[56], "org_membership_backfill");
+        assert_eq!(applied_after_179[57], "legal_documents_author_as_text");
+        assert_eq!(applied_after_179[58], "s3_cluster");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -16804,6 +16977,104 @@ mod tests {
         };
         insert("message_log", "b2").expect("the journal kind is accepted");
         assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
+    }
+
+    /// The backfill of v236 must find everyone who may sign in but those an
+    /// administrator took out; an inactive account gets its membership when it is
+    /// activated.
+    #[test]
+    fn v236_gives_accounts_without_a_membership_one_unless_it_was_removed() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 235);
+        conn.execute_batch(
+            "INSERT INTO user_accounts (id, username, password_hash, is_active, is_admin, role) \
+             VALUES ('u-admin', 'a', '', 1, 1, 'admin'), ('u-power', 'p', '', 1, 0, 'power_user'), \
+                    ('u-user', 'u', '', 1, 0, 'user'), ('u-removed', 'r', '', 1, 0, 'user'), \
+                    ('u-member', 'm', '', 1, 0, 'user'), ('u-inactive', 'i', '', 0, 0, 'user'); \
+             INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES ('org-default', 'u-member', 'role-org-operator', '', 'system'); \
+             INSERT INTO core_resource_versions \
+             (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+             VALUES ('core.org_membership', 'org-default:u-removed', 1, 0, 'n')",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT user_id || ' ' || role_id FROM org_memberships ORDER BY user_id")
+            .unwrap();
+        let members: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "u-admin role-org-admin",
+                "u-member role-org-operator",
+                "u-power role-org-operator",
+                "u-user role-org-viewer"
+            ]
+        );
+    }
+
+    /// A legal document outlives the membership of its author, and the rebuild of
+    /// its table that allows this keeps the document and what refers to it.
+    #[test]
+    fn v237_keeps_legal_documents_and_frees_the_membership_of_their_author() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 236);
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; \
+             INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES ('org-default', 'author', 'role-org-admin', '', 'system');",
+        )
+        .unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        conn.execute(
+            "INSERT INTO legal_documents VALUES (?1, 'org-default', 'full', 5, 'author', ?2, \
+             '/d.pdf', 'ref', 7)",
+            [id, &"a".repeat(64)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO compliance_documents \
+             (compliance_document_id, org_id, source_legal_document_id, document_type) \
+             VALUES ('c1', 'org-default', ?1, 'rodo')",
+            [id],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        conn.execute("DELETE FROM org_memberships WHERE user_id = 'author'", [])
+            .expect("the membership of an author can be removed");
+        let kept: String = conn
+            .query_row(
+                "SELECT d.org_id || variant || generated_at || generated_by_user_id || \
+                        length(content_hash) || pdf_path || signed_url_ref || revoked_at || \
+                        c.compliance_document_id \
+                 FROM legal_documents d \
+                 JOIN compliance_documents c ON c.source_legal_document_id = d.id",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "org-defaultfull5author64/d.pdfref7c1");
+        assert!(index_exists(
+            &conn,
+            "idx_legal_documents_org_id_generated_at"
+        ));
+        let mut stmt = conn
+            .prepare(
+                "SELECT \"table\" || on_delete FROM pragma_foreign_key_list('legal_documents') \
+                 UNION ALL SELECT CAST(foreign_keys AS TEXT) FROM pragma_foreign_keys",
+            )
+            .unwrap();
+        let references: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(references, ["organizationsRESTRICT", "1"]);
     }
 
     #[test]

@@ -268,9 +268,7 @@ async fn the_rights_told_are_the_rights_the_s3_api_gives() {
         }
     };
     assert!(usable());
-    let mut row = repo::s3_key_get(&l.state.db, &akid).unwrap().unwrap();
-    row.status = "inactive".into();
-    repo::s3_key_update(&l.state.db, &row, "s3.key.disable", "", None, None).unwrap();
+    repo::s3_key_set_status(&l.state.db, &akid, false, true, None, None).unwrap();
     assert!(!usable());
 }
 

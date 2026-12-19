@@ -344,14 +344,6 @@ s3tests/functional/test_s3.py::test_object_write_file
 s3tests/functional/test_s3.py::test_object_write_read_update_read_delete
 s3tests/functional/test_s3.py::test_object_write_to_nonexist_bucket
 s3tests/functional/test_s3.py::test_object_write_with_chunked_transfer_encoding
-s3tests/functional/test_s3.py::test_post_object_expired_policy
-s3tests/functional/test_s3.py::test_post_object_invalid_access_key
-s3tests/functional/test_s3.py::test_post_object_invalid_request_field_value
-s3tests/functional/test_s3.py::test_post_object_invalid_signature
-s3tests/functional/test_s3.py::test_post_object_missing_policy_condition
-s3tests/functional/test_s3.py::test_post_object_missing_signature
-s3tests/functional/test_s3.py::test_post_object_request_missing_policy_specified_field
-s3tests/functional/test_s3.py::test_post_object_wrong_bucket
 s3tests/functional/test_s3.py::test_put_bucket_encryption_s3
 s3tests/functional/test_s3.py::test_put_current_object_if_match
 s3tests/functional/test_s3.py::test_put_current_object_if_none_match

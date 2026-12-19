@@ -35,6 +35,7 @@ use super::presence::{Presence, PresenceIdentity};
 use super::store::{CreateRow, LoadedDoc, NewRow, UpdateKind};
 use super::validate::{self, Refusal, MAX_HELD_BYTES};
 use super::{CollabError, CollabStoreDecl, RoomKey};
+use crate::addon::storage_sql_exec::StorageSqlError;
 
 /// The room's batch is written this long after its first unsaved update...
 pub const BATCH_DELAY: Duration = Duration::from_millis(300);
@@ -61,6 +62,11 @@ pub const SYNC_PIECE_BYTES: usize = 1024 * 1024;
 
 /// Participants of one room.
 pub const MAX_HANDLES_PER_ROOM: usize = 64;
+/// Retries of a batch whose write ran past the store's execution budget or
+/// failed with an unclassified error, counted together. An outage (a busy or
+/// full store) passes, so it is retried without a bound; these mostly repeat,
+/// and retried forever the batch holds every later edit of the room behind it.
+pub const MAX_BATCH_FAILURE_RETRIES: u32 = 3;
 
 /// A participant of a room. Rooms on other nodes join in N4b.
 #[derive(Debug, Clone)]
@@ -111,6 +117,10 @@ pub struct Effects {
     /// under each handle's gate: a handle closed meanwhile gets nothing
     /// after its `Closed`.
     pub greetings: Vec<(Arc<Handle>, Vec<CollabFrame>)>,
+    /// The batch went back to the front of the queue and is written again
+    /// after a pause. Set only by [`Room::finish_batch`], whose caller
+    /// schedules that write; never merged.
+    pub retry: bool,
 }
 
 impl Effects {
@@ -162,6 +172,15 @@ impl Effects {
         self.unpublished.extend(other.unpublished);
         self.greetings.extend(other.greetings);
     }
+
+    /// Merges the effects of a later write of the same queue. Only that write
+    /// knows what is still queued: a flush an earlier one asked for would run
+    /// beside the retry of a later one that failed.
+    pub fn merge_write(&mut self, later: Effects) {
+        self.flush_now = false;
+        self.flush_later = false;
+        self.merge(later);
+    }
 }
 
 /// An accepted update not yet stored, in the order it was applied.
@@ -202,6 +221,8 @@ pub struct Run {
 pub struct Batch {
     pub runs: Vec<Run>,
     items: Vec<Queued>,
+    /// A retried batch taken without the updates queued behind it.
+    pub left_queued: bool,
 }
 
 /// Size of the document as the note limit counts it and as a sync carries
@@ -363,6 +384,13 @@ struct RoomInner {
     recheck: Vec<Queued>,
     /// A batch was taken and is being written.
     flushing: bool,
+    /// Failed writes of the queue's head that are retried only
+    /// [`MAX_BATCH_FAILURE_RETRIES`] times.
+    batch_failures: u32,
+    /// Updates at the head of `queue` that a failed write put back. The next
+    /// batch is exactly them: an update queued meanwhile gets attempts of its
+    /// own and is never dropped with a batch it was not part of.
+    retrying: usize,
     held: Vec<Held>,
     held_bytes: usize,
     /// A write without a client is being stored: the document stays as the
@@ -465,6 +493,8 @@ impl Room {
                 queue_bytes: 0,
                 recheck: Vec::new(),
                 flushing: false,
+                batch_failures: 0,
+                retrying: 0,
                 held: Vec::new(),
                 held_bytes: 0,
                 committing: false,
@@ -1194,16 +1224,24 @@ impl Room {
     /// Takes the room's unsaved updates for writing, grouped into runs of
     /// consecutive updates of one author, each merged into one row (or kept
     /// apart when the merge would pass [`ROW_MAX_BYTES`]). `None` when there
-    /// are none. Called under `first_write_lock`, so no other batch is being
-    /// written.
+    /// are none. After a failed write it takes only the updates of the batch
+    /// that failed ([`RoomInner::retrying`]). Called under `first_write_lock`,
+    /// so no other batch is being written.
     pub fn take_batch(&self) -> Option<Batch> {
         let mut inner = self.inner.lock();
         if inner.queue.is_empty() {
             return None;
         }
         inner.flushing = true;
-        inner.queue_bytes = 0;
-        let items = std::mem::take(&mut inner.queue);
+        let retrying = std::mem::take(&mut inner.retrying);
+        let left_queued = retrying > 0 && retrying < inner.queue.len();
+        let items = if left_queued {
+            let later = inner.queue.split_off(retrying);
+            std::mem::replace(&mut inner.queue, later)
+        } else {
+            std::mem::take(&mut inner.queue)
+        };
+        inner.queue_bytes = inner.queue.iter().map(|q| q.data.len()).sum();
         drop(inner);
         let mut runs: Vec<Run> = Vec::new();
         let mut start = 0;
@@ -1246,13 +1284,18 @@ impl Room {
             });
             start = end;
         }
-        Some(Batch { runs, items })
+        Some(Batch {
+            runs,
+            items,
+            left_queued,
+        })
     }
 
     /// Ends a batch, written whole or not at all. Written: `Saved` to the
     /// handles whose updates it held. Failed and retryable: it goes back to
     /// the front of the queue, in order. Failed for good (no parent row,
-    /// too large to replicate): it is dropped with the later updates of its
+    /// too large to replicate, or cut short or failed unclassified more than
+    /// [`MAX_BATCH_FAILURE_RETRIES`] times): it is dropped with the later updates of its
     /// authors, which may build on it, the document is dropped at once (it
     /// holds what was refused), the rebuild generation is raised, every
     /// participant gets `Reset` and the room is rebuilt from the store; the
@@ -1293,7 +1336,23 @@ impl Room {
                 }
             }
         }
-        let retry = matches!(&outcome, Err(e) if e.is_retryable());
+        let bounded = matches!(
+            &outcome,
+            Err(CollabError::Write(
+                StorageSqlError::Timeout | StorageSqlError::Internal(_)
+            ))
+        );
+        if bounded {
+            inner.batch_failures += 1;
+        }
+        let over_budget = bounded && inner.batch_failures > MAX_BATCH_FAILURE_RETRIES;
+        let retry = matches!(&outcome, Err(e) if e.is_retryable()) && !over_budget;
+        if !retry {
+            // The batch left the head of the queue: the next one starts its
+            // own count.
+            inner.batch_failures = 0;
+        }
+        fx.retry = retry;
         let rest = if outcome.is_ok() {
             Vec::new()
         } else {
@@ -1307,17 +1366,28 @@ impl Room {
                     error = e.kind(),
                     "collab: batch write failed, retrying"
                 );
+                inner.retrying = rest.len();
                 let mut queue = rest;
                 queue.append(&mut inner.queue);
                 inner.queue_bytes = queue.iter().map(|q| q.data.len()).sum();
                 inner.queue = queue;
             } else {
-                tracing::warn!(
-                    addon = %self.key.addon_id,
-                    error = e.kind(),
-                    bytes = rest.iter().map(|q| q.data.len()).sum::<usize>(),
-                    "collab: batch refused by the store, participants reset"
-                );
+                if over_budget {
+                    tracing::error!(
+                        addon = %self.key.addon_id,
+                        error = e.kind(),
+                        attempts = MAX_BATCH_FAILURE_RETRIES + 1,
+                        bytes = rest.iter().map(|q| q.data.len()).sum::<usize>(),
+                        "collab: batch failed on every attempt, dropped, participants reset"
+                    );
+                } else {
+                    tracing::warn!(
+                        addon = %self.key.addon_id,
+                        error = e.kind(),
+                        bytes = rest.iter().map(|q| q.data.len()).sum::<usize>(),
+                        "collab: batch refused by the store, participants reset"
+                    );
+                }
                 failed_authors = rest.into_iter().map(|q| q.author).collect();
             }
         }

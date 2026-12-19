@@ -63,6 +63,8 @@ pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
 fn s3_config() -> s3s::config::S3Config {
     let mut c = s3s::config::S3Config::default();
     c.enable_sig_v2 = false;
+    // Forms do not get this far (`refused_at_the_door`); see `post_object`.
+    c.allow_post_signature = false;
     // Keep the wire Content-Length: a missing one is rejected (s3s #960).
     c.normalize_content_length = false;
     c.put_object_max_size = Some(5 << 30);
@@ -73,13 +75,23 @@ fn s3_config() -> s3s::config::S3Config {
     c
 }
 
-/// Runs `f` as its own task, so dropping the request future does not cancel it.
+/// Runs `f` as its own task, so dropping the request future does not cancel
+/// it. The task takes along what the request holds in its extensions (its
+/// places under the limits of its key and of the node) and counts as work on
+/// the volume, which a stopped engine keeps until the task is done.
 async fn detached<T: Send + 'static>(
+    engine: &Engine,
+    held: http::Extensions,
     f: impl std::future::Future<Output = crate::error::Result<T>> + Send + 'static,
 ) -> crate::error::Result<T> {
-    tokio::spawn(crate::authz::Decided::inherit(f))
-        .await
-        .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
+    let work = engine.work()?;
+    tokio::spawn(crate::authz::Decided::inherit(async move {
+        let out = f.await;
+        drop((held, work));
+        out
+    }))
+    .await
+    .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
 }
 
 /// The caller as the access check established it.
@@ -643,6 +655,7 @@ impl S3Engine {
                 bucket: Some(bucket),
                 key,
                 list_prefix: None,
+                away: false,
                 facts: Facts {
                     version_id: version_id.map(str::to_string),
                     ..Default::default()
@@ -805,13 +818,24 @@ impl S3 for S3Engine {
     ) -> S3Result<S3Response<DeleteBucketOutput>> {
         let engine = self.engine.clone();
         let bucket = req.input.bucket.clone();
-        detached(async move { engine.delete_bucket(&bucket).await })
-            .await
-            .map_err(s3err)?;
+        detached(&self.engine, req.extensions, async move {
+            engine.delete_bucket(&bucket).await
+        })
+        .await
+        .map_err(s3err)?;
         Ok(S3Response::new(DeleteBucketOutput::default()))
     }
 
     // ---------------------------------------------------------------- objects
+
+    /// The upload of a browser's form is not offered. s3s would pass it to
+    /// `put_object` with its rights checked for the bucket only.
+    async fn post_object(
+        &self,
+        _req: S3Request<PostObjectInput>,
+    ) -> S3Result<S3Response<PostObjectOutput>> {
+        Err(S3Error::new(S3ErrorCode::NotImplemented))
+    }
 
     async fn put_object(
         &self,
@@ -1391,7 +1415,7 @@ impl S3 for S3Engine {
             .get::<Principal>()
             .map(|p| p.owner_id.clone());
         let is_secure = secure(&req.extensions);
-        let i = req.input;
+        let (i, held) = (req.input, req.extensions);
         // SSE-C headers: required for an SSE-C upload (the engine checks
         // them against its key), refused for any other.
         let sse_c = customer_key(
@@ -1460,7 +1484,7 @@ impl S3 for S3Engine {
         // complete would leave the upload locked until the next restart.
         let engine = self.engine.clone();
         let (b, k, u) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone());
-        let out = detached(async move {
+        let out = detached(&self.engine, held, async move {
             engine
                 .complete_multipart(&b, &k, &u, requested, whole, cond, checks)
                 .await

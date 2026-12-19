@@ -47,7 +47,8 @@ import { parseSlotDecl } from '/js/sdk-runtime/slot-manager.js';
 // so renderer unit tests keep their stubs); the editor, too heavy for that
 // eager bundle, comes with the addon host that can show it.
 import '/js/components/tf-rich-editor.js';
-import { modalOpen } from '/js/components/tf-modal.js';
+import '/js/components/tf-modal.js';
+import { topBlocker } from '/js/components/overlay-stack.js';
 import { ComponentRenderer } from '/js/sdk-runtime/component-renderer.js';
 import { defer, inCommit, onRollback, runCommit, rethrowInCommit } from '/js/sdk-runtime/apply-transaction.js';
 import { StateStore, UiState } from '/js/sdk-runtime/state-store.js';
@@ -59,6 +60,7 @@ import { LocalActionExecutor, confirmWithModal, isTruthy } from '/js/sdk-runtime
 import { resolveAppLayout, applyWorkspaceLayout, setFocusMode } from '/js/lib/addon-workspace.js';
 import { mountPerfPanelIfEnabled } from '/js/modules/addon-app-perf-panel.js';
 import { bindPanelPalette } from '/js/sdk-runtime/panel-palette.js';
+import { ClientCode } from '/js/sdk-runtime/client-host.js';
 
 const VIEW_ID = 'addon-app';
 
@@ -101,6 +103,7 @@ const TAG_STATE_PATCH      = 0x0121;
 const TAG_STATE_RESET      = 0x0122;
 const TAG_COLLECTION_DELTA = 0x0124;
 const TAG_ACTION_ACK       = 0x0131;
+const TAG_SERVER_REPLY     = 0x0133;
 const TAG_COMMAND          = 0x0140;
 const TAG_BATCH            = 0x0160;
 
@@ -151,6 +154,9 @@ const ERROR_ADDON_UNLOADED = 0x1F04;
 // How long an action's ack is waited for before its timing is recorded as
 // `no_ack`. Its optimistic edits stay: a later server value settles them.
 const ACTION_ACK_TIMEOUT_MS = 30000;
+// A `stream` lane action may run 120 s after up to 10 s in the queue; its ack
+// gets that time plus the transport margin (SPEC §5.3, K14).
+const STREAM_ACTION_ACK_TIMEOUT_MS = 150000;
 
 // ActionAck statuses that mean the action did not take effect. Anything else
 // (ok, redirected) keeps the user's edit.
@@ -286,6 +292,18 @@ function startSession({ addonId, panelId, wasm, client }) {
     i18n: { locale: null, texts: {} },
     // Actions waiting for their ActionAck: Map<intent string, PendingAck>.
     acks: new Map(),
+    // ServerCalls of the client module waiting for their ServerReply:
+    // Map<intent string, { intent, onReply, onFailure }>.
+    serverCalls: new Map(),
+    // Lane of every action the panel declares, as Core keeps it: the
+    // declaration read last (shell, then each fragment) wins.
+    actionLanes: new Map(),
+    // The connection was lost and no shell of the next one arrived yet.
+    connectionLost: false,
+    // `sendHeldActions` fires waiting Debounces of held handlers into the hold.
+    mergingHeld: false,
+    // The panel's client module (sdk-runtime/client-host.js).
+    clientCode: null,
     // Intent of the pending PanelOpen; null once its shell came or it was
     // given up.
     openIntent: null,
@@ -342,6 +360,7 @@ function startSession({ addonId, panelId, wasm, client }) {
   s.collections = _partitions.acquire(collectionPartitionKey(addonId, panelId), () => resync(s));
   s.executor = new LocalActionExecutor(createHost(s));
   s.docs = new PanelDocs({ addonId, panelId, host: createDocsHost(s) });
+  s.clientCode = new ClientCode({ addonId, panelId, host: createClientHost(s), codec: wasm });
   s.unbindPageHide = bindPageHideFlush(s);
   s.unsubFocus = s.ui.subscribe((path) => {
     if (path.length <= FOCUS_MODE_PATH.length && path.every((seg, i) => seg.value === FOCUS_MODE_PATH[i].value)) {
@@ -363,13 +382,18 @@ function attachClient(s, client) {
   startCollabClient(s.wasm, client);
   if (s.unsubFrames) s.unsubFrames();
   s.client = client;
-  s.unsubFrames = client.addUnsolicitedListener(({ body }) => {
-    if (_session === s && body && body._variant === 'UiChannelEnvelope') handleEnvelope(body.value);
+  s.unsubFrames = client.addUnsolicitedListener(({ envelope, body }) => {
+    if (_session === s && body && body._variant === 'UiChannelEnvelope') handleEnvelope(body.value, envelope?.correlationId);
   });
 }
 
 function onLifecycle(s, event) {
-  if (_session !== s || !event || event.type !== 'open' || s.ended) return;
+  if (_session !== s || !event || s.ended) return;
+  if (event.type === 'disconnected') {
+    connectionLost(s);
+    return;
+  }
+  if (event.type !== 'open') return;
   // The session started on a live connection, so every `open` is a new
   // connection: its msg_id sequence and epochs start over and Core kept no
   // panel for it.
@@ -381,6 +405,17 @@ function onLifecycle(s, event) {
       resync(s);
     })
     .catch((e) => console.warn('[addon-app] reconnect resync skipped:', errorMessage(e)));
+}
+
+// The connection carrying the panel is gone, so is Core's panel: the client
+// module ends (K14) before any call it made can wake it, and nothing leaves
+// under the old epoch any more, also while the next connection completes its
+// handshake (`client.connected` is already true then, and the shell that
+// ends `connectionLost` is still to come). The panel stays usable: local
+// edits apply and a debounced action is held for the new shell.
+function connectionLost(s) {
+  s.connectionLost = true;
+  s.clientCode.epochEnded();
 }
 
 // A reload, a closed tab or a mobile browser killing a hidden tab would end
@@ -438,6 +473,7 @@ function teardown() {
     const pendingOpen = s.awaitingShell && s.openIntent != null;
     if (pendingOpen) abandonOpen(s);
     s.docs.close();
+    s.clientCode.epochEnded();
 
     if (s.unsubFrames) s.unsubFrames();
     if (s.unsubLifecycle) s.unsubLifecycle();
@@ -494,6 +530,7 @@ function resync(s) {
   s.renderRetry.timer = null;
   dropPendingAcks(s);
   s.docs.epochEnded();
+  s.clientCode.epochEnded();
   abandonOpen(s);
   s.awaitingShell = true;
   if (!s.client || !s.client.connected) return; // the next `open` resyncs
@@ -543,6 +580,7 @@ function stopRendering(s) {
   clearTimeout(s.shellTimer);
   dropPendingAcks(s);
   s.docs.epochEnded();
+  s.clientCode.epochEnded();
   abandonOpen(s);
   s.awaitingShell = true;
   if (s.client && s.client.connected && s.panelEpoch > 0) sendPanelClose(s);
@@ -667,16 +705,26 @@ function encodeRequestFrame(s, intent, body) {
 // request's own correlation id (an error frame, or an envelope Core sent on
 // it) lands in the client's pending map instead. Both routes feed the same
 // ordered handler, so no envelope bypasses the sequence check.
-function sendRequestFrame(s, intent, frame, onFailure) {
-  s.client.pending.set(intent.toString(), {
+// `once` sends now or fails the request: the frame is never kept for the
+// next connection.
+function sendRequestFrame(s, intent, frame, onFailure, { once = false } = {}) {
+  const key = intent.toString();
+  s.client.pending.set(key, {
     resolve: ({ body }) => {
-      if (_session === s && body && body._variant === 'UiChannelEnvelope') handleEnvelope(body.value);
+      if (_session === s && body && body._variant === 'UiChannelEnvelope') handleEnvelope(body.value, intent);
     },
     reject: (err) => {
       if (_session === s) onFailure(err);
     },
   });
-  s.client._send(frame);
+  if (!once) {
+    s.client._send(frame);
+    return;
+  }
+  s.client.sendOnce(frame).catch((err) => {
+    s.client.pending.delete(key);
+    if (_session === s) onFailure(err);
+  });
 }
 
 function sameSeq(a, b) {
@@ -689,7 +737,9 @@ function isCurrentEpoch(s, epoch) {
   return epoch == null || !s.panelEpoch || sameSeq(epoch, s.panelEpoch);
 }
 
-function handleEnvelope(bytes) {
+// `transportCorrelation` is the frame's own correlation id, when known: an
+// envelope that cannot be decoded still ends the server call it answers.
+function handleEnvelope(bytes, transportCorrelation = null) {
   if (!_session) return;
   const s = _session;
   // A terminal PanelError ended the panel: nothing it sends later applies.
@@ -700,25 +750,143 @@ function handleEnvelope(bytes) {
     env = s.wasm.decodeUiEnvelope(bytes);
   } catch (e) {
     console.error('[addon-app] decodeUiEnvelope failed:', errorMessage(e), 'bytes:', bytes?.length ?? 0);
+    unreadableEnvelope(s, bytes, transportCorrelation);
     return;
   }
   if (!s.freshness.checkSequence(env.msgId)) return;
   // One delivered synchronously by a subscriber or an effect of the commit
   // being applied is checked and applied after it, against its outcome.
-  s.waiting.push({ env, length: bytes?.length ?? 0 });
+  s.waiting.push({ env, bytes });
   if (s.applying) return;
   while (s.waiting.length > 0 && _session === s && !s.ended) {
     const next = s.waiting.shift();
-    applyEnvelope(s, next.env, next.length);
+    applyEnvelope(s, next.env, next.bytes);
   }
   s.waiting.length = 0;
 }
 
-function applyEnvelope(s, env, length) {
+// An envelope the codec refused. Only a ServerReply whose header names its
+// addon, panel and epoch is recognized: it carries no panel state, so skipping it loses nothing but its
+// call, which ends as `Protocol`, and the stream order counts it (no gap, no
+// resync). Any other message (a SlotContent, a patch) leaves a gap and the
+// next message rebuilds the panel: what it carried is lost. Core's outbox
+// stream carries correlation 0 outside; the call's id is in the header.
+function unreadableEnvelope(s, bytes, transportCorrelation) {
+  const head = envelopeHeader(bytes);
+  // A reply is recognized only with its whole identity readable and naming
+  // this panel: one cut short, or naming another panel or epoch, could be
+  // any message, so its msg_id is not taken and the next frame shows the gap.
+  if (head.tag !== TAG_SERVER_REPLY || head.msgId == null) return;
+  if (head.addonId !== s.addonId || head.panelId !== s.panelId) return;
+  if (head.panelEpoch == null || !sameSeq(head.panelEpoch, s.panelEpoch)) return;
+  if (!s.freshness.checkSequence(head.msgId)) return;
+  const intent = toSeq(transportCorrelation) || head.correlationId;
+  const call = intent ? takeServerCall(s, intent.toString()) : null;
+  if (call) call.onFailure(true);
+}
+
+const HEADER_TEXT = new TextDecoder('utf-8', { fatal: true });
+
+// What the CBOR header of a UI envelope says, read without its payload's
+// body: `msgId` (key 2), `correlationId` (key 3), and from the payload (key
+// 10, `[tag, body]`) the `tag` and the body's leading `addonId`, `panelId`,
+// `panelEpoch` (keys 0-2). A field that cannot be read is null; reading
+// stops at the first malformed item.
+function envelopeHeader(bytes) {
+  const head = { msgId: null, correlationId: null, tag: null, addonId: null, panelId: null, panelEpoch: null };
+  if (!(bytes instanceof Uint8Array)) return head;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const r = { at: 0 };
+  try {
+    const map = cborHead(view, r);
+    if (map.major !== 5) return head;
+    for (let i = 0n; i < map.value; i += 1n) {
+      const key = cborHead(view, r);
+      if (key.major !== 0) return head;
+      if (key.value === 2n || key.value === 3n) {
+        const value = cborHead(view, r);
+        if (value.major !== 0) return head;
+        if (key.value === 2n) head.msgId = value.value;
+        else if (value.value > 0n) head.correlationId = value.value;
+      } else if (key.value === 10n) {
+        readPayloadHead(view, r, head);
+        return head;
+      } else {
+        cborSkip(view, r);
+      }
+    }
+  } catch {
+    // A header that ends early or uses indefinite lengths says no more.
+  }
+  return head;
+}
+
+function readPayloadHead(view, r, head) {
+  const pair = cborHead(view, r);
+  if (pair.major !== 4 || pair.value !== 2n) return;
+  const tag = cborHead(view, r);
+  if (tag.major !== 0) return;
+  head.tag = Number(tag.value);
+  const body = cborHead(view, r);
+  if (body.major !== 5) return;
+  for (let i = 0n; i < body.value; i += 1n) {
+    const key = cborHead(view, r);
+    if (key.major !== 0 || key.value > 2n) return;
+    if (key.value === 2n) {
+      const epoch = cborHead(view, r);
+      if (epoch.major === 0) head.panelEpoch = epoch.value;
+      return;
+    }
+    const text = cborHead(view, r);
+    if (text.major !== 3) return;
+    const end = r.at + Number(text.value);
+    if (end > view.byteLength) return;
+    const value = HEADER_TEXT.decode(new Uint8Array(view.buffer, view.byteOffset + r.at, Number(text.value)));
+    r.at = end;
+    if (key.value === 0n) head.addonId = value;
+    else head.panelId = value;
+  }
+}
+
+function cborHead(view, r) {
+  const first = view.getUint8(r.at);
+  r.at += 1;
+  const major = first >> 5;
+  const info = first & 0x1f;
+  let value;
+  if (info < 24) value = BigInt(info);
+  else if (info === 24) value = BigInt(view.getUint8(r.at));
+  else if (info === 25) value = BigInt(view.getUint16(r.at));
+  else if (info === 26) value = BigInt(view.getUint32(r.at));
+  else if (info === 27) value = view.getBigUint64(r.at);
+  else throw new RangeError('unsupported CBOR length');
+  if (info >= 24) r.at += 1 << (info - 24);
+  return { major, value };
+}
+
+function cborSkip(view, r, depth = 0) {
+  if (depth > 16) throw new RangeError('CBOR nested too deep');
+  const { major, value } = cborHead(view, r);
+  if (major === 2 || major === 3) {
+    r.at += Number(value);
+    if (r.at > view.byteLength) throw new RangeError('CBOR string past the end');
+  } else if (major === 4 || major === 5) {
+    const items = major === 5 ? value * 2n : value;
+    for (let i = 0n; i < items; i += 1n) cborSkip(view, r, depth + 1);
+  } else if (major === 6) {
+    cborSkip(view, r, depth + 1);
+  }
+}
+
+function applyEnvelope(s, env, bytes) {
   const decoded = env.payload;
   if (!decoded) return;
   const corr = toSeq(env.correlationId);
   if (corr != null && s.abandonedIntents.has(corr.toString())) return;
+  // Before the render freshness filter: a message the renderer skips still
+  // extended Core's declared actions (SPEC §4.3).
+  s.clientCode.absorb(decoded, bytes);
+  const length = bytes?.length ?? 0;
   const rendered = decoded.tag === TAG_BATCH ? handleBatch(s, env, decoded) : dispatchPayload(s, env, decoded);
   if (rendered) actionPerf.renderApplied(length);
   // A single message that reached the DOM applied (a failing one is logged
@@ -931,6 +1099,10 @@ function dispatchPayload(s, env, decoded) {
     handleActionAck(s, env.correlationId, decoded);
     return false;
   }
+  if (decoded.tag === TAG_SERVER_REPLY) {
+    handleServerReply(s, env.correlationId, decoded);
+    return false;
+  }
   if (decoded.tag === TAG_PANEL_SHELL) {
     // While waiting for our own PanelOpen, a shell answering an older open is
     // already superseded; outside a resync an action may re-shell the panel.
@@ -940,6 +1112,7 @@ function dispatchPayload(s, env, decoded) {
     // one shell per epoch, so an equal one is a replay.
     if (!s.freshness.admitsShellEpoch(decoded.panelEpoch)) return false;
     s.awaitingShell = false;
+    s.connectionLost = false;
     clearTimeout(s.shellTimer);
     forgetOpenRequest(s);
     s.epochIntent = own ? s.openIntent ?? toSeq(env.correlationId) : null;
@@ -948,6 +1121,7 @@ function dispatchPayload(s, env, decoded) {
     s.renderRetry.pending = false;
     s.freshness.reset();
     s.freshness.noteEpoch(decoded.panelEpoch);
+    s.actionLanes = new Map(decoded.actionLanes ?? []);
     // A shell alone is a commit of its own: a panel that cannot be built
     // keeps the previous one and resyncs.
     if (s.commit) handlePanelShell(decoded);
@@ -989,6 +1163,9 @@ function dispatchPayload(s, env, decoded) {
     case TAG_PANEL_READY:
       return false;
     case TAG_SLOT_CONTENT:
+      // Core extends the panel's actions with every fragment it sent, shown
+      // or not; the declaration read last sets an action's lane.
+      for (const [actionId, lane] of decoded.actionLanes ?? []) s.actionLanes.set(actionId, lane);
       if (!s.freshness.admitSlot(decoded.slotId, basis)) return false;
       try {
         // Content for a slot not registered yet is buffered by SlotManager and
@@ -1262,7 +1439,7 @@ function committedDocs(docs) {
 // its initial commands, the documents' recovery and the actions held for it.
 function finishPanelShell(s, decoded, shell, commands, keptVisibility) {
   if (s.unbindPalette) s.unbindPalette();
-  s.unbindPalette = bindPanelPalette(`panel:${s.addonId}/${s.panelId}`, decoded.palette ?? null, {
+  s.unbindPalette = bindPanelPalette(`panel:${s.addonId}/${s.panelId}`, runnablePalette(decoded), {
     renderStore: () => s.renderer.renderStore,
     store: () => s.store,
     collections: s.collections,
@@ -1275,12 +1452,28 @@ function finishPanelShell(s, decoded, shell, commands, keptVisibility) {
 
   runInitialCommands(s, commands, keptVisibility);
   s.docs.shellApplied();
+  s.clientCode.shellApplied(decoded);
   sendHeldActions(s);
 
   if (!s.shown) {
     s.shown = true;
     actionPerf.panelShown();
   }
+}
+
+// A shell whose client module was not admitted (`client_unavailable`, K9)
+// lists no palette command that would only answer "unavailable".
+function runnablePalette(decoded) {
+  const palette = decoded.palette ?? null;
+  if (!palette || decoded.clientUnavailable === undefined || !Array.isArray(palette.commands)) return palette;
+  return { ...palette, commands: palette.commands.filter((command) => !usesClientHandler(command.handler)) };
+}
+
+function usesClientHandler(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 64) return false;
+  if (Array.isArray(node)) return node.some((item) => usesClientHandler(item, depth + 1));
+  if (node.kind === 'client' && typeof node.handler === 'string') return true;
+  return Object.values(node).some((value) => usesClientHandler(value, depth + 1));
 }
 
 function runPanelLocal(s, handler, eventDetail = null, opts = {}) {
@@ -1491,6 +1684,7 @@ function createDocsHost(s) {
 function endPanelSession(s, text) {
   s.ended = true;
   clearTimeout(s.shellTimer);
+  s.clientCode.epochEnded();
   dropPendingAcks(s);
   s.docs.close();
   showError(text);
@@ -1504,10 +1698,12 @@ function createHost(s) {
     inert: () => panelInert(s),
     recordLocalTouch: (touches) => {
       for (const slotId of touches.slots ?? []) s.localSlots.add(slotId);
-      s.freshness.recordLocalTouch(touches, [...s.acks.values()].map((pending) => pending.intent));
+      s.freshness.recordLocalTouch(touches, inFlightIntents(s));
     },
     sendAction: (handler, detail, opts) => sendHandlerAction(s, handler, detail, opts),
-    captureIncludeState: (handler) => s.ui.valuesFor(handler.include_state),
+    captureIncludeState: (handler) => s.ui.valuesFor(handler.include_state ?? []),
+    clientToken: () => s.clientCode.token,
+    dispatchClient: (handler, detail, state, token) => s.clientCode.dispatch(handler, detail, state, token),
     showSlot: (slotId, target) => setSlotShown(s, slotId, true, target),
     hideSlot: (slotId, target) => setSlotShown(s, slotId, false, target),
     isSlotShown: (slotId) => isSlotShown(s, slotId),
@@ -1534,6 +1730,43 @@ function createHost(s) {
   };
 }
 
+// Intents whose messages may still arrive: actions waiting for their ack
+// and server calls waiting for their reply.
+function inFlightIntents(s) {
+  return [...s.acks.values(), ...s.serverCalls.values()].map((pending) => pending.intent);
+}
+
+// The panel as the client module host (sdk-runtime/client-host.js) sees it.
+function createClientHost(s) {
+  return {
+    store: () => s.store,
+    renderStore: () => s.renderer?.renderStore ?? s.store,
+    collection: (id) => s.collections.get(id),
+    i18n: () => s.i18n,
+    locale: () => s.i18n.locale ?? (navigator.language || 'en'),
+    visible: () => _session === s,
+    recordLocalTouch: (touches) => {
+      for (const slotId of touches.slots ?? []) s.localSlots.add(slotId);
+      s.freshness.recordLocalTouch(touches, inFlightIntents(s));
+    },
+    renderSlot: (slotId, fragment) => {
+      if (s.slotManager) s.slotManager.handleSlotContent({ slot_id: slotId, fragment, state_overlay: null, basis: null });
+    },
+    clearSlot: (slotId) => {
+      if (s.slotManager) s.slotManager.handleSlotClear({ slot_id: slotId });
+    },
+    showSlot: (slotId) => setSlotShown(s, slotId, true),
+    hideSlot: (slotId) => setSlotShown(s, slotId, false),
+    runCommand: (command) => s.executor.runCommand(command, commandTarget(s, command)),
+    runLocal: (handler) => s.executor.run(handler, null),
+    sendServerCall: (call, callbacks) => sendServerCall(s, call, callbacks),
+    abandonServerCall: (intent) => {
+      if (intent != null) takeServerCall(s, intent.toString());
+    },
+    toast: (key, tone) => toast(I18n.t(key), tone),
+  };
+}
+
 // A Backend/Both handler leaves as one Action: its static params, then the
 // event detail, then the `__ui` values it names in `include_state` (keyed by
 // dotted path; a debounced send carries the values `includeState` took at
@@ -1542,7 +1775,7 @@ function sendHandlerAction(s, handler, detail, {
   target = null, boundEdits = [], onOutcome = null, debounced = false, includeState = null,
 } = {}) {
   if (typeof handler.action_id !== 'string' || !handler.action_id) return null;
-  if (debounced && (s.awaitingShell || !s.client || !s.client.connected)) {
+  if (debounced && (s.mergingHeld || s.awaitingShell || s.connectionLost || !s.client || !s.client.connected)) {
     if (s.leaving) {
       s.unsentOnLeave = true;
       return null;
@@ -1567,6 +1800,7 @@ function sendHandlerAction(s, handler, detail, {
     edits: boundEdits,
     slotId: slotEl ? slotEl.getAttribute('data-slot-id') : null,
     optimistic: Array.isArray(handler.optimistic) ? handler.optimistic : [],
+    lane: handler.lane,
     onOutcome,
   });
 }
@@ -1575,6 +1809,16 @@ function sendHandlerAction(s, handler, detail, {
 // now that the shell gave the panel its epoch.
 function sendHeldActions(s) {
   if (_session !== s || s.awaitingShell || s.heldActions.size === 0) return;
+  // A Debounce of a held handler still waiting carries a newer edit of it:
+  // it fires into the hold now, so the handler leaves once, with the newest
+  // edit and the include_state of that trigger, instead of the held edit
+  // now and the newer one when its timer runs out.
+  s.mergingHeld = true;
+  try {
+    s.executor.flush(new Set(s.heldActions.keys()));
+  } finally {
+    s.mergingHeld = false;
+  }
   const held = [...s.heldActions];
   s.heldActions.clear();
   s.holdToastShown = false;
@@ -1688,11 +1932,12 @@ function isEditableEvent(e) {
   return false;
 }
 
-// A key meant for a layer above the panel: any open dialog, or a window or a
-// popup menu the key comes from (a closed one takes no key). An inline menu is
-// part of the panel. The panel's listener may run before theirs.
+// A key meant for a layer above the panel: any shown dialog, modal window or
+// update prompt (the overlay stack's blocker), or a window or a popup menu the
+// key comes from (a closed one takes no key). An inline menu is part of the
+// panel. The panel's listener may run before theirs.
 function aboveThePanel(e) {
-  if (modalOpen()) return true;
+  if (topBlocker()) return true;
   const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
   return path.some((n) => n?.localName === 'tf-window'
     || (n?.localName === 'tf-menu' && !n.classList.contains('tf-menu--inline')));
@@ -1789,11 +2034,11 @@ function stringifyWithBigInt(value) {
 // `sendHandlerAction` until the next shell. Returns the intent, or null when
 // not sent.
 function sendAction(addonId, panelId, panelEpoch, actionId, params, {
-  edits = [], slotId = null, optimistic = [], onOutcome = null, quiet = false,
+  edits = [], slotId = null, optimistic = [], onOutcome = null, quiet = false, lane = null,
 } = {}) {
   const s = _session;
   if (!s) return null;
-  if (!s.client || !s.client.connected || s.awaitingShell) {
+  if (!s.client || !s.client.connected || s.awaitingShell || s.connectionLost) {
     if (!quiet) toast(I18n.t('addon.action_not_sent'), 'warning');
     return null;
   }
@@ -1850,7 +2095,7 @@ function sendAction(addonId, panelId, panelEpoch, actionId, params, {
       actionPerf.ackAction(pending.perfToken, 'no_ack');
       reportOutcome(pending.onOutcome, { status: 'no_ack', errorCode: null, superseded: false, failed: false, hardLimit: false });
     }
-  }, ACTION_ACK_TIMEOUT_MS);
+  }, (s.actionLanes.get(actionId) ?? lane) === 'stream' ? STREAM_ACTION_ACK_TIMEOUT_MS : ACTION_ACK_TIMEOUT_MS);
   sendRequestFrame(s, intent, frame, (err) => onActionFailure(s, key, err));
   return intent;
 }
@@ -1925,8 +2170,58 @@ function dropPendingAcks(s) {
     const pending = takePendingAck(s, key);
     actionPerf.ackAction(pending.perfToken, 'no_ack');
   }
+  for (const key of [...s.serverCalls.keys()]) takeServerCall(s, key);
   s.sentListeners.clear();
   s.outcomeListeners.clear();
+}
+
+// A ServerCall of the client module (SPEC §5.1). Its intent is the frame's
+// correlation id; it raises no touch, since only its reply wakes the module,
+// which then writes what it decides. Returns the intent, or null when the
+// panel cannot send now (the module learns `Disconnected`).
+function sendServerCall(s, { name, args, key, userGesture }, { onReply, onFailure }) {
+  if (_session !== s || !s.client || !s.client.connected || s.awaitingShell || s.connectionLost) return null;
+  const intent = s.client.nextCorrelationId();
+  let frame;
+  try {
+    const body = s.wasm.encodeUiServerCall(
+      s.addonId, s.panelId, BigInt(s.panelEpoch), name, args, key ?? undefined, userGesture === true,
+    );
+    frame = encodeRequestFrame(s, intent, body);
+  } catch (e) {
+    console.error('[addon-app] server call', name, 'not encoded:', errorMessage(e));
+    return null;
+  }
+  const callKey = intent.toString();
+  s.serverCalls.set(callKey, { intent, onReply, onFailure });
+  s.freshness.recordIntent(intent, {});
+  // Never queued for the next connection: a ServerCall runs at most once,
+  // and a frame the transport could not write ends the call now.
+  sendRequestFrame(s, intent, frame, (err) => {
+    // The transport failing every request at once is a lost connection: the
+    // module ends first and abandons its calls, so none wakes it. Only one
+    // frame failing on a live connection ends that call as Disconnected.
+    if (!s.client.connected) connectionLost(s);
+    const pending = takeServerCall(s, callKey);
+    if (pending) pending.onFailure(errorMessage(err).startsWith('protocol error'));
+  }, { once: true });
+  return intent;
+}
+
+// Ends the call `key`: its intent settles, a later reply finds nothing.
+function takeServerCall(s, key) {
+  const pending = s.serverCalls.get(key);
+  if (!pending) return null;
+  s.serverCalls.delete(key);
+  if (s.client) s.client.pending.delete(key);
+  s.freshness.intentSettled(pending.intent);
+  return pending;
+}
+
+function handleServerReply(s, correlationId, reply) {
+  const intent = toSeq(correlationId);
+  const pending = intent == null ? null : takeServerCall(s, intent.toString());
+  if (pending) pending.onReply(reply);
 }
 
 function handleActionAck(s, correlationId, ack) {

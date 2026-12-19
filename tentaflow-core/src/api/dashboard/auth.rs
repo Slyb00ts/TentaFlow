@@ -17,6 +17,8 @@ use sha2::Sha256;
 /// VULN-004: is_admin USUNIETY z JWT - zawsze sprawdzaj w DB (Zero Trust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
+    /// Distinguishes logins even if issued in the same second.
+    pub jti: uuid::Uuid,
     /// Nazwa uzytkownika
     pub sub: String,
     /// Identyfikator uzytkownika w bazie (UUID `user_accounts.id`)
@@ -157,6 +159,7 @@ pub fn generate_jwt(
         .timestamp() as usize;
 
     let claims = Claims {
+        jti: uuid::Uuid::new_v4(),
         sub: username.to_string(),
         user_id: user_id.to_string(),
         password_change_only,

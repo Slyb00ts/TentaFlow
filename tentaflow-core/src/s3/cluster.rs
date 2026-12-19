@@ -32,16 +32,20 @@
 //       body only when its engine asks for it, so a refused upload costs its
 //       head, and `Expect: 100-continue` keeps its meaning.
 //
-//       What one client or one node may hold up (audit S3-8-1 B5): an answer
-//       its client does not read stays in the stream's window, and all the
-//       streams of a connection share the connection's. The listener bounds
-//       the forwarded requests of one client (`tentaflow_s3::server`) so that
-//       their windows together are less than one connection's, and drops an
-//       answer nobody reads. The home says every few seconds that it is still
+//       What one client or one node may hold up (audits S3-8-1 B5, S3-8-1-3
+//       A1): an answer its client does not read stays in the stream's window,
+//       and all the streams of a connection share the connection's. A small
+//       answer is read whole into memory at once. A larger one waits at the
+//       home, behind its head, until the entry says "go": it finishes its own
+//       half of the stream, which a request without a body leaves open for
+//       this. The entry does so once the answer has a place
+//       (`tentaflow_s3::relay::Places`), and the places of a connection
+//       together are less than its window, so the head of an answer always
+//       gets through. The home says every few seconds that it is still
 //       working; an entry that hears nothing gives up, so a long operation is
-//       not cut and a dead one does not hold the client. Uploads of all
-//       nodes share one budget here, and one that brings nothing for a minute
-//       is dropped.
+//       not cut and a dead one does not hold the client. The uploads an
+//       instance takes from all nodes share one budget, and one that brings
+//       nothing for a minute is dropped.
 //
 //       Also here: the free space a host offers for a new bucket, and the
 //       claim of a bucket name, which keeps two hosts that see each other
@@ -65,8 +69,9 @@ use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, Va
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
-use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, S3Service};
-use tentaflow_s3::server::{GuardedService, NotHome, FORWARDED_PER_CLIENT};
+use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, HomeNote, S3Service};
+use tentaflow_s3::relay::{Client, PlaceLimits, Places, UploadPlaces};
+use tentaflow_s3::server::{GuardedService, NotHome};
 use tentaflow_s3::store::Engine;
 
 use crate::mesh::iroh_manager::IrohMeshManager;
@@ -84,17 +89,33 @@ const MAX_STREAMS: u32 = 4096;
 const STREAM_WINDOW: u32 = 2 * 1024 * 1024;
 /// The same for all the streams of a connection together.
 const CONNECTION_WINDOW: u32 = 160 * 1024 * 1024;
-// One client never fills a connection with answers it does not read, also
-// when all of its requests land on the same one.
-const _: () =
-    assert!(FORWARDED_PER_CLIENT as u64 * (STREAM_WINDOW as u64) < CONNECTION_WINDOW as u64);
+/// Room in the window that was given back and the other end does not know of:
+/// QUIC tells it only once there is an eighth of the window to tell.
+const UNTOLD_ROOM: u32 = CONNECTION_WINDOW / 8;
+/// Answers a node passes on from one other node. The windows of those on one
+/// connection, with the room the home may not know of, leave 16 MiB for heads
+/// and small answers.
+const ANSWERS: PlaceLimits = PlaceLimits {
+    per_line: 60,
+    per_client: 64,
+    client_wait: Duration::from_secs(10),
+    line_wait: Duration::from_secs(10),
+};
+const _: () = assert!(
+    ANSWERS.per_line as u64 * STREAM_WINDOW as u64 + UNTOLD_ROOM as u64 + 16 * 1024 * 1024
+        <= CONNECTION_WINDOW as u64
+);
+/// An answer up to this length goes out right behind its head.
+const SMALL: u64 = 64 * 1024;
+/// Longest answer to a request with a body: an XML document, at most the
+/// results of a DeleteObjects for 1000 keys.
+const LONGEST_REPORT: usize = 16 * 1024 * 1024;
 /// Connections kept to one peer. Each is driven by one task on either side,
 /// so one connection tops out at what one core encrypts; requests spread
 /// over them.
 const CONNECTIONS: usize = 4;
-/// Uploads of other nodes this node takes at a time, over all connections
-/// and instances: each holds buffers and, while it writes, a blocking thread.
-const UPLOADS: usize = 128;
+/// Uploads of other nodes one instance takes at a time, over all connections.
+pub const UPLOADS: usize = 128;
 /// How often an open connection is asked whether its peer is still paired.
 const TRUST_CHECK: Duration = Duration::from_secs(1);
 const DIAL_WAIT: Duration = Duration::from_secs(5);
@@ -164,6 +185,12 @@ enum Ask {
         bucket: String,
         bucket_id: String,
     },
+    /// The host asked for this name and does not register it after all.
+    ReleaseName {
+        instance_id: String,
+        bucket: String,
+        bucket_id: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -176,6 +203,9 @@ struct RequestHead {
     secure: bool,
     request_id: String,
     has_body: bool,
+    /// The bucket the entry took the request for.
+    #[serde(default)]
+    bucket_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -192,6 +222,13 @@ enum Answer {
         headers: Vec<Header>,
         /// Length of the body that follows, when it is known.
         length: Option<u64>,
+        /// The bucket a CreateBucket made.
+        #[serde(default)]
+        made: Option<String>,
+        /// The key whose signature the home verified (of a session its
+        /// parent key).
+        #[serde(default)]
+        caller: Option<String>,
     },
     /// The bucket is kept elsewhere; nothing of the body was read.
     NotHome {
@@ -201,13 +238,11 @@ enum Answer {
     Refused {
         why: String,
     },
-    /// The host takes no more uploads from other nodes now; nothing of the
-    /// body was read.
-    Busy,
     FreeSpace {
         bytes: u64,
     },
     Name(NameAnswer),
+    Released,
 }
 
 /// What a host says about a bucket name another one wants to register.
@@ -270,17 +305,24 @@ impl Sender {
         Ok(())
     }
 
-    /// Passes a body on to its end.
+    /// Passes a body on to its end, or until the other end wants no more of it.
+    /// That has to be asked for beside the write: a write that waits for room
+    /// is not told when the connection as a whole had none at that moment
+    /// (noq 1.2), and would wait, with all it holds, until the connection ends.
     async fn body(&mut self, body: &mut Body) -> std::result::Result<(), Broken> {
+        let unwanted = self.stream.stopped();
+        tokio::pin!(unwanted);
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(|e| Broken::Source(e.to_string()))?;
             // HTTP trailers carry nothing of S3: checksums sent after the
             // data are part of the (aws-chunked) body.
             if let Ok(data) = frame.into_data() {
-                self.stream
-                    .write_chunk(data)
-                    .await
-                    .map_err(|e| Broken::Peer(e.to_string()))?;
+                let sent = tokio::select! {
+                    biased;
+                    sent = self.stream.write_chunk(data) => sent.map_err(|e| e.to_string()),
+                    _ = &mut unwanted => Err("it wants no more of the body".into()),
+                };
+                sent.map_err(Broken::Peer)?;
             }
         }
         self.finish();
@@ -500,13 +542,25 @@ impl HttpBody for StreamBody {
 // ---------------------------------------------------------------------------
 
 /// Connections to one peer.
-#[derive(Default)]
 struct Peer {
     connections: Vec<Connection>,
+    /// The answers that arrive over them.
+    places: Arc<Places>,
     /// Until when no new dial is tried, and why the last one failed.
     down: Option<(Instant, String)>,
     /// One dial at a time; whoever waits uses its connection.
     dial: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for Peer {
+    fn default() -> Self {
+        Self {
+            connections: Vec::new(),
+            places: Places::new(ANSWERS),
+            down: None,
+            dial: Arc::default(),
+        }
+    }
 }
 
 static PEERS: LazyLock<Mutex<HashMap<String, Peer>>> = LazyLock::new(Default::default);
@@ -532,8 +586,19 @@ fn pooled(node: &str) -> Result<(Option<Connection>, bool, Arc<tokio::sync::Mute
         }
         return Ok((None, full, p.dial.clone()));
     }
-    let i = NEXT.fetch_add(1, Ordering::Relaxed) % p.connections.len();
-    Ok((Some(p.connections[i].clone()), full, p.dial.clone()))
+    // In turn, unless one has more room for an answer than the next.
+    let next = NEXT.fetch_add(1, Ordering::Relaxed) % p.connections.len();
+    let (rest, first) = p.connections.split_at(next);
+    let c = first
+        .iter()
+        .chain(rest)
+        .min_by_key(|c| p.places.used(c.stable_id()));
+    Ok((c.cloned(), full, p.dial.clone()))
+}
+
+fn places(node: &str) -> Arc<Places> {
+    let mut peers = PEERS.lock();
+    peers.entry(node.to_string()).or_default().places.clone()
 }
 
 async fn dial(node: &str) -> Result<Connection> {
@@ -595,7 +660,7 @@ pub async fn forward(
     let c = connection(node)
         .await
         .map_err(|e| unavailable(node, format!("{e:#}")))?;
-    pass_on(&c, instance_id, request, LIMITS)
+    pass_on(&c, instance_id, request, &places(node), LIMITS)
         .await
         .map_err(|e| {
             e.downcast::<tentaflow_s3::Error>()
@@ -608,6 +673,7 @@ async fn pass_on(
     c: &Connection,
     instance_id: &str,
     mut request: ForwardRequest,
+    places: &Arc<Places>,
     limits: Limits,
 ) -> Result<Forwarded> {
     let has_body = !HttpBody::is_end_stream(&request.body);
@@ -620,6 +686,7 @@ async fn pass_on(
         secure: request.conn.secure,
         request_id: request.request_id.clone(),
         has_body,
+        bucket_id: request.bucket_id.clone(),
     });
     // Also a connection without room for one more stream or byte is a home
     // that does not answer.
@@ -627,9 +694,6 @@ async fn pass_on(
         let (send, recv) = c.open_bi().await?;
         let mut send = Sender::new(send);
         send.head(&head).await?;
-        if !has_body {
-            send.finish();
-        }
         Ok((send, Heads::new(recv)))
     })
     .await?;
@@ -661,13 +725,32 @@ async fn pass_on(
             status,
             headers,
             length,
+            made,
+            caller,
         } => {
-            let mut resp = http::Response::new(match length {
-                Some(0) => Body::empty(),
-                _ => Body::http_body(StreamBody::new(recv, length)),
-            });
+            let mut body = StreamBody::new(recv, length);
+            let body = if length == Some(0) {
+                Body::empty()
+            } else if waits_for_go(has_body, length) {
+                let client = Client::new(request.conn.ip, caller.clone());
+                let Some(place) = places.enter(c.stable_id(), client).await else {
+                    return Err(tentaflow_s3::Error::Busy(
+                        "the client takes too many answers of another node at once".into(),
+                    )
+                    .into());
+                };
+                send.finish();
+                place.carry(Body::http_body(body))
+            } else {
+                body.stall = Some(Stall::new(limits.silence));
+                let whole = http_body_util::Limited::new(body, LONGEST_REPORT);
+                let whole = whole.collect().await.map_err(|e| anyhow!("{e}"))?;
+                Body::from(whole.to_bytes())
+            };
+            let mut resp = http::Response::new(body);
             *resp.status_mut() = http::StatusCode::from_u16(status)?;
             *resp.headers_mut() = headers_in(headers)?;
+            resp.extensions_mut().insert(HomeNote { made, caller });
             Ok(Forwarded::Response(resp))
         }
         Answer::NotHome { home } => Ok(Forwarded::NotHome {
@@ -675,27 +758,31 @@ async fn pass_on(
             request: Box::new(request),
         }),
         Answer::Refused { why } => bail!("{why}"),
-        Answer::Busy => Err(tentaflow_s3::Error::Busy(
-            "the node that keeps the bucket takes no more uploads from other nodes now".into(),
-        )
-        .into()),
         other => bail!("unexpected answer {other:?}"),
     }
 }
 
+/// Does the body of an answer wait for the entry's "go"? Both ends decide it
+/// from the same facts. A request with a body ended its half of the stream
+/// with that body; its answer is an XML document, never an object.
+fn waits_for_go(has_body: bool, length: Option<u64>) -> bool {
+    !has_body && length.is_none_or(|n| n > SMALL)
+}
+
 async fn ask(node: &str, question: &Ask) -> Result<Answer> {
-    let asked = async {
-        let c = connection(node).await?;
-        let (send, recv) = c.open_bi().await?;
-        let mut send = Sender::new(send);
-        send.head(question).await?;
-        send.finish();
-        Heads::new(recv).next::<Answer>().await
-    };
+    let asked = async { ask_on(&connection(node).await?, question).await };
     match tokio::time::timeout(ASK_WAIT, asked).await {
         Ok(r) => r,
         Err(_) => bail!("no answer within {} s", ASK_WAIT.as_secs()),
     }
+}
+
+async fn ask_on(c: &Connection, question: &Ask) -> Result<Answer> {
+    let (send, recv) = c.open_bi().await?;
+    let mut send = Sender::new(send);
+    send.head(question).await?;
+    send.finish();
+    Heads::new(recv).next::<Answer>().await
 }
 
 /// Free bytes on the volume of a host.
@@ -724,6 +811,25 @@ pub async fn claim_name(
     };
     match ask(node, &q).await? {
         Answer::Name(a) => Ok(a),
+        Answer::Refused { why } => bail!("{why}"),
+        other => bail!("unexpected answer {other:?}"),
+    }
+}
+
+/// Gives back a name [`claim_name`] got for this bucket id.
+pub async fn release_name(
+    instance_id: &str,
+    node: &str,
+    bucket: &str,
+    bucket_id: &str,
+) -> Result<()> {
+    let q = Ask::ReleaseName {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        bucket_id: bucket_id.to_string(),
+    };
+    match ask(node, &q).await? {
+        Answer::Released => Ok(()),
         Answer::Refused { why } => bail!("{why}"),
         other => bail!("unexpected answer {other:?}"),
     }
@@ -766,7 +872,8 @@ pub fn claim_here(instance_id: &str, bucket: &str, node: &str, bucket_id: &str) 
     true
 }
 
-/// A bucket was deleted: its name is free again at once.
+/// The bucket was deleted or is not registered after all: its name is free
+/// again at once. A name kept for another bucket stays.
 pub fn forget_claim(instance_id: &str, bucket: &str, bucket_id: &str) {
     let key = (instance_id.to_string(), bucket.to_string());
     let mut claims = CLAIMS.lock();
@@ -843,10 +950,18 @@ impl Guests {
 struct Home {
     service: S3Service,
     engine: Arc<Engine>,
+    uploads: Arc<tokio::sync::Semaphore>,
     cut: tokio::sync::watch::Receiver<bool>,
+    guest: Guest,
 }
 
-static UPLOADS_NOW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS);
+/// The place of a request among the instance's guests. It travels in the
+/// request's extensions, so work that goes on after the entry gave up keeps
+/// it to its end (review S3-8-1-2 I2).
+#[derive(Clone)]
+struct Visit {
+    _guest: Arc<Guest>,
+}
 
 /// Closes a connection once its peer was removed from the mesh; ends with the
 /// connection.
@@ -906,7 +1021,8 @@ async fn serve_stream(
     let recv = heads.recv;
     let (Ask::Request(RequestHead { instance_id, .. })
     | Ask::FreeSpace { instance_id }
-    | Ask::ClaimName { instance_id, .. }) = &asked;
+    | Ask::ClaimName { instance_id, .. }
+    | Ask::ReleaseName { instance_id, .. }) = &asked;
     let guest = match admitted(security, instance_id, peer) {
         Ok(guest) => guest,
         Err(why) => {
@@ -916,13 +1032,15 @@ async fn serve_stream(
             return Ok(());
         }
     };
-    let run = &guest.0;
+    let run = guest.0.clone();
     match asked {
         Ask::Request(head) => {
             let home = Home {
                 service: run.service.clone(),
                 engine: run.engine.clone(),
+                uploads: run.uploads.clone(),
                 cut: run.guests.cut.subscribe(),
+                guest,
             };
             serve_request(home, head, send, recv, peer, limits).await
         }
@@ -937,6 +1055,16 @@ async fn serve_stream(
         } => {
             let a = run.platform.name_asked(&bucket, &bucket_id, peer)?;
             send.head(&Answer::Name(a)).await?;
+            send.finish();
+            Ok(())
+        }
+        Ask::ReleaseName {
+            instance_id,
+            bucket,
+            bucket_id,
+        } => {
+            forget_claim(&instance_id, &bucket, &bucket_id);
+            send.head(&Answer::Released).await?;
             send.finish();
             Ok(())
         }
@@ -966,19 +1094,7 @@ async fn serve_request(
 ) -> Result<()> {
     let wanted = Arc::new(tokio::sync::Notify::new());
     let headers = headers_in(head.headers)?;
-    let _upload = if head.has_body {
-        match tokio::time::timeout(limits.upload_wait, UPLOADS_NOW.acquire()).await {
-            Ok(turn) => Some(turn?),
-            Err(_) => {
-                tracing::warn!(peer = %peer, "s3 cluster: {UPLOADS} uploads of other nodes at once, one more refused");
-                send.head(&Answer::Busy).await?;
-                send.finish();
-                return Ok(());
-            }
-        }
-    } else {
-        None
-    };
+    let mut go = None;
     let body = if head.has_body {
         let length = headers
             .get(http::header::CONTENT_LENGTH)
@@ -989,12 +1105,21 @@ async fn serve_request(
         b.stall = Some(Stall::new(limits.upload_stall));
         Body::http_body(b)
     } else {
+        go = Some(recv);
         Body::empty()
     };
     let mut req = http::Request::new(body);
     *req.method_mut() = http::Method::from_bytes(head.method.as_bytes())?;
     *req.uri_mut() = head.uri.parse()?;
     *req.headers_mut() = headers;
+    let visit = Visit {
+        _guest: Arc::new(home.guest),
+    };
+    req.extensions_mut().insert(visit.clone());
+    if head.has_body {
+        let places = UploadPlaces::new(home.uploads, limits.upload_wait);
+        req.extensions_mut().insert(places);
+    }
     let conn = ConnInfo {
         ip: head.remote_ip,
         secure: head.secure,
@@ -1003,6 +1128,7 @@ async fn serve_request(
         req,
         &head.request_id,
         peer.to_string(),
+        head.bucket_id,
     );
     let gone = send.stream.stopped();
     let answer = tokio::select! {
@@ -1021,20 +1147,48 @@ async fn serve_request(
             return Ok(());
         }
     };
-    let (parts, mut body) = resp.into_parts();
+    tokio::select! {
+        sent = send_answer(&mut send, go, resp, limits) => sent,
+        _ = cut(&mut home.cut) => bail!("the instance stopped"),
+    }
+}
+
+/// Sends the answer to a request. `go` is the entry's half of the stream when
+/// the request had no body.
+async fn send_answer(
+    send: &mut Sender,
+    go: Option<RecvStream>,
+    resp: http::Response<Body>,
+    limits: Limits,
+) -> Result<()> {
+    let (mut parts, mut body) = resp.into_parts();
+    let note = parts.extensions.remove::<HomeNote>().unwrap_or_default();
+    // The stream of a stored object does not know its length, its head does.
+    let length = HttpBody::size_hint(&body).exact().or_else(|| {
+        let length = parts.headers.get(http::header::CONTENT_LENGTH)?;
+        length.to_str().ok()?.parse().ok()
+    });
     send.head(&Answer::Response {
         status: parts.status.as_u16(),
         headers: headers_out(&parts.headers),
-        length: HttpBody::size_hint(&body).exact(),
+        length,
+        made: note.made,
+        caller: note.caller,
     })
     .await?;
-    tokio::select! {
-        sent = send.body(&mut body) => sent.map_err(|e| match e {
-            Broken::Source(e) => anyhow!("reading the answer: {e}"),
-            Broken::Peer(e) => anyhow!("the entry node gave up: {e}"),
-        }),
-        _ = cut(&mut home.cut) => bail!("the instance stopped"),
+    if let Some(mut go) = go.filter(|_| waits_for_go(false, length)) {
+        within(limits.silence, async {
+            match go.read(&mut [0]).await? {
+                None => Ok(()),
+                Some(_) => bail!("a body nobody announced"),
+            }
+        })
+        .await?;
     }
+    send.body(&mut body).await.map_err(|e| match e {
+        Broken::Source(e) => anyhow!("reading the answer: {e}"),
+        Broken::Peer(e) => anyhow!("the entry node gave up: {e}"),
+    })
 }
 
 /// Does `work` and tells the entry meanwhile to send the body, once `wanted`
@@ -1108,7 +1262,8 @@ mod tests {
     /// for nobody: a request without the client's signature is refused as if
     /// it came from outside. A node removed from the mesh is not served on a
     /// connection it already has, and loses the connection with what runs on
-    /// it. An upload beyond the budget is told to come back.
+    /// it. Who may not write takes no place among the uploads, and learns
+    /// nothing about them (audit S3-8-1-3 A3).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn only_a_paired_node_is_served_and_it_vouches_for_nobody() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -1209,8 +1364,9 @@ mod tests {
                     secure: true,
                 },
                 request_id: "0123456789ABCDEF".into(),
+                bucket_id: None,
             };
-            match pass_on(&c, INSTANCE, request, LIMITS).await {
+            match pass_on(&c, INSTANCE, request, &Places::new(ANSWERS), LIMITS).await {
                 Ok(Forwarded::Response(r)) => Ok(r),
                 Ok(Forwarded::NotHome { .. }) => Err("not home".to_string()),
                 Err(e) => Err(format!("{e:#}")),
@@ -1226,18 +1382,37 @@ mod tests {
         assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
         assert_eq!(answer.headers()["x-amz-request-id"], "0123456789ABCDEF");
 
-        let all = UPLOADS_NOW.acquire_many(UPLOADS as u32).await.unwrap();
-        assert!(send(c.clone(), "body")
-            .await
-            .unwrap_err()
-            .contains("no more uploads"));
-        assert!(
-            send(c.clone(), "").await.is_ok(),
-            "a request without a body"
-        );
+        // Review S3-8-1-2 I3: a name this node keeps for another one is free
+        // when that one gives it back, but only the bucket it was kept for.
+        let name = |bucket_id: &str| Ask::ClaimName {
+            instance_id: INSTANCE.into(),
+            bucket: "new-name".into(),
+            bucket_id: bucket_id.into(),
+        };
+        let give_back = |bucket_id: &str| Ask::ReleaseName {
+            instance_id: INSTANCE.into(),
+            bucket: "new-name".into(),
+            bucket_id: bucket_id.into(),
+        };
+        let asked = ask_on(&c, &name("id-1")).await.unwrap();
+        assert!(matches!(asked, Answer::Name(NameAnswer::Yours)));
+        let third = |id: &str| claim_here(INSTANCE, "new-name", "third-node", id);
+        for (what, id, free) in [
+            ("another bucket's", "id-0", false),
+            ("its own", "id-1", true),
+        ] {
+            let answer = ask_on(&c, &give_back(id)).await.unwrap();
+            assert!(matches!(answer, Answer::Released), "{what}: {answer:?}");
+            assert_eq!(third("id-3"), free, "{what}");
+        }
+
+        let uploads = super::super::running(INSTANCE).unwrap().uploads.clone();
+        let all = uploads.acquire_many(UPLOADS as u32).await.unwrap();
+        for body in ["body", ""] {
+            let answer = send(c.clone(), body).await.unwrap();
+            assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
+        }
         drop(all);
-        let answer = send(c.clone(), "body").await.unwrap();
-        assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
 
         // A stream in the middle of its work when the node is removed.
         let (_running, mut waits) = c.open_bi().await.unwrap();
@@ -1302,6 +1477,8 @@ mod tests {
                         status: 200,
                         headers: Vec::new(),
                         length: Some(0),
+                        made: None,
+                        caller: None,
                     };
                     let wanted = tokio::sync::Notify::new();
                     let work = async {
@@ -1356,9 +1533,11 @@ mod tests {
                     },
                     conn: ConnInfo::default(),
                     request_id: "0123456789ABCDEF".into(),
+                    bucket_id: None,
                 };
                 let asked = Instant::now();
-                let answer = pass_on(&from, INSTANCE, request, limits).await;
+                let places = Places::new(ANSWERS);
+                let answer = pass_on(&from, INSTANCE, request, &places, limits).await;
                 (answer.is_ok(), asked.elapsed())
             }
         };
@@ -1370,6 +1549,125 @@ mod tests {
             let (answered, after) = asked(does).await;
             assert!(answered && after > 1000 * MS, "{answered} after {after:?}");
         }
+    }
+
+    /// Audit S3-8-1-3 A1: more clients than there are places ask for long
+    /// answers over one connection and read none of them. Each still gets the
+    /// head of its answer, so does everybody after them, and short answers
+    /// arrive whole, also when they are many: more than the room the long ones
+    /// leave, so the home has to hear of what was given back. The places are
+    /// never more than the connection holds, and the home ends every answer
+    /// that was cut: one it kept would hold its stream until the connection
+    /// ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn answers_nobody_reads_never_keep_the_head_of_another_back() {
+        let (_nodes, from, to) = pair().await;
+        let at_home = Arc::new(());
+        let running = at_home.clone();
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = to.accept_bi().await {
+                let running = running.clone();
+                tokio::spawn(async move {
+                    let _running = running;
+                    let (mut send, mut heads) = (Sender::new(send), Heads::new(recv));
+                    let Ok(Ask::Request(head)) = heads.next::<Ask>().await else {
+                        panic!("not a request");
+                    };
+                    let piece = || {
+                        let data = Bytes::from(vec![7u8; SMALL as usize]);
+                        Ok::<_, std::io::Error>(Frame::data(data))
+                    };
+                    let long = futures::stream::repeat_with(piece);
+                    let mut resp = http::Response::new(if head.uri == "/short" {
+                        // Like a stored object: a stream of a length only the
+                        // head of the answer tells.
+                        let short = futures::stream::iter([piece()]);
+                        Body::http_body_unsync(http_body_util::StreamBody::new(short))
+                    } else {
+                        Body::http_body_unsync(http_body_util::StreamBody::new(long))
+                    });
+                    if head.uri == "/short" {
+                        resp.headers_mut().insert("content-length", SMALL.into());
+                    }
+                    resp.extensions_mut().insert(HomeNote {
+                        made: None,
+                        caller: None,
+                    });
+                    let _ = send_answer(&mut send, Some(heads.recv), resp, LIMITS).await;
+                });
+            }
+        });
+        let places = Places::new(ANSWERS);
+        let ask = |uri: &'static str, client: u8| {
+            let (from, places) = (from.clone(), places.clone());
+            async move {
+                let (mut parts, _) = http::Request::new(()).into_parts();
+                parts.uri = uri.parse().unwrap();
+                let request = ForwardRequest {
+                    parts,
+                    body: Body::empty(),
+                    conn: ConnInfo {
+                        ip: Some([10, 0, 0, client].into()),
+                        secure: true,
+                    },
+                    request_id: "0123456789ABCDEF".into(),
+                    bucket_id: None,
+                };
+                let answer = pass_on(&from, INSTANCE, request, &places, LIMITS);
+                match tokio::time::timeout(10_000 * MS, answer).await {
+                    Ok(Ok(Forwarded::Response(r))) => Some(r),
+                    _ => None,
+                }
+            }
+        };
+        let short = |client: u8| {
+            let ask = &ask;
+            async move {
+                for n in 0..400 {
+                    let short = ask("/short", client).await;
+                    let short = short.unwrap_or_else(|| panic!("short answer {n}"));
+                    let short = short.into_body().collect().await.unwrap().to_bytes();
+                    assert_eq!(short.len() as u64, SMALL);
+                }
+            }
+        };
+        let long = |clients: std::ops::Range<u8>| {
+            futures::future::join_all(clients.map(|i| ask("/long", i)))
+        };
+        // First the places are all taken and none was cut. A cut answer gives
+        // back more room than it had (noq 1.2 counts what was not read
+        // twice), which would hide that there are too many places.
+        let (first, clients) = (ANSWERS.per_line as u8, 100);
+        let mut answers = long(0..first).await;
+        tokio::time::sleep(1000 * MS).await;
+        short(200).await;
+        answers.extend(long(first..clients).await);
+        let heads = answers.iter().flatten().count();
+        assert_eq!(heads, clients as usize, "heads of long answers");
+        assert_eq!(places.used(from.stable_id()), ANSWERS.per_line);
+        // Whatever fits into the windows has arrived.
+        tokio::time::sleep(1000 * MS).await;
+        for client in [200, 201] {
+            short(client).await;
+            let asked = Instant::now();
+            let used = places.used(from.stable_id());
+            assert_eq!(used, ANSWERS.per_line, "a short answer took a place");
+            answers.push(ask("/long", client).await);
+            assert!(answers.last().unwrap().is_some());
+            assert!(asked.elapsed() < 4000 * MS, "{:?}", asked.elapsed());
+        }
+        // One of `at_home` is ours, one the accept loop's.
+        let still = || Arc::strong_count(&at_home) - 2;
+        let asked = Instant::now();
+        while still() > ANSWERS.per_line && asked.elapsed() < 5000 * MS {
+            tokio::time::sleep(50 * MS).await;
+        }
+        assert_eq!(still(), ANSWERS.per_line, "answers the home goes on with");
+        let mut cut = 0;
+        for answer in answers.into_iter().flatten() {
+            cut += usize::from(!matches!(answer.into_body().frame().await, Some(Ok(_))));
+        }
+        assert_eq!(cut, clients as usize + 2 - ANSWERS.per_line);
     }
 
     /// A body that brings nothing for a while is given up, so a stalled

@@ -1905,6 +1905,14 @@ pub enum S3Payload {
         /// There are more of them.
         more: bool,
     },
+    /// A request that names a bucket, for the one with this id only: when the
+    /// name belongs to another bucket by now, nothing is done
+    /// (`no_such_bucket`). The node that takes a request passes it on to the
+    /// bucket's home like this. The answer is that of `request`.
+    BoundRequest {
+        bucket_id: String,
+        request: Box<S3Payload>,
+    },
 }
 
 #[cfg(test)]

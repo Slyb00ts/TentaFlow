@@ -43,6 +43,8 @@ pub enum KeyError {
     /// The person's part in the project ends at this time (ms).
     #[error("the key would outlive the project")]
     PastProjectEnd(i64),
+    #[error("no such key")]
+    Unknown,
     #[error("an inactive key cannot be rotated")]
     Inactive,
     #[error("the key changed while it was being rotated")]
@@ -219,6 +221,7 @@ pub fn create(
         expires_at,
         last_used_at: None,
         updated_at: now,
+        status_version: String::new(),
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &row, &secret)?;
@@ -273,6 +276,7 @@ pub fn create_console(
         expires_at: Some(expires_at_ms),
         last_used_at: None,
         updated_at: now,
+        status_version: String::new(),
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &row, &secret)?;
@@ -309,29 +313,28 @@ pub fn rotate(
         created_by: actor_user_id.to_string(),
         last_used_at: None,
         updated_at: now,
+        status_version: String::new(),
         expires_at,
         ..old.clone()
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &new_row, &secret)?;
     let end = now + i64::from(overlap_secs) * 1000;
-    let old_end = old.expires_at.map_or(end, |e| e.min(end));
-    let done = repo::s3_key_rotate(
+    let rotated = repo::s3_key_rotate(
         db,
         old,
-        old_end,
         &new_row,
         &sealed,
-        &format!(
-            "rotated_from={} overlap_secs={overlap_secs} expires_at_ms={}",
-            old.access_key_id,
-            expires_at.map_or("-".to_string(), |e| e.to_string())
-        ),
-        actor_user_id,
+        end,
+        overlap_secs,
+        Some(actor_user_id),
         node_id,
     )?;
-    if !done {
-        return Err(KeyError::Changed.into());
-    }
-    Ok((new_row, secret, old_end))
+    let gone = match rotated {
+        repo::KeyChange::Done(old) => return Ok((new_row, secret, old.expires_at.unwrap_or(end))),
+        repo::KeyChange::Unknown => KeyError::Unknown,
+        repo::KeyChange::Inactive => KeyError::Inactive,
+        repo::KeyChange::Changed => KeyError::Changed,
+    };
+    Err(gone.into())
 }

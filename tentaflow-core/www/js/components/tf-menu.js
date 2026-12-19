@@ -38,6 +38,7 @@
 import { adoptControlsInto } from './shared-styles.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { safeIconName } from './icon-name.js';
+import { deepActiveElement, within } from './overlay-stack.js';
 
 function escapeHtml(s) {
   if (s === null || s === undefined) return '';
@@ -47,44 +48,6 @@ function escapeHtml(s) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-}
-
-// Node.contains() stops at a shadow boundary, and a trigger often sits in one.
-function holdsAcrossShadows(container, node) {
-  for (let n = node; n; n = n.parentNode || n.host) {
-    if (n === container) return true;
-  }
-  return false;
-}
-
-// The focused element, looking through open shadow roots: a menu inside a
-// shadow root (a tf-table cell) sees only the host in document.activeElement.
-export function deepActiveElement() {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active;
-}
-
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
-  + 'select:not([disabled]), textarea:not([disabled]), [contenteditable]:not([contenteditable="false"]), [tabindex]';
-
-// Where focus on `el` should come back to now that the overlay that took it
-// closes: an item of a menu is gone (the menu closed when focus left it), so
-// the menu's trigger stands in for it. A trigger shown only while its menu is
-// open or its row is hovered (a tree row's more button) can take no focus once
-// the menu closed: the nearest shown, focusable element around it does.
-export function focusReturnOf(el) {
-  let target = el;
-  for (let n = el; n; n = n.parentNode || n.host) {
-    if (n instanceof TfMenu && n.anchor) {
-      target = n._anchorControl();
-      break;
-    }
-  }
-  for (let n = target; n; n = n.parentElement || n.getRootNode().host) {
-    if (n.checkVisibility() && n.matches(FOCUSABLE)) return n;
-  }
-  return target;
 }
 
 // Whether the latest input was a key. A menu opened by a key on its trigger
@@ -381,12 +344,12 @@ class TfMenu extends HTMLElement {
 
   _focusInside() {
     const active = deepActiveElement();
-    return !!active && active !== document.body && holdsAcrossShadows(this, active);
+    return !!active && active !== document.body && within(this, active);
   }
 
   _focusOnAnchor() {
     const active = deepActiveElement();
-    return !!this._anchor && !!active && holdsAcrossShadows(this._anchor, active);
+    return !!this._anchor && !!active && within(this._anchor, active);
   }
 
   _focusAnchor() {
@@ -520,7 +483,7 @@ class TfMenu extends HTMLElement {
     if (source instanceof Node && (source === this || this.contains(source))) return;
     const anchor = this._anchor;
     const document_ = source === document || source === document.documentElement || source === document.body;
-    if (!document_ && !holdsAcrossShadows(source, anchor)) return;
+    if (!document_ && !within(source, anchor)) return;
     // Focusing the trigger can scroll its own overflow container by a few pixels
     // to bring it into view. That is not the reader leaving: follow the anchor
     // while it is still on screen and only dismiss once it is not.

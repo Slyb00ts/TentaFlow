@@ -1037,6 +1037,9 @@ pub fn build_app_state(
                 .clone()
         }
     };
+    if let Some(checker) = &permission_checker {
+        checker.attach_ui_sessions(&ui_sessions);
+    }
     let meeting_manager =
         crate::meeting::MeetingManager::new(db.clone(), Some(service_manager.clone()));
     let live_handles = service_manager.live_handles.clone();
@@ -1237,10 +1240,11 @@ pub async fn handle_request(
 
         // Extract (user_id, role) z JWT claims + DB lookup zeby propagowac
         // do dispatch ctx. Role z DB jest Zero Trust (nie z JWT).
-        let (user_id, role) = match extract_ws_user_session(req.headers(), &db, &settings_cipher) {
-            Some((id, r)) => (Some(id), r),
-            None => (None, None),
-        };
+        let (user_id, role, login) =
+            match extract_ws_user_session(req.headers(), &db, &settings_cipher) {
+                Some((id, r, login)) => (Some(id), r, Some(login)),
+                None => (None, None, None),
+            };
 
         // Reuse jwt_secret jako HMAC key dla resume tokens (rotacja sekretu
         // automatycznie unieważnia wszystkie outstanding tokens - pozadane).
@@ -1283,6 +1287,7 @@ pub async fn handle_request(
                         io,
                         user_id,
                         role,
+                        login,
                         resume_secret,
                         app_state,
                         client_ip,
@@ -3087,7 +3092,7 @@ fn extract_ws_user_session(
     headers: &hyper::HeaderMap,
     db: &DbPool,
     settings_cipher: &crate::crypto::SettingsCipher,
-) -> Option<(String, Option<String>)> {
+) -> Option<(String, Option<String>, uuid::Uuid)> {
     let jwt_secret = db::repository::get_setting_secure(db, "jwt_secret", settings_cipher)
         .ok()
         .flatten()?;
@@ -3125,7 +3130,7 @@ fn extract_ws_user_session(
         "user".to_string()
     };
 
-    Some((claims.user_id, Some(role)))
+    Some((claims.user_id, Some(role), claims.jti))
 }
 
 /// What one startup reconciliation pass repaired. Returned rather than only
@@ -3387,6 +3392,25 @@ mod tests {
             .expect("active user gets a session");
         assert_eq!(session.0, active_id);
         assert_eq!(session.1.as_deref(), Some("user"));
+        let login = session.2;
+        let mut unsigned =
+            serde_json::to_value(auth::validate_jwt(&active_token, secret).unwrap()).unwrap();
+        unsigned.as_object_mut().unwrap().remove("jti");
+        let missing_login = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &unsigned,
+            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap();
+        assert!(auth::validate_jwt(&missing_login, secret).is_err());
+        let another = auth::generate_jwt(&active_id, "alice", secret, 1, false).unwrap();
+        let login_of = |token| {
+            extract_ws_user_session(&header_map_with_bearer(token), &db, &cipher)
+                .unwrap()
+                .2
+        };
+        assert_eq!(login_of(&active_token), login);
+        assert_ne!(login_of(&another), login);
 
         let bootstrap_token = auth::generate_jwt(&active_id, "alice", secret, 1, true)
             .expect("bootstrap jwt");

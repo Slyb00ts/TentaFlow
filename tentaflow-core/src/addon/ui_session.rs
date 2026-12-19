@@ -33,6 +33,7 @@ use tentaflow_sdk_spec::{
 use thiserror::Error;
 
 use crate::collab::handles::BrowserOpens;
+use crate::services::rbac::SessionOrgContext;
 
 // =============================================================================
 // Constants
@@ -415,6 +416,8 @@ impl UiCredits {
 pub enum UiCallKind {
     /// A browser `Action`: its messages answer that action.
     Action,
+    ServerCall,
+    AuthReplay,
     /// A browser `PanelOpen`: its messages build that panel.
     PanelOpen,
     /// Work the host continues on a connection's behalf after the call that
@@ -463,6 +466,12 @@ impl LaneTicket {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SupersedeKey {
+    Action(String),
+    ServerFn(String),
+}
+
 /// Provenance of a UI-driven addon call. Set by the host only - the addon can
 /// neither see nor forge it - and carried in `AddonCallProvenance::ui`.
 #[derive(Debug, Clone)]
@@ -478,9 +487,8 @@ pub struct UiCallStamp {
     pub intent: u64,
     pub kind: UiCallKind,
     pub lane: ActionLane,
-    /// Action the call runs (`None` for a panel open): a newer `stream` call
-    /// of the same action ends the streams this one bound.
-    pub action_id: Option<String>,
+    /// Function and action names occupy separate namespaces on the shared lane.
+    pub supersede_key: Option<SupersedeKey>,
     pub ticket: Arc<LaneTicket>,
 }
 
@@ -489,7 +497,7 @@ impl PartialEq for UiCallStamp {
         self.connection_id == other.connection_id
             && self.org_id == other.org_id
             && self.panel_id == other.panel_id
-            && self.action_id == other.action_id
+            && self.supersede_key == other.supersede_key
             && self.panel_epoch == other.panel_epoch
             && self.intent == other.intent
             && self.kind == other.kind
@@ -903,6 +911,7 @@ impl UiOutbox {
 
 #[derive(Debug, Clone)]
 pub struct PanelOwnership {
+    pub(crate) client: super::bundled::PanelClient,
     pub panel_epoch: u64,
     pub state_revision: u64,
     pub declared_slots: HashSet<String>,
@@ -944,6 +953,7 @@ impl PanelOwnership {
             collections: HashMap::new(),
             locale: None,
             reported_collections: HashSet::new(),
+            client: None,
             shell_registered: false,
             client_slots: HashSet::new(),
             open_intent: None,
@@ -1282,6 +1292,15 @@ impl SessionState {
     /// without binding the upload to one panel.
     pub fn has_open_panel_for_addon(&self, addon_id: &str) -> bool {
         self.open_panels.iter().any(|p| p.addon_id == addon_id)
+    }
+
+    /// The addons this connection has at least one panel of open.
+    /// Every open panel as (addon, panel, epoch).
+    pub fn open_panel_epochs(&self) -> Vec<(String, String, u64)> {
+        self.open_panels
+            .iter()
+            .map(|p| (p.addon_id.clone(), p.panel_id.clone(), p.ownership.panel_epoch))
+            .collect()
     }
 
     /// Called when the host receives a PanelShell declaration from the addon.
@@ -1778,11 +1797,12 @@ impl Default for SessionState {
 
 /// UI session of one authenticated connection.
 pub struct UiConnection {
+    pub(crate) login: OnceLock<uuid::Uuid>,
     pub connection_id: u64,
     pub user_id: String,
-    /// Shared with the socket's authenticated org resolution. Until it
-    /// succeeds this connection cannot receive background messages.
-    session_org: Arc<OnceLock<Option<String>>>,
+    /// Shared with the socket. Without an organization this connection
+    /// cannot receive background messages.
+    session_org: Arc<SessionOrgContext>,
     /// The session's role is `admin`. Like the launcher and `PanelOpen`, an
     /// admin sees addons hidden from their groups, so background messages
     /// reach an admin's open panel too.
@@ -1791,6 +1811,10 @@ pub struct UiConnection {
 }
 
 impl UiConnection {
+    pub fn belongs_to(&self, user: &str, org: &str) -> bool {
+        self.user_id == user && self.session_org.is_in(org)
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, SessionState> {
         self.state.lock()
     }
@@ -1823,8 +1847,10 @@ impl SessionRegistry {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_org() -> Arc<OnceLock<Option<String>>> {
-        Arc::new(Some(crate::services::org::DEFAULT_ORG_ID.to_owned()).into())
+    pub(crate) fn test_org() -> Arc<SessionOrgContext> {
+        Arc::new(SessionOrgContext::fixed(
+            crate::services::org::DEFAULT_ORG_ID,
+        ))
     }
 
     /// Creates the UI session of a new connection and returns its outbox,
@@ -1834,10 +1860,11 @@ impl SessionRegistry {
         connection_id: u64,
         user_id: &str,
         is_admin: bool,
-        session_org: Arc<OnceLock<Option<String>>>,
+        session_org: Arc<SessionOrgContext>,
     ) -> Arc<UiOutbox> {
         let outbox = UiOutbox::new();
         let connection = Arc::new(UiConnection {
+            login: OnceLock::new(),
             connection_id,
             user_id: user_id.to_owned(),
             session_org,
@@ -1975,6 +2002,82 @@ impl SessionRegistry {
         panels
     }
 
+    /// Ends the open panels of `addon` (every addon when `None`) on each
+    /// connection whose session no longer sees it, after a write that may
+    /// have hidden it. They close on Core's side, their collab handles with
+    /// them, and hear `PanelError{AddonUnloaded}`: revocation takes effect
+    /// at once, not at the session's next `PanelOpen`. A visibility lookup
+    /// that fails keeps that panel: an outage is not a revocation, and the
+    /// next refresh or the session's next `PanelOpen` decides.
+    pub fn unload_hidden_panels(&self, db: &crate::db::DbPool, addon: Option<&str>) {
+        let connections: Vec<Arc<UiConnection>> =
+            self.connections.read().values().cloned().collect();
+        for connection in connections {
+            if connection.is_admin {
+                continue;
+            }
+            // The panels as they were before the lookup: one opened after it
+            // was checked by its own open, and a stale answer must not end it.
+            let mut open: std::collections::BTreeMap<String, Vec<(String, u64)>> =
+                std::collections::BTreeMap::new();
+            for (addon_id, panel_id, epoch) in connection.lock().open_panel_epochs() {
+                if addon.is_none_or(|x| x == addon_id) {
+                    open.entry(addon_id).or_default().push((panel_id, epoch));
+                }
+            }
+            for (addon_id, panels) in open {
+                let visible = crate::db::repository::is_addon_visible_to_user(
+                    db,
+                    &addon_id,
+                    &connection.user_id,
+                );
+                #[cfg(test)]
+                visibility_hooks::after_lookup();
+                match visible {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(
+                            addon = %addon_id,
+                            connection = connection.connection_id,
+                            error = %e,
+                            "visibility check failed; open panels kept until the next check"
+                        );
+                        continue;
+                    }
+                }
+                // Closed and told under one lock: a panel reopened since the
+                // snapshot keeps its new epoch, and no terminal message
+                // reaches the browser after that reopen.
+                let mut released = Vec::new();
+                {
+                    let mut state = connection.lock();
+                    for (panel_id, epoch) in panels {
+                        let Some(closed) = state.close_panel_epoch(&addon_id, &panel_id, epoch)
+                        else {
+                            continue;
+                        };
+                        let item = OutboxItem {
+                            payload: UiPayload::PanelError(PanelError {
+                                addon_id: addon_id.clone(),
+                                panel_id: panel_id.clone(),
+                                code: tentaflow_sdk_spec::ErrorCode::AddonUnloaded,
+                                message: "addon unloaded".to_owned(),
+                            }),
+                            correlation_id: None,
+                            basis_seq: None,
+                        };
+                        released.push(closed);
+                        if let EnqueueOutcome::Overflowed(reset) = state.enqueue(item) {
+                            released.extend(reset);
+                        }
+                    }
+                }
+                self.release_closed(released);
+            }
+        }
+    }
+
     /// Tells the browser to open again a panel Core already closed
     /// ([`Self::close_addon_panels`]), under a fresh epoch.
     pub fn reset_closed_panel(&self, connection_id: u64, addon_id: &str, panel_id: &str, reason: &str) {
@@ -2065,9 +2168,10 @@ impl SessionRegistry {
             .read()
             .values()
             .filter(|c| users.contains(&c.user_id.as_str()))
-            .filter(|c| c.session_org.get().and_then(Option::as_deref) == Some(org_id))
             .cloned()
             .collect();
+        // The organization last, and with no lock held: it may have to be read
+        // from the database.
         let mut found: Vec<Arc<UiConnection>> = candidates
             .into_iter()
             .filter(|c| {
@@ -2077,6 +2181,7 @@ impl SessionRegistry {
                     None => state.has_open_panel_for_addon(addon_id),
                 }
             })
+            .filter(|c| c.session_org.is_in(org_id))
             .collect();
         found.sort_by_key(|c| c.connection_id);
         found
@@ -2136,6 +2241,7 @@ pub fn session_sees_addon(
 /// user it runs on and its action id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CompletionKey {
+    org_id: String,
     addon_id: String,
     user_id: String,
     panel_id: String,
@@ -2159,12 +2265,14 @@ impl HostCompletions {
     /// (or a clone of its `Arc`) exists.
     pub fn claim(
         &self,
+        org_id: &str,
         addon_id: &str,
         user_id: &str,
         panel_id: &str,
         action_id: &str,
     ) -> Arc<CompletionClaim> {
         let key = CompletionKey {
+            org_id: org_id.to_owned(),
             addon_id: addon_id.to_owned(),
             user_id: user_id.to_owned(),
             panel_id: panel_id.to_owned(),
@@ -2178,8 +2286,16 @@ impl HostCompletions {
     }
 
     /// Whether `action_id` of the user's panel is a live completion action.
-    pub fn is_live(&self, addon_id: &str, user_id: &str, panel_id: &str, action_id: &str) -> bool {
+    pub fn is_live(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        user_id: &str,
+        panel_id: &str,
+        action_id: &str,
+    ) -> bool {
         let key = CompletionKey {
+            org_id: org_id.to_owned(),
             addon_id: addon_id.to_owned(),
             user_id: user_id.to_owned(),
             panel_id: panel_id.to_owned(),
@@ -2234,6 +2350,29 @@ static GLOBAL_SESSION_REGISTRY: OnceLock<Arc<SessionRegistry>> = OnceLock::new()
 pub fn init_global_registry(registry: Arc<SessionRegistry>) {
     if GLOBAL_SESSION_REGISTRY.set(registry).is_err() {
         tracing::warn!("init_global_registry called twice - ignoring second call");
+    }
+}
+
+/// A point where a test changes the panels of a session between the
+/// visibility lookup of [`SessionRegistry::unload_hidden_panels`] and its
+/// closing of what the lookup hid.
+#[cfg(test)]
+pub(crate) mod visibility_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AFTER_LOOKUP: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right after the next visibility lookup on this thread.
+    pub(crate) fn set_after_lookup(hook: impl FnOnce() + 'static) {
+        AFTER_LOOKUP.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn after_lookup() {
+        if let Some(hook) = AFTER_LOOKUP.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
     }
 }
 
@@ -2787,19 +2926,20 @@ mod tests {
     #[test]
     fn a_completion_claim_lives_until_its_last_clone_drops() {
         let completions = HostCompletions::default();
-        let first = completions.claim("a", "u", "p", "done");
-        let second = completions.claim("a", "u", "p", "done");
+        let first = completions.claim("org", "a", "u", "p", "done");
+        let second = completions.claim("org", "a", "u", "p", "done");
         let shared = Arc::clone(&first);
-        assert!(completions.is_live("a", "u", "p", "done"));
-        assert!(!completions.is_live("a", "other", "p", "done"));
+        assert!(completions.is_live("org", "a", "u", "p", "done"));
+        assert!(!completions.is_live("other-org", "a", "u", "p", "done"));
+        assert!(!completions.is_live("org", "a", "other", "p", "done"));
         drop(first);
         drop(second);
         assert!(
-            completions.is_live("a", "u", "p", "done"),
+            completions.is_live("org", "a", "u", "p", "done"),
             "a clone still holds it"
         );
         drop(shared);
-        assert!(!completions.is_live("a", "u", "p", "done"));
+        assert!(!completions.is_live("org", "a", "u", "p", "done"));
     }
 
     #[test]
@@ -3705,5 +3845,59 @@ mod tests {
             .validate_event_publish("addon-a", &segments)
             .unwrap_err();
         assert!(matches!(err, SessionError::EventTopicNotDeclared { .. }));
+    }
+
+    /// Regression (verification review, 5): a visibility lookup that failed
+    /// read as "does not see", so a pool timeout during a visibility change
+    /// ended the panels of every non-admin session. An outage keeps them.
+    #[test]
+    fn a_failed_visibility_lookup_keeps_the_panel() {
+        let db: crate::db::DbPool = Arc::new(crate::db::Db::with_unavailable_reads(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        let registry = SessionRegistry::new();
+        let outbox = registry.register(1, "member", false, SessionRegistry::test_org());
+        registry.open_panel(1, "addon-a", "main").unwrap();
+        while outbox.pop_encoded().is_some() {}
+        registry.unload_hidden_panels(&db, None);
+        assert!(outbox.pop_encoded().is_none(), "the outage ended the panel");
+        assert!(registry.get(1).unwrap().lock().has_open_panel_for_addon("addon-a"));
+    }
+
+    /// Regression (final review, 5): a lookup that answered "hidden" before
+    /// access came back ended the panel the user opened after it, under its
+    /// new epoch, with a terminal `AddonUnloaded`.
+    #[test]
+    fn a_panel_reopened_after_the_visibility_lookup_stays_open() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO addons (addon_id, name, version, package_id, package_version, \
+             manifest_json, is_enabled, admin_only) \
+             VALUES ('addon-a', 'a', '1.0.0', 'addon-a', '1.0.0', '', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let db: crate::db::DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let registry = Arc::new(SessionRegistry::new());
+        let outbox = registry.register(1, "member", false, SessionRegistry::test_org());
+        registry.open_panel(1, "addon-a", "main").unwrap();
+        while outbox.pop_encoded().is_some() {}
+        let reopen = registry.clone();
+        visibility_hooks::set_after_lookup(move || {
+            reopen.open_panel(1, "addon-a", "main").unwrap();
+        });
+        registry.unload_hidden_panels(&db, None);
+        assert!(registry.get(1).unwrap().lock().has_open_panel_for_addon("addon-a"));
+        let unloaded = std::iter::from_fn(|| outbox.pop_encoded()).any(|bytes| {
+            matches!(
+                minicbor::decode::<tentaflow_sdk_spec::Envelope<UiPayload>>(&bytes)
+                    .unwrap()
+                    .payload,
+                UiPayload::PanelError(e)
+                    if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded
+            )
+        });
+        assert!(!unloaded, "the reopened panel heard AddonUnloaded");
     }
 }

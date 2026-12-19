@@ -25,6 +25,8 @@ use tentaflow_s3::authz::Question;
 use tentaflow_s3::local::{Answer, Expected, LocalClient};
 use tentaflow_s3::policy::Facts;
 use tentaflow_s3::sign::{Unsigned, MAX_LINK_SECS};
+use tentaflow_s3::store::lock::BucketConfig;
+use tentaflow_s3::store::states::VersionState;
 use zeroize::Zeroizing;
 
 use super::{cluster, keys};
@@ -99,10 +101,10 @@ fn signing_key(
     Ok((row.access_key_id, secret))
 }
 
-/// A person's requests on one instance of this node. While it lives, a stop
+/// A person's requests about one bucket of this node. While it lives, a stop
 /// of the instance waits as it does for a client's request.
 pub struct Person {
-    pub client: LocalClient,
+    client: LocalClient,
     /// Where links point to.
     base: String,
     host: String,
@@ -120,13 +122,15 @@ pub struct Refused {
 }
 
 impl Person {
-    /// `None` = the instance does not run on this node.
+    /// `bucket`: its name and id, when this node keeps it. `None` = the
+    /// instance does not run on this node.
     pub fn open(
         db: &DbPool,
         cipher: &Arc<SettingsCipher>,
         instance_id: &str,
         org_id: &str,
         user_id: &str,
+        bucket: Option<(String, String)>,
     ) -> Result<Option<Self>> {
         let Some(guest) = super::guest(instance_id) else {
             return Ok(None);
@@ -153,6 +157,7 @@ impl Person {
                 secret,
                 region: run.settings.region.clone(),
                 agent: "TentaFlow console",
+                bucket,
             },
             base,
             host,
@@ -212,11 +217,11 @@ impl Person {
                 operation,
                 bucket: Some(bucket),
                 key,
-                list_prefix: None,
                 facts: Facts {
                     version_id: version_id.map(str::to_string),
                     ..Default::default()
                 },
+                ..Default::default()
             })
             .await
     }
@@ -229,14 +234,33 @@ impl Person {
             .may(Question {
                 operation: "ListObjectVersions",
                 bucket: Some(bucket),
-                key: None,
                 list_prefix: Some(key),
                 facts: Facts {
                     prefix: Some(key.to_string()),
                     ..Default::default()
                 },
+                ..Default::default()
             })
             .await
+    }
+
+    /// The bucket's id and settings; `None` = it is gone.
+    pub async fn settings(
+        &self,
+        bucket: &str,
+    ) -> tentaflow_s3::Result<Option<(String, Arc<BucketConfig>)>> {
+        let read = self.client.engine.bucket_settings(bucket);
+        self.client.bound(read).await
+    }
+
+    /// The states of these versions, or of the files' current ones.
+    pub async fn states(
+        &self,
+        bucket: &str,
+        asked: Vec<(String, Option<String>)>,
+    ) -> tentaflow_s3::Result<Vec<Option<VersionState>>> {
+        let read = self.client.engine.version_states(bucket, asked);
+        self.client.bound(read).await
     }
 
     /// A link that makes this request for whoever has it.

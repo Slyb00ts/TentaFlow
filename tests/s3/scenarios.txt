@@ -122,7 +122,9 @@ cluster.broken-client        ONLY tentaflow a client gone in the middle of a for
 cluster.entry-killed         ONLY tentaflow the entry node killed in the middle of an upload and a download
 cluster.home-killed          ONLY tentaflow the home node killed in the middle of an upload and a download
 cluster.names                ONLY tentaflow one bucket name made on two nodes at once, and while they cannot see each other
+cluster.name-given-back      ONLY tentaflow a bucket name one host refuses is free on the others at once
 cluster.stalled              ONLY tentaflow a client that reads none of its 64 downloads holds up nobody else and loses them
+cluster.crowd                ONLY tentaflow more unread downloads of several clients than the line carries hold up nobody else
 cluster.unpaired             ONLY tentaflow a node that was never paired gets no answer, key or secret, whatever its database says
 cluster.mesh-removal         ONLY tentaflow a host removed from the mesh in the middle of work loses its open connections and gets no new secret
 cluster.removal              ONLY tentaflow a host that is gone for good is removed with its settings, its buckets are named

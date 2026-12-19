@@ -17,11 +17,12 @@ use crate::addon::storage_sql_exec::{SyncConflictResolution, SyncConflictResolve
 use crate::db::{repository, DbPool};
 use crate::mesh::security::MeshSecurity;
 use crate::paths;
+use crate::sync::core_materializer::sql_error;
 use crate::sync::hlc::HlcClock;
 use crate::sync::ledger::{
-    partition_materialization_order, ActionType, AppendResult, BaselineEpoch, FieldValue,
-    FjallSyncLedgerStore, HexNodeIdOperationVerifier, HybridLogicalTimestamp, InboxEntry,
-    LedgerResult, NewSyncOperation, NodeChainEntry, NodeEnvironment, NodeFrontierEntry,
+    partition_materialization_order, ActionType, AddonStore, AppendResult, BaselineEpoch,
+    FieldValue, FjallSyncLedgerStore, HexNodeIdOperationVerifier, HybridLogicalTimestamp, InboxEntry,
+    InboxStore, LedgerResult, NewSyncOperation, NodeChainEntry, NodeEnvironment, NodeFrontierEntry,
     NodeLogQuery, OperationId, OperationQuery, PartitionId, PeerId, RedactedRecord,
     RepairQueueEntry, SnapshotId, SyncLedgerError, SyncLedgerStore, SyncOperation,
     SyncOperationSigner, SyncSnapshot, SyncTarget,
@@ -53,8 +54,47 @@ pub trait AddonSyncReconciler: Send + Sync {
     fn reconcile_addon(&self, addon_id: &str);
     /// Drop the PermissionChecker's cached matrix for `addon_id` after a
     /// replicated matrix row (grant / default / visibility) was materialized,
-    /// so a synced admin edit takes effect here without a restart.
+    /// so a synced admin edit takes effect here without a restart, and end
+    /// the open panels of sessions that no longer see the addon.
     fn refresh_addon_permissions(&self, addon_id: &str);
+    /// Prepares the SQL storage of `org_id` for `addon_id` (store
+    /// declarations, migrations), as the addon's first call there would.
+    fn prepare_org_storage(&self, addon_id: &str, org_id: &str) -> Result<(), OrgStorageError>;
+}
+
+/// Why the storage of an organization could not be prepared for a
+/// replicated addon write.
+#[derive(Debug)]
+pub enum OrgStorageError {
+    /// The node's database did not answer. Nothing about the addon changes
+    /// when it comes back, so the write must not wait for a schema change.
+    Outage(anyhow::Error),
+    /// The addon cannot prepare it here (removed, a migration it refuses):
+    /// the write waits for the addon's schema to change.
+    Refused(anyhow::Error),
+}
+
+impl std::fmt::Display for OrgStorageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Outage(e) => write!(f, "store outage: {e:#}"),
+            Self::Refused(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+/// A replicated addon SQL write that did not apply.
+enum ReplicatedSqlError {
+    Write(crate::addon::storage_sql_exec::StorageSqlError),
+    /// The database it goes to did not answer, for the reason given, whether
+    /// the write met that or the preparation of its organization did.
+    StoreOutage(String),
+}
+
+impl From<crate::addon::storage_sql_exec::StorageSqlError> for ReplicatedSqlError {
+    fn from(e: crate::addon::storage_sql_exec::StorageSqlError) -> Self {
+        Self::Write(e)
+    }
 }
 
 pub struct SyncRuntime {
@@ -135,12 +175,27 @@ struct PushState {
     /// running one instead.
     drain_lock: parking_lot::Mutex<()>,
     drain_again: std::sync::atomic::AtomicBool,
+    /// Set by every scheduler tick: the next pass of a drain, also of one
+    /// already running, tries each held addon store with one write.
+    probe_requested: std::sync::atomic::AtomicBool,
+    /// Set while the work of a scheduler tick runs (`SyncMaintenance`).
+    maintenance_running: Arc<std::sync::atomic::AtomicBool>,
+    /// Schema-pending writes to reopen at the start of the next drain round,
+    /// asked for while a drain was running.
+    deferred_reopen: parking_lot::Mutex<DeferredReopen>,
     /// Held by the permission backfill, and by compaction, which removes the
     /// summaries the backfill reads.
     backfill_lock: parking_lot::Mutex<()>,
     /// Held by a retention pass and by the overtaken-write check of chain
     /// admission, which both advance the retention index.
     retention_lock: parking_lot::Mutex<()>,
+}
+
+/// Which schema-pending writes a running drain reopens at its next round.
+#[derive(Default, Clone)]
+struct DeferredReopen {
+    all: bool,
+    addons: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -217,6 +272,117 @@ struct RuntimeSigner {
 struct DeferredInboxContext {
     message: String,
     capture: Option<SqlWriteCapture>,
+}
+
+/// What the operations a drain round applied ask for outside the database. It
+/// waits for the end of the round and is deduplicated, so heavy runtime work
+/// (wasmtime load, SQL migrations, flow compile) never stalls the other ops.
+#[derive(Default)]
+struct DrainEffects {
+    addon_reconciles: std::collections::BTreeSet<String>,
+    /// Addons whose synced config changed: their cached vector backend is
+    /// dropped, so a replicated `__vector_config` works without a restart.
+    config_invalidations: std::collections::BTreeSet<String>,
+    /// Addons whose permission matrix or visibility changed.
+    permission_refreshes: std::collections::BTreeSet<String>,
+    /// An account, group or group membership changed. The permission checker
+    /// reloads once for all of them, not once per row.
+    identity_refresh: bool,
+    /// Synced addon packages that are whole, as (blob_id, sha): extracting one
+    /// is heavy (untar).
+    package_extractions: Vec<(String, String)>,
+}
+
+/// What became of an inbox entry a drain pass tried.
+enum InboxOutcome {
+    /// Applied, parked or recorded as a conflict: it left the active queue. A
+    /// pass that only parked or conflicted entries still freed room in the next
+    /// bounded listing, so it counts as progress and the drain lists again.
+    Left,
+    /// Deferred for a missing prerequisite: the next drain lists it again.
+    Stays,
+    /// The store it needs did not answer, for the reason given. Nothing was
+    /// recorded and the entry is as it was.
+    StoreOutage(String),
+    /// Like `StoreOutage`, for a lock of the core database: no other core table
+    /// gets it either, and each refusal takes the whole lock timeout.
+    CoreBusy(String),
+}
+
+/// What an operation kept outside the addon databases did here.
+enum NodeApply {
+    Rows(usize),
+    /// A file manifest whose chunks have not all arrived.
+    Incomplete,
+}
+
+/// The writes of one author to one table that a drain found waiting for a
+/// prerequisite, with the rows they name. A later write to such a row must not
+/// run before them, or the row would end at the older one.
+#[derive(Default)]
+struct WaitingRows {
+    /// `node_seq` to the row it names; `None` is any row of the table.
+    writes: BTreeMap<u64, Option<String>>,
+    by_row: HashMap<Option<String>, std::collections::BTreeSet<u64>>,
+}
+
+impl WaitingRows {
+    fn insert(&mut self, node_seq: u64, row: Option<String>) {
+        self.remove(node_seq);
+        self.by_row.entry(row.clone()).or_default().insert(node_seq);
+        self.writes.insert(node_seq, row);
+    }
+
+    fn remove(&mut self, node_seq: u64) {
+        let Some(row) = self.writes.remove(&node_seq) else {
+            return;
+        };
+        if let Some(seqs) = self.by_row.get_mut(&row) {
+            seqs.remove(&node_seq);
+            if seqs.is_empty() {
+                self.by_row.remove(&row);
+            }
+        }
+    }
+
+    /// Whether a write before `node_seq` that may touch `row` waits.
+    fn precede(&self, node_seq: u64, row: &Option<String>) -> bool {
+        let earlier = |seq: Option<&u64>| seq.is_some_and(|first| *first < node_seq);
+        match row {
+            None => earlier(self.writes.keys().next()),
+            Some(_) => [row, &None]
+                .into_iter()
+                .any(|row| earlier(self.by_row.get(row).and_then(|seqs| seqs.first()))),
+        }
+    }
+}
+
+/// The row an addon write touches, as text two writes to one row always share;
+/// `None` when its text does not tell which, or not all of them.
+/// SQLite compares `1`, `1.0` and `'1'` as equal under a numeric affinity and
+/// `'A'` with `'a'` under `NOCASE`, so those count as one row here: taking two
+/// rows for one only delays a write, the opposite would reorder it.
+fn waiting_row(
+    capture: &SqlWriteCapture,
+    pk_cache: &mut retention::PrimaryKeyCache,
+) -> Option<String> {
+    let row = retention::named_row(capture, pk_cache).filter(|row| !row.may_write_another)?;
+    let normalized: Vec<String> = row
+        .key
+        .iter()
+        .map(|value| {
+            let text = match value {
+                JsonValue::String(text) => text.trim().to_lowercase(),
+                JsonValue::Bool(value) => u8::from(*value).to_string(),
+                other => other.to_string().to_lowercase(),
+            };
+            match text.parse::<f64>() {
+                Ok(number) => (number + 0.0).to_string(),
+                Err(_) => text,
+            }
+        })
+        .collect();
+    serde_json::to_string(&normalized).ok()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,7 +508,7 @@ pub fn init(db: DbPool, signer: Arc<MeshSecurity>) -> LedgerResult<Arc<SyncRunti
     // The schema-pending marks are not tied to a migration this process saw: a
     // restart may follow an update that brought the missing schema, so every
     // waiting write gets one attempt in the startup drain.
-    if let Err(e) = runtime.ledger.reopen_schema_pending(None) {
+    if let Err(e) = runtime.reopen_schema_writes(None) {
         warn!("sync runtime: reopening schema-pending inbox entries failed: {e}");
     }
     // A schema wipe threw away the local chain heads, so the local node must NOT
@@ -514,16 +680,6 @@ impl BlobRoute {
             fields.insert("store".to_string(), FieldValue::String(store.clone()));
         }
     }
-}
-
-/// A chunk or manifest of an addon file (`[[file_store]]`), as opposed to
-/// the addon's SQL writes.
-fn is_addon_file_operation(operation: &SyncOperation) -> bool {
-    operation.body.addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
-        && matches!(
-            operation.body.table_name.as_str(),
-            crate::addon::files::FILE_CHUNK_TABLE | crate::addon::files::FILE_MANIFEST_TABLE
-        )
 }
 
 pub fn record_kv_capture(capture: KvWriteCapture) -> LedgerResult<Option<SqlCaptureRecordResult>> {
@@ -769,8 +925,11 @@ fn genesis_epoch() -> BaselineEpoch {
 /// until the persisted clock takes over.
 fn fallback_hlc() -> &'static HlcClock {
     static FALLBACK: OnceLock<HlcClock> = OnceLock::new();
-    FALLBACK.get_or_init(|| HlcClock::new("bootstrap", None))
+    FALLBACK.get_or_init(|| HlcClock::new(UNIDENTIFIED_NODE, None))
 }
+
+/// The node of a stamp minted by a process that has not started the runtime.
+pub(crate) const UNIDENTIFIED_NODE: &str = "bootstrap";
 
 pub fn record_sql_capture_outbox_only(
     capture: SqlWriteCapture,
@@ -1078,21 +1237,31 @@ pub fn addon_schema_changed(addon_id: &str) {
     }
 }
 
-/// Applies writes reopened by `addon_schema_changed`, if any. Driven by the
-/// sync scheduler, so a migration on an idle node is followed by the apply
-/// without waiting for the next incoming push.
+/// Opens the maintenance work of one scheduler tick; see
+/// `SyncRuntime::begin_maintenance`. `None` also before the runtime is
+/// initialized.
+pub fn begin_maintenance() -> Option<SyncMaintenance> {
+    SYNC_RUNTIME.get()?.begin_maintenance()
+}
+
+/// The maintenance work of one scheduler tick. While it lives no other starts.
+pub struct SyncMaintenance(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for SyncMaintenance {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Applies writes reopened by `addon_schema_changed`, or left unapplied by a
+/// store outage, if any. Driven by the sync scheduler, so a migration on an
+/// idle node is followed by the apply, and an outage by a retry, without
+/// waiting for the next incoming push.
 pub fn apply_reopened_schema_writes(limit: usize) -> LedgerResult<Option<usize>> {
     let Some(runtime) = SYNC_RUNTIME.get() else {
         return Ok(None);
     };
-    if !runtime
-        .push_state
-        .schema_reopened
-        .load(std::sync::atomic::Ordering::Acquire)
-    {
-        return Ok(Some(0));
-    }
-    runtime.apply_unapplied_inbox(limit).map(Some)
+    runtime.apply_owed_writes(limit).map(Some)
 }
 
 /// Drains only the pending core write-capture journal into the Sync Ledger
@@ -1153,8 +1322,16 @@ pub fn resolve_addon_sync_conflict(
 
 impl SyncRuntime {
     /// Wire the addon reconciler (called at startup once the AddonManager exists).
+    /// Writes the startup drain parked before it existed get another attempt:
+    /// one of an organization new here waited only for the storage preparation
+    /// the reconciler does, and nothing else would ever reopen it.
     pub fn set_addon_reconciler(&self, reconciler: Arc<dyn AddonSyncReconciler>) {
         *self.addon_reconciler.write() = Some(reconciler);
+        match self.reopen_schema_writes(None) {
+            Ok(0) => {}
+            Ok(_) => wake_push_scheduler(),
+            Err(e) => warn!("sync runtime: reopening schema-pending writes failed: {e}"),
+        }
     }
 
     /// The one path by which a local write enters the ledger. An operation that
@@ -1284,12 +1461,13 @@ impl SyncRuntime {
         crate::sync::core_capture::clear_core_capture_journal(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
 
-        // Re-emit the CURRENT state of every core table as fresh INSERT captures.
+        // Re-emit the CURRENT state of every core table as INSERT captures.
         // `reseed_core_state_from_current_rows` writes the snapshot into the
-        // (now empty) capture journal with one freshly-minted, monotonic HLC per
-        // row; draining records them under the just-bumped epoch. Because the
-        // outbox was wiped by `reset_core_partitions`, this is repeatable: a
-        // crash-and-retry re-emits the same snapshot into an empty outbox.
+        // (now empty) capture journal, each row at the time of its last real
+        // change (a fresh one where that is not known); draining records them
+        // under the just-bumped epoch. Because the outbox was wiped by
+        // `reset_core_partitions`, this is repeatable: a crash-and-retry
+        // re-emits the same snapshot into an empty outbox.
         let emitted = repository::reseed_core_state_from_current_rows(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         crate::sync::core_capture::drain_pending_core_captures_with(
@@ -1811,14 +1989,11 @@ impl SyncRuntime {
             }
             pending.push((entry.op_id, operation));
         }
-        pending.sort_by(|(_, left), (_, right)| {
-            left.body
-                .partition_id
-                .as_str()
-                .cmp(right.body.partition_id.as_str())
-                .then_with(|| left.body.actor_node_id.cmp(&right.body.actor_node_id))
-                .then_with(|| left.body.node_seq.cmp(&right.body.node_seq))
-        });
+        // `pending` keeps the outbox's chain order: the byte cap below sends a
+        // prefix of it, so an author's later op never leaves before an earlier
+        // one held back for the next push (the receiver would see a gap and ask
+        // for a repair). Grouping by partition first broke that across
+        // partitions.
         // Capped by encoded bytes, not only by count: a batch over the message
         // limit is dropped by the receiver, never ACKed and re-shipped whole, so
         // it would block the target's queue for good. The first operation always
@@ -2815,9 +2990,14 @@ impl SyncRuntime {
 
             match self.admit_chain_entry(&source, &entry, expected, frontier_hash) {
                 Ok(NodeAdmission::Accepted) => {
-                    let advanced_hash = chain_entry_hash(&entry);
-                    expected_seqs.insert(node_id.clone(), node_seq.saturating_add(1));
-                    frontier_hashes.insert(node_id, Some(advanced_hash));
+                    // A full body for a position already held as a placeholder
+                    // is accepted below the frontier: the frontier stays, or a
+                    // newer op later in this batch would look like a gap.
+                    if node_seq >= expected {
+                        let advanced_hash = chain_entry_hash(&entry);
+                        expected_seqs.insert(node_id.clone(), node_seq.saturating_add(1));
+                        frontier_hashes.insert(node_id, Some(advanced_hash));
+                    }
                     accepted.push(ByteBuf::from(op_id.as_bytes().to_vec()));
                 }
                 // Already known (node_seq below frontier): idempotent, ACK it.
@@ -3063,14 +3243,188 @@ impl SyncRuntime {
         }
     }
 
+    /// Applies a replicated addon SQL write. A write that finds no schema
+    /// gets one more try after its organization's storage is prepared: an
+    /// organization has its schema only on the nodes where the addon has
+    /// served it, and nothing else would ever create it on this one. Only a
+    /// schema the package here does not have (a newer peer) is left to wait.
+    fn apply_addon_sql_write(
+        &self,
+        capture: &SqlWriteCapture,
+        op_id: OperationId,
+    ) -> Result<u64, ReplicatedSqlError> {
+        use crate::addon::storage_sql_exec::{apply_replicated_write, StorageSqlError};
+        let result = match apply_replicated_write(capture, op_id) {
+            Err(StorageSqlError::SchemaPending(msg)) => {
+                let Some(reconciler) = self.addon_reconciler.read().clone() else {
+                    return Err(StorageSqlError::SchemaPending(msg).into());
+                };
+                match reconciler.prepare_org_storage(&capture.addon_id, &capture.org_id) {
+                    Ok(()) => apply_replicated_write(capture, op_id),
+                    Err(OrgStorageError::Outage(e)) => {
+                        return Err(ReplicatedSqlError::StoreOutage(format!(
+                            "organization storage not prepared: {e:#}"
+                        )));
+                    }
+                    Err(OrgStorageError::Refused(e)) => {
+                        debug!(
+                            addon_id = %capture.addon_id,
+                            org_id = %capture.org_id,
+                            "sync runtime: organization storage not prepared for a replicated write: {e:#}"
+                        );
+                        return Err(StorageSqlError::SchemaPending(msg).into());
+                    }
+                }
+            }
+            other => other,
+        };
+        match result {
+            // A lock, a connection or a disk write the addon database did not
+            // grant is the node's state; a conflict recorded for it would be
+            // terminal, and recording it needs the same database. A statement
+            // that ran past its budget (`Timeout`) is not: it would run past
+            // it on every retry and hold its author's later writes forever,
+            // so it ends as a conflict like any other failed execution.
+            Err(e) if e.is_store_outage() => Err(ReplicatedSqlError::StoreOutage(e.to_string())),
+            other => Ok(other?),
+        }
+    }
+
+    /// Takes the operations of a store that does not answer out of the drain,
+    /// until a maintenance drain finds it answering. They are never given up: a
+    /// disk that was full would otherwise cost this replica the data. Returns
+    /// whether the store was not held yet.
+    fn hold_store(&self, store: &InboxStore, reason: &str) -> bool {
+        let held = self.ledger.hold_store(store);
+        if held {
+            warn!(
+                store = %store,
+                "sync runtime: the store does not answer, its replicated operations wait; \
+                 one is tried on every maintenance tick: {reason}"
+            );
+        }
+        held
+    }
+
+    /// [`Self::hold_store`] for all waiting core tables at once.
+    fn hold_core_tables(&self, reason: &str) -> bool {
+        let held = self.ledger.hold_core_tables();
+        if held {
+            warn!(
+                "sync runtime: the core database is locked, replicated core operations wait; \
+                 they are tried on every maintenance tick: {reason}"
+            );
+        }
+        held
+    }
+
+    /// Returns whether `store` was held, so its operations are in the drain
+    /// again.
+    fn release_store(&self, store: &InboxStore) -> bool {
+        let released = self.ledger.release_store(store);
+        if released {
+            tracing::info!(
+                store = %store,
+                "sync runtime: the store answers again, its replicated operations go on"
+            );
+        }
+        released
+    }
+
+    /// Applies an operation kept outside the addon databases: a file chunk or
+    /// manifest, a core row or an addon key. `None` for any other.
+    fn apply_node_operation(&self, operation: &SyncOperation) -> Option<LedgerResult<NodeApply>> {
+        let body = &operation.body;
+        if body.resource_type == "core.blob" || operation.is_addon_file() {
+            return Some(apply_blob_operation(operation));
+        }
+        let rows = if body.addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID {
+            crate::sync::core_materializer::apply_core_operation(&self.db, operation)
+        } else if body.resource_type == "addon.kv" {
+            apply_kv_operation(&self.db, operation)
+        } else {
+            return None;
+        };
+        Some(rows.map(NodeApply::Rows))
+    }
+
+    /// Has the held stores tried, each with one write, by the next pass of a
+    /// drain, and claims the maintenance work of this tick; `None` while the
+    /// work of an earlier one runs. The request comes first: under a steady
+    /// inflow that earlier work may be the drain itself, every later tick
+    /// finds it running, and a store that answers again would stay held for
+    /// good. Only a tick asks, so a dead disk costs one attempt per tick. The
+    /// request is no reason for another pass, which would keep a drain going
+    /// for as long as an outage lasts; a drain that ends without seeing it
+    /// leaves it to the next one.
+    fn begin_maintenance(&self) -> Option<SyncMaintenance> {
+        use std::sync::atomic::Ordering;
+        self.push_state
+            .probe_requested
+            .store(true, Ordering::Release);
+        let running = &self.push_state.maintenance_running;
+        running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            .then(|| SyncMaintenance(Arc::clone(running)))
+    }
+
+    /// Drains when writes were reopened for their schema, a store that did not
+    /// answer holds some, or a drain request found the lock held and was left
+    /// behind.
+    fn apply_owed_writes(&self, limit: usize) -> LedgerResult<usize> {
+        use std::sync::atomic::Ordering;
+        let state = &self.push_state;
+        let Some(drain) = state.drain_lock.try_lock() else {
+            return Ok(0);
+        };
+        let owed = !self.ledger.held_stores().is_empty()
+            || state.schema_reopened.load(Ordering::Acquire)
+            || state.drain_again.load(Ordering::Acquire);
+        let mut applied = if owed { self.drain_rounds(limit)? } else { 0 };
+        drop(drain);
+        // A request that found the lock held while this call had it, even
+        // when there was nothing to drain: its caller has already returned.
+        if state.drain_again.load(Ordering::Acquire) {
+            applied += self.apply_unapplied_inbox(limit)?;
+        }
+        Ok(applied)
+    }
+
     /// Reopens the writes of `addon_id` that waited for its schema. Returns how
     /// many were reopened.
     fn addon_schema_changed(&self, addon_id: &str) -> LedgerResult<usize> {
-        let reopened = self.ledger.reopen_schema_pending(Some(addon_id))?;
+        self.reopen_schema_writes(Some(addon_id))
+    }
+
+    /// Reopens the schema-pending writes of `addon_id` (of every addon for
+    /// `None`) and returns how many. While a drain runs they are left to its
+    /// next round instead: a write reopened in the middle of a pass is not in
+    /// the list that pass took, and a later write of its author already in
+    /// that list would no longer see it waiting and would apply before it.
+    fn reopen_schema_writes(&self, addon_id: Option<&str>) -> LedgerResult<usize> {
+        use std::sync::atomic::Ordering;
+        let state = &self.push_state;
+        let Some(drain) = state.drain_lock.try_lock() else {
+            self.defer_reopen(addon_id);
+            wake_push_scheduler();
+            return Ok(0);
+        };
+        let reopened = self.ledger.reopen_schema_pending(addon_id);
+        if reopened.is_err() {
+            // Some may be reopened, and the rest still have to be.
+            self.defer_reopen(addon_id);
+        }
+        drop(drain);
+        // A drain request that found the lock held during the reopen is left
+        // to the maintenance drain: this caller (a migration, the startup
+        // wiring) must not run a drain itself.
+        if state.drain_again.load(Ordering::Acquire) {
+            wake_push_scheduler();
+        }
+        let reopened = reopened?;
         if reopened > 0 {
-            self.push_state
-                .schema_reopened
-                .store(true, std::sync::atomic::Ordering::Release);
+            state.schema_reopened.store(true, Ordering::Release);
             debug!(
                 addon_id,
                 reopened, "sync runtime: schema-pending writes reopened"
@@ -3079,11 +3433,69 @@ impl SyncRuntime {
         Ok(reopened)
     }
 
+    /// Leaves a reopen to the next drain, and asks for one.
+    fn defer_reopen(&self, addon_id: Option<&str>) {
+        let state = &self.push_state;
+        let mut deferred = state.deferred_reopen.lock();
+        match addon_id {
+            Some(addon_id) => {
+                deferred.addons.insert(addon_id.to_owned());
+            }
+            None => deferred.all = true,
+        }
+        drop(deferred);
+        state
+            .schema_reopened
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Reopens what [`Self::reopen_schema_writes`] left to the drain. Called
+    /// under the drain lock, between two passes.
+    fn reopen_deferred_schema_writes(&self) -> LedgerResult<()> {
+        let state = &self.push_state;
+        let deferred = std::mem::take(&mut *state.deferred_reopen.lock());
+        let result = if deferred.all {
+            self.ledger.reopen_schema_pending(None).map(|_| ())
+        } else {
+            deferred
+                .addons
+                .iter()
+                .try_for_each(|addon_id| self.ledger.reopen_schema_pending(Some(addon_id)).map(|_| ()))
+        };
+        if result.is_err() {
+            let mut kept = state.deferred_reopen.lock();
+            kept.all |= deferred.all;
+            kept.addons.extend(deferred.addons);
+            state
+                .schema_reopened
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        result
+    }
+
     /// Drains the inbox, one drain at a time. A call that finds a drain
     /// running asks it for another round and returns at once; the request is
     /// raised before the lock is tried, so it cannot fall between the running
     /// drain's last check and its release.
     fn apply_unapplied_inbox(&self, limit: usize) -> LedgerResult<usize> {
+        use std::sync::atomic::Ordering;
+        let state = &self.push_state;
+        let mut applied = 0usize;
+        state.drain_again.store(true, Ordering::Release);
+        loop {
+            let Some(drain) = state.drain_lock.try_lock() else {
+                return Ok(applied);
+            };
+            applied += self.drain_rounds(limit)?;
+            drop(drain);
+            if !state.drain_again.load(Ordering::Acquire) {
+                return Ok(applied);
+            }
+        }
+    }
+
+    /// The rounds of one drain; the caller holds the drain lock.
+    fn drain_rounds(&self, limit: usize) -> LedgerResult<usize> {
         use std::sync::atomic::Ordering;
         // A drain may install an addon (deferred reconcile), whose migrations
         // reopen writes that waited for its schema; those are applied by another
@@ -3091,51 +3503,57 @@ impl SyncRuntime {
         const MAX_ROUNDS: usize = 4;
         let state = &self.push_state;
         let mut applied = 0usize;
-        state.drain_again.store(true, Ordering::Release);
-        loop {
-            let Some(_drain) = state.drain_lock.try_lock() else {
-                return Ok(applied);
-            };
-            for _ in 0..MAX_ROUNDS {
-                state.drain_again.store(false, Ordering::Release);
-                state.schema_reopened.store(false, Ordering::Release);
-                applied += self.apply_unapplied_inbox_round(limit)?;
-                if !state.schema_reopened.load(Ordering::Acquire)
-                    && !state.drain_again.load(Ordering::Acquire)
-                {
-                    break;
-                }
+        for _ in 0..MAX_ROUNDS {
+            state.drain_again.store(false, Ordering::Release);
+            state.schema_reopened.store(false, Ordering::Release);
+            let round = self
+                .reopen_deferred_schema_writes()
+                .and_then(|()| self.apply_unapplied_inbox_round(limit));
+            // What a failed round left behind is owed: the error ends this drain,
+            // so the maintenance takes it up at its own pace.
+            if round.is_err() {
+                state.drain_again.store(true, Ordering::Release);
             }
-            drop(_drain);
-            if !state.drain_again.load(Ordering::Acquire) {
-                return Ok(applied);
+            applied += round?;
+            if !state.schema_reopened.load(Ordering::Acquire)
+                && !state.drain_again.load(Ordering::Acquire)
+            {
+                break;
             }
         }
+        Ok(applied)
     }
 
+    /// One round of a drain. What the applied operations ask for outside the
+    /// database happens also when the round ends in an error: a revocation is in
+    /// the database by then, and no later drain applies it again.
     fn apply_unapplied_inbox_round(&self, limit: usize) -> LedgerResult<usize> {
         let drain_started = std::time::Instant::now();
+        let mut effects = DrainEffects::default();
+        let applied = self.apply_inbox_to_fixpoint(limit, &mut effects);
+        let reconcile_elapsed = self.run_drain_effects(&effects);
+        // A drain runs on the mesh event loop, so a slow one delays every message
+        // behind it; the split shows whether the time went to applying or to the
+        // addon runtime reconcile.
+        let drain_elapsed = drain_started.elapsed();
+        if drain_elapsed >= SLOW_DRAIN_WARN {
+            warn!(
+                applied = applied.as_ref().ok(),
+                reconciled_addons = effects.addon_reconciles.len(),
+                reconcile_ms = reconcile_elapsed.as_millis() as u64,
+                total_ms = drain_elapsed.as_millis() as u64,
+                "sync runtime: slow inbox drain"
+            );
+        }
+        applied
+    }
+
+    fn apply_inbox_to_fixpoint(
+        &self,
+        limit: usize,
+        effects: &mut DrainEffects,
+    ) -> LedgerResult<usize> {
         let mut applied = 0usize;
-        // Addon-instance reconciles are deferred until AFTER the drain loop (and
-        // deduped) so heavy runtime work (wasmtime load, SQL migrations, flow
-        // compile) never interleaves with - and stalls - applying other ops.
-        let mut pending_addon_reconciles: std::collections::BTreeSet<String> =
-            std::collections::BTreeSet::new();
-        // Addons whose synced config changed - drop their cached vector backend
-        // so a replicated `__vector_config` takes effect without a restart.
-        let mut pending_config_invalidations: std::collections::BTreeSet<String> =
-            std::collections::BTreeSet::new();
-        // Addons whose replicated permission-matrix rows (grant / default /
-        // visibility) were materialized - their PermissionChecker cache is
-        // refreshed after the drain so the synced edit takes effect at once.
-        let mut pending_permission_refreshes: std::collections::BTreeSet<String> =
-            std::collections::BTreeSet::new();
-        // Set when an applied row changed an account, role or membership: the
-        // permission checker reloads once after the drain, not once per row.
-        let mut identity_refresh_pending = false;
-        // Synced addon-package blobs that finished reassembling - (blob_id, sha).
-        // Extracted to the package store after the drain loop (untar is heavy).
-        let mut pending_package_extractions: Vec<(String, String)> = Vec::new();
         // Entries deferred for ordering reasons during THIS drain, keyed by
         // (source, op_id). The deferral counter is bumped at most once per drain,
         // and only for entries that are still unapplied when the drain ends - an
@@ -3154,119 +3572,156 @@ impl SyncRuntime {
         // was deferred earlier in this drain (or in a prior delivery) because its
         // target row did not exist yet. Each pass re-lists the inbox, so freshly
         // applied prerequisites become visible to the entries that depend on them.
-        // The loop stops as soon as a pass applies nothing new, so there is no
-        // spin once every applicable entry has either landed or been deferred.
+        //
+        // An entry that has to wait is set aside, so the next pass looks past it:
+        // left in the bounded listing, `limit` of them hid everything behind them,
+        // the prerequisites they wait for included. Only an operation applied to
+        // the same store can end such a wait, so only that brings them back. The
+        // loop ends because every pass that goes on either took an entry out of the
+        // inbox, held a store or set an entry aside.
+        let aside = self.ledger.inbox_aside();
+        // The held stores still to be tried, each with its oldest write.
+        let mut to_probe: HashSet<InboxStore> = HashSet::new();
+        // What each (store, author, table) has waiting.
+        let mut waiting_rows: HashMap<(AddonStore, String, String), WaitingRows> = HashMap::new();
+        let mut pk_cache = retention::PrimaryKeyCache::new();
         loop {
-            let entries = order_inbox_entries(self.ledger.list_unapplied_inbox(limit)?);
+            if self
+                .push_state
+                .probe_requested
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                to_probe.extend(self.ledger.held_stores());
+            }
+            let mut listed = self.ledger.list_unapplied_inbox(limit)?;
+            listed.extend(self.ledger.oldest_held_writes(&to_probe)?);
+            let entries = order_inbox_entries(listed);
             let mut progressed = false;
+            let mut waiting: Vec<(PeerId, OperationId)> = Vec::new();
+            let mut applied_to: HashSet<Option<AddonStore>> = HashSet::new();
             // (addon, author) whose earlier write was parked for the schema in
             // this pass: its later writes wait with it instead of overtaking it.
             // A write deferred for a missing row does not hold its author back -
             // the row comes from another author, and an orphaned write would
-            // otherwise stall every later write of its author.
+            // otherwise stall every later write of its author. It holds back only
+            // the author's later writes to the same row (`waiting_rows`).
             let mut blocked_authors: HashSet<(String, String)> = HashSet::new();
+            // (store, author) with a write left for the next pass because an
+            // earlier one to its row waits. The author's later writes to the
+            // store are left with it: one to another row may depend on it all
+            // the same, through a unique key it frees.
+            let mut left_for_next_pass: HashSet<(AddonStore, String)> = HashSet::new();
             for entry in entries {
-                if entry.operation.body.resource_type == "core.blob"
-                    || is_addon_file_operation(&entry.operation)
-                {
-                    match apply_blob_operation(&entry.operation) {
-                        Ok(BlobApplyOutcome::Applied) => {
-                            self.ledger
-                                .mark_inbox_applied(entry.source.clone(), entry.operation.op_id)?;
-                            applied += 1;
-                            progressed = true;
-                            deferred_this_drain
-                                .remove(&(entry.source.clone(), entry.operation.op_id));
-                            // A blob MANIFEST (table blob_store) applied → the blob
-                            // is fully reassembled. If it's a synced addon package,
-                            // defer extraction (untar + catalog) to after the drain.
-                            if entry.operation.body.table_name == "blob_store" {
-                                if let Ok(blob_id) = field_string(&entry.operation, "blob_id") {
-                                    if blob_id.starts_with("addon-package:") {
-                                        if let Ok(sha) = field_string(&entry.operation, "sha256") {
-                                            pending_package_extractions.push((blob_id, sha));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Ok(BlobApplyOutcome::Pending) => {}
-                        Err(e) => {
-                            self.classify_inbox_failure(&entry, e, None, &mut deferred_this_drain)?;
-                        }
-                    }
+                let needed = entry.operation.inbox_store();
+                // Listed before an earlier operation of this pass found its
+                // store dead.
+                if !to_probe.contains(&needed) && self.ledger.store_held(&needed) {
                     continue;
                 }
-                if entry.operation.body.addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID {
-                    match crate::sync::core_materializer::apply_core_operation(
-                        &self.db,
-                        &entry.operation,
-                    ) {
-                        Ok(rows) => {
-                            self.ledger
-                                .mark_inbox_applied(entry.source.clone(), entry.operation.op_id)?;
-                            applied += 1;
-                            progressed = true;
-                            deferred_this_drain
-                                .remove(&(entry.source.clone(), entry.operation.op_id));
+                if let Some(result) = self.apply_node_operation(&entry.operation) {
+                    let body = &entry.operation.body;
+                    let outcome = match result {
+                        Ok(NodeApply::Incomplete) => InboxOutcome::Stays,
+                        Ok(NodeApply::Rows(rows)) => {
                             if rows > 0
                                 && crate::sync::core_materializer::changes_cached_identity(
                                     &entry.operation,
                                 )
                             {
-                                identity_refresh_pending = true;
+                                effects.identity_refresh = true;
                             }
-                            // A replicated addon instance landed - defer the runtime
-                            // reconcile to after the drain loop (deduped).
-                            if entry.operation.body.resource_type == "core.addon_instance" {
-                                pending_addon_reconciles
-                                    .insert(entry.operation.body.resource_id.clone());
-                            } else if entry.operation.body.resource_type == "core.addon_config" {
-                                // resource_id == "addon_id:key" - take the addon_id.
-                                if let Some((addon_id, _)) =
-                                    entry.operation.body.resource_id.split_once(':')
-                                {
-                                    pending_config_invalidations.insert(addon_id.to_string());
+                            match body.resource_type.as_str() {
+                                // A manifest (table blob_store) applied means the
+                                // file is whole. The bytes of a synced addon package
+                                // are extracted (untar + catalog) after the drain.
+                                "core.blob" if body.table_name == "blob_store" => {
+                                    if let (Ok(blob_id), Ok(sha)) = (
+                                        field_string(&entry.operation, "blob_id"),
+                                        field_string(&entry.operation, "sha256"),
+                                    ) {
+                                        if blob_id.starts_with("addon-package:") {
+                                            effects.package_extractions.push((blob_id, sha));
+                                        }
+                                    }
                                 }
-                            } else if matches!(
-                                entry.operation.body.resource_type.as_str(),
+                                // A replicated addon instance landed - defer the runtime
+                                // reconcile to after the drain loop (deduped). The row
+                                // also carries `admin_only`, which a reconcile that
+                                // finds the runtime current never looks at, so the
+                                // refresh after it ends the panels the row hid.
+                                "core.addon_instance" => {
+                                    effects.addon_reconciles.insert(body.resource_id.clone());
+                                    effects
+                                        .permission_refreshes
+                                        .insert(body.resource_id.clone());
+                                }
+                                "core.addon_config" => {
+                                    // resource_id == "addon_id:key" - take the addon_id.
+                                    if let Some((addon_id, _)) = body.resource_id.split_once(':') {
+                                        effects.config_invalidations.insert(addon_id.to_string());
+                                    }
+                                }
                                 "core.addon_permission"
-                                    | "core.addon_permission_default"
-                                    | "core.addon_visibility"
-                            ) {
-                                // Every matrix op carries addon_id in its fields
-                                // (the composite resource_id is opaque here).
-                                if let Ok(addon_id) = field_string(&entry.operation, "addon_id") {
-                                    pending_permission_refreshes.insert(addon_id);
+                                | "core.addon_permission_default"
+                                | "core.addon_visibility" => {
+                                    // Every matrix op carries addon_id in its fields
+                                    // (the composite resource_id is opaque here).
+                                    if let Ok(addon_id) = field_string(&entry.operation, "addon_id")
+                                    {
+                                        effects.permission_refreshes.insert(addon_id);
+                                    }
                                 }
+                                _ => {}
                             }
-                        }
-                        Err(e) => {
-                            self.classify_inbox_failure(&entry, e, None, &mut deferred_this_drain)?;
-                        }
-                    }
-                    continue;
-                }
-                if entry.operation.body.resource_type == "addon.kv" {
-                    match apply_kv_operation(&self.db, &entry.operation) {
-                        Ok(_) => {
                             self.ledger
                                 .mark_inbox_applied(entry.source.clone(), entry.operation.op_id)?;
                             applied += 1;
-                            progressed = true;
+                            applied_to.insert(None);
                             deferred_this_drain
                                 .remove(&(entry.source.clone(), entry.operation.op_id));
+                            InboxOutcome::Left
                         }
                         Err(e) => {
-                            self.classify_inbox_failure(&entry, e, None, &mut deferred_this_drain)?;
+                            self.classify_inbox_failure(&entry, e, None, &mut deferred_this_drain)?
                         }
-                    }
+                    };
+                    to_probe.remove(&needed);
+                    progressed |= match outcome {
+                        InboxOutcome::StoreOutage(reason) => self.hold_store(&needed, &reason),
+                        InboxOutcome::CoreBusy(reason) => {
+                            to_probe.retain(|store| !matches!(store, InboxStore::CoreTable(_)));
+                            self.hold_core_tables(&reason)
+                        }
+                        InboxOutcome::Left => {
+                            self.release_store(&needed);
+                            true
+                        }
+                        InboxOutcome::Stays => {
+                            waiting.push((entry.source.clone(), entry.operation.op_id));
+                            self.release_store(&needed)
+                        }
+                    };
                     continue;
                 }
-                let capture = capture_from_operation(&entry.operation)?;
+                let capture = match capture_from_operation(&entry.operation) {
+                    Ok(capture) => capture,
+                    // An operation that is no write of any kind never becomes
+                    // one; failing the drain for it would stop every other.
+                    Err(e) => {
+                        self.classify_inbox_failure(&entry, e, None, &mut deferred_this_drain)?;
+                        progressed = true;
+                        continue;
+                    }
+                };
                 let body = &entry.operation.body;
+                let store = AddonStore {
+                    org_id: body.org_id.clone(),
+                    addon_id: body.addon_id.clone(),
+                };
                 let author = (body.addon_id.clone(), body.actor_node_id.clone());
-                if blocked_authors.contains(&author) {
+                if blocked_authors.contains(&author)
+                    || left_for_next_pass.contains(&(store.clone(), body.actor_node_id.clone()))
+                {
                     continue;
                 }
                 if self.ledger.schema_pending_precedes(
@@ -3274,32 +3729,63 @@ impl SyncRuntime {
                     &body.actor_node_id,
                     body.node_seq,
                 ) {
-                    self.park_schema_pending(
+                    let parked = self.park_schema_pending(
                         &entry,
                         "an earlier write of the same author waits for the addon schema"
                             .to_string(),
                         capture,
                         &mut schema_waits,
                     )?;
+                    progressed |= match parked {
+                        InboxOutcome::StoreOutage(reason) | InboxOutcome::CoreBusy(reason) => {
+                            to_probe.remove(&needed);
+                            self.hold_store(&needed, &reason)
+                        }
+                        InboxOutcome::Left | InboxOutcome::Stays => true,
+                    };
                     continue;
                 }
-                match crate::addon::storage_sql_exec::apply_replicated_write(
-                    &capture,
-                    entry.operation.op_id,
-                ) {
+                // Something applied to the store in this pass may have ended the
+                // wait of an earlier write of this author to this row, and that
+                // one must go first. Both stay for the next pass, which lists them
+                // in the order they were made. Without anything applied this
+                // write runs, so skipping never keeps a drain from ending.
+                let waiting_key = (
+                    store.clone(),
+                    body.actor_node_id.clone(),
+                    capture.table_name.to_ascii_lowercase(),
+                );
+                if applied_to.contains(&Some(store.clone())) {
+                    if let Some(rows) = waiting_rows.get(&waiting_key) {
+                        let row = waiting_row(&capture, &mut pk_cache);
+                        if rows.precede(body.node_seq, &row) {
+                            left_for_next_pass.insert((store, body.actor_node_id.clone()));
+                            continue;
+                        }
+                    }
+                }
+                let outcome = match self.apply_addon_sql_write(&capture, entry.operation.op_id) {
                     Ok(_) => {
                         self.ledger
                             .mark_inbox_applied(entry.source.clone(), entry.operation.op_id)?;
                         applied += 1;
-                        progressed = true;
+                        applied_to.insert(Some(store.clone()));
                         deferred_this_drain.remove(&(entry.source.clone(), entry.operation.op_id));
+                        InboxOutcome::Left
                     }
-                    Err(crate::addon::storage_sql_exec::StorageSqlError::SchemaPending(msg)) => {
+                    Err(ReplicatedSqlError::StoreOutage(reason)) => {
+                        InboxOutcome::StoreOutage(reason)
+                    }
+                    Err(ReplicatedSqlError::Write(
+                        crate::addon::storage_sql_exec::StorageSqlError::SchemaPending(msg),
+                    )) => {
                         blocked_authors.insert(author);
-                        self.park_schema_pending(&entry, msg, capture, &mut schema_waits)?;
+                        self.park_schema_pending(&entry, msg, capture, &mut schema_waits)?
                     }
-                    Err(crate::addon::storage_sql_exec::StorageSqlError::ReplicatedLocalTable(
-                        table,
+                    Err(ReplicatedSqlError::Write(
+                        crate::addon::storage_sql_exec::StorageSqlError::ReplicatedLocalTable(
+                            table,
+                        ),
                     )) => {
                         // Terminal and not an operator conflict: there is nothing to
                         // accept or keep, the write is not this node's to apply.
@@ -3315,8 +3801,9 @@ impl SyncRuntime {
                             source = %entry.source.as_str(),
                             "sync runtime: replicated write to a node-local table refused"
                         );
+                        InboxOutcome::Left
                     }
-                    Err(e) => {
+                    Err(ReplicatedSqlError::Write(e)) => {
                         // An ordering gap (missing FK parent, or UPDATE matching no
                         // target row) is deferred and retried; only a genuine data
                         // error (UNIQUE / CHECK / NOTNULL / type / syntax) becomes a
@@ -3333,19 +3820,61 @@ impl SyncRuntime {
                             ledger_error,
                             Some(capture),
                             &mut deferred_this_drain,
-                        )?;
+                        )?
+                    }
+                };
+                to_probe.remove(&needed);
+                // A new hold frees room in the bounded listing and a release
+                // fills it, so either lists again. A store held already that
+                // still does not answer is no progress: a tick asking for the
+                // next try while this one waited for the disk would otherwise
+                // keep the drain going.
+                if let InboxOutcome::StoreOutage(reason) | InboxOutcome::CoreBusy(reason) = outcome
+                {
+                    progressed |= self.hold_store(&needed, &reason);
+                } else {
+                    progressed |= self.release_store(&needed);
+                    match outcome {
+                        InboxOutcome::Stays => {
+                            let entry_key = (entry.source.clone(), entry.operation.op_id);
+                            let row = deferred_this_drain
+                                .get(&entry_key)
+                                .and_then(|context| context.capture.as_ref())
+                                .and_then(|capture| waiting_row(capture, &mut pk_cache));
+                            waiting_rows
+                                .entry(waiting_key)
+                                .or_default()
+                                .insert(body.node_seq, row);
+                            waiting.push(entry_key);
+                        }
+                        _ => {
+                            if let Some(rows) = waiting_rows.get_mut(&waiting_key) {
+                                rows.remove(body.node_seq);
+                            }
+                            progressed = true;
+                        }
                     }
                 }
             }
-            if !progressed {
+            self.ledger.set_inbox_aside(&waiting);
+            for store in &applied_to {
+                self.ledger.return_inbox_aside(store);
+            }
+            if !progressed && waiting.is_empty() {
                 break;
             }
         }
+        drop(aside);
         // After the drain has reached a fixpoint, every entry still left in
         // `deferred_this_drain` truly failed to apply for the whole drain (any
         // entry that applied in a later pass was removed above). Bump its deferral
         // counter exactly once and, only if it has now exhausted its budget,
         // escalate it to a terminal conflict so it stops blocking future drains.
+        let core_held = self
+            .ledger
+            .held_stores()
+            .iter()
+            .any(|store| matches!(store, InboxStore::CoreTable(_)));
         for ((source, op_id), context) in deferred_this_drain {
             // While writes of the addon wait for its schema, a write that
             // depends on one of them (a row another author's parked INSERT
@@ -3356,6 +3885,19 @@ impl SyncRuntime {
                 .as_ref()
                 .is_some_and(|c| self.ledger.schema_pending_count(&c.addon_id) > 0)
             {
+                continue;
+            }
+            // Its store does not answer: the prerequisite may be among the held
+            // writes, for a core row in any of the tables, and an addon store
+            // would not take the conflict either.
+            let held = match &context.capture {
+                Some(c) => self.ledger.store_held(&InboxStore::Addon(AddonStore {
+                    org_id: c.org_id.clone(),
+                    addon_id: c.addon_id.clone(),
+                })),
+                None => core_held,
+            };
+            if held {
                 continue;
             }
             self.escalate_or_defer_inbox_entry(source, op_id, context)?;
@@ -3370,17 +3912,24 @@ impl SyncRuntime {
             );
         }
         // Something applied, so a prerequisite an exhausted entry waited for may
-        // have just landed: give those entries a fresh budget.
-        if applied > 0 {
-            self.ledger.reopen_ordering_exhausted()?;
+        // have just landed: give those entries a fresh budget, and another round
+        // to use it in - on an idle node nothing else would drain them.
+        if applied > 0 && self.ledger.reopen_ordering_exhausted()? > 0 {
+            self.push_state
+                .drain_again
+                .store(true, std::sync::atomic::Ordering::Release);
         }
-        // Run deferred addon reconciles once, after all ops in this batch are
-        // applied. Idempotent ("make runtime match DB"); a later op for the same
-        // addon will reconcile again on the next drain.
+        Ok(applied)
+    }
+
+    /// Runs what one drain round asks for, and answers with the time the addon
+    /// reconciles took. Idempotent ("make runtime match DB"); a later op for the
+    /// same addon reconciles again on the next drain.
+    fn run_drain_effects(&self, effects: &DrainEffects) -> std::time::Duration {
         let reconcile_started = std::time::Instant::now();
-        if !pending_addon_reconciles.is_empty() {
+        if !effects.addon_reconciles.is_empty() {
             if let Some(reconciler) = self.addon_reconciler.read().clone() {
-                for addon_id in &pending_addon_reconciles {
+                for addon_id in &effects.addon_reconciles {
                     reconciler.reconcile_addon(addon_id);
                 }
             }
@@ -3388,25 +3937,25 @@ impl SyncRuntime {
         let reconcile_elapsed = reconcile_started.elapsed();
         // Drop cached vector backends for addons whose config was replicated, so
         // the next access rebuilds against the new `__vector_config`.
-        for addon_id in &pending_config_invalidations {
+        for addon_id in &effects.config_invalidations {
             crate::services::vector_namespace_manager(&self.db).invalidate_addon(addon_id);
         }
         // The materializer released its write connection after every row, so
         // the checker's own read connection is free here.
-        if identity_refresh_pending {
+        if effects.identity_refresh {
             crate::addon::permissions::refresh_global_identity();
         }
         // Replicated matrix edits take effect on the next permission check.
-        if !pending_permission_refreshes.is_empty() {
+        if !effects.permission_refreshes.is_empty() {
             if let Some(reconciler) = self.addon_reconciler.read().clone() {
-                for addon_id in &pending_permission_refreshes {
+                for addon_id in &effects.permission_refreshes {
                     reconciler.refresh_addon_permissions(addon_id);
                 }
             }
         }
         // Extract synced addon-package blobs into the local package store +
         // catalog, so the uploaded addon becomes installable on this node.
-        for (blob_id, sha) in &pending_package_extractions {
+        for (blob_id, sha) in &effects.package_extractions {
             let blob_path = match blob_path_for_sha(sha) {
                 Ok(p) => p,
                 Err(e) => {
@@ -3443,20 +3992,7 @@ impl SyncRuntime {
                 Err(e) => warn!("sync runtime: rozpakowanie pakietu '{blob_id}': {e}"),
             }
         }
-        // A drain runs on the mesh event loop, so a slow one delays every message
-        // behind it; the split shows whether the time went to applying or to the
-        // addon runtime reconcile.
-        let drain_elapsed = drain_started.elapsed();
-        if drain_elapsed >= SLOW_DRAIN_WARN {
-            warn!(
-                applied,
-                reconciled_addons = pending_addon_reconciles.len(),
-                reconcile_ms = reconcile_elapsed.as_millis() as u64,
-                total_ms = drain_elapsed.as_millis() as u64,
-                "sync runtime: slow inbox drain"
-            );
-        }
-        Ok(applied)
+        reconcile_elapsed
     }
 
     /// Parks a write that named a table or column this node's addon schema
@@ -3469,7 +4005,7 @@ impl SyncRuntime {
         message: String,
         capture: SqlWriteCapture,
         schema_waits: &mut BTreeMap<String, (usize, usize)>,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<InboxOutcome> {
         let addon_id = entry.operation.body.addon_id.clone();
         if self.ledger.schema_pending_count(&addon_id) >= self.max_schema_pending_per_addon {
             warn!(
@@ -3491,7 +4027,7 @@ impl SyncRuntime {
         let slot = schema_waits.entry(addon_id).or_default();
         slot.0 += 1;
         slot.1 = waiting;
-        Ok(())
+        Ok(InboxOutcome::Left)
     }
 
     /// Classifies a failed inbox apply within a single drain pass, shared by every
@@ -3507,6 +4043,10 @@ impl SyncRuntime {
     /// must also be written to the addon's `__tentaflow_sync_conflicts` table for
     /// the operator. Ordering deferrals never write there, so the conflict table is
     /// not polluted with entries that are merely waiting for their prerequisite.
+    ///
+    /// A conflict the addon store does not take leaves the entry as it was: a
+    /// terminal one the operator never sees would lose the write silently. So
+    /// does a lock, disk or memory this node did not grant the operation.
     fn classify_inbox_failure(
         &self,
         entry: &InboxEntry,
@@ -3516,7 +4056,7 @@ impl SyncRuntime {
             (PeerId, OperationId),
             DeferredInboxContext,
         >,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<InboxOutcome> {
         if let SyncLedgerError::DeferredOrdering(message) = error {
             // Defer in memory only; the entry remains unapplied and retryable. The
             // counter is bumped at most once per drain, after the loop settles.
@@ -3524,18 +4064,27 @@ impl SyncRuntime {
                 (entry.source.clone(), entry.operation.op_id),
                 DeferredInboxContext { message, capture },
             );
-            return Ok(());
+            return Ok(InboxOutcome::Stays);
+        }
+        match error {
+            SyncLedgerError::StoreBusy(reason) => return Ok(InboxOutcome::CoreBusy(reason)),
+            SyncLedgerError::StoreFailing(reason) => return Ok(InboxOutcome::StoreOutage(reason)),
+            _ => {}
         }
         if let Some(capture) = &capture {
             let storage_error =
                 crate::addon::storage_sql_exec::StorageSqlError::Internal(error.to_string());
-            crate::addon::storage_sql_exec::record_sync_conflict(
+            if let Err(e) = crate::addon::storage_sql_exec::record_sync_conflict(
                 capture,
                 entry.operation.op_id,
                 entry.source.as_str(),
                 &storage_error,
-            )
-            .map_err(|record_error| SyncLedgerError::Runtime(record_error.to_string()))?;
+            ) {
+                return Ok(InboxOutcome::StoreOutage(format!(
+                    "conflict not recorded: {}",
+                    e.kind()
+                )));
+            }
         }
         self.ledger.mark_inbox_conflicted(
             entry.source.clone(),
@@ -3561,7 +4110,7 @@ impl SyncRuntime {
                 error
             );
         }
-        Ok(())
+        Ok(InboxOutcome::Left)
     }
 
     /// Counts a single drain-long deferral for an entry that stayed unapplied for
@@ -3586,25 +4135,35 @@ impl SyncRuntime {
         // as a terminal conflict so it stops being retried forever. A reopened
         // entry that exhausts again is the same conflict, so only the first
         // exhaustion is recorded and logged.
-        let reopen_cycles_used = self.ledger.mark_inbox_ordering_exhausted(
-            source.clone(),
-            op_id,
-            context.message.clone(),
-        )?;
-        if reopen_cycles_used > 0 {
-            return Ok(());
-        }
-        if let Some(capture) = &context.capture {
+        let first_exhaustion = self
+            .ledger
+            .get_inbox_entry(source.clone(), op_id)?
+            .reopen_cycles
+            == 0;
+        if let Some(capture) = context.capture.as_ref().filter(|_| first_exhaustion) {
             let storage_error = crate::addon::storage_sql_exec::StorageSqlError::OrderingGap(
                 context.message.clone(),
             );
-            crate::addon::storage_sql_exec::record_sync_conflict(
+            // Recorded before the entry is closed, so a store that does not take
+            // the conflict leaves it to a later drain.
+            if let Err(e) = crate::addon::storage_sql_exec::record_sync_conflict(
                 capture,
                 op_id,
                 source.as_str(),
                 &storage_error,
-            )
-            .map_err(|record_error| SyncLedgerError::Runtime(record_error.to_string()))?;
+            ) {
+                let store = InboxStore::Addon(AddonStore {
+                    org_id: capture.org_id.clone(),
+                    addon_id: capture.addon_id.clone(),
+                });
+                self.hold_store(&store, &format!("conflict not recorded: {}", e.kind()));
+                return Ok(());
+            }
+        }
+        self.ledger
+            .mark_inbox_ordering_exhausted(source, op_id, context.message)?;
+        if !first_exhaustion {
+            return Ok(());
         }
         // context.message can embed raw rusqlite text (e.g. OrderingGap FK detail);
         // keep it out of tracing. Full detail still reaches the addon conflict
@@ -4462,9 +5021,11 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
     let mut conn = db
         .write()
         .map_err(|e| SyncLedgerError::Runtime(format!("Błąd blokady bazy: {e}")))?;
+    // The write lock is taken up front: an upgrade from a read inside the
+    // transaction fails at once when another connection wrote meanwhile.
     let tx = conn
-        .transaction()
-        .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
 
     // HLC last-writer-wins gate keyed by the per-(instance_id, key) resource_id.
     // Two nodes writing the same addon key concurrently used to materialize in
@@ -4484,8 +5045,7 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
         &operation.body.resource_id,
         &operation.body.hlc_timestamp,
     )? {
-        tx.commit()
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        tx.commit().map_err(sql_error)?;
         return Ok(0);
     }
 
@@ -4509,7 +5069,7 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
                     value_size
                 ],
             )
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?
+            .map_err(sql_error)?
         }
         ActionType::Delete => tx
             .execute(
@@ -4517,7 +5077,7 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
                  WHERE addon_id = ?1 AND instance_id = ?2 AND storage_key = ?3",
                 rusqlite::params![&operation.body.addon_id, instance_id, key],
             )
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?,
+            .map_err(sql_error)?,
     };
 
     crate::sync::core_materializer::upsert_resource_version(
@@ -4527,18 +5087,12 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
         &operation.body.hlc_timestamp,
     )?;
 
-    tx.commit()
-        .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    tx.commit().map_err(sql_error)?;
     Ok(rows)
 }
 
-enum BlobApplyOutcome {
-    Applied,
-    Pending,
-}
-
 fn inbox_apply_priority(operation: &SyncOperation) -> u8 {
-    if operation.body.resource_type != "core.blob" && !is_addon_file_operation(operation) {
+    if operation.body.resource_type != "core.blob" && !operation.is_addon_file() {
         return core_apply_priority(operation);
     }
     match operation.body.table_name.as_str() {
@@ -4574,7 +5128,7 @@ fn core_apply_priority(operation: &SyncOperation) -> u8 {
 fn order_inbox_entries(entries: Vec<InboxEntry>) -> Vec<InboxEntry> {
     let (sql, mut ordered): (Vec<InboxEntry>, Vec<InboxEntry>) = entries
         .into_iter()
-        .partition(|entry| retention::is_addon_sql_operation(&entry.operation));
+        .partition(|entry| entry.operation.addon_store().is_some());
     ordered.sort_by(|left, right| inbox_apply_order(left).cmp(&inbox_apply_order(right)));
     let mut addons: BTreeMap<String, BTreeMap<String, Vec<InboxEntry>>> = BTreeMap::new();
     for entry in sql {
@@ -4640,7 +5194,7 @@ struct BlobPaths {
 }
 
 fn blob_paths(operation: &SyncOperation, sha: &str) -> LedgerResult<BlobPaths> {
-    if !is_addon_file_operation(operation) {
+    if !operation.is_addon_file() {
         return Ok(BlobPaths {
             chunk_dir: blob_chunk_dir(sha)?,
             target: blob_path_for_sha(sha)?,
@@ -4649,7 +5203,13 @@ fn blob_paths(operation: &SyncOperation, sha: &str) -> LedgerResult<BlobPaths> {
     }
     let org_id = &operation.body.org_id;
     let addon_id = &operation.body.addon_id;
-    let (chunk_dir, target) = crate::addon::files::replicate::incoming_paths(org_id, addon_id, sha)?;
+    // Ids a peer wrote that name no instance directory never will; past that
+    // check the file store fails only for this node's disk or index.
+    crate::addon::fs_sandbox::addon_data_dir_path(org_id, addon_id).map_err(|_| {
+        SyncLedgerError::Runtime(format!("addon file of an invalid instance: {addon_id}"))
+    })?;
+    let (chunk_dir, target) = crate::addon::files::replicate::incoming_paths(org_id, addon_id, sha)
+        .map_err(|e| SyncLedgerError::StoreFailing(e.to_string()))?;
     Ok(BlobPaths {
         chunk_dir,
         target,
@@ -4657,7 +5217,30 @@ fn blob_paths(operation: &SyncOperation, sha: &str) -> LedgerResult<BlobPaths> {
     })
 }
 
-fn apply_blob_operation(operation: &SyncOperation) -> LedgerResult<BlobApplyOutcome> {
+/// A file a replicated write has not finished, removed unless it was renamed to
+/// its final name.
+struct PartialFile(std::path::PathBuf);
+
+impl PartialFile {
+    fn beside(target: &std::path::Path) -> Self {
+        let unique = uuid::Uuid::new_v4().simple();
+        Self(target.with_extension(format!("tmp-{unique}")))
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Every path here is built from a checked digest, so a refused file operation
+/// is this node's disk and not the operation.
+fn file_outage(step: &'static str) -> impl Fn(std::io::Error) -> SyncLedgerError {
+    move |e| SyncLedgerError::StoreFailing(format!("{step}: {e}"))
+}
+
+fn apply_blob_operation(operation: &SyncOperation) -> LedgerResult<NodeApply> {
     let table = operation.body.table_name.as_str();
     match table {
         "blob_store_chunks" | crate::addon::files::FILE_CHUNK_TABLE => {
@@ -4672,7 +5255,7 @@ fn apply_blob_operation(operation: &SyncOperation) -> LedgerResult<BlobApplyOutc
     }
 }
 
-fn apply_blob_chunk_operation(operation: &SyncOperation) -> LedgerResult<BlobApplyOutcome> {
+fn apply_blob_chunk_operation(operation: &SyncOperation) -> LedgerResult<NodeApply> {
     let sha = field_string(operation, "sha256")?;
     validate_blob_sha(&sha)?;
     let chunk_index = field_u64(operation, "chunk_index")?;
@@ -4694,25 +5277,28 @@ fn apply_blob_chunk_operation(operation: &SyncOperation) -> LedgerResult<BlobApp
         .chunk_dir
         .join(chunk_file_name(chunk_index));
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| SyncLedgerError::Runtime(format!("blob chunk dir: {e}")))?;
+        std::fs::create_dir_all(parent).map_err(file_outage("blob chunk dir"))?;
     }
-    if path.is_file() {
-        let existing = std::fs::read(&path)
-            .map_err(|e| SyncLedgerError::Runtime(format!("blob chunk read: {e}")))?;
-        if hex::encode(sha256(&existing)) == chunk_sha {
-            return Ok(BlobApplyOutcome::Applied);
-        }
+    if std::fs::read(&path).is_ok_and(|existing| hex::encode(sha256(&existing)) == chunk_sha) {
+        return Ok(NodeApply::Rows(1));
     }
-    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::write(&tmp, &bytes)
-        .map_err(|e| SyncLedgerError::Runtime(format!("blob chunk write: {e}")))?;
-    std::fs::rename(&tmp, &path)
-        .map_err(|e| SyncLedgerError::Runtime(format!("blob chunk rename: {e}")))?;
-    Ok(BlobApplyOutcome::Applied)
+    let tmp = PartialFile::beside(&path);
+    std::fs::write(&tmp.0, &bytes).map_err(file_outage("blob chunk write"))?;
+    std::fs::rename(&tmp.0, &path).map_err(file_outage("blob chunk rename"))?;
+    Ok(NodeApply::Rows(1))
 }
 
-fn apply_blob_manifest_operation(operation: &SyncOperation) -> LedgerResult<BlobApplyOutcome> {
+/// What a file operation found, `None` when nothing is there. Any other failure
+/// is this node's disk and not a chunk still on its way.
+fn present<T>(found: std::io::Result<T>, step: &'static str) -> LedgerResult<Option<T>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(file_outage(step)(e)),
+    }
+}
+
+fn apply_blob_manifest_operation(operation: &SyncOperation) -> LedgerResult<NodeApply> {
     let sha = field_string(operation, "sha256")?;
     validate_blob_sha(&sha)?;
     let size_bytes = field_u64(operation, "size_bytes")?;
@@ -4732,53 +5318,44 @@ fn apply_blob_manifest_operation(operation: &SyncOperation) -> LedgerResult<Blob
     let _instance_guard = instance_lock.as_ref().map(|lock| lock.lock());
     let path = &paths.target;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| SyncLedgerError::Runtime(format!("blob dir: {e}")))?;
+        std::fs::create_dir_all(parent).map_err(file_outage("blob dir"))?;
     }
-    if path.is_file() {
+    let whole = present(std::fs::metadata(path), "blob target")?;
+    if whole.is_some_and(|target| target.is_file()) {
         let _ = std::fs::remove_dir_all(&paths.chunk_dir);
         blob_whole(&paths, &sha, size_bytes)?;
-        return Ok(BlobApplyOutcome::Applied);
+        return Ok(NodeApply::Rows(1));
     }
-    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
-    let mut file = std::fs::File::create(&tmp)
-        .map_err(|e| SyncLedgerError::Runtime(format!("blob create: {e}")))?;
+    let tmp = PartialFile::beside(path);
+    let mut file = std::fs::File::create(&tmp.0).map_err(file_outage("blob create"))?;
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     for chunk_index in 0..chunk_count {
         let chunk_path = paths.chunk_dir.join(chunk_file_name(chunk_index));
-        if !chunk_path.is_file() {
-            let _ = std::fs::remove_file(&tmp);
-            return Ok(BlobApplyOutcome::Pending);
-        }
-        let chunk = std::fs::read(&chunk_path)
-            .map_err(|e| SyncLedgerError::Runtime(format!("blob chunk read: {e}")))?;
+        let Some(chunk) = present(std::fs::read(&chunk_path), "blob chunk read")? else {
+            return Ok(NodeApply::Incomplete);
+        };
         use std::io::Write;
-        file.write_all(&chunk)
-            .map_err(|e| SyncLedgerError::Runtime(format!("blob write: {e}")))?;
+        file.write_all(&chunk).map_err(file_outage("blob write"))?;
         hasher.update(&chunk);
         written = written.saturating_add(chunk.len() as u64);
     }
-    file.sync_all()
-        .map_err(|e| SyncLedgerError::Runtime(format!("blob fsync: {e}")))?;
+    file.sync_all().map_err(file_outage("blob fsync"))?;
     drop(file);
     if written != size_bytes {
-        let _ = std::fs::remove_file(&tmp);
         return Err(SyncLedgerError::Runtime(format!(
             "blob operation size mismatch for {sha}"
         )));
     }
     if hex::encode(hasher.finalize()) != sha {
-        let _ = std::fs::remove_file(&tmp);
         return Err(SyncLedgerError::Runtime(format!(
             "blob operation sha mismatch for {sha}"
         )));
     }
-    std::fs::rename(&tmp, path)
-        .map_err(|e| SyncLedgerError::Runtime(format!("blob rename: {e}")))?;
+    std::fs::rename(&tmp.0, path).map_err(file_outage("blob rename"))?;
     let _ = std::fs::remove_dir_all(&paths.chunk_dir);
     blob_whole(&paths, &sha, size_bytes)?;
-    Ok(BlobApplyOutcome::Applied)
+    Ok(NodeApply::Rows(1))
 }
 
 /// Bytes of an addon file are whole on this node: the instance's index
@@ -4787,6 +5364,7 @@ fn blob_whole(paths: &BlobPaths, sha: &str, size_bytes: u64) -> LedgerResult<()>
     match &paths.addon_file {
         Some((org_id, addon_id)) => {
             crate::addon::files::replicate::bytes_arrived(org_id, addon_id, sha, size_bytes)
+                .map_err(|e| SyncLedgerError::StoreFailing(e.to_string()))
         }
         None => Ok(()),
     }
@@ -6040,6 +6618,67 @@ mod tests {
         });
     }
 
+    /// Regression (round 4, item 4): the push grouped its ops by partition
+    /// before the byte cap cut the batch, so the later op of an author, in a
+    /// partition that sorts first, left while the earlier one waited for the
+    /// next push, and the receiver asked for a repair of the gap.
+    #[test]
+    fn a_push_cut_by_bytes_keeps_the_authors_chain() {
+        with_tmp_home(|| {
+            let source = make_runtime(243);
+            let receiver = make_runtime(244);
+            for resource_type in ["core.flow", "core.agent"] {
+                seed_core_authority_target(
+                    &source.runtime.db,
+                    resource_type,
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            let large = |kind, id: &str| {
+                let mut fields = BTreeMap::new();
+                fields.insert(
+                    "description".to_string(),
+                    FieldValue::String("x".repeat(5 * 1024 * 1024)),
+                );
+                let capture = crate::sync::core_capture::CoreWriteCapture::new(
+                    kind,
+                    "org-default",
+                    id,
+                    SqlWriteAction::Insert,
+                    fields,
+                    Some("test-actor".to_string()),
+                    test_hlc(),
+                    test_epoch(),
+                );
+                source
+                    .runtime
+                    .record_core_capture(capture)
+                    .expect("record")
+                    .op_id
+            };
+            // The flow partition (`.../flows`) sorts after the agent one.
+            let first = large(
+                crate::sync::core_registry::CoreSyncResourceKind::Flow,
+                "flow-first",
+            );
+            large(
+                crate::sync::core_registry::CoreSyncResourceKind::Agent,
+                "agent-second",
+            );
+            let payload = source
+                .runtime
+                .build_push_payload_for_target(&receiver.runtime.local_node_id, 128)
+                .expect("build push")
+                .expect("payload");
+            let sent: Vec<OperationId> = payload
+                .operations
+                .iter()
+                .map(|op| operation_id_from_wire(&op.op_id).expect("op id"))
+                .collect();
+            assert_eq!(sent, vec![first]);
+        });
+    }
+
     #[test]
     fn push_target_cache_stays_bounded() {
         let key = |org: &str, id: usize| TargetCacheKey {
@@ -7197,8 +7836,11 @@ mod tests {
                 None,
             )
             .expect("create org");
-            repository::bump_sync_permission_epoch(&source.runtime.db, &other.org_id)
-                .expect("bump other org epoch");
+            repository::bump_sync_permission_epoch_with_conn(
+                &source.runtime.db.write().expect("db"),
+                &other.org_id,
+            )
+            .expect("bump other org epoch");
 
             // `org-default` did not advance, so its op is never scanned/enqueued.
             let enqueued = source
@@ -7234,6 +7876,8 @@ mod tests {
         // upgrade) must not rewind the per-node frontier. Build a chain where the
         // receiver advances its frontier to seq 2 holding seq 1 only as a redacted
         // placeholder, then upgrade seq 1 to full and assert the frontier stays at 2.
+        // Round 5: the upgrade also rewound the batch's own expected position, so
+        // a new op (seq 3) pushed together with it was taken for a gap.
         with_tmp_home(|| {
             let source = make_runtime(150);
             let receiver = make_runtime(151);
@@ -7255,7 +7899,7 @@ mod tests {
                 .runtime
                 .record_core_capture(complete_core_flow_capture("flow-a", "Flow A"))
                 .expect("record a");
-            source
+            let op_b = source
                 .runtime
                 .record_core_capture(complete_core_flow_capture("flow-b", "Flow B"))
                 .expect("record b");
@@ -7299,6 +7943,32 @@ mod tests {
                 "flow-a",
                 &receiver.runtime.local_node_id,
             );
+            // The pulled seq 2 leaves the push, so seq 3 follows the backfilled
+            // seq 1 directly.
+            source
+                .runtime
+                .ledger
+                .mark_acknowledged(
+                    SyncTarget::new(receiver.runtime.local_node_id.clone()).unwrap(),
+                    op_b.op_id,
+                )
+                .expect("ack b");
+            seed_core_authority_target_for_resource(
+                &source.runtime.db,
+                "core.flow",
+                "flow-c",
+                &receiver.runtime.local_node_id,
+            );
+            seed_core_authority_target_for_resource(
+                &receiver.runtime.db,
+                "core.flow",
+                "flow-c",
+                &receiver.runtime.local_node_id,
+            );
+            let op_c = source
+                .runtime
+                .record_core_capture(complete_core_flow_capture("flow-c", "Flow C"))
+                .expect("record c");
             source
                 .runtime
                 .backfill_outbox_for_permission_grants()
@@ -7324,19 +7994,29 @@ mod tests {
                     .is_some(),
                 "upgraded op materialized"
             );
-            // …and the frontier did NOT regress to seq 1.
+            // …the new op pushed with it was admitted, not taken for a gap,
+            // and the frontier moved to it, never back to seq 1.
+            assert!(
+                repository::get_flow(&receiver.runtime.db, "flow-c")
+                    .expect("get c")
+                    .is_some(),
+                "the op after the upgrade was taken for a gap"
+            );
             let frontier_after = receiver
                 .runtime
                 .ledger
                 .get_node_frontier(&source.runtime.local_node_id)
                 .expect("frontier")
                 .expect("frontier present");
+            assert_eq!(frontier_after.last_seq, 3);
             assert_eq!(
-                frontier_after.last_seq, 2,
-                "upgrade below the frontier must not rewind it"
-            );
-            assert_eq!(
-                frontier_after.last_hash, frontier_before.last_hash,
+                frontier_after.last_hash,
+                source
+                    .runtime
+                    .ledger
+                    .get_operation(op_c.op_id)
+                    .expect("op c")
+                    .operation_hash,
                 "frontier hash stays anchored to the real chain head"
             );
             let _ = op_a;
@@ -7698,7 +8378,7 @@ mod tests {
                 .expect("manifest");
             assert!(matches!(
                 apply_blob_operation(manifest),
-                Ok(BlobApplyOutcome::Pending)
+                Ok(NodeApply::Incomplete)
             ));
             let mut forged = ops
                 .iter()
@@ -7714,6 +8394,24 @@ mod tests {
                 crate::addon::files::replicate::incoming_paths("org-default", addon_id, &sha)
                     .expect("paths");
             assert!(!chunk_dir.exists(), "a refused chunk writes nothing");
+
+            // An instance no node can have is the operation's fault, a directory
+            // that cannot be made is this node's.
+            let mut nowhere = manifest.clone();
+            nowhere.body.org_id = "../org".to_string();
+            assert!(matches!(
+                apply_blob_operation(&nowhere),
+                Err(SyncLedgerError::Runtime(_))
+            ));
+            let files =
+                crate::addon::files::store::files_dir("org-default", addon_id).expect("files dir");
+            std::fs::remove_dir_all(&files).expect("remove");
+            std::fs::write(&files, b"").expect("a file where the directory goes");
+            assert!(matches!(
+                apply_blob_operation(manifest),
+                Err(SyncLedgerError::StoreFailing(_))
+            ));
+            std::fs::remove_file(&files).expect("free the name");
 
             let ack = receiver
                 .runtime
@@ -8821,6 +9519,12 @@ mod tests {
             actor_user_id: Some("00000000-0000-0000-0000-000000000007".to_string()),
             created_at_ms: now_ms(),
         }
+    }
+
+    /// The inbox part of one scheduler tick.
+    fn maintenance_tick(node: &RuntimeHarness, limit: usize) -> LedgerResult<usize> {
+        let _running = node.runtime.begin_maintenance().expect("idle");
+        node.runtime.apply_owed_writes(limit)
     }
 
     /// Builds a `SyncOperation` from an addon-SQL capture by recording it on
@@ -15511,6 +16215,800 @@ mod tests {
         });
     }
 
+    /// Regression (independent review, 1): a replicated write of an
+    /// organization nobody on this node had used found no schema there and
+    /// waited for one nothing would ever create, holding back every later
+    /// write of its author, also those of the default organization. The
+    /// startup drain runs before the reconciler is attached and parks it;
+    /// attaching it reopens the write (final review, 2).
+    #[test]
+    fn a_write_of_an_organization_new_here_gets_its_schema() {
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let source = make_runtime(151);
+            let receiver = make_runtime(152);
+            let addon_id = "sync-new-org-schema";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "notes",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            crate::addon::deadline_fixture::install_sql(&receiver.runtime.db, addon_id);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = Arc::new(
+                crate::addon::AddonManager::new(receiver.runtime.db.clone(), cipher)
+                    .expect("addon manager"),
+            );
+            manager
+                .prepare_org_storage(addon_id, "org-default")
+                .expect("the install prepares the default organization");
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            for org in ["org-b", "org-default"] {
+                let mut capture = n3_capture(
+                    addon_id,
+                    SqlWriteAction::Insert,
+                    "INSERT INTO notes (v) VALUES (?1)",
+                    vec![serde_json::json!(org)],
+                );
+                capture.capture_id = format!("new-org-{org}");
+                capture.org_id = org.to_string();
+                let op = addon_sql_operation(&source, capture);
+                receiver
+                    .runtime
+                    .ledger
+                    .put_verified_in_inbox(peer.clone(), op, &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+            }
+            assert_eq!(receiver.runtime.apply_unapplied_inbox(128).expect("startup drain"), 0);
+            receiver.runtime.set_addon_reconciler(manager);
+            assert_eq!(maintenance_tick(&receiver, 128).expect("maintenance"), 2);
+            for org in ["org-b", "org-default"] {
+                assert_eq!(crate::addon::deadline_fixture::sql_rows(addon_id, org), 1, "{org}");
+            }
+        });
+    }
+
+    /// Regression (verification review, 2; final review, 4 and 9): a store
+    /// outage while preparing an organization parked the write for a schema
+    /// change that never comes, and every later write of its author waited
+    /// with it until a restart; a migration that waited out a lock another
+    /// connection held was such an outage taken for a refusal. The same lock
+    /// met by the write itself made it a terminal conflict, or ended the
+    /// drain when the conflict could not be recorded. Such a write stays
+    /// unapplied and the maintenance drain applies it once the store answers;
+    /// the addon's other organizations do not wait for it.
+    #[test]
+    fn a_store_outage_while_preparing_an_organization_parks_nothing() {
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let source = make_runtime(231);
+            let receiver = make_runtime(232);
+            let addon_id = "sync-org-outage";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "notes",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            crate::addon::deadline_fixture::install_sql(&receiver.runtime.db, addon_id);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = Arc::new(
+                crate::addon::AddonManager::new(receiver.runtime.db.clone(), cipher)
+                    .expect("addon manager"),
+            );
+            manager
+                .prepare_org_storage(addon_id, "org-default")
+                .expect("the install prepares the default organization");
+            receiver.runtime.set_addon_reconciler(manager);
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            let lock_db = move |org: &str| {
+                let holder = rusqlite::Connection::open(
+                    crate::addon::fs_sandbox::addon_db_path(org, addon_id).unwrap(),
+                )
+                .unwrap();
+                holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+                holder
+            };
+            let send = |orgs: &[&str]| -> Vec<OperationId> {
+                orgs.iter()
+                    .map(|org| {
+                        let mut capture = n3_capture(
+                            addon_id,
+                            SqlWriteAction::Insert,
+                            "INSERT INTO notes (v) VALUES (?1)",
+                            vec![serde_json::json!(org)],
+                        );
+                        capture.capture_id = format!("outage-{org}-{}", capture.capture_id);
+                        capture.org_id = org.to_string();
+                        let op = addon_sql_operation(&source, capture);
+                        let op_id = op.op_id;
+                        receiver
+                            .runtime
+                            .ledger
+                            .put_verified_in_inbox(peer.clone(), op, &HexNodeIdOperationVerifier)
+                            .expect("inbox");
+                        op_id
+                    })
+                    .collect()
+            };
+            let untouched = |ops: &[OperationId]| {
+                for op_id in ops {
+                    let entry = receiver
+                        .runtime
+                        .ledger
+                        .get_inbox_entry(peer.clone(), *op_id)
+                        .expect("entry");
+                    assert!(!entry.applied && !entry.schema_pending && !entry.conflicted);
+                    assert_eq!(entry.deferred_count, 0);
+                }
+            };
+
+            // The write itself meets the lock.
+            let holder = lock_db("org-default");
+            let ops = send(&["org-default"]);
+            assert_eq!(receiver.runtime.apply_unapplied_inbox(128).expect("drain"), 0);
+            untouched(&ops);
+            drop(holder);
+            assert_eq!(maintenance_tick(&receiver, 128).expect("retry"), 1);
+
+            // The migration of an organization new here meets it.
+            let held: std::rc::Rc<std::cell::RefCell<Option<rusqlite::Connection>>> =
+                Default::default();
+            let slot = held.clone();
+            crate::addon::migrations::hooks::set_after_prior_read(move || {
+                *slot.borrow_mut() = Some(lock_db("org-b"));
+            });
+            let ops = send(&["org-b", "org-default"]);
+            assert_eq!(receiver.runtime.apply_unapplied_inbox(128).expect("drain"), 1);
+            untouched(&ops[..1]);
+            held.borrow_mut().take().expect("the migration ran");
+            assert_eq!(maintenance_tick(&receiver, 128).expect("retry"), 1);
+            assert_eq!(crate::addon::deadline_fixture::sql_rows(addon_id, "org-b"), 1);
+            assert_eq!(crate::addon::deadline_fixture::sql_rows(addon_id, "org-default"), 2);
+        });
+    }
+
+    /// Regression (round 7, item 1): the writes of a store that does not
+    /// answer stayed in the bounded inbox listing, so once there were more of
+    /// them than its limit every drain listed only those, and core operations
+    /// and the writes of every other store behind them never applied. A store
+    /// that could not be opened, or could not take the conflict of a write,
+    /// ended the whole drain, and so did an operation that cannot be read as a
+    /// write. Each such store now waits on its own and gets its writes, in the
+    /// order they were made, once it answers.
+    #[test]
+    fn a_dead_addon_store_holds_up_only_its_own_writes() {
+        with_tmp_home(|| {
+            const LIMIT: usize = 4;
+            let source = make_runtime(245);
+            let receiver = make_runtime(246);
+            let (read_only, unopenable, no_conflicts, healthy) = (
+                "sync-dead-read-only",
+                "sync-dead-unopenable",
+                "sync-dead-no-conflicts",
+                "sync-dead-healthy",
+            );
+            for addon_id in [read_only, unopenable, no_conflicts, healthy] {
+                for db in [&source.runtime.db, &receiver.runtime.db] {
+                    seed_authority_target_for_resource(
+                        db,
+                        addon_id,
+                        "items",
+                        &receiver.runtime.local_node_id,
+                    );
+                }
+                items_table(addon_id);
+            }
+            let other_org = crate::addon::storage_sql::open_addon_db("org-b", read_only)
+                .expect("open the other organization");
+            other_org
+                .get()
+                .expect("conn")
+                .execute_batch("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, title TEXT)")
+                .expect("items table");
+
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            let deliver = |op: SyncOperation| -> OperationId {
+                let op_id = op.op_id;
+                receiver
+                    .runtime
+                    .ledger
+                    .put_verified_in_inbox(peer.clone(), op, &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+                op_id
+            };
+            let insert = |addon_id: &str, org_id: &str| {
+                let mut capture = n3_capture(
+                    addon_id,
+                    SqlWriteAction::Insert,
+                    "INSERT INTO items (id, title) VALUES (?1, ?2)",
+                    vec![serde_json::json!("i1"), serde_json::json!("")],
+                );
+                capture.table_name = "items".to_string();
+                capture.resource_type = "items".to_string();
+                capture.org_id = org_id.to_string();
+                deliver(addon_sql_operation(&source, capture))
+            };
+            let append = |addon_id: &str, text: &str| {
+                deliver(items_write(
+                    &source,
+                    addon_id,
+                    SqlWriteAction::Update,
+                    "UPDATE items SET title = title || ?2 WHERE id = ?1",
+                    vec![serde_json::json!("i1"), serde_json::json!(text)],
+                ))
+            };
+            let entry = |op_id: OperationId| {
+                receiver
+                    .runtime
+                    .ledger
+                    .get_inbox_entry(peer.clone(), op_id)
+                    .expect("entry")
+            };
+            let set_read_only = |on: bool| {
+                let pool = crate::addon::storage_sql::get_addon_pool("org-default", read_only)
+                    .expect("pool");
+                let conns: Vec<_> = (0..crate::addon::storage_sql::POOL_MAX_SIZE)
+                    .map(|_| pool.get().expect("conn"))
+                    .collect();
+                for conn in &conns {
+                    conn.pragma_update(None, "query_only", on)
+                        .expect("query_only");
+                }
+            };
+            let db_path =
+                crate::addon::fs_sandbox::addon_db_path("org-default", unopenable).expect("path");
+            let moved_path = db_path.with_extension("moved");
+            let conflicts = |sql: &str| {
+                crate::addon::storage_sql::open_addon_db("org-default", no_conflicts)
+                    .expect("pool")
+                    .get()
+                    .expect("conn")
+                    .execute_batch(sql)
+                    .expect("conflict trigger");
+            };
+
+            set_read_only(true);
+            crate::addon::storage_sql::close_addon_db("org-default", unopenable);
+            std::fs::rename(&db_path, &moved_path).expect("move the database away");
+            std::fs::create_dir(&db_path).expect("a directory in its place");
+            conflicts(
+                "INSERT INTO items (id) VALUES ('i1');
+                 CREATE TRIGGER refuse_conflicts BEFORE INSERT ON __tentaflow_sync_conflicts
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            );
+
+            let mut unreadable = source
+                .runtime
+                .build_operation(&n3_capture(
+                    healthy,
+                    SqlWriteAction::Delete,
+                    "DELETE FROM items",
+                    Vec::new(),
+                ))
+                .expect("build");
+            unreadable.changed_fields.remove("params_json");
+            let unreadable = source
+                .runtime
+                .ledger
+                .append_operation(unreadable, &source.runtime.signer)
+                .expect("append")
+                .op_id;
+            deliver(
+                source
+                    .runtime
+                    .ledger
+                    .get_operation(unreadable)
+                    .expect("operation"),
+            );
+            let unrecorded = insert(no_conflicts, "org-default");
+            let mut waiting = Vec::new();
+            for addon_id in [read_only, unopenable] {
+                waiting.push(insert(addon_id, "org-default"));
+                for n in 0..2 * LIMIT {
+                    waiting.push(append(addon_id, &n.to_string()));
+                }
+            }
+            let behind = [
+                insert(read_only, "org-b"),
+                insert(healthy, "org-default"),
+                deliver({
+                    let recorded = source
+                        .runtime
+                        .record_core_capture(complete_core_flow_capture("flow-behind", "Behind"))
+                        .expect("core capture");
+                    source
+                        .runtime
+                        .ledger
+                        .get_operation(recorded.op_id)
+                        .expect("core operation")
+                }),
+            ];
+
+            assert_eq!(
+                receiver
+                    .runtime
+                    .apply_unapplied_inbox(LIMIT)
+                    .expect("drain"),
+                behind.len()
+            );
+            assert!(behind.iter().all(|op_id| entry(*op_id).applied));
+            assert!(entry(unreadable).conflicted);
+
+            // A tick that meets the same outage changes nothing.
+            assert_eq!(maintenance_tick(&receiver, LIMIT).expect("tick"), 0);
+            for op_id in waiting.iter().chain([&unrecorded]) {
+                let entry = entry(*op_id);
+                assert!(!entry.applied && !entry.conflicted && !entry.schema_pending);
+                assert_eq!(entry.deferred_count, 0);
+            }
+
+            set_read_only(false);
+            std::fs::remove_dir(&db_path).expect("remove the directory");
+            std::fs::rename(&moved_path, &db_path).expect("bring the database back");
+            conflicts("DROP TRIGGER refuse_conflicts");
+            // A write that arrives now still waits behind the older ones.
+            for addon_id in [read_only, unopenable] {
+                waiting.push(append(addon_id, "z"));
+            }
+            assert_eq!(
+                receiver
+                    .runtime
+                    .apply_unapplied_inbox(LIMIT)
+                    .expect("drain"),
+                0
+            );
+
+            assert_eq!(
+                maintenance_tick(&receiver, LIMIT).expect("tick"),
+                waiting.len()
+            );
+            for addon_id in [read_only, unopenable] {
+                assert_eq!(
+                    item_state(addon_id, "i1"),
+                    Some(("01234567z".to_string(), 0, 0))
+                );
+            }
+            assert!(entry(unrecorded).conflicted);
+        });
+    }
+
+    /// Regression (verification review, 1; final review, 9): an `admin_only`
+    /// set on another node arrives as a whole instance row, and the reconcile
+    /// that finds the runtime current skips the swap whose `PanelReset` used
+    /// to make the browser reopen and be refused. The refresh after the
+    /// reconcile ends the panels the row hid.
+    #[test]
+    fn a_replicated_admin_only_ends_the_panels_it_hides() {
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let source = make_runtime(233);
+            let receiver = make_runtime(234);
+            let addon = "sync-admin-only";
+            crate::addon::deadline_fixture::install(&receiver.runtime.db, addon);
+            crate::addon::deadline_fixture::catalog_version(
+                &receiver.runtime.db,
+                addon,
+                "1.0.0",
+                "",
+                true,
+            );
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = Arc::new(
+                crate::addon::AddonManager::new(receiver.runtime.db.clone(), cipher)
+                    .expect("addon manager"),
+            );
+            // The registry a swap closes panels in is the process-wide one.
+            crate::addon::ui_session::init_global_registry(Arc::new(
+                crate::addon::ui_session::SessionRegistry::new(),
+            ));
+            let registry = crate::addon::ui_session::global_registry()
+                .expect("registry")
+                .clone();
+            manager.permission_checker().attach_ui_sessions(&registry);
+            receiver.runtime.set_addon_reconciler(manager.clone());
+            manager.reconcile_addon(addon);
+            const CONNECTION: u64 = 0x5_4e_c0_0234;
+            let outbox = registry.register(
+                CONNECTION,
+                "member",
+                false,
+                crate::addon::ui_session::SessionRegistry::test_org(),
+            );
+            registry.open_panel(CONNECTION, addon, "main").unwrap();
+            while outbox.pop_encoded().is_some() {}
+
+            let row = crate::db::repository::get_addon(&receiver.runtime.db, addon)
+                .unwrap()
+                .expect("row");
+            let mut fields = BTreeMap::new();
+            for (field, value) in [
+                ("name", row.name.as_str()),
+                ("version", row.version.as_str()),
+                ("package_id", row.package_id.as_str()),
+                ("package_version", row.package_version.as_str()),
+                ("manifest_json", row.manifest_json.as_str()),
+            ] {
+                fields.insert(field.to_string(), FieldValue::String(value.to_string()));
+            }
+            fields.insert("admin_only".to_string(), FieldValue::Bool(true));
+            let recorded = source
+                .runtime
+                .record_core_capture(core_capture_for(
+                    crate::sync::core_registry::CoreSyncResourceKind::AddonInstance,
+                    addon,
+                    fields,
+                ))
+                .expect("record");
+            let op = source
+                .runtime
+                .ledger
+                .get_operation(recorded.op_id)
+                .expect("operation");
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            receiver
+                .runtime
+                .ledger
+                .put_verified_in_inbox(peer, op, &HexNodeIdOperationVerifier)
+                .expect("inbox");
+            assert_eq!(receiver.runtime.apply_unapplied_inbox(128).expect("drain"), 1);
+            let mut ended = false;
+            while let Some(bytes) = outbox.pop_encoded() {
+                match minicbor::decode::<tentaflow_sdk_spec::Envelope<tentaflow_sdk_spec::UiPayload>>(
+                    &bytes,
+                )
+                .unwrap()
+                .payload
+                {
+                    tentaflow_sdk_spec::UiPayload::PanelError(e)
+                        if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded =>
+                    {
+                        ended = true
+                    }
+                    tentaflow_sdk_spec::UiPayload::PanelReset(_) => {
+                        panic!("the reconcile swapped a current runtime")
+                    }
+                    _ => {}
+                }
+            }
+            registry.remove(CONNECTION);
+            assert!(ended, "the panel outlived admin_only");
+        });
+    }
+
+    /// The test stand-in for what the global sync runtime hears in
+    /// production: a migration that preparing an organization applied
+    /// reports the addon's schema change (`lifecycle::prepare_org_sql_storage`
+    /// calls `addon_schema_changed`). Everything else is the real manager's.
+    struct SchemaReportingReconciler {
+        manager: Arc<crate::addon::AddonManager>,
+        db: DbPool,
+        runtime: std::sync::Weak<SyncRuntime>,
+    }
+
+    impl AddonSyncReconciler for SchemaReportingReconciler {
+        fn reconcile_addon(&self, addon_id: &str) {
+            self.manager.reconcile_addon(addon_id);
+        }
+
+        fn refresh_addon_permissions(&self, addon_id: &str) {
+            self.manager.refresh_addon_permissions(addon_id);
+        }
+
+        fn prepare_org_storage(&self, addon_id: &str, org_id: &str) -> Result<(), OrgStorageError> {
+            let migrations = || -> i64 {
+                self.db
+                    .read()
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM addon_migrations_applied \
+                         WHERE addon_id = ?1 AND org_id = ?2 AND status = 'success'",
+                        [addon_id, org_id],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            };
+            let before = migrations();
+            self.manager.prepare_org_storage(addon_id, org_id)?;
+            if migrations() > before {
+                if let Some(runtime) = self.runtime.upgrade() {
+                    runtime.addon_schema_changed(addon_id).expect("schema change");
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Regression (final review, 1): a write of a new organization ran its
+    /// migration in the middle of a drain pass, and the reopen that migration
+    /// asked for cleared the wait of another author's earlier write. That
+    /// write was not in the pass's list, so the author's later write, already
+    /// listed, applied before it.
+    #[test]
+    fn a_migration_inside_a_drain_keeps_the_order_of_another_author() {
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let first = make_runtime(235);
+            let second = make_runtime(236);
+            // Ties of the hybrid clock go to the lower node id: author `b`
+            // writes between `a`'s two writes and is listed before the second.
+            let (a, b) = if first.runtime.local_node_id > second.runtime.local_node_id {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let RuntimeHarness {
+                runtime: receiver,
+                _ledger_dir: _receiver_ledger,
+                ..
+            } = make_runtime(237);
+            let receiver = Arc::new(receiver);
+            let addon_id = "sync-reopen-order";
+            for db in [&a.runtime.db, &b.runtime.db, &receiver.db] {
+                for author in [&a, &b] {
+                    seed_authority_target_for_resource(
+                        db,
+                        addon_id,
+                        "notes",
+                        &author.runtime.local_node_id,
+                    );
+                }
+                seed_authority_target_for_resource(db, addon_id, "notes", &receiver.local_node_id);
+            }
+            crate::addon::deadline_fixture::install_sql(&receiver.db, addon_id);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = Arc::new(
+                crate::addon::AddonManager::new(receiver.db.clone(), cipher)
+                    .expect("addon manager"),
+            );
+            manager
+                .prepare_org_storage(addon_id, "org-default")
+                .expect("the install prepares the default organization");
+            receiver.set_addon_reconciler(Arc::new(SchemaReportingReconciler {
+                manager,
+                db: receiver.db.clone(),
+                runtime: Arc::downgrade(&receiver),
+            }));
+            let write = |author: &RuntimeHarness, org: &str, query: &str, params| {
+                let mut capture =
+                    n3_capture(addon_id, SqlWriteAction::Insert, query, params);
+                capture.capture_id = format!("reopen-order-{}", capture.capture_id);
+                capture.org_id = org.to_string();
+                let op = addon_sql_operation(author, capture);
+                let peer = PeerId::new(author.runtime.local_node_id.clone()).expect("peer");
+                receiver
+                    .ledger
+                    .put_verified_in_inbox(peer.clone(), op.clone(), &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+                (peer, op)
+            };
+            // A newer package's column: it waits for the schema.
+            let a1 = write(
+                &a,
+                "org-default",
+                "INSERT INTO notes (v, newer) VALUES (?1, ?2)",
+                vec![serde_json::json!("a1"), serde_json::json!(1)],
+            );
+            assert_eq!(receiver.apply_unapplied_inbox(128).expect("drain"), 0);
+            assert!(receiver.ledger.get_inbox_entry(a1.0.clone(), a1.1.op_id).unwrap().schema_pending);
+
+            let b1 = write(&b, "org-b", "INSERT INTO notes (v) VALUES (?1)", vec![serde_json::json!("b1")]);
+            let a2 = write(&a, "org-default", "INSERT INTO notes (v) VALUES (?1)", vec![serde_json::json!("a2")]);
+            let listed: Vec<OperationId> =
+                order_inbox_entries(receiver.ledger.list_unapplied_inbox(128).unwrap())
+                    .iter()
+                    .map(|entry| entry.operation.op_id)
+                    .collect();
+            assert_eq!(listed, vec![b1.1.op_id, a2.1.op_id], "the pass lists b's write first");
+
+            receiver.apply_unapplied_inbox(128).expect("drain");
+            assert!(receiver.ledger.get_inbox_entry(b1.0, b1.1.op_id).unwrap().applied);
+            assert!(
+                !receiver.ledger.get_inbox_entry(a2.0, a2.1.op_id).unwrap().applied,
+                "a's second write overtook its first"
+            );
+        });
+    }
+
+    /// Regression (final review follow-up, B): a reopened write went to the
+    /// end of the drain queue. A drain limited to the oldest entries then took
+    /// the later writes of its author without it, and with its wait cleared
+    /// they applied first. It keeps its place, also after a restart.
+    #[test]
+    fn a_reopened_write_keeps_its_place_before_its_authors_later_writes() {
+        with_tmp_home(|| {
+            let source = make_runtime(238);
+            let addon_id = "sync-reopen-place";
+            seed_authority_target_for_resource(
+                &source.runtime.db,
+                addon_id,
+                "notes",
+                &"ab".repeat(32),
+            );
+            // Enough later writes that a queue rebuilt in key (hash) order
+            // almost never starts with the first two by chance.
+            let ops: Vec<SyncOperation> = (1..=8)
+                .map(|i| {
+                    let mut capture = n3_capture(
+                        addon_id,
+                        SqlWriteAction::Update,
+                        "UPDATE notes SET v = ?2 WHERE id = ?1",
+                        vec![serde_json::json!("n"), serde_json::json!(i)],
+                    );
+                    capture.capture_id = format!("reopen-place-{i}");
+                    addon_sql_operation(&source, capture)
+                })
+                .collect();
+            let first_two: Vec<OperationId> = ops[..2].iter().map(|op| op.op_id).collect();
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            let listed = |ledger: &FjallSyncLedgerStore| -> Vec<OperationId> {
+                ledger
+                    .list_unapplied_inbox(2)
+                    .expect("list")
+                    .iter()
+                    .map(|entry| entry.operation.op_id)
+                    .collect()
+            };
+            let dir = tempfile::tempdir().expect("ledger dir");
+            {
+                let ledger = FjallSyncLedgerStore::open(dir.path()).expect("ledger");
+                for op in &ops {
+                    ledger
+                        .put_verified_in_inbox(
+                            peer.clone(),
+                            op.clone(),
+                            &HexNodeIdOperationVerifier,
+                        )
+                        .expect("inbox");
+                }
+                ledger
+                    .mark_inbox_schema_pending(&peer, ops[0].op_id, "waits".to_string())
+                    .expect("park");
+                ledger
+                    .reopen_schema_pending(Some(addon_id))
+                    .expect("reopen");
+                assert_eq!(listed(&ledger), first_two);
+                ledger
+                    .mark_inbox_schema_pending(&peer, ops[0].op_id, "waits".to_string())
+                    .expect("park");
+            }
+            let ledger = FjallSyncLedgerStore::open(dir.path()).expect("ledger after restart");
+            ledger.reopen_schema_pending(None).expect("reopen");
+            assert_eq!(listed(&ledger), first_two, "after a restart");
+        });
+    }
+
+    /// Regression (final review follow-up, C): a replicated statement the
+    /// watchdog interrupted counted as a store outage, so one that always
+    /// runs past its budget here was retried every tick and held its
+    /// author's later writes forever. It ends as a conflict.
+    #[test]
+    fn a_write_past_its_execution_budget_is_a_conflict_not_an_outage() {
+        with_tmp_home(|| {
+            let source = make_runtime(239);
+            let receiver = make_runtime(240);
+            let addon_id = "sync-write-budget";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "notes",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            n3_notes_table(addon_id);
+            let op = addon_sql_operation(
+                &source,
+                n3_capture(
+                    addon_id,
+                    SqlWriteAction::Insert,
+                    "INSERT INTO notes (id) WITH RECURSIVE c(x) AS \
+                     (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c",
+                    Vec::new(),
+                ),
+            );
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            receiver
+                .runtime
+                .ledger
+                .put_verified_in_inbox(peer.clone(), op.clone(), &HexNodeIdOperationVerifier)
+                .expect("inbox");
+            crate::addon::storage_sql_exec::query_budget::set(Some(50));
+            let drained = receiver.runtime.apply_unapplied_inbox(128);
+            crate::addon::storage_sql_exec::query_budget::set(None);
+            assert_eq!(drained.expect("drain"), 0);
+            let entry = receiver
+                .runtime
+                .ledger
+                .get_inbox_entry(peer, op.op_id)
+                .expect("entry");
+            assert!(
+                entry.conflicted,
+                "an interrupted write is retried as an outage"
+            );
+            assert!(receiver.runtime.ledger.held_stores().is_empty());
+        });
+    }
+
+    /// Regression (round 3, item 2): a drain pass that only parked writes
+    /// ended the drain as if nothing had moved, although the parked writes left
+    /// the bounded listing. An independent write behind them then waited for
+    /// the next event. Leaving the queue counts as progress.
+    #[test]
+    fn a_pass_that_only_parks_lets_the_drain_reach_the_next_write() {
+        with_tmp_home(|| {
+            let source = make_runtime(241);
+            let receiver = make_runtime(242);
+            let waiting_addon = "sync-park-progress-waiting";
+            let other_addon = "sync-park-progress-other";
+            for addon_id in [waiting_addon, other_addon] {
+                for db in [&source.runtime.db, &receiver.runtime.db] {
+                    seed_authority_target_for_resource(
+                        db,
+                        addon_id,
+                        "notes",
+                        &receiver.runtime.local_node_id,
+                    );
+                }
+                n3_notes_table(addon_id);
+            }
+            let mut ops = Vec::new();
+            for i in 0..2 {
+                let mut capture = n3_capture(
+                    waiting_addon,
+                    SqlWriteAction::Update,
+                    "UPDATE notes SET props_json = ?2 WHERE id = ?1",
+                    vec![
+                        serde_json::json!("0b9f6a52-6c1e-4c3e-9d0b-6f0f3c1d2e4a"),
+                        serde_json::json!(i),
+                    ],
+                );
+                capture.capture_id = format!("park-progress-{i}");
+                ops.push(addon_sql_operation(&source, capture));
+            }
+            let mut capture = n3_capture(
+                other_addon,
+                SqlWriteAction::Insert,
+                "INSERT INTO notes (id, title) VALUES (?1, ?2)",
+                vec![serde_json::json!("independent"), serde_json::json!("Inna")],
+            );
+            capture.capture_id = "park-progress-independent".to_string();
+            let independent = addon_sql_operation(&source, capture);
+            ops.push(independent.clone());
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            for op in ops {
+                receiver
+                    .runtime
+                    .ledger
+                    .put_verified_in_inbox(peer.clone(), op, &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+            }
+            assert_eq!(receiver.runtime.apply_unapplied_inbox(2).expect("drain"), 1);
+            let entry = receiver
+                .runtime
+                .ledger
+                .get_inbox_entry(peer, independent.op_id)
+                .expect("entry");
+            assert!(
+                entry.applied,
+                "the write past the limit waits for another event"
+            );
+            assert_eq!(
+                receiver.runtime.ledger.schema_pending_count(waiting_addon),
+                2
+            );
+        });
+    }
+
     /// The schema-pending wait is bounded per addon; past the bound a write
     /// becomes an operator conflict instead of growing the backlog.
     #[test]
@@ -16329,8 +17827,482 @@ mod tests {
         });
     }
 
+    /// Regression (rounds 8 and 9): a maintenance tick that found the work of
+    /// an earlier one running left nothing behind, and the drain in that work
+    /// never tried a held store. Under a steady inflow every tick finds it
+    /// running, so a store that answered again stayed held for good.
+    #[test]
+    fn a_running_drain_tries_the_stores_a_tick_asked_for() {
+        with_tmp_home(|| {
+            let source = make_runtime(247);
+            let receiver = make_runtime(248);
+            let addon_id = "sync-probe-requested";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "items",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            items_table(addon_id);
+            let insert = items_write(
+                &source,
+                addon_id,
+                SqlWriteAction::Insert,
+                "INSERT INTO items (id, title) VALUES (?1, ?2)",
+                vec![serde_json::json!("i1"), serde_json::json!("x")],
+            );
+            let store = insert.inbox_store();
+            let peer = PeerId::new(source.runtime.local_node_id.clone()).expect("peer");
+            // The earlier tick: its request was seen before the store went away.
+            let _running = receiver.runtime.begin_maintenance().expect("idle");
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                0
+            );
+            receiver
+                .runtime
+                .ledger
+                .put_verified_in_inbox(peer, insert, &HexNodeIdOperationVerifier)
+                .expect("inbox");
+            assert!(receiver.runtime.ledger.hold_store(&store));
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                0
+            );
+            assert!(receiver.runtime.begin_maintenance().is_none());
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                1
+            );
+            assert!(!receiver.runtime.ledger.store_held(&store));
+        });
+    }
+
+    /// Regression (round 8, item 2): an entry that waits for its prerequisite
+    /// stayed in the bounded listing. While one write of the addon waited for
+    /// its schema the waiting ones spent no budget either, so `limit` of them
+    /// hid for good the very inserts they waited for and every core operation
+    /// behind them. A blob manifest without its chunks has no budget at all.
+    #[test]
+    fn waiting_entries_do_not_hide_what_lies_behind_them() {
+        with_tmp_home(|| {
+            const LIMIT: usize = 4;
+            let [parked, updates, inserts, receiver] = [249, 250, 251, 252].map(make_runtime);
+            let addon_id = "sync-waiting-window";
+            for node in [&parked, &updates, &inserts, &receiver] {
+                seed_authority_target_for_resource(
+                    &node.runtime.db,
+                    addon_id,
+                    "items",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            items_table(addon_id);
+            let deliver = |node: &RuntimeHarness, op: SyncOperation| -> (PeerId, OperationId) {
+                let peer = PeerId::new(node.runtime.local_node_id.clone()).expect("peer");
+                let op_id = op.op_id;
+                receiver
+                    .runtime
+                    .ledger
+                    .put_verified_in_inbox(peer.clone(), op, &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+                (peer, op_id)
+            };
+            // One clock for the three authors, so the order they are listed in
+            // does not depend on how fast the test runs.
+            let clock = std::cell::Cell::new(now_ms() - 60_000);
+            let write = |node: &RuntimeHarness, action: SqlWriteAction, sql: &str, id: &str| {
+                clock.set(clock.get() + 1);
+                let mut capture = n3_capture(addon_id, action, sql, vec![serde_json::json!(id)]);
+                capture.table_name = "items".to_string();
+                capture.resource_type = "items".to_string();
+                capture.resource_id = format!("{sql}{id}");
+                capture.capture_id = format!("waiting-{}", clock.get());
+                capture.created_at_ms = clock.get();
+                deliver(node, addon_sql_operation(node, capture))
+            };
+            let state = |(peer, op_id): &(PeerId, OperationId)| {
+                receiver
+                    .runtime
+                    .ledger
+                    .get_inbox_entry(peer.clone(), *op_id)
+                    .expect("entry")
+            };
+
+            let blob_dir = tempfile::tempdir().expect("blob dir");
+            let blob_path = blob_dir.path().join("payload.bin");
+            std::fs::write(&blob_path, b"payload").expect("blob");
+            let manifests: Vec<_> = (0..LIMIT)
+                .map(|n| {
+                    let recorded = parked
+                        .runtime
+                        .record_blob_capture(crate::sync::blob_capture::BlobWriteCapture::new(
+                            "org-default",
+                            &format!("waiting-blob-{n}"),
+                            &hex::encode(sha256(b"payload")),
+                            "application/octet-stream",
+                            7,
+                            blob_path.to_string_lossy().to_string(),
+                            None,
+                        ))
+                        .expect("blob capture");
+                    let manifest = parked.runtime.ledger.get_operation(recorded.op_id);
+                    deliver(&parked, manifest.expect("manifest"))
+                })
+                .collect();
+
+            let insert = "INSERT INTO items (id, title) VALUES (?1, '')";
+            let append = "UPDATE items SET title = title || 'b' WHERE id = ?1";
+            let pending = write(
+                &parked,
+                SqlWriteAction::Update,
+                "UPDATE items SET not_yet = 1 WHERE id = ?1",
+                "i0",
+            );
+            let behind_pending = write(&parked, SqlWriteAction::Insert, insert, "later");
+            let orphan = write(&updates, SqlWriteAction::Update, append, "never");
+            for n in 0..2 * LIMIT {
+                write(&updates, SqlWriteAction::Update, append, &format!("i{n}"));
+            }
+            for n in 0..2 * LIMIT {
+                write(&inserts, SqlWriteAction::Insert, insert, &format!("i{n}"));
+            }
+            let core = {
+                let recorded = inserts
+                    .runtime
+                    .record_core_capture(complete_core_flow_capture("flow-behind", "Behind"))
+                    .expect("core capture");
+                let operation = inserts.runtime.ledger.get_operation(recorded.op_id);
+                deliver(&inserts, operation.expect("core operation"))
+            };
+
+            assert_eq!(
+                receiver
+                    .runtime
+                    .apply_unapplied_inbox(LIMIT)
+                    .expect("drain"),
+                4 * LIMIT + 1
+            );
+            assert!(state(&core).applied);
+            for n in 0..2 * LIMIT {
+                let title = item_state(addon_id, &format!("i{n}")).map(|(title, _, _)| title);
+                assert_eq!(title.as_deref(), Some("b"), "i{n}");
+            }
+            assert!(state(&pending).schema_pending);
+            assert!(state(&behind_pending).schema_pending);
+            assert_eq!(item_state(addon_id, "later"), None);
+            // What still waits is listed again for the next drain.
+            let listed: HashSet<OperationId> = receiver
+                .runtime
+                .ledger
+                .list_unapplied_inbox(100)
+                .expect("listing")
+                .into_iter()
+                .map(|entry| entry.operation.op_id)
+                .collect();
+            let waiting = manifests.iter().chain([&orphan]).map(|(_, op_id)| *op_id);
+            assert_eq!(listed, waiting.collect::<HashSet<_>>());
+        });
+    }
+
+    /// Regression (round 9, item 1): the first write of an author waited for a
+    /// row, the row arrived, and the author's next write to it applied in the
+    /// same pass; the waiting one came back after it and the row ended at the
+    /// older value, with every entry settled.
+    #[test]
+    fn a_waiting_write_goes_before_later_writes_to_its_row() {
+        with_tmp_home(|| {
+            let [author, other, receiver] = [253, 254, 255].map(make_runtime);
+            let addon_id = "sync-waiting-order";
+            for node in [&author, &other, &receiver] {
+                seed_authority_target_for_resource(
+                    &node.runtime.db,
+                    addon_id,
+                    "items",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            items_table(addon_id);
+            let pool = crate::addon::storage_sql::open_addon_db("org-default", addon_id);
+            let conn = pool.expect("pool").get().expect("conn");
+            conn.execute_batch(
+                "CREATE TABLE slugs (id TEXT PRIMARY KEY, slug TEXT UNIQUE, note TEXT);
+                 CREATE TABLE children (id TEXT PRIMARY KEY, parent TEXT REFERENCES items(id));
+                 INSERT INTO children (id, parent) VALUES ('child', NULL);
+                 INSERT INTO items (id, title) VALUES ('here', 'old');",
+            )
+            .expect("schema");
+            // One clock for both authors: it decides the order of the listing.
+            let clock = std::cell::Cell::new(now_ms() - 60_000);
+            let write = |node: &RuntimeHarness, sql: &str, params: JsonValue| {
+                clock.set(clock.get() + 1);
+                let action = if sql.starts_with("INSERT") {
+                    SqlWriteAction::Insert
+                } else {
+                    SqlWriteAction::Update
+                };
+                let params = params.as_array().expect("params").clone();
+                let mut capture = n3_capture(addon_id, action, sql, params);
+                let named = ["children", "slugs"].into_iter().find(|t| sql.contains(t));
+                capture.table_name = named.unwrap_or("items").to_string();
+                // The one type the sync policy above covers.
+                capture.resource_type = "items".to_string();
+                capture.resource_id = format!("order-{}", clock.get());
+                capture.capture_id = format!("order-{}", clock.get());
+                capture.created_at_ms = clock.get();
+                let peer = PeerId::new(node.runtime.local_node_id.clone()).expect("peer");
+                let op = addon_sql_operation(node, capture);
+                receiver
+                    .runtime
+                    .ledger
+                    .put_verified_in_inbox(peer, op, &HexNodeIdOperationVerifier)
+                    .expect("inbox");
+            };
+            let insert = "INSERT INTO items (id, title) VALUES (?1, 'b')";
+            let keyed = "UPDATE items SET title = ?1 WHERE id = ?2";
+            let unkeyed = "UPDATE items SET title = ?1 WHERE id IN (?2, ?3)";
+            let parent = "UPDATE children SET parent = ?1 WHERE id = ?2";
+            let drain = |limit: usize, writes: usize| {
+                let applied = receiver.runtime.apply_unapplied_inbox(limit);
+                assert_eq!(applied.expect("drain"), writes);
+            };
+            let title = |id: &str| item_state(addon_id, id).map(|(title, _, _)| title);
+
+            // The INSERT is listed only after the first two were set aside.
+            write(&author, keyed, serde_json::json!(["a1", "aside"]));
+            write(&author, keyed, serde_json::json!(["a2", "aside"]));
+            write(&other, insert, serde_json::json!(["aside"]));
+            write(&author, keyed, serde_json::json!(["a3", "aside"]));
+            drain(2, 4);
+            assert_eq!(title("aside").as_deref(), Some("a3"));
+
+            // All in one window, the row named as SQLite compares it.
+            write(&author, keyed, serde_json::json!(["a1", "7"]));
+            write(&other, insert, serde_json::json!(["7"]));
+            write(&author, keyed, serde_json::json!(["a2", 7]));
+            drain(100, 3);
+            assert_eq!(title("7").as_deref(), Some("a2"));
+
+            // A write that names no row counts for the whole table, both as
+            // the one that waits and as the one that comes after it.
+            write(&author, unkeyed, serde_json::json!(["a1", "table", "none"]));
+            write(&other, insert, serde_json::json!(["table"]));
+            write(&author, keyed, serde_json::json!(["a2", "table"]));
+            drain(100, 3);
+            assert_eq!(title("table").as_deref(), Some("a2"));
+            write(&author, keyed, serde_json::json!(["a1", "late"]));
+            write(&other, insert, serde_json::json!(["late"]));
+            write(&author, unkeyed, serde_json::json!(["a2", "late", "here"]));
+            write(&author, keyed, serde_json::json!(["a3", "here"]));
+            drain(100, 4);
+            assert_eq!(title("late").as_deref(), Some("a2"));
+            assert_eq!(title("here").as_deref(), Some("a3"));
+
+            // A child waiting for its parent.
+            write(&author, parent, serde_json::json!(["parent", "child"]));
+            write(&other, insert, serde_json::json!(["parent"]));
+            write(&author, parent, serde_json::json!([null, "child"]));
+            drain(100, 3);
+            let held: Option<String> = conn
+                .query_row("SELECT parent FROM children", [], |row| row.get(0))
+                .expect("child");
+            assert_eq!(held, None);
+
+            // Regression (round 10, item 1): with the rename of `x` left for the
+            // next pass, the INSERT of another row ran before it, was ignored
+            // for the slug `x` still had, and counted as applied.
+            let note = "UPDATE slugs SET note = ?1 WHERE id = ?2";
+            let rename = "UPDATE slugs SET slug = ?1 WHERE id = ?2";
+            let claim = "INSERT OR IGNORE INTO slugs (id, slug) VALUES (?1, ?2)";
+            write(&author, note, serde_json::json!(["n", "x"]));
+            write(&other, claim, serde_json::json!(["x", "old"]));
+            write(&author, rename, serde_json::json!(["new", "x"]));
+            write(&author, claim, serde_json::json!(["y", "old"]));
+            drain(100, 4);
+            let slugs: String = conn
+                .query_row(
+                    "SELECT group_concat(id || '=' || slug, ' ') FROM (SELECT * FROM slugs ORDER BY id)",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("slugs");
+            assert_eq!(slugs, "x=new y=old");
+
+            // An upsert on another key touches a row it does not name.
+            let upsert = "INSERT INTO slugs (id, slug) VALUES (?1, ?2) \
+                          ON CONFLICT(slug) DO UPDATE SET note = 'upsert'";
+            write(&author, note, serde_json::json!(["n", "z"]));
+            write(&other, claim, serde_json::json!(["z", "taken"]));
+            write(&author, upsert, serde_json::json!(["other", "taken"]));
+            drain(100, 3);
+            let noted: String = conn
+                .query_row("SELECT note FROM slugs WHERE id = 'z'", [], |row| {
+                    row.get(0)
+                })
+                .expect("note");
+            assert_eq!(noted, "upsert");
+        });
+    }
+
+    /// Regression (round 10, item 2): a write that names a row but may touch
+    /// another one was missing from the row index, so an old DELETE of that row,
+    /// held as a placeholder until its body arrived, deleted the newer row.
+    #[test]
+    fn a_late_delete_spares_a_row_a_later_write_names() {
+        with_tmp_home(|| {
+            let source = make_runtime(133);
+            let receiver = make_runtime(134);
+            let addon_id = "sync-late-delete";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "items",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            items_table(addon_id);
+            let pool = crate::addon::storage_sql::open_addon_db("org-default", addon_id);
+            let conn = pool.expect("pool").get().expect("conn");
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX items_title ON items(title);
+                 INSERT INTO items (id, title) VALUES ('moved', 'old');",
+            )
+            .expect("schema");
+            let write = |action, sql: &str, params: JsonValue| {
+                let params = params.as_array().expect("params").clone();
+                items_write(&source, addon_id, action, sql, params)
+            };
+            let delete = "DELETE FROM items WHERE id = ?1";
+            let ops = [
+                write(
+                    SqlWriteAction::Delete,
+                    delete,
+                    serde_json::json!(["upserted"]),
+                ),
+                write(
+                    SqlWriteAction::Insert,
+                    "INSERT INTO items (id, title) VALUES (?1, ?2) \
+                     ON CONFLICT(title) DO UPDATE SET pinned = 1",
+                    serde_json::json!(["upserted", "t1"]),
+                ),
+                write(SqlWriteAction::Delete, delete, serde_json::json!(["moved"])),
+                write(
+                    SqlWriteAction::Update,
+                    "UPDATE items SET id = ?2, title = ?3 WHERE id = ?1",
+                    serde_json::json!(["moved", "moved", "t2"]),
+                ),
+            ];
+            let receive = |wires: Vec<MeshSyncOperationWire>| {
+                receiver
+                    .runtime
+                    .store_incoming_operations(&source.runtime.local_node_id, wires, None)
+                    .expect("admitted");
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain")
+            };
+            let full = |op: &SyncOperation| operation_to_wire(op).expect("wire");
+            let redacted = |op: &SyncOperation| {
+                operation_to_redacted_wire(&RedactedRecord {
+                    op_id: op.op_id,
+                    operation_hash: op.operation_hash,
+                    actor_node_id: op.body.actor_node_id.clone(),
+                    node_seq: op.body.node_seq,
+                    prev_node_hash: op.body.prev_node_hash,
+                    signature: op.signature.clone(),
+                })
+            };
+            let chain = vec![
+                redacted(&ops[0]),
+                full(&ops[1]),
+                redacted(&ops[2]),
+                full(&ops[3]),
+            ];
+            assert_eq!(receive(chain), 2);
+            assert_eq!(receive(vec![full(&ops[0]), full(&ops[2])]), 0);
+            for (id, title) in [("upserted", "t1"), ("moved", "t2")] {
+                let held = item_state(addon_id, id).map(|(title, _, _)| title);
+                assert_eq!(held.as_deref(), Some(title), "{id}");
+            }
+        });
+    }
+
+    /// No UPDATE is compacted across a write that may have touched its row
+    /// without naming it, nor is such a write: a replica that replays the
+    /// chain would end at another state.
+    #[test]
+    fn retention_does_not_compact_around_a_write_to_another_row() {
+        with_tmp_home(|| {
+            let source = make_runtime(129);
+            let addon_id = "sync-retention-other-row";
+            items_table(addon_id);
+            crate::addon::storage_sql::open_addon_db("org-default", addon_id)
+                .expect("pool")
+                .get()
+                .expect("conn")
+                .execute_batch("CREATE TABLE shadowed (rowid TEXT, title TEXT);")
+                .expect("schema");
+            let write = |table: &str, action, sql: &str, params: JsonValue| {
+                let params = params.as_array().expect("params").clone();
+                let mut capture = n3_capture(addon_id, action, sql, params);
+                capture.table_name = table.to_string();
+                capture.resource_type = "items".to_string();
+                addon_sql_operation(&source, capture);
+            };
+            let update = |title: &str| {
+                write(
+                    "items",
+                    SqlWriteAction::Update,
+                    "UPDATE items SET title = ?2 WHERE id = ?1",
+                    serde_json::json!(["kept", title]),
+                )
+            };
+            let rekey = || {
+                write(
+                    "items",
+                    SqlWriteAction::Update,
+                    "UPDATE items SET id = ?2 WHERE id = ?1",
+                    serde_json::json!(["a", "b"]),
+                )
+            };
+            update("1");
+            write(
+                "items",
+                SqlWriteAction::Insert,
+                "INSERT INTO items (id, title) VALUES (?1, ?2) \
+                 ON CONFLICT(title) DO UPDATE SET pinned = 1",
+                serde_json::json!(["other", "1"]),
+            );
+            update("2");
+            rekey();
+            rekey();
+            update("3");
+            // A declared column named `rowid` is no key: two rows may share it.
+            for title in ["1", "2"] {
+                write(
+                    "shadowed",
+                    SqlWriteAction::Update,
+                    "UPDATE shadowed SET title = ?2 WHERE rowid = ?1",
+                    serde_json::json!(["same", title]),
+                );
+            }
+            let report = retain_until_settled(&source.runtime, addon_id);
+            assert_eq!(report.candidates_queued, 0);
+
+            // The same UPDATE with nothing in between is superseded.
+            update("4");
+            let report = retain_until_settled(&source.runtime, addon_id);
+            assert_eq!(report.candidates_queued, 1);
+        });
+    }
+
     /// A drain that finds another one running leaves it a request for one
-    /// more round instead of listing the same entries a second time.
+    /// more round instead of listing the same entries a second time. The
+    /// maintenance retry of a store outage does not (final review, 6): during
+    /// a long outage it kept the running drain going round after round. A
+    /// request left behind is drained by the next maintenance call, which
+    /// used to ignore it when nothing else was owed.
     #[test]
     fn a_drain_running_absorbs_a_concurrent_request() {
         with_tmp_home(|| {
@@ -16360,8 +18332,13 @@ mod tests {
                 .put_verified_in_inbox(peer.clone(), insert.clone(), &HexNodeIdOperationVerifier)
                 .expect("inbox");
             let state = &receiver.runtime.push_state;
+            let store = insert.inbox_store();
             {
                 let _running = state.drain_lock.lock();
+                assert!(receiver.runtime.ledger.hold_store(&store));
+                assert_eq!(receiver.runtime.apply_owed_writes(128).expect("owed"), 0);
+                assert!(!state.drain_again.load(std::sync::atomic::Ordering::Acquire));
+                assert!(receiver.runtime.ledger.store_held(&store));
                 assert_eq!(
                     receiver.runtime.apply_unapplied_inbox(128).expect("drain"),
                     0
@@ -16376,11 +18353,1195 @@ mod tests {
                         .applied
                 );
             }
+            // The request left behind is the only thing owed: the maintenance
+            // drain takes it (final review follow-up, A).
+            assert!(receiver.runtime.ledger.release_store(&store));
+            assert_eq!(receiver.runtime.apply_owed_writes(128).expect("owed"), 1);
+            assert!(!state.drain_again.load(std::sync::atomic::Ordering::Acquire));
+        });
+    }
+
+    /// A core operation `node` authored at `wall`, as its peers receive it.
+    fn core_operation_at(
+        node: &RuntimeHarness,
+        kind: crate::sync::core_registry::CoreSyncResourceKind,
+        resource_id: &str,
+        action: SqlWriteAction,
+        fields: &[(&str, FieldValue)],
+        wall: i64,
+    ) -> SyncOperation {
+        let mut hlc = test_hlc();
+        hlc.wall_time_ms = wall;
+        let recorded = node
+            .runtime
+            .record_core_capture(crate::sync::core_capture::CoreWriteCapture::new(
+                kind,
+                "org-default",
+                resource_id,
+                action,
+                fields
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.clone()))
+                    .collect(),
+                None,
+                hlc,
+                test_epoch(),
+            ))
+            .expect("core capture");
+        let operation = node.runtime.ledger.get_operation(recorded.op_id);
+        operation.expect("core operation")
+    }
+
+    fn deliver_to(receiver: &RuntimeHarness, operation: &SyncOperation) -> InboxKey {
+        let peer = PeerId::new(operation.body.actor_node_id.clone()).expect("peer");
+        receiver
+            .runtime
+            .ledger
+            .put_verified_in_inbox(peer.clone(), operation.clone(), &HexNodeIdOperationVerifier)
+            .expect("inbox");
+        (peer, operation.op_id)
+    }
+
+    type InboxKey = (PeerId, OperationId);
+
+    fn inbox_state(receiver: &RuntimeHarness, (peer, op_id): &InboxKey) -> InboxEntry {
+        let ledger = &receiver.runtime.ledger;
+        ledger
+            .get_inbox_entry(peer.clone(), *op_id)
+            .expect("inbox entry")
+    }
+
+    fn core_count(receiver: &RuntimeHarness, sql: &str) -> i64 {
+        let conn = receiver.runtime.db.read().expect("db");
+        conn.query_row(sql, [], |row| row.get(0)).expect("count")
+    }
+
+    /// Regression (W11, a): a database or disk of this node that did not take a
+    /// core row, an addon key or a file chunk ended the operation as a conflict,
+    /// and nothing ever tried it again. The operations here wait through more
+    /// drains than the ordering budget has, and what lies behind them applies.
+    #[test]
+    fn an_outage_of_this_node_keeps_core_kv_and_file_operations_waiting() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        with_tmp_home(|| {
+            const LIMIT: usize = 3;
+            let source = make_runtime(141);
+            let mut receiver = make_runtime(142);
+            receiver.runtime.max_inbox_defer_attempts = 2;
+            let addon_id = "sync-behind-a-node-outage";
+            for db in [&source.runtime.db, &receiver.runtime.db] {
+                seed_authority_target_for_resource(
+                    db,
+                    addon_id,
+                    "items",
+                    &receiver.runtime.local_node_id,
+                );
+            }
+            items_table(addon_id);
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let wall = now_ms() - 60_000;
+            let insert = |kind, id: &str, fields: &[(&str, FieldValue)], at| {
+                core_operation_at(&source, kind, id, SqlWriteAction::Insert, fields, wall + at)
+            };
+            let mut waiting = vec![
+                insert(Kind::UserAccount, "u1", &[("username", text("u1"))], 1),
+                insert(Kind::UserGroup, "g1", &[("name", text("g1"))], 2),
+                insert(
+                    Kind::GroupMember,
+                    "g1:u1",
+                    &[("group_id", text("g1")), ("user_id", text("u1"))],
+                    3,
+                ),
+            ];
+            let kv = source
+                .runtime
+                .record_kv_capture(kv_capture("kv-addon", "main", "key", b"value"))
+                .expect("kv capture");
+            waiting.push(source.runtime.ledger.get_operation(kv.op_id).expect("kv"));
+            let blob_dir = tempfile::tempdir().expect("blob dir");
+            let blob_path = blob_dir.path().join("payload.bin");
+            std::fs::write(&blob_path, b"payload").expect("blob");
+            let sha = hex::encode(sha256(b"payload"));
+            source
+                .runtime
+                .record_blob_capture(crate::sync::blob_capture::BlobWriteCapture::new(
+                    "org-default",
+                    "waiting-blob",
+                    &sha,
+                    "application/octet-stream",
+                    7,
+                    blob_path.to_string_lossy().to_string(),
+                    None,
+                ))
+                .expect("blob capture");
+            let blob = source.runtime.blob_operations_for_sha(&sha).expect("blob");
+            assert_eq!(blob.len(), 2, "one chunk and the manifest");
+            waiting.extend(blob);
+
+            let set_outage = |on: bool| {
+                let conn = receiver.runtime.db.write().expect("db");
+                conn.pragma_update(None, "query_only", on)
+                    .expect("query_only");
+            };
+            let chunk_dir = blob_chunk_dir(&sha).expect("chunk dir");
+            let blocked = chunk_dir.join(chunk_file_name(0));
+            std::fs::create_dir_all(&blocked).expect("a directory where the chunk goes");
+            set_outage(true);
+            let keys: Vec<_> = waiting.iter().map(|op| deliver_to(&receiver, op)).collect();
+            let behind = deliver_to(
+                &receiver,
+                &items_write(
+                    &source,
+                    addon_id,
+                    SqlWriteAction::Insert,
+                    "INSERT INTO items (id, title) VALUES (?1, ?2)",
+                    vec![serde_json::json!("i1"), serde_json::json!("x")],
+                ),
+            );
+
             assert_eq!(
-                receiver.runtime.apply_unapplied_inbox(128).expect("drain"),
+                receiver
+                    .runtime
+                    .apply_unapplied_inbox(LIMIT)
+                    .expect("drain"),
                 1
             );
-            assert!(!state.drain_again.load(std::sync::atomic::Ordering::Acquire));
+            assert!(inbox_state(&receiver, &behind).applied);
+            for _ in 0..4 {
+                assert_eq!(maintenance_tick(&receiver, LIMIT).expect("tick"), 0);
+                receiver
+                    .runtime
+                    .apply_unapplied_inbox(LIMIT)
+                    .expect("drain");
+            }
+            for key in &keys {
+                let entry = inbox_state(&receiver, key);
+                assert!(!entry.applied && !entry.conflicted, "{entry:?}");
+                assert_eq!(entry.deferred_count, 0);
+            }
+
+            let left = std::fs::read_dir(&chunk_dir).expect("chunk dir").count();
+            assert_eq!(left, 1, "an unfinished chunk file stays behind");
+
+            set_outage(false);
+            std::fs::remove_dir(&blocked).expect("free the name");
+            assert_eq!(
+                maintenance_tick(&receiver, LIMIT).expect("tick"),
+                keys.len()
+            );
+            assert_eq!(
+                core_count(
+                    &receiver,
+                    "SELECT COUNT(*) FROM group_members WHERE group_id = 'g1' AND user_id = 'u1'"
+                ),
+                1
+            );
+            assert_eq!(
+                core_count(
+                    &receiver,
+                    "SELECT COUNT(*) FROM addon_storage WHERE addon_id = 'kv-addon'"
+                ),
+                1
+            );
+            let stored = blob_path_for_sha(&sha).expect("path");
+            assert_eq!(std::fs::read(&stored).expect("stored blob"), b"payload");
+        });
+    }
+
+    /// Regression (W11, b): `group_members`, `org_memberships`,
+    /// `user_identity_keys` and `node_user_assignments` had no place in the
+    /// last-writer-wins order, so a removal or revocation that arrived before an
+    /// older write - of its own author waiting for a row, or of another one - was
+    /// undone by it. Every order of arrival has to end at the newest write.
+    #[test]
+    fn a_newer_membership_or_key_change_wins_in_every_arrival_order() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        use SqlWriteAction::{Delete, Insert, Update};
+        with_tmp_home(|| {
+            let [a, b, receiver] = [143, 144, 145].map(make_runtime);
+            for (node_id, operator) in [
+                (&a.runtime.local_node_id, true),
+                (&b.runtime.local_node_id, true),
+                (&"n1".to_string(), false),
+            ] {
+                let conn = receiver.runtime.db.write().expect("db");
+                conn.execute(
+                    "INSERT INTO sync_nodes (node_id, public_key, operator) VALUES (?1, ?1, ?2)",
+                    rusqlite::params![node_id, operator],
+                )
+                .expect("registry node");
+            }
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let wall = now_ms() - 60_000;
+            let orders = [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ];
+            let mut wrong = Vec::new();
+            for (case, order, parents_at) in (0..10)
+                .flat_map(|case| orders.map(|order| (case, order)))
+                .flat_map(|(case, order)| (0..4).map(move |at| (case, order, at)))
+            {
+                let tag = format!("{case}{}{}{}-{parents_at}", order[0], order[1], order[2]);
+                let (user, parent) = (format!("u{tag}"), format!("p{tag}"));
+                let write = |node, kind, id: &str, action, fields: &[(&str, FieldValue)], at| {
+                    core_operation_at(node, kind, id, action, fields, wall + at)
+                };
+                let mut parents = vec![write(
+                    &a,
+                    Kind::UserAccount,
+                    &user,
+                    Insert,
+                    &[("username", text(&user))],
+                    0,
+                )];
+                let group_id = format!("{parent}:{user}");
+                let member = [("group_id", text(&parent)), ("user_id", text(&user))];
+                let membership_id = format!("org-default:{user}");
+                // What a node restating its rows after a baseline reset used to send.
+                let restated_id =
+                    crate::sync::resource_id::composite_resource_id(&["org-default", &user]);
+                let membership = [
+                    ("org_id", text("org-default")),
+                    ("user_id", text(&user)),
+                    ("role_id", text(&parent)),
+                ];
+                let key_id = format!("k{tag}");
+                let key = [
+                    ("user_id", text(&user)),
+                    ("key_type", text("ed25519")),
+                    ("public_key", text(&key_id)),
+                ];
+                let revoked = [
+                    ("status", text("revoked")),
+                    ("revoked_at", text("2026-12-18T00:00:00Z")),
+                ];
+                let assignment_id =
+                    crate::sync::resource_id::composite_resource_id(&["n1", &user, "primary"]);
+                let assignment = [
+                    ("node_id", text("n1")),
+                    ("user_id", text(&user)),
+                    ("assignment_mode", text("primary")),
+                ];
+                let ended: Vec<_> = assignment
+                    .iter()
+                    .cloned()
+                    .chain([("valid_until", text("2026-12-18T00:00:00Z"))])
+                    .collect();
+                let group = |parents: &mut Vec<SyncOperation>| {
+                    parents.push(write(
+                        &a,
+                        Kind::UserGroup,
+                        &parent,
+                        Insert,
+                        &[("name", text(&parent))],
+                        0,
+                    ));
+                };
+                let (operations, left, expected) = match case {
+                    0 => {
+                        group(&mut parents);
+                        (
+                            [
+                                write(&a, Kind::GroupMember, &group_id, Insert, &member, 1),
+                                write(&a, Kind::GroupMember, &group_id, Delete, &member, 2),
+                                write(&b, Kind::GroupMember, &group_id, Insert, &member, 1),
+                            ],
+                            format!("SELECT COUNT(*) FROM group_members WHERE user_id = '{user}'"),
+                            0,
+                        )
+                    }
+                    1 => {
+                        group(&mut parents);
+                        (
+                            [
+                                write(&a, Kind::GroupMember, &group_id, Insert, &member, 1),
+                                write(&b, Kind::GroupMember, &group_id, Delete, &member, 2),
+                                write(&a, Kind::GroupMember, &group_id, Insert, &member, 3),
+                            ],
+                            format!("SELECT COUNT(*) FROM group_members WHERE user_id = '{user}'"),
+                            1,
+                        )
+                    }
+                    2 => {
+                        parents.push(write(
+                            &a,
+                            Kind::Role,
+                            &parent,
+                            Insert,
+                            &[("name", text(&parent)), ("permissions_json", text("[]"))],
+                            0,
+                        ));
+                        (
+                            [
+                                write(
+                                    &a,
+                                    Kind::OrgMembership,
+                                    &restated_id,
+                                    Insert,
+                                    &membership,
+                                    1,
+                                ),
+                                write(
+                                    &b,
+                                    Kind::OrgMembership,
+                                    &membership_id,
+                                    Insert,
+                                    &membership,
+                                    2,
+                                ),
+                                write(
+                                    &a,
+                                    Kind::OrgMembership,
+                                    &membership_id,
+                                    Delete,
+                                    &membership,
+                                    3,
+                                ),
+                            ],
+                            format!(
+                                "SELECT COUNT(*) FROM org_memberships WHERE user_id = '{user}'"
+                            ),
+                            0,
+                        )
+                    }
+                    3 => (
+                        [
+                            write(&a, Kind::UserIdentityKey, &key_id, Insert, &key, 1),
+                            write(&a, Kind::UserIdentityKey, &key_id, Insert, &key, 2),
+                            write(&b, Kind::UserIdentityKey, &key_id, Update, &revoked, 3),
+                        ],
+                        format!(
+                            "SELECT COUNT(*) FROM user_identity_keys \
+                             WHERE key_id = '{key_id}' AND status = 'active'"
+                        ),
+                        0,
+                    ),
+                    4 => (
+                        [
+                            write(
+                                &a,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Insert,
+                                &assignment,
+                                1,
+                            ),
+                            write(
+                                &a,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Insert,
+                                &assignment,
+                                2,
+                            ),
+                            write(
+                                &b,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Update,
+                                &ended,
+                                3,
+                            ),
+                        ],
+                        format!(
+                            "SELECT COUNT(*) FROM node_user_assignments \
+                             WHERE user_id = '{user}' AND valid_until IS NULL"
+                        ),
+                        0,
+                    ),
+                    5 => (
+                        [
+                            write(
+                                &a,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Insert,
+                                &assignment,
+                                1,
+                            ),
+                            write(
+                                &b,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Update,
+                                &ended,
+                                2,
+                            ),
+                            write(
+                                &a,
+                                Kind::NodeUserAssignment,
+                                &assignment_id,
+                                Insert,
+                                &assignment,
+                                3,
+                            ),
+                        ],
+                        format!(
+                            "SELECT COUNT(*) FROM node_user_assignments \
+                             WHERE user_id = '{user}' AND valid_until IS NULL"
+                        ),
+                        1,
+                    ),
+                    6 => {
+                        let id = crate::sync::resource_id::scoped_explicit_share_resource_id(
+                            "org-default",
+                            "addon",
+                            "note",
+                            "1",
+                            "user",
+                            &user,
+                            "read",
+                        );
+                        let share = [
+                            ("org_id", text("org-default")),
+                            ("addon_id", text("addon")),
+                            ("resource_type", text("note")),
+                            ("resource_id", text("1")),
+                            ("subject_type", text("user")),
+                            ("subject_id", text(&user)),
+                            ("action", text("read")),
+                            ("revoked_at", text("2026-12-18T00:00:00Z")),
+                        ];
+                        let granted = &share[..7];
+                        // The first one names the row in a spelling of its own.
+                        (
+                            [
+                                write(&a, Kind::SyncExplicitShare, &user, Insert, granted, 1),
+                                write(&a, Kind::SyncExplicitShare, &id, Insert, granted, 2),
+                                write(&b, Kind::SyncExplicitShare, &id, Update, &share, 3),
+                            ],
+                            format!(
+                                "SELECT COUNT(*) FROM sync_explicit_shares \
+                                 WHERE subject_id = '{user}' AND revoked_at IS NULL"
+                            ),
+                            0,
+                        )
+                    }
+                    _ => {
+                        parents.push(write(
+                            &a,
+                            Kind::Flow,
+                            &parent,
+                            Insert,
+                            &[("name", text(&parent)), ("flow_json", text("{}"))],
+                            0,
+                        ));
+                        let (kind, table, fields) = if case != 8 {
+                            let fields = vec![
+                                ("flow_id", text(&parent)),
+                                ("model_pattern", text(&parent)),
+                                ("priority", FieldValue::I64(1)),
+                            ];
+                            (Kind::FlowModelBinding, "flow_model_bindings", fields)
+                        } else {
+                            let fields = vec![
+                                ("flow_id", text(&parent)),
+                                ("name", text(&parent)),
+                                ("status", text("draft")),
+                                ("flow_json", text("{}")),
+                            ];
+                            (Kind::FlowVersion, "flow_versions", fields)
+                        };
+                        let id = format!("r{tag}");
+                        // An update of a binding states the whole row, and is
+                        // the last word on one that another node had deleted.
+                        let (later, expected) = if case == 9 {
+                            let update = write(&b, kind, &id, Update, &fields, 3);
+                            ([write(&a, kind, &id, Delete, &fields[..1], 2), update], 1)
+                        } else {
+                            let delete = write(&a, kind, &id, Delete, &fields[..1], 3);
+                            ([write(&b, kind, &id, Insert, &fields, 2), delete], 0)
+                        };
+                        let [second, third] = later;
+                        (
+                            [write(&a, kind, &id, Insert, &fields, 1), second, third],
+                            format!("SELECT COUNT(*) FROM {table} WHERE id = '{id}'"),
+                            expected,
+                        )
+                    }
+                };
+                for position in 0..4 {
+                    if position == parents_at {
+                        for parent in &parents {
+                            deliver_to(&receiver, parent);
+                        }
+                    }
+                    if let Some(index) = order.get(position) {
+                        deliver_to(&receiver, &operations[*index]);
+                    }
+                    receiver.runtime.apply_unapplied_inbox(512).expect("drain");
+                }
+                let found = core_count(&receiver, &left);
+                if found != expected {
+                    wrong.push(format!(
+                        "case {case} order {order:?} parents at {parents_at}"
+                    ));
+                }
+            }
+            assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+        });
+    }
+
+    /// Regression (W11): a revocation that arrived before the row it revokes
+    /// waited for that row, ran out of tries and ended as a conflict; the older
+    /// grant, arriving later still, then took effect. Nothing it waits for can
+    /// change what it says, so it counts at once.
+    #[test]
+    fn a_revocation_of_an_unknown_row_refuses_the_older_grant() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        use SqlWriteAction::{Insert, Update};
+        with_tmp_home(|| {
+            let [operator, stranger, receiver] = [148, 149, 150].map(make_runtime);
+            for (node_id, is_operator) in [(&operator.runtime.local_node_id[..], 1), ("n1", 0)] {
+                let conn = receiver.runtime.db.write().expect("db");
+                conn.execute(
+                    "INSERT INTO sync_nodes (node_id, public_key, operator) VALUES (?1, ?1, ?2)",
+                    rusqlite::params![node_id, is_operator],
+                )
+                .expect("registry node");
+            }
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let when = || text("2026-12-18T00:00:00Z");
+            let composite = crate::sync::resource_id::composite_resource_id;
+            let key = vec![
+                ("user_id", text("u1")),
+                ("key_type", text("ed25519")),
+                ("public_key", text("k1")),
+            ];
+            let assignment = vec![
+                ("node_id", text("n1")),
+                ("user_id", text("u1")),
+                ("assignment_mode", text("primary")),
+            ];
+            let share = vec![
+                ("org_id", text("org-default")),
+                ("addon_id", text("addon")),
+                ("resource_type", text("note")),
+                ("resource_id", text("1")),
+                ("subject_type", text("user")),
+                ("subject_id", text("u1")),
+                ("action", text("read")),
+            ];
+            let with = |fields: &[(&'static str, FieldValue)], name, value| {
+                let mut fields = fields.to_vec();
+                fields.push((name, value));
+                fields
+            };
+            let share_id = ["org-default", "addon", "note", "1", "user", "u1", "read"];
+            let kinds = [
+                (
+                    Kind::UserIdentityKey,
+                    "k1".to_string(),
+                    vec![("status", text("revoked")), ("revoked_at", when())],
+                    key,
+                ),
+                (
+                    Kind::NodeUserAssignment,
+                    composite(&["n1", "u1", "primary"]),
+                    with(&assignment, "valid_until", when()),
+                    assignment,
+                ),
+                (
+                    Kind::SyncExplicitShare,
+                    composite(&share_id),
+                    with(&share, "revoked_at", when()),
+                    share,
+                ),
+            ];
+            let wall = now_ms() - 60_000;
+            let deliver = |node, kind, id: &str, action, fields: &[(&str, FieldValue)], at| {
+                let operation = core_operation_at(node, kind, id, action, fields, wall + at);
+                let key = deliver_to(&receiver, &operation);
+                receiver.runtime.apply_unapplied_inbox(64).expect("drain");
+                inbox_state(&receiver, &key).applied
+            };
+            deliver(
+                &operator,
+                Kind::UserAccount,
+                "u1",
+                Insert,
+                &[("username", text("u1"))],
+                0,
+            );
+
+            let mut applied = Vec::new();
+            for (kind, id, revoked, _) in &kinds {
+                applied.push(deliver(&operator, *kind, id, Update, revoked, 5));
+            }
+            // An update that contradicts itself is refused whether the key is
+            // there or not, and leaves no mark on the order either.
+            let mut accepted = Vec::new();
+            let contradictory = [
+                vec![
+                    ("status", text("revoked")),
+                    ("revoked_at", FieldValue::Null),
+                ],
+                vec![("status", text("active")), ("revoked_at", when())],
+                vec![("revoked_at", when())],
+                vec![("revoked_at", FieldValue::Null)],
+                vec![("status", text("active"))],
+            ];
+            let mut contradicted_key = kinds[0].3.clone();
+            contradicted_key[2].1 = text("k3");
+            for at in [10, 30] {
+                for (offset, fields) in (at..).zip(&contradictory) {
+                    let operation = core_operation_at(
+                        &operator,
+                        kinds[0].0,
+                        "k3",
+                        Update,
+                        fields,
+                        wall + offset,
+                    );
+                    let key = deliver_to(&receiver, &operation);
+                    receiver.runtime.apply_unapplied_inbox(64).expect("drain");
+                    let state = inbox_state(&receiver, &key);
+                    if !state.conflicted || state.ordering_exhausted {
+                        accepted.push((at, fields.clone()));
+                    }
+                }
+                deliver(
+                    &operator,
+                    kinds[0].0,
+                    "k3",
+                    Insert,
+                    &contradicted_key,
+                    at - 3,
+                );
+            }
+            assert!(accepted.is_empty(), "taken as clear: {accepted:?}");
+            let third = "SELECT COUNT(*) FROM user_identity_keys \
+                         WHERE key_id = 'k3' AND status = 'active' AND revoked_at IS NULL";
+            assert_eq!(core_count(&receiver, third), 1);
+            // A node that may not revoke leaves no mark on the order.
+            let refused = deliver(&stranger, kinds[0].0, "k2", Update, &kinds[0].2, 9);
+            let mut second_key = kinds[0].3.clone();
+            second_key[2].1 = text("k2");
+            deliver(&operator, kinds[0].0, "k2", Insert, &second_key, 3);
+            for (kind, id, _, granted) in &kinds {
+                deliver(&operator, *kind, id, Insert, granted, 1);
+            }
+            let active = [
+                "SELECT COUNT(*) FROM user_identity_keys WHERE key_id = 'k1' AND status = 'active'",
+                "SELECT COUNT(*) FROM node_user_assignments WHERE valid_until IS NULL",
+                "SELECT COUNT(*) FROM sync_explicit_shares WHERE revoked_at IS NULL",
+            ]
+            .map(|sql| core_count(&receiver, sql));
+            assert_eq!((active, applied), ([0, 0, 0], vec![true, true, true]));
+            let second = "SELECT COUNT(*) FROM user_identity_keys WHERE key_id = 'k2'";
+            assert_eq!((refused, core_count(&receiver, second)), (false, 1));
+        });
+    }
+
+    /// Regression (W11): an entry out of tries got new ones from the drain that
+    /// applied what it waited for, but only the next traffic drained it again.
+    #[test]
+    fn an_entry_given_new_tries_is_drained_without_new_traffic() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        with_tmp_home(|| {
+            let source = make_runtime(151);
+            let mut receiver = make_runtime(152);
+            receiver.runtime.max_inbox_defer_attempts = 0;
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let insert = |kind, id: &str, fields: &[(&str, FieldValue)]| {
+                core_operation_at(&source, kind, id, SqlWriteAction::Insert, fields, now_ms())
+            };
+            let member = deliver_to(
+                &receiver,
+                &insert(
+                    Kind::GroupMember,
+                    "g1:u1",
+                    &[("group_id", text("g1")), ("user_id", text("u1"))],
+                ),
+            );
+            receiver.runtime.apply_unapplied_inbox(16).expect("drain");
+            assert!(inbox_state(&receiver, &member).ordering_exhausted);
+
+            deliver_to(
+                &receiver,
+                &insert(Kind::UserAccount, "u1", &[("username", text("u1"))]),
+            );
+            deliver_to(
+                &receiver,
+                &insert(Kind::UserGroup, "g1", &[("name", text("g1"))]),
+            );
+            receiver.runtime.apply_unapplied_inbox(16).expect("drain");
+            assert!(inbox_state(&receiver, &member).applied);
+        });
+    }
+
+    /// Regression (W11): a revocation from another node changed the row and left
+    /// what this node keeps in memory about it: the cached permissions of the
+    /// member, and the epoch that tells the outbox its targets are out of date.
+    #[test]
+    fn a_replicated_revocation_takes_effect_in_memory() {
+        use crate::services::rbac::PermissionMatrix;
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        use SqlWriteAction::{Delete, Insert, Update};
+        with_tmp_home(|| {
+            let [source, receiver] = [153, 154].map(make_runtime);
+            for (node_id, operator) in [(&source.runtime.local_node_id[..], 1), ("n1", 0)] {
+                let conn = receiver.runtime.db.write().expect("db");
+                conn.execute(
+                    "INSERT INTO sync_nodes (node_id, public_key, operator) VALUES (?1, ?1, ?2)",
+                    rusqlite::params![node_id, operator],
+                )
+                .expect("registry node");
+            }
+            let db = &receiver.runtime.db;
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let deliver = |kind, id: &str, action, fields: &[(&str, FieldValue)]| {
+                let operation = core_operation_at(
+                    &source,
+                    kind,
+                    id,
+                    action,
+                    fields,
+                    source.runtime.hlc.now().wall_time_ms,
+                );
+                let key = deliver_to(&receiver, &operation);
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain");
+                assert!(inbox_state(&receiver, &key).applied, "{id}");
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            let epoch = || repository::get_sync_permission_epoch(db, "org-default").expect("epoch");
+            let other = crate::services::org::repo::create_organization(
+                db, "Other", "other", None, None, None, None,
+            )
+            .expect("organization")
+            .org_id;
+            let other_epoch = || repository::get_sync_permission_epoch(db, &other).expect("epoch");
+            let permitted = |user: &str| {
+                PermissionMatrix::global()
+                    .has_permission(db, user, "org-default", "w11.live")
+                    .unwrap_or(false)
+            };
+            let role = |permissions: &str| {
+                [
+                    ("name", text("w11-role")),
+                    ("permissions_json", text(permissions)),
+                ]
+            };
+            let membership = |user: &str| {
+                [
+                    ("org_id", text("org-default")),
+                    ("user_id", text(user)),
+                    ("role_id", text("w11-role")),
+                ]
+            };
+            deliver(Kind::Role, "w11-role", Insert, &role(r#"["w11.live"]"#));
+            for user in ["w11-a", "w11-b"] {
+                deliver(Kind::UserAccount, user, Insert, &[("username", text(user))]);
+                let id = format!("org-default:{user}");
+                deliver(Kind::OrgMembership, &id, Insert, &membership(user));
+                assert!(permitted(user));
+            }
+            let before = epoch();
+            deliver(
+                Kind::OrgMembership,
+                "org-default:w11-a",
+                Delete,
+                &membership("w11-a"),
+            );
+            assert!(!permitted("w11-a"), "membership removed");
+            assert!(permitted("w11-b"));
+            assert!(epoch() > before, "membership epoch");
+            deliver(Kind::Role, "w11-role", Update, &role("[]"));
+            assert!(!permitted("w11-b"), "role emptied");
+
+            let composite = crate::sync::resource_id::composite_resource_id;
+            let mut assignment = vec![
+                ("node_id", text("n1")),
+                ("user_id", text("w11-b")),
+                ("assignment_mode", text("primary")),
+            ];
+            let assignment_id = composite(&["n1", "w11-b", "primary"]);
+            deliver(
+                Kind::NodeUserAssignment,
+                &assignment_id,
+                Insert,
+                &assignment,
+            );
+            // Neither an assignment nor an account belongs to one organization.
+            let before = (epoch(), other_epoch());
+            assignment.push(("valid_until", text("2026-12-18T00:00:00Z")));
+            deliver(
+                Kind::NodeUserAssignment,
+                &assignment_id,
+                Update,
+                &assignment,
+            );
+            let after = (epoch(), other_epoch());
+            assert!(after.0 > before.0 && after.1 > before.1, "assignment epoch");
+            let mut accounts = Vec::new();
+            for (field, value) in [
+                ("display_name", text("B")),
+                ("is_admin", FieldValue::Bool(true)),
+                ("is_admin", FieldValue::Bool(false)),
+                ("is_active", FieldValue::Bool(false)),
+            ] {
+                let before = other_epoch();
+                deliver(Kind::UserAccount, "w11-b", Update, &[(field, value)]);
+                accounts.push(other_epoch() > before);
+            }
+            assert_eq!(accounts, [false, true, true, true], "account epoch");
+
+            let parts = ["org-default", "addon", "note", "1", "user", "w11-b", "read"];
+            let names = [
+                "org_id",
+                "addon_id",
+                "resource_type",
+                "resource_id",
+                "subject_type",
+                "subject_id",
+                "action",
+            ];
+            let mut share: Vec<_> = names.into_iter().zip(parts.map(text)).collect();
+            deliver(Kind::SyncExplicitShare, &composite(&parts), Insert, &share);
+            let before = epoch();
+            share.push(("revoked_at", text("2026-12-18T00:00:00Z")));
+            deliver(Kind::SyncExplicitShare, &composite(&parts), Update, &share);
+            assert!(epoch() > before, "share epoch");
+        });
+    }
+
+    /// Regression (W11): a write made without the sync runtime (the CLI) was
+    /// recorded under a placeholder and went out under the id of this node, so two
+    /// replicas could settle a tie differently. One made before the installation
+    /// had an id gets it with the first start.
+    #[test]
+    fn an_offline_write_has_one_stamp_everywhere() {
+        with_tmp_home(|| {
+            let node = make_runtime(159);
+            let (runtime, db) = (&node.runtime, &node.runtime.db);
+            let account = |name: &str| {
+                repository::create_user_account(db, name, "hash", name, "").expect("account")
+            };
+            let before = account("w11-before");
+            let id = &runtime.local_node_id;
+            repository::ensure_local_node_in_sync_identity(db, id, id, "linux").expect("identity");
+            let users = [before, account("w11-after")];
+            let mut signed = Vec::new();
+            crate::sync::core_capture::drain_pending_core_captures_with(db, 64, |capture| {
+                let (user, captured) = (capture.resource_id.clone(), capture.hlc.clone());
+                let recorded = runtime.record_core_capture(capture)?;
+                let operation = runtime.ledger.get_operation(recorded.op_id)?;
+                signed.push((user, captured, operation.body.hlc_timestamp));
+                Ok(Some(recorded.op_id))
+            })
+            .expect("drain");
+            for user in &users {
+                let (_, captured, sent) = signed
+                    .iter()
+                    .find(|(signed, ..)| signed == user)
+                    .expect("operation");
+                let mut conn = db.write().expect("db");
+                let tx = conn.transaction().expect("tx");
+                let stored = crate::sync::core_materializer::stored_resource_version(
+                    &tx,
+                    "core.user_account",
+                    user,
+                )
+                .expect("read");
+                assert_eq!(stored.as_ref(), Some(sent));
+                assert_eq!((captured, &sent.node_id), (sent, id));
+            }
+        });
+    }
+
+    /// Regression (W11): a ledger call that failed in the middle of a drain took
+    /// the permission refresh of everything applied before it along.
+    #[test]
+    fn a_drain_that_fails_still_refreshes_what_it_applied() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        #[derive(Default)]
+        struct Refreshed(parking_lot::Mutex<Vec<String>>);
+        impl AddonSyncReconciler for Refreshed {
+            fn reconcile_addon(&self, _addon_id: &str) {}
+            fn refresh_addon_permissions(&self, addon_id: &str) {
+                self.0.lock().push(addon_id.to_string());
+            }
+            fn prepare_org_storage(&self, _: &str, _: &str) -> Result<(), OrgStorageError> {
+                Ok(())
+            }
+        }
+        with_tmp_home(|| {
+            let [source, receiver] = [155, 156].map(make_runtime);
+            let reconciler = Arc::new(Refreshed::default());
+            receiver.runtime.set_addon_reconciler(reconciler.clone());
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let deliver = |permission: &str| {
+                let operation = core_operation_at(
+                    &source,
+                    Kind::AddonPermissionDefault,
+                    &crate::sync::resource_id::composite_resource_id(&["w11-addon", permission]),
+                    SqlWriteAction::Insert,
+                    &[
+                        ("addon_id", text("w11-addon")),
+                        ("permission_id", text(permission)),
+                        ("grant_mode", text("deny")),
+                    ],
+                    now_ms() - 60_000,
+                );
+                deliver_to(&receiver, &operation)
+            };
+            let key = deliver("p");
+            // The row is committed, and the ledger then fails to record it.
+            let ledger = receiver.runtime.ledger.clone();
+            let row = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let (hook_ledger, hook_row, (peer, op_id)) = (ledger.clone(), row.clone(), key.clone());
+            let set_hook = |hook: Option<Box<dyn FnMut() -> bool + Send>>| {
+                let conn = receiver.runtime.db.write().expect("db");
+                conn.commit_hook(hook).expect("commit hook");
+            };
+            set_hook(Some(Box::new(move || {
+                let previous = hook_ledger.replace_inbox_row(&peer, op_id, b"broken");
+                if previous != b"broken" {
+                    *hook_row.lock() = previous;
+                }
+                false
+            })));
+
+            assert!(receiver.runtime.apply_unapplied_inbox(16).is_err());
+            assert_eq!(*reconciler.0.lock(), ["w11-addon"]);
+
+            // Nothing else arrives: what the drain left behind is owed to the
+            // maintenance, which tries for as long as it fails.
+            set_hook(None);
+            for _ in 0..2 {
+                assert!(maintenance_tick(&receiver, 16).is_err(), "not tried again");
+            }
+            ledger.replace_inbox_row(&key.0, key.1, &row.lock());
+            maintenance_tick(&receiver, 16).expect("tick");
+            assert!(inbox_state(&receiver, &key).applied);
+
+            // So is a write whose schema has arrived, when the ledger failed to
+            // give it back to the drain.
+            let core = crate::sync::core_registry::CORE_SYNC_ADDON_ID;
+            let key = deliver("q");
+            ledger
+                .mark_inbox_schema_pending(&key.0, key.1, "no table".to_string())
+                .expect("schema pending");
+            let parked = ledger.replace_inbox_row(&key.0, key.1, b"broken");
+            assert!(receiver.runtime.addon_schema_changed(core).is_err());
+            ledger.replace_inbox_row(&key.0, key.1, &parked);
+            maintenance_tick(&receiver, 16).expect("tick");
+            assert!(inbox_state(&receiver, &key).applied, "still parked");
+        });
+    }
+
+    /// Regression (W11): a chunk that is there and cannot be read was taken for
+    /// one still on its way, and nothing asked for the file again.
+    #[test]
+    fn an_unreadable_chunk_is_an_outage_and_not_a_missing_one() {
+        with_tmp_home(|| {
+            let [source, receiver] = [157, 158].map(make_runtime);
+            let bytes = b"w11 unreadable chunk";
+            let blob_dir = tempfile::tempdir().expect("blob dir");
+            let blob_path = blob_dir.path().join("payload.bin");
+            std::fs::write(&blob_path, bytes).expect("blob");
+            let sha = hex::encode(sha256(bytes));
+            source
+                .runtime
+                .record_blob_capture(crate::sync::blob_capture::BlobWriteCapture::new(
+                    "org-default",
+                    "w11-chunk",
+                    &sha,
+                    "application/octet-stream",
+                    bytes.len() as u64,
+                    blob_path.to_string_lossy().to_string(),
+                    None,
+                ))
+                .expect("blob capture");
+            let mut operations = source.runtime.blob_operations_for_sha(&sha).expect("blob");
+            operations.sort_by_key(|operation| operation.body.node_seq);
+            let [chunk, manifest] = &operations[..] else {
+                panic!("one chunk and the manifest");
+            };
+            deliver_to(&receiver, chunk);
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                1
+            );
+            // A directory under the chunk's name: there, and no read takes it.
+            let path = blob_chunk_dir(&sha).expect("dir").join(chunk_file_name(0));
+            let stored = std::fs::read(&path).expect("stored chunk");
+            std::fs::remove_file(&path).expect("remove");
+            std::fs::create_dir(&path).expect("directory");
+            let key = deliver_to(&receiver, manifest);
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                0
+            );
+
+            std::fs::remove_dir(&path).expect("remove");
+            std::fs::write(&path, stored).expect("chunk back");
+            // Neither does a target this node cannot look at count as absent.
+            #[cfg(unix)]
+            {
+                let target = blob_path_for_sha(&sha).expect("target");
+                std::os::unix::fs::symlink(&target, &target).expect("symlink loop");
+                assert_eq!(maintenance_tick(&receiver, 16).expect("tick"), 0);
+                std::fs::remove_file(&target).expect("remove");
+            }
+            assert_eq!(maintenance_tick(&receiver, 16).expect("tick"), 1);
+            assert!(inbox_state(&receiver, &key).applied);
+        });
+    }
+
+    /// A disk that is full refuses the write that grows one table: the others go
+    /// on, what waits for a row of that table spends none of its ordering
+    /// budget, and an operation that can never apply still ends as a conflict.
+    #[test]
+    fn a_table_the_disk_does_not_take_holds_up_only_itself() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        with_tmp_home(|| {
+            let source = make_runtime(146);
+            let receiver = make_runtime(147);
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let huge = "u".repeat(400 * 1024);
+            let mut operations: Vec<_> = [
+                (Kind::UserAccount, "u-huge", vec![("username", text(&huge))]),
+                (
+                    Kind::UserAccount,
+                    "u-small",
+                    vec![("username", text("small"))],
+                ),
+                (
+                    Kind::GroupMember,
+                    "g1:u-huge",
+                    vec![("group_id", text("g1")), ("user_id", text("u-huge"))],
+                ),
+                (Kind::UserGroup, "g1", vec![("name", text("g1"))]),
+                (
+                    Kind::SharedSettingSecret,
+                    "not_shared",
+                    vec![("key", text("not_shared")), ("value", text("x"))],
+                ),
+            ]
+            .iter()
+            .map(|(kind, id, fields)| {
+                core_operation_at(&source, *kind, id, SqlWriteAction::Insert, fields, now_ms())
+            })
+            .collect();
+            let kv = source
+                .runtime
+                .record_kv_capture(kv_capture("kv-addon", "main", "key", b"value"))
+                .expect("kv capture");
+            operations.push(source.runtime.ledger.get_operation(kv.op_id).expect("kv"));
+            operations.push(core_operation_at(
+                &source,
+                Kind::OrgUnitType,
+                "t-huge",
+                SqlWriteAction::Insert,
+                &[("org_id", text("org-default")), ("name", text(&huge))],
+                now_ms(),
+            ));
+            let set_pages = |pages: i64| {
+                let conn = receiver.runtime.db.write().expect("db");
+                let set = format!("PRAGMA max_page_count = {pages}");
+                conn.query_row(&set, [], |row| row.get::<_, i64>(0))
+                    .expect("max_page_count");
+            };
+            set_pages(core_count(&receiver, "PRAGMA page_count") + 16);
+            let keys: Vec<_> = operations
+                .iter()
+                .map(|operation| deliver_to(&receiver, operation))
+                .collect();
+
+            for _ in 0..3 {
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain");
+                maintenance_tick(&receiver, 16).expect("tick");
+            }
+            let entries: Vec<_> = keys.iter().map(|key| inbox_state(&receiver, key)).collect();
+            let states: Vec<_> = entries.iter().map(|e| (e.applied, e.conflicted)).collect();
+            let (waits, applied, conflict) = ((false, false), (true, false), (false, true));
+            assert_eq!(
+                states,
+                [waits, waits, waits, applied, conflict, applied, waits]
+            );
+            assert!(entries.iter().all(|entry| entry.deferred_count == 0));
+
+            set_pages(1 << 20);
+            assert_eq!(maintenance_tick(&receiver, 16).expect("tick"), 4);
+        });
+    }
+
+    /// A lock another connection keeps is refused to every core table alike and
+    /// each refusal waits for the whole timeout on the mesh event loop, so one
+    /// drain asks for it once.
+    #[test]
+    fn a_locked_core_database_is_asked_once_per_drain() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+        static REFUSED: AtomicU64 = AtomicU64::new(0);
+        with_tmp_home(|| {
+            let source = make_runtime(148);
+            let mut receiver = make_runtime(149);
+            let dir = tempfile::tempdir().expect("db dir");
+            let path = dir.path().join("core.db");
+            receiver.runtime.db = make_db_at(&path);
+            receiver
+                .runtime
+                .db
+                .write()
+                .expect("db")
+                .busy_handler(Some(|_| {
+                    REFUSED.fetch_add(1, Ordering::SeqCst);
+                    false
+                }))
+                .expect("busy handler");
+            let text = |value: &str| FieldValue::String(value.to_string());
+            let write = |kind, id, action, fields: &[(&str, FieldValue)]| {
+                core_operation_at(&source, kind, id, action, fields, now_ms())
+            };
+            let blocker = Connection::open(&path).expect("second connection");
+            blocker.execute_batch("BEGIN IMMEDIATE").expect("lock");
+            // Materialized by a module that turns SQLite errors into text, so the
+            // lock has to be refused before that module runs.
+            let unit_type = write(Kind::OrgUnitType, "t1", SqlWriteAction::Delete, &[]);
+            let mut keys = vec![deliver_to(&receiver, &unit_type)];
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                0
+            );
+            assert_eq!(REFUSED.load(Ordering::SeqCst), 1);
+
+            for (kind, id, fields) in [
+                (Kind::UserAccount, "u1", vec![("username", text("u1"))]),
+                (Kind::UserGroup, "g1", vec![("name", text("g1"))]),
+                (
+                    Kind::GroupMember,
+                    "g1:u1",
+                    vec![("group_id", text("g1")), ("user_id", text("u1"))],
+                ),
+            ] {
+                let operation = write(kind, id, SqlWriteAction::Insert, &fields);
+                keys.push(deliver_to(&receiver, &operation));
+            }
+            let kv = source
+                .runtime
+                .record_kv_capture(kv_capture("kv-addon", "main", "key", b"value"))
+                .expect("kv capture");
+            let kv = source.runtime.ledger.get_operation(kv.op_id).expect("kv");
+            keys.push(deliver_to(&receiver, &kv));
+            assert_eq!(
+                receiver.runtime.apply_unapplied_inbox(16).expect("drain"),
+                0
+            );
+            assert_eq!(REFUSED.load(Ordering::SeqCst), 2);
+            assert_eq!(maintenance_tick(&receiver, 16).expect("tick"), 0);
+            assert_eq!(REFUSED.load(Ordering::SeqCst), 3);
+            for key in &keys {
+                let entry = inbox_state(&receiver, key);
+                assert!(!entry.conflicted && entry.deferred_count == 0);
+            }
+            blocker.execute_batch("ROLLBACK").expect("unlock");
+            assert_eq!(maintenance_tick(&receiver, 16).expect("tick"), keys.len());
         });
     }
 }

@@ -20,9 +20,12 @@
 //   * No memberships at all → `NoMembership`. Handler maps to HTTP 403.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use parking_lot::RwLock;
 use thiserror::Error;
 
+use super::permissions::PermissionMatrix;
 use crate::db::DbPool;
 use crate::services::org::repo;
 
@@ -113,6 +116,112 @@ pub fn resolve_org_context(
         role_id: role.role_id,
         permissions,
     })
+}
+
+/// The organization one open dashboard connection works in, with the rights the
+/// user has there. The connection outlives changes of both, so what was resolved
+/// holds only for the generation of the permission matrix it was read under;
+/// every change of a membership or role, local or replicated, moves that on.
+pub struct SessionOrgContext {
+    /// `None` for a session nobody signed in to: what it starts with stays.
+    account: Option<(DbPool, String)>,
+    resolved: RwLock<Option<Resolved>>,
+}
+
+struct Resolved {
+    generation: u64,
+    /// `None` when the user belongs to no organization.
+    context: Option<Arc<OrgContext>>,
+}
+
+impl SessionOrgContext {
+    pub fn of_user(db: DbPool, user_id: String) -> Self {
+        Self {
+            account: Some((db, user_id)),
+            resolved: RwLock::new(None),
+        }
+    }
+
+    pub fn anonymous() -> Self {
+        Self {
+            account: None,
+            resolved: RwLock::new(Some(Resolved {
+                generation: 0,
+                context: None,
+            })),
+        }
+    }
+
+    /// A session that stays in `org_id`, without rights. Only for tests, the
+    /// integration ones included; a connection uses [`Self::of_user`].
+    #[doc(hidden)]
+    pub fn fixed(org_id: &str) -> Self {
+        let session = Self::anonymous();
+        let context = OrgContext {
+            user_id: String::new(),
+            org_id: org_id.to_owned(),
+            role_id: String::new(),
+            permissions: HashSet::new(),
+        };
+        if let Some(resolved) = session.resolved.write().as_mut() {
+            resolved.context = Some(Arc::new(context));
+        }
+        session
+    }
+
+    /// The context, when nothing has changed since it was resolved. Reads no
+    /// database: the answer costs one atomic load.
+    pub fn cached(&self) -> Option<Option<Arc<OrgContext>>> {
+        let resolved = self.resolved.read();
+        let resolved = resolved.as_ref()?;
+        let fresh = self.account.is_none()
+            || resolved.generation == PermissionMatrix::global().generation();
+        fresh.then(|| resolved.context.clone())
+    }
+
+    /// The context as it is now, read from the database when something has
+    /// changed. A session stays in its organization for as long as the user
+    /// belongs to it. `None` also when the database does not answer; that is not
+    /// remembered.
+    pub fn current(&self) -> Option<Arc<OrgContext>> {
+        if let Some(context) = self.cached() {
+            return context;
+        }
+        let (db, user_id) = self.account.as_ref()?;
+        // Taken before the read: a change made during it leaves the result
+        // behind, and not the other way round.
+        let generation = PermissionMatrix::global().generation();
+        let held = self.resolved.read().as_ref().and_then(|resolved| {
+            let context = resolved.context.as_ref()?;
+            Some(context.org_id.clone())
+        });
+        let found = match resolve_org_context(db, user_id, held.as_deref()) {
+            Err(OrgContextError::NotMemberOfOrg { .. }) => resolve_org_context(db, user_id, None),
+            found => found,
+        };
+        let context = match found {
+            Ok(context) => Some(Arc::new(context)),
+            // A user nobody has added to an organization yet.
+            Err(OrgContextError::NoMembership(_)) => {
+                tracing::warn!("session of user '{user_id}' has no org membership");
+                None
+            }
+            Err(e) => {
+                tracing::error!("org context of user '{user_id}' could not be resolved: {e}");
+                return None;
+            }
+        };
+        *self.resolved.write() = Some(Resolved {
+            generation,
+            context: context.clone(),
+        });
+        context
+    }
+
+    pub fn is_in(&self, org_id: &str) -> bool {
+        self.current()
+            .is_some_and(|context| context.org_id == org_id)
+    }
 }
 
 #[cfg(test)]

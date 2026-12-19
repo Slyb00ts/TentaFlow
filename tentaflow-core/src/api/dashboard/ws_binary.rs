@@ -26,6 +26,7 @@ use crate::dispatch::{
     subscription::{self, SubscriptionEvent},
     AppState, HandlerContext,
 };
+use crate::services::rbac::{OrgContext, SessionOrgContext};
 use tentaflow_protocol::MessageBody as Mb;
 
 /// Limit rozmiaru pojedynczego binary frame (bajty). Wiecej = close 1009 (message too big).
@@ -234,6 +235,7 @@ pub async fn handle_ws_connection<S>(
     stream: S,
     user_id: Option<String>,
     role: Option<String>,
+    login: Option<uuid::Uuid>,
     resume_secret: std::sync::Arc<Vec<u8>>,
     app_state: std::sync::Arc<AppState>,
     client_ip: String,
@@ -270,11 +272,15 @@ pub async fn handle_ws_connection<S>(
     // Tracking subskrypcji utworzonych przez to polaczenie - sprzatamy je przy
     // disconnect zeby uniknac memory leak w global SubscriptionRegistry.
     let mut owned_subscription_ids: Vec<u64> = Vec::new();
-    // Org context jest staly dla sesji (zalezy tylko od user_id) - rozwiazywany
-    // raz per polaczenie i cache'owany. Zewnetrzny Option = "czy juz rozwiazano".
-    let mut cached_org_context: Option<Option<crate::services::rbac::OrgContext>> = None;
-    // The same org, once resolved, for the collab gate of browser opens.
-    let session_org: Arc<std::sync::OnceLock<Option<String>>> = Arc::default();
+    // The organization of this connection, one for its requests, streams, UI
+    // session and collab gate, so that a change of rights reaches all of them.
+    let session_org = Arc::new(match &session {
+        SessionAuth::UserSession { user_id, .. } => {
+            let user_id = uuid::Uuid::from_bytes(*user_id).to_string();
+            SessionOrgContext::of_user(app_state.db.clone(), user_id)
+        }
+        _ => SessionOrgContext::anonymous(),
+    });
 
     // Writer-task: jedyny wlasciciel sinka. Kanal control ma bezwzgledny
     // priorytet nad kolejka media; shutdown przychodzi z petli odczytu.
@@ -477,6 +483,9 @@ pub async fn handle_ws_connection<S>(
         let outbox = app_state
             .ui_sessions
             .register(connection_id, uid, is_admin, Arc::clone(&session_org));
+        if let (Some(login), Some(connection)) = (login, app_state.ui_sessions.get(connection_id)) {
+            let _ = connection.login.set(login);
+        }
         let tx_ui = control_tx.clone();
         tokio::spawn(async move {
             while let Some(bytes) = outbox.next_encoded().await {
@@ -511,22 +520,22 @@ pub async fn handle_ws_connection<S>(
             let gate_user = uid.to_owned();
             let gate_org = Arc::clone(&session_org);
             let gate: crate::collab::handles::OpenGate = Arc::new(move |addon_id: &str| {
-                // The org of this session, as its UI calls carry it: not
-                // resolved (yet, or by an error) or none refuses. The
-                // addon's pool serves this org with workers of its own.
-                let org = gate_org.get().cloned().flatten()?;
+                // The org of this session, as its UI calls carry it: none, or
+                // one that cannot be resolved, refuses. The addon's pool
+                // serves this org with workers of its own.
+                let org = gate_org.current()?;
                 crate::addon::host_functions::collab::browser_open_gate(
                     &gate_state.db,
                     Some(&gate_state.router),
                     &gate_user,
                     is_admin,
-                    &org,
+                    &org.org_id,
                     addon_id,
                 )
             });
             let org_of_session = Arc::clone(&session_org);
             let org: crate::collab::handles::SessionOrg =
-                Arc::new(move || org_of_session.get().cloned().flatten());
+                Arc::new(move || Some(org_of_session.current()?.org_id.clone()));
             crate::collab::global().attach_browser(connection_id, opens, gate, org);
         }
         let tx_collab = control_tx.clone();
@@ -708,76 +717,14 @@ pub async fn handle_ws_connection<S>(
                     }
                 }
 
-                // F2 P1.b - OrgContext zalezy wylacznie od user_id sesji (pin
-                // przez X-Org-Id dojdzie z org-switcherem w P1.c), wiec jest
-                // staly dla polaczenia: rozwiazujemy raz (rusqlite jest sync -
-                // pierwsze rozwiazanie idzie przez spawn_blocking, zeby nie
-                // blokowac petli odczytu) i cache'ujemy. Blad przejsciowy DB
-                // nie jest cache'owany - kolejna wiadomosc sprobuje ponownie.
-                let org_context = match &cached_org_context {
-                    Some(ctx) => ctx.clone(),
-                    None => match &session {
-                        SessionAuth::UserSession { user_id, .. } => {
-                            let user_id_str = uuid::Uuid::from_bytes(*user_id).to_string();
-                            let db = app_state.db.clone();
-                            let uid = user_id_str.clone();
-                            let resolved = tokio::task::spawn_blocking(move || {
-                                crate::services::rbac::resolve_org_context(&db, &uid, None)
-                            })
-                            .await;
-                            match resolved {
-                                Ok(Ok(ctx)) => {
-                                    let _ = session_org.set(Some(ctx.org_id.clone()));
-                                    cached_org_context = Some(Some(ctx.clone()));
-                                    Some(ctx)
-                                }
-                                // NoMembership is an expected steady-state for a
-                                // user who has not yet been added to any org - log
-                                // at warn (informative for the operator, not
-                                // alarming). Every other variant indicates either
-                                // a DB problem or a malformed header that the
-                                // operator does need to see at `error`.
-                                Ok(Err(crate::services::rbac::OrgContextError::NoMembership(
-                                    uid,
-                                ))) => {
-                                    warn!(
-                                        "binary-WS: user '{}' has no org membership - org_context=None",
-                                        uid
-                                    );
-                                    let _ = session_org.set(None);
-                                    cached_org_context = Some(None);
-                                    None
-                                }
-                                Ok(Err(e)) => {
-                                    error!(
-                                        "binary-WS: org_context resolution failed (user_id={}): {}",
-                                        user_id_str, e
-                                    );
-                                    None
-                                }
-                                Err(e) => {
-                                    error!(
-                                        "binary-WS: org_context resolution task failed (user_id={}): {}",
-                                        user_id_str, e
-                                    );
-                                    None
-                                }
-                            }
-                        }
-                        _ => {
-                            let _ = session_org.set(None);
-                            cached_org_context = Some(None);
-                            None
-                        }
-                    },
-                };
+                let org_context = current_org(&session_org).await;
                 let ctx = HandlerContext {
                     session: session.clone(),
                     correlation_id: envelope.correlation_id,
                     connection_id,
                     resume_secret: Some(resume_secret.clone()),
                     state: app_state.clone(),
-                    org_context,
+                    org_context: org_context.as_deref().cloned(),
                     // This socket IS the local dashboard: the JWT that opened it
                     // was minted by this node. A request that merely passes
                     // through here on its way to another node is forwarded from
@@ -951,10 +898,38 @@ pub async fn handle_ws_connection<S>(
                     };
                     let correlation_id = envelope.correlation_id;
                     let message_kind = envelope.message_kind;
+                    let mut rights = org_context
+                        .map(|context| StreamRights::new(Arc::clone(&session_org), context));
 
                     tokio::spawn(async move {
                         let mut rx = rx;
                         while let Some(event) = rx.recv().await {
+                            if let Some(rights) = rights.as_mut() {
+                                if !rights.held().await {
+                                    subscription::global().cancel(
+                                        subscription::SubscriptionKey::new(
+                                            connection_id,
+                                            correlation_id,
+                                        ),
+                                    );
+                                    media_stream.purge(correlation_id);
+                                    let _ = send_body(
+                                        &control_tx_stream,
+                                        correlation_id,
+                                        message_kind,
+                                        &MessageBody::Error(ProtocolError {
+                                            code: ProtocolErrorCode::StreamCancelled,
+                                            message: "access changed since the stream was opened"
+                                                .to_string(),
+                                            trace_id: None,
+                                            reason: None,
+                                        }),
+                                        EnvelopeFlags::IS_ERROR | EnvelopeFlags::IS_STREAM_END,
+                                    )
+                                    .await;
+                                    break;
+                                }
+                            }
                             match event {
                                 SubscriptionEvent::Chunk(chunk_body) => {
                                     match media_class(&chunk_body) {
@@ -1327,6 +1302,56 @@ where
     }
 }
 
+/// The organization of the connection as it is now. The database is read off the
+/// async threads, and only when something has changed.
+async fn current_org(session_org: &Arc<SessionOrgContext>) -> Option<Arc<OrgContext>> {
+    if let Some(context) = session_org.cached() {
+        return context;
+    }
+    let session_org = Arc::clone(session_org);
+    match tokio::task::spawn_blocking(move || session_org.current()).await {
+        Ok(context) => context,
+        Err(e) => {
+            error!("binary-WS: org context task failed: {e}");
+            None
+        }
+    }
+}
+
+/// The rights a stream was opened with. Its handler checked them once, and the
+/// stream goes on for as long as the page is open.
+struct StreamRights {
+    session_org: Arc<SessionOrgContext>,
+    opened: Arc<OrgContext>,
+    /// The last context found to cover `opened`.
+    covered_by: Arc<OrgContext>,
+}
+
+impl StreamRights {
+    fn new(session_org: Arc<SessionOrgContext>, opened: Arc<OrgContext>) -> Self {
+        Self {
+            session_org,
+            covered_by: Arc::clone(&opened),
+            opened,
+        }
+    }
+
+    /// Whether the user still has in the same organization everything they had
+    /// when the stream was opened.
+    async fn held(&mut self) -> bool {
+        let Some(now) = current_org(&self.session_org).await else {
+            return false;
+        };
+        if Arc::ptr_eq(&now, &self.covered_by) {
+            return true;
+        }
+        let held =
+            now.org_id == self.opened.org_id && self.opened.permissions.is_subset(&now.permissions);
+        self.covered_by = now;
+        held
+    }
+}
+
 /// Koduje MessageBody i kolejkuje ramke w kanale control polaczenia.
 /// Sequence nadaje writer-task przy zapisie. Err = writer juz nie zyje.
 async fn send_body(
@@ -1410,5 +1435,203 @@ fn close_frame(
     }
 }
 
-// Dispatch pokryty w `crate::dispatch::tests` - te scenariusze sa teraz testowane
-// tam. ws_binary testy end-to-end (Envelope->Dispatcher->Response) pojda w #34.
+// Dispatch jest pokryty w `crate::dispatch::tests`.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID as ORG};
+    use crate::services::rbac::PermissionMatrix;
+    use tentaflow_protocol::{map::MapPayload, StreamSubscribeRequest};
+
+    type Client = WebSocketStream<tokio::io::DuplexStream>;
+
+    async fn send(client: &mut Client, correlation_id: u64, body: &MessageBody) {
+        let body = tentaflow_protocol::cbor::encode(body).expect("body");
+        let envelope = Envelope::new_direct(correlation_id, correlation_id, 0, body);
+        let bytes = tentaflow_protocol::cbor::encode(&envelope).expect("envelope");
+        client
+            .send(Message::Binary(bytes.into()))
+            .await
+            .expect("send");
+    }
+
+    /// The next message about `correlation_id`; the others are for the widgets.
+    async fn receive(client: &mut Client, correlation_id: u64) -> MessageBody {
+        let next = async {
+            loop {
+                let message = client.next().await.expect("open").expect("frame");
+                let Message::Binary(bytes) = message else {
+                    continue;
+                };
+                let envelope: Envelope =
+                    tentaflow_protocol::cbor::decode(&bytes).expect("envelope");
+                if envelope.correlation_id == correlation_id {
+                    return tentaflow_protocol::cbor::decode(&envelope.body).expect("body");
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), next)
+            .await
+            .expect("no answer")
+    }
+
+    /// What a request that needs `map.read` in the caller's organization gets.
+    async fn ask(client: &mut Client, correlation_id: u64) -> Option<ProtocolErrorCode> {
+        let request = MessageBody::MapBody(MapPayload::SiteListRequest {});
+        send(client, correlation_id, &request).await;
+        match receive(client, correlation_id).await {
+            MessageBody::Error(error) => Some(error.code),
+            MessageBody::MapBody(MapPayload::SiteListResponse { .. }) => None,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Regression (W11): a connection took its organization and permissions once,
+    /// so a person kept for as long as the page stayed open what an administrator
+    /// had taken away, and one given a membership had to reload to use it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_open_connection_follows_memberships_and_roles() {
+        const ROBOT: &str = "w11-ws-robot";
+        let mut state = AppState::for_test();
+        // The registry of robots is shared by the process and keyed by node.
+        Arc::get_mut(&mut state).expect("unshared").local_node_id = Arc::from("w11-ws-node");
+        let db = state.db.clone();
+        let user = crate::db::repository::create_user_account(&db, "w11-ws", "hash", "w", "")
+            .expect("account");
+        let set_role = |permissions: &str| {
+            db.write()
+                .expect("db")
+                .execute(
+                    "INSERT INTO roles (role_id, name, permissions_json, created_at) \
+                     VALUES ('w11-ws', 'w11-ws', ?1, '') \
+                     ON CONFLICT(role_id) DO UPDATE SET permissions_json = ?1",
+                    [permissions],
+                )
+                .expect("role");
+            PermissionMatrix::global().invalidate_all();
+        };
+        let join = |org: &str| {
+            org_repo::add_membership(&db, org, &user, "w11-ws", "system").expect("join");
+        };
+        let full = r#"["map.read","robot.telemetry"]"#;
+        set_role(full);
+        let robot = crate::mesh::robot_dispatch::AdvertisedRobot {
+            robot_id: ROBOT.to_string(),
+            package_id: "go2".to_string(),
+            kind: None,
+            node_id: "w11-ws-node".to_string(),
+            org_id: ORG.to_string(),
+            camera_id: None,
+            status: "online".to_string(),
+            battery_percent: None,
+            rtt_ms: None,
+            capabilities: Vec::new(),
+            actions_meta: Vec::new(),
+            telemetry: None,
+            lidar: None,
+            gestures_enabled: false,
+        };
+        crate::mesh::robot_dispatch::global().replace_node("w11-ws-node", vec![robot]);
+        let publish = |seq: u32| {
+            use tentaflow_sdk_spec::{LidarFrameHeader, LIDAR_FRAME_VERSION, LIDAR_LAYOUT_XYZ};
+            let header = LidarFrameHeader {
+                version: LIDAR_FRAME_VERSION,
+                layout: LIDAR_LAYOUT_XYZ,
+                flags: 0,
+                point_count: 1,
+                frame_seq: seq,
+                timestamp_us: 1,
+                host_send_us: 0,
+                resolution: 0.05,
+                origin: [0.0, 0.0, 0.0],
+            };
+            let mut frame = header.encode_header().to_vec();
+            frame.extend_from_slice(&[0; 12]);
+            crate::services::lidar_hub::LidarStreamHub::global().publish(ROBOT, seq, frame.into());
+        };
+
+        let (server, client) = tokio::io::duplex(1 << 20);
+        tokio::spawn(handle_ws_connection(
+            server,
+            Some(user.clone()),
+            Some("user".to_string()),
+            None,
+            Arc::new(vec![7; 32]),
+            state.clone(),
+            "127.0.0.1".to_string(),
+        ));
+        let role = tokio_tungstenite::tungstenite::protocol::Role::Client;
+        let mut client = WebSocketStream::from_raw_socket(client, role, None).await;
+        let hello = MessageBody::MetaSchemaVersionCheck {
+            client_version: SCHEMA_VERSION,
+        };
+        send(&mut client, 1, &hello).await;
+        receive(&mut client, 1).await;
+        let connection = |org: &str| {
+            let connections = (1..NEXT_CONNECTION_ID.load(Ordering::Relaxed))
+                .filter_map(|id| state.ui_sessions.get(id));
+            connections.filter(|c| c.belongs_to(&user, org)).count() == 1
+        };
+
+        // No membership yet, then one.
+        let denied = Some(ProtocolErrorCode::PolicyDenied);
+        let no_org = Some(ProtocolErrorCode::AuthRequired);
+        assert_eq!(ask(&mut client, 2).await, no_org);
+        assert!(!connection(ORG));
+        join(ORG);
+        assert_eq!(ask(&mut client, 3).await, None);
+        assert!(connection(ORG));
+
+        // A role loses a permission and gets it back.
+        set_role("[]");
+        assert_eq!(ask(&mut client, 4).await, denied);
+        set_role(full);
+        assert_eq!(ask(&mut client, 5).await, None);
+
+        // A subscription ends with the right it was opened with.
+        publish(1);
+        let subscribe = StreamPayload::SubscribeRequest(StreamSubscribeRequest {
+            stream_id: format!("lidar:{ROBOT}"),
+            preview: false,
+        });
+        send(&mut client, 6, &MessageBody::StreamBody(subscribe)).await;
+        for _ in 0..2 {
+            let opened = receive(&mut client, 6).await;
+            assert!(matches!(opened, MessageBody::StreamBody(_)), "{opened:?}");
+        }
+        publish(2);
+        let frame = receive(&mut client, 6).await;
+        assert!(matches!(frame, MessageBody::StreamBody(_)), "{frame:?}");
+        let other = org_repo::create_organization(&db, "W", "w11-ws", None, None, None, None)
+            .expect("organization")
+            .org_id;
+        join(&other);
+        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        publish(3);
+        let ended = loop {
+            match receive(&mut client, 6).await {
+                MessageBody::Error(error) => break error.code,
+                MessageBody::StreamBody(StreamPayload::Frame(frame)) => {
+                    let header = tentaflow_sdk_spec::LidarFrameHeader::decode_header(&frame.data);
+                    let sent_before = header.is_some_and(|header| header.frame_seq < 3);
+                    assert!(sent_before, "still streaming");
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        assert_eq!(ended, ProtocolErrorCode::StreamCancelled);
+
+        // The session goes on in the organization that is left, and stays in it
+        // when an older one takes the person back.
+        assert!(!connection(ORG) && connection(&other));
+        join(ORG);
+        assert_eq!(ask(&mut client, 7).await, None);
+        assert!(!connection(ORG) && connection(&other));
+        org_repo::remove_membership(&db, &other, &user).expect("remove");
+        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        assert_eq!(ask(&mut client, 8).await, no_org);
+        assert!(!connection(ORG));
+        crate::services::lidar_hub::LidarStreamHub::global().remove(ROBOT);
+    }
+}

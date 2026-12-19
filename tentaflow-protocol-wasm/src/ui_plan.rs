@@ -192,6 +192,12 @@ impl Index {
 }
 
 impl Plans {
+    /// The plan of one wire type string (`Inline<CollectionQuery>`), for a
+    /// value the browser decodes outside a component.
+    pub(crate) fn wire(&self, wire: &str) -> Result<WireTy, String> {
+        Index::new().compile(wire)
+    }
+
     fn build() -> Self {
         let index = Index::new();
         let enums = ALL_WIRE_ENUMS

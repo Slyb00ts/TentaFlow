@@ -37,16 +37,18 @@ use super::*;
 const SYSTEM_TAG: &str = "tentaflow:";
 
 /// What each answer carries: the settings as the bucket keeps them now.
-pub(super) fn config_of(
+fn config_of(
     ctx: &HandlerContext,
     instance_id: &str,
-    bucket: &str,
+    bucket: &repo::DbS3Bucket,
 ) -> Result<S3BucketConfig, ProtocolError> {
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+    // Read again: a change may have come since.
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, &bucket.bucket)
         .map_err(db_err)?
+        .filter(|b| b.bucket_id == bucket.bucket_id)
         .ok_or_else(|| refuse("no_such_bucket", []))?;
-    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
+    let cfg = on_bucket(&row, run.engine.bucket_config(&row.bucket))?;
     Ok(to_wire(&cfg, row.compliance_archive))
 }
 
@@ -194,20 +196,19 @@ fn invalid_by_engine(field: &str, e: tentaflow_s3::Error) -> ProtocolError {
     out
 }
 
-/// Saves one part: the caller administers the bucket, the engine runs here.
+/// Saves one part of the bucket the caller administers; the engine runs here.
 fn save<F>(
     ctx: &HandlerContext,
     instance_id: &str,
-    bucket: &str,
+    row: &repo::DbS3Bucket,
     change: impl FnOnce(Arc<Engine>, tentaflow_s3::Principal) -> F,
 ) -> Result<S3BucketConfig, ProtocolError>
 where
     F: std::future::Future<Output = tentaflow_s3::Result<BucketConfig>>,
 {
-    require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    block_on(change(run.engine.clone(), caller_principal(ctx)?))?.map_err(engine_err)?;
-    config_of(ctx, instance_id, bucket)
+    on_bucket(row, change(run.engine.clone(), caller_principal(ctx)?))?;
+    config_of(ctx, instance_id, row)
 }
 
 /// [`save`] for a part that has a revision. `seen` is the one the person
@@ -215,21 +216,22 @@ where
 fn save_seen(
     ctx: &HandlerContext,
     instance_id: &str,
-    bucket: &str,
+    row: &repo::DbS3Bucket,
     change: ConfigChange,
     seen: Option<&str>,
     changed: &str,
 ) -> Result<S3BucketConfig, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let who = caller_principal(ctx)?;
     let seen = seen.map(str::to_string);
-    let saved = run.engine.change_config(bucket, change, seen, Some(&who));
+    let name = row.bucket.as_str();
+    let saved = run.engine.change_config(name, change, seen, Some(&who));
+    let saved = tentaflow_s3::authz::on_bucket(name, &row.bucket_id, saved);
     block_on(saved)?.map_err(|e| match e {
         tentaflow_s3::Error::PreconditionFailed => refuse(changed, []),
         e => engine_err(e),
     })?;
-    config_of(ctx, instance_id, bucket)
+    config_of(ctx, instance_id, row)
 }
 
 pub(super) fn config_get(
@@ -237,11 +239,11 @@ pub(super) fn config_get(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     Ok(S3Payload::BucketConfigGetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        config: config_of(ctx, instance_id, bucket)?,
+        config: config_of(ctx, instance_id, &row)?,
     })
 }
 
@@ -251,8 +253,8 @@ pub(super) fn versioning_set(
     bucket: &str,
     enabled: bool,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
-    let now = config_of(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
+    let now = config_of(ctx, instance_id, &row)?;
     if !enabled && now.object_lock {
         return Err(refuse("lock_needs_versions", []));
     }
@@ -265,7 +267,7 @@ pub(super) fn versioning_set(
     let config = if !enabled && now.versioning == Versioning::Off.as_str() {
         now
     } else {
-        save(ctx, instance_id, bucket, |e, who| async move {
+        save(ctx, instance_id, &row, |e, who| async move {
             e.put_bucket_versioning(bucket, state, Some(&who)).await
         })?
     };
@@ -291,8 +293,8 @@ pub(super) fn lock_set(
     default: Option<&S3DefaultRetention>,
     confirm: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
-    let now = config_of(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
+    let now = config_of(ctx, instance_id, &row)?;
     let answer = |config| S3Payload::BucketLockSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -326,7 +328,7 @@ pub(super) fn lock_set(
             ));
         }
     }
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
+    let config = save(ctx, instance_id, &row, |e, who| async move {
         e.put_object_lock_config(bucket, wanted, Some(&who)).await
     })?;
     Ok(answer(config))
@@ -339,7 +341,7 @@ pub(super) fn cleanup_set(
     rules: &[S3CleanupRule],
     seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let mut names = BTreeSet::new();
     for (i, r) in rules.iter().enumerate() {
         if r.id.trim().is_empty() || r.id.len() > 255 || !names.insert(r.id.as_str()) {
@@ -378,7 +380,7 @@ pub(super) fn cleanup_set(
         Some(config)
     };
     let change = ConfigChange::Lifecycle(config);
-    let config = save_seen(ctx, instance_id, bucket, change, seen, "cleanup_changed")?;
+    let config = save_seen(ctx, instance_id, &row, change, seen, "cleanup_changed")?;
     Ok(S3Payload::BucketCleanupSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -393,7 +395,7 @@ pub(super) fn cors_set(
     rules: &[S3CorsRule],
     seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     for (i, r) in rules.iter().enumerate() {
         let page = |o: &String| {
             o == "*"
@@ -434,7 +436,7 @@ pub(super) fn cors_set(
         Some(config)
     };
     let change = ConfigChange::Cors(config);
-    let config = save_seen(ctx, instance_id, bucket, change, seen, "cors_changed")?;
+    let config = save_seen(ctx, instance_id, &row, change, seen, "cors_changed")?;
     Ok(S3Payload::BucketCorsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -449,17 +451,17 @@ pub(super) fn tags_set(
     tags: &[S3Pair],
     seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     if let Some(i) = tags.iter().position(|t| t.name.starts_with(SYSTEM_TAG)) {
         return Err(invalid_at("tags", i));
     }
-    let mut all = pairs(&config_of(ctx, instance_id, bucket)?.system_tags);
+    let mut all = pairs(&config_of(ctx, instance_id, &row)?.system_tags);
     all.extend(pairs(tags));
     tentaflow_s3::store::lock::validate_bucket_tags(&all)
         .map_err(|e| invalid_by_engine("tags", e))?;
     let all = (!all.is_empty()).then_some(all);
     let change = ConfigChange::Tags(all);
-    let config = save_seen(ctx, instance_id, bucket, change, seen, "tags_changed")?;
+    let config = save_seen(ctx, instance_id, &row, change, seen, "tags_changed")?;
     Ok(S3Payload::BucketTagsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -504,7 +506,7 @@ impl Access {
         instance_id: &str,
         row: &repo::DbS3Bucket,
     ) -> Result<Self, ProtocolError> {
-        let cfg = block_on(run.engine.bucket_config(&row.bucket))?.map_err(engine_err)?;
+        let cfg = on_bucket(row, run.engine.bucket_config(&row.bucket))?;
         Ok(Self {
             rows: repo::s3_acl_rows(&ctx.state.db, instance_id, &row.bucket_id).map_err(db_err)?,
             policy_is_public: cfg.policy.as_ref().is_some_and(|p| p.parsed.is_public()),
@@ -827,13 +829,11 @@ pub(super) fn access_set(
         // As `BucketPolicySet`: only those who may always repair a policy
         // that locks everybody out (plan 7.4).
         require(ctx, instance_id, "s3.admin")?;
-        block_on(run.engine.replace_bucket_policy(
-            bucket,
-            before.policy.as_deref(),
-            policy,
-            Some(&who),
-        ))?
-        .map_err(engine_err)?
+        on_bucket(
+            &row,
+            run.engine
+                .replace_bucket_policy(bucket, before.policy.as_deref(), policy, Some(&who)),
+        )?
         .ok_or_else(changed)?;
     }
     if before.rows != after {
@@ -850,14 +850,17 @@ pub(super) fn access_set(
         if !matches!(saved, Ok(true)) {
             if policy_changes {
                 // Back to what it was, unless somebody has changed it since.
-                let back = block_on(run.engine.replace_bucket_policy(
-                    bucket,
-                    policy,
-                    before.policy.as_deref(),
-                    Some(&who),
-                ))?;
+                let back = on_bucket(
+                    &row,
+                    run.engine.replace_bucket_policy(
+                        bucket,
+                        policy,
+                        before.policy.as_deref(),
+                        Some(&who),
+                    ),
+                );
                 if let Err(e) = back {
-                    tracing::error!("s3 {bucket}: the policy was not taken back: {e}");
+                    tracing::error!("s3 {bucket}: the policy was not taken back: {}", e.message);
                 }
             }
             return Err(saved.err().unwrap_or_else(changed));

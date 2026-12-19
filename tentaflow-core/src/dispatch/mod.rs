@@ -3260,7 +3260,13 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         }
         MessageBody::S3Body(p) => {
             use tentaflow_protocol::s3::S3Payload as S;
+            // A request for one bucket only goes by its own name.
+            let p = match p {
+                S::BoundRequest { request, .. } => request,
+                p => p,
+            };
             match p {
+                S::BoundRequest { .. } => "S3BoundRequest",
                 S::NodeStatusRequest { .. } => "S3NodeStatusRequest",
                 S::NodeStatusResponse { .. } => "S3NodeStatusResponse",
                 S::NodeSettingsSetRequest { .. } => "S3NodeSettingsSetRequest",

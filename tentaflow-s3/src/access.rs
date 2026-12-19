@@ -22,6 +22,7 @@ use crate::authz::{self, Caller, ConnInfo, Question};
 use crate::error::Error;
 use crate::platform::{Platform, Principal};
 use crate::policy::{Facts, Kind as PolicyKind, Policy};
+use crate::relay::UploadPlaces;
 use crate::store::Engine;
 use crate::sts;
 
@@ -31,10 +32,14 @@ use crate::sts;
 #[derive(Default)]
 pub struct AccessSlot {
     inner: Mutex<SlotData>,
+    /// The access check was reached: the signature is valid, or there is
+    /// none, and nothing more is read of the body before the rights are known.
+    checked: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default, Clone)]
 pub(crate) struct SlotData {
+    /// Only a key whose signature was verified.
     pub access_key: Option<String>,
     pub owner_id: Option<String>,
     pub operation: Option<String>,
@@ -47,9 +52,10 @@ pub(crate) struct SlotData {
     pub session_issued: Option<String>,
 }
 
-/// A request whose bucket another node keeps, with no answer from there. It
-/// runs here through the signature check only, with its body left out, and
-/// never reaches an operation ([`PlatformAccess`]).
+/// A request this node does not serve after all, mostly one whose bucket
+/// another node keeps, with no answer from there. It runs here through the
+/// signature check only, with its body left out, and never reaches an
+/// operation ([`PlatformAccess`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unserved {
     /// The node cannot be reached, or gave no answer.
@@ -57,6 +63,8 @@ pub(crate) enum Unserved {
     /// Too many requests of this client are in flight there, or the node
     /// has no room for one more.
     SlowDown,
+    /// The name belongs to another bucket than the one it was taken for.
+    Replaced,
 }
 
 impl Unserved {
@@ -76,6 +84,10 @@ impl Unserved {
             Self::SlowDown => s3s::S3Error::with_message(
                 s3s::S3ErrorCode::SlowDown,
                 "Too many requests in flight; please retry.",
+            ),
+            Self::Replaced => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::OperationAborted,
+                "The bucket of this name was replaced by another one; please retry.",
             ),
         }
     }
@@ -107,6 +119,29 @@ impl AccessSlot {
 
     pub(crate) fn snapshot(&self) -> SlotData {
         self.inner.lock().clone()
+    }
+
+    /// The key whose signature was verified; for a session its parent key.
+    pub(crate) fn caller(&self) -> Option<String> {
+        let g = self.inner.lock();
+        g.session_parent.clone().or_else(|| g.access_key.clone())
+    }
+
+    /// The signature of the request was checked; `key` is the one it has.
+    pub(crate) fn set_checked(&self, key: Option<&str>) {
+        self.checked
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(key) = key {
+            self.set_access_key(key.to_string());
+        }
+    }
+
+    /// Ends when the signature was not checked within `limit`.
+    pub(crate) async fn unchecked_for(&self, limit: std::time::Duration) {
+        tokio::time::sleep(limit).await;
+        if self.checked.load(std::sync::atomic::Ordering::Acquire) {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -322,7 +357,15 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
     if streaming || headers.contains_key("x-amz-security-token") {
         return Err(refuse());
     }
-    let signed_query = query_pairs(query).any(|(k, _)| {
+    if is_signed_link(query) {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
+/// Does the query sign the request, or try to?
+pub(crate) fn is_signed_link(query: Option<&str>) -> bool {
+    query_pairs(query).any(|(k, _)| {
         matches!(
             k.to_ascii_lowercase().as_str(),
             "x-amz-credential"
@@ -332,11 +375,7 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
                 | "awsaccesskeyid"
                 | "signature"
         )
-    });
-    if signed_query {
-        return Err(refuse());
-    }
-    Ok(())
+    })
 }
 
 fn query_pairs(query: Option<&str>) -> impl Iterator<Item = (String, String)> + '_ {
@@ -408,6 +447,7 @@ impl S3Access for PlatformAccess {
         let op = cx.s3_op().name().to_string();
         let slot = cx.extensions_mut().get::<Arc<AccessSlot>>().cloned();
         if let Some(slot) = &slot {
+            slot.set_checked(cx.credentials().map(|c| c.access_key.as_str()));
             let mut d = slot.inner.lock();
             d.operation = Some(op.clone());
             d.bucket = bucket.clone();
@@ -485,18 +525,13 @@ impl S3Access for PlatformAccess {
         if let (Some(slot), Some(p)) = (&slot, &caller.principal) {
             slot.inner.lock().owner_id = Some(p.owner_id.clone());
         }
-        // The signature is valid: this caller may know that the bucket
-        // cannot be reached. Anybody else is answered as for any bucket this
-        // node does not have.
-        if let (Some(u), Some(_)) = (unserved, &caller.principal) {
-            return Err(u.answer());
-        }
         let prefix = list_prefix(&op, query.as_deref());
         let q = Question {
             operation: &op,
             bucket: bucket.as_deref(),
             key: key.as_deref(),
             list_prefix: prefix.as_deref(),
+            away: unserved.is_some(),
             facts,
         };
         match authz::authorize_access(&self.engine, &caller, q).await {
@@ -515,7 +550,11 @@ impl S3Access for PlatformAccess {
                 return Err(s3_error!(InternalError));
             }
         }
-        // Its body was left out: it never gets as far as the operation.
+        // Only a caller with a valid signature and a key whose scope allows
+        // this bucket comes here and is told that it cannot be reached
+        // (audits S3-8-1 A-2, S3-8-1-3 W2); anybody else was answered as for
+        // any bucket this node does not have. The body was left out: the
+        // request never gets as far as the operation.
         if let Some(u) = unserved {
             return Err(u.answer());
         }
@@ -529,6 +568,14 @@ impl S3Access for PlatformAccess {
             if let Some(permit) = self.key_permit(&k) {
                 cx.extensions_mut().insert(permit?);
             }
+        }
+        // An upload passed on by another node.
+        if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {
+            let Some(place) = places.enter().await else {
+                tracing::warn!("s3: no place for one more upload from another node");
+                return Err(Unserved::SlowDown.answer());
+            };
+            cx.extensions_mut().insert(place);
         }
         cx.extensions_mut().insert(
             caller

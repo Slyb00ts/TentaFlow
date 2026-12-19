@@ -36,12 +36,18 @@ use super::{
 use crate::crypto::SettingsCipher;
 use crate::db::DbPool;
 
-fn read_err(e: impl std::fmt::Display) -> anyhow::Error {
-    anyhow!("provider account db read: {e}")
+/// The SQLite error stays in the chain: the sync materializer tells by it a
+/// database that does not answer from a row it refuses.
+fn read_err(e: impl Into<anyhow::Error>) -> anyhow::Error {
+    let e = e.into();
+    let message = format!("provider account db read: {e}");
+    e.context(message)
 }
 
-fn write_err(e: impl std::fmt::Display) -> anyhow::Error {
-    anyhow!("provider account db write: {e}")
+fn write_err(e: impl Into<anyhow::Error>) -> anyhow::Error {
+    let e = e.into();
+    let message = format!("provider account db write: {e}");
+    e.context(message)
 }
 
 const ACCOUNT_COLS: &str = "account_id, org_id, engine_id, display_name, scope, owner_user_id, \
@@ -1308,7 +1314,7 @@ fn write_credential(
 
     let material_enc = cipher
         .encrypt_bound(material, &super::credential_context(account_id))
-        .map_err(|e| write_err(format!("seal credential: {e}")))?;
+        .map_err(|e| anyhow!("seal credential: {e}"))?;
     tx.execute(
         "INSERT INTO provider_account_credentials \
            (account_id, revision, material_enc, material_sha256, provider_subject, expires_at, \
@@ -1427,7 +1433,7 @@ pub fn credential_material(
     };
     let plain = cipher
         .decrypt_bound(&stored, &super::credential_context(account_id))
-        .map_err(|e| read_err(format!("open credential: {e}")))?;
+        .map_err(|e| anyhow!("open credential: {e}"))?;
     Ok(Some(plain.value))
 }
 
@@ -1672,7 +1678,7 @@ pub fn publishable_credentials(
                 &row.material_enc,
                 &super::credential_context(&row.account_id),
             )
-            .map_err(|e| read_err(format!("open credential: {e}")))?
+            .map_err(|e| anyhow!("open credential: {e}"))?
             .value;
         out.push(PublishableCredential {
             account_id: row.account_id,

@@ -17,6 +17,7 @@ const { installFoldTable, foldTableInstalled } = await import('/js/sdk-runtime/c
 const wasm = await codecReady;
 if (!foldTableInstalled()) installFoldTable(wasm.foldTable());
 
+await import('./tf-modal.js');
 const { TfCommandPalette, isPaletteChord } = await import('./tf-command-palette.js');
 const { registerPaletteProvider, paletteProviders, clearPaletteScope } = await import('/js/lib/palette-registry.js');
 
