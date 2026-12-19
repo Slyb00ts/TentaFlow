@@ -159,6 +159,10 @@ class TfSegmented extends HTMLElement {
     this._labelEl.hidden = !label;
     if (label) this._container.setAttribute('aria-labelledby', this._labelEl.id);
     else this._container.removeAttribute('aria-labelledby');
+    // A control whose name stands outside of it passes it as `aria-label`.
+    const name = label ? '' : this.getAttribute('aria-label');
+    if (name) this._container.setAttribute('aria-label', name);
+    else this._container.removeAttribute('aria-label');
     this._container.classList.toggle('tf-segmented-sm', size === 'sm');
     this._container.classList.toggle('tf-segmented-md', size === 'md');
     this._container.classList.toggle('tf-segmented-xs', size === 'xs');
