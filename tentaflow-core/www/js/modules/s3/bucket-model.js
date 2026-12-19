@@ -35,7 +35,35 @@ export function nodeOf(nodeId, store) {
   const host = (store.hosts || []).find((h) => h.nodeId === nodeId);
   const known = Boolean(address || host);
   const free = host?.freeBytes == null ? null : Number(host.freeBytes);
-  return { name: address?.name || '', known, free, down: known && (host?.online === false || address?.running === false) };
+  // `encrypted`, `not_encrypted`, `unknown`; null when the console was not told (not an administrator, or an older node).
+  const encryption = host?.volumeEncryption || null;
+  return { name: address?.name || '', known, free, encryption, down: known && (host?.online === false || address?.running === false) };
+}
+
+/** A limit no disk can hold: more than is used now and free on the node together. */
+export const overFree = (limit, used, free) => Boolean(limit) && free != null && limit > (used || 0) + free;
+
+/** Kinds of data that hold patients' data: they belong on a node whose disk is encrypted. */
+export const PATIENT_KINDS = ['dicom', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver'];
+
+/**
+ * Where a new bucket goes: `{ nodeId, say, warn }`. `chosen` is the node the
+ * person picked, '' for "wybierz za mnie". For patients' data "wybierz za
+ * mnie" means the encrypted disk with the most room; when no disk is known
+ * to be encrypted, or the picked one is not, it is said, not hidden. `nodes`
+ * are `[{ id, name, free, encryption }]` of the nodes that answer.
+ */
+export function placeOf(nodes, kind, chosen) {
+  const told = nodes.some((n) => n.encryption);
+  if (!PATIENT_KINDS.includes(kind) || !told) return { nodeId: chosen || null, say: '', warn: '' };
+  if (chosen) {
+    const n = nodes.find((x) => x.id === chosen);
+    if (!n || n.encryption === 'encrypted') return { nodeId: chosen, say: '', warn: '' };
+    return { nodeId: chosen, say: '', warn: T(n.encryption === 'not_encrypted' ? 'bucket.node_plain' : 'bucket.node_unsure', { name: n.name }) };
+  }
+  const safe = nodes.filter((n) => n.encryption === 'encrypted').sort((a, b) => (b.free ?? -1) - (a.free ?? -1));
+  if (!safe.length) return { nodeId: null, say: '', warn: T('bucket.node_none_encrypted') };
+  return { nodeId: safe[0].id, say: T('bucket.node_goes', { name: safe[0].name }), warn: '' };
 }
 
 const isSilent = (info, store, away) => nodeOf(info.homeNode, store).down || away.some((n) => n.nodeId === info.homeNode);

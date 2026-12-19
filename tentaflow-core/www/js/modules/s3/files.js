@@ -33,6 +33,8 @@ export function filesSection(ctx, view, first, page) {
   let dragging = 0;
   /** Sent files that the list does not show yet. */
   let arriving = 0;
+  /** Sends that met a file of somebody else under their name; each makes the page read anew once. */
+  const met = new Set();
   const place = { instanceId: ctx.api.instanceId, bucket: bucket.name, prefix };
   const at = (role) => ctx.body.querySelector(`[data-role="${role}"]`);
   const canRead = () => allowedAt(bucket.rights.read, prefix);
@@ -166,7 +168,7 @@ export function filesSection(ctx, view, first, page) {
     if (i.state === 'failed') {
       return `<div class="s3p-send" role="group">${ico('alert', 'is-err')}${main}<div class="s3p-sub" role="alert">${esc(errorText(i.error))}</div></div><div class="s3p-act">${i.plan ? btn(T('send.again'), { act: 'send-go', id: i.id, size: 'sm', icon: 'refresh' }) : ''}${btn('', { act: 'send-cancel', id: i.id, size: 'sm', variant: 'ghost', icon: 'close', aria: T('send.forget_what', { name: i.name }), title: T('send.forget') })}</div></div>`;
     }
-    return `<div class="s3p-send" role="group">${ico('upload')}${main}<div class="s3p-sub" data-sent="${i.id}"></div>${i.restarted ? `<div class="s3p-sub">${esc(T('send.restarted'))}</div>` : ''}${bar(0, 'accent', { id: i.id })}</div>${btn(T('send.cancel'), { act: 'send-cancel', id: i.id, size: 'sm', variant: 'ghost', aria: T('send.cancel_what', { name: i.name }) })}</div>`;
+    return `<div class="s3p-send" role="group">${ico('upload')}${main}<div class="s3p-sub" data-sent="${i.id}"></div>${i.restarted ? `<div class="s3p-sub">${esc(T('send.restarted'))}</div>` : ''}${bar(0, 'accent', { id: i.id })}</div>${btn(T('send.cancel'), { act: 'send-cancel', id: i.id, size: 'sm', aria: T('send.cancel_what', { name: i.name }) })}</div>`;
   }
 
   function drawSends() {
@@ -178,6 +180,13 @@ export function filesSection(ctx, view, first, page) {
     const asks = open.filter((i) => i.state === 'exists' || i.state === 'failed');
     const shown = [...asks, ...open.filter((i) => !asks.includes(i))].slice(0, TRANSFERS_SHOWN);
     const rows = shown.map((i) => ({ key: sendKey(i), html: sendHtml(i) }));
+    // A file that came under the same name meanwhile: the list and the room show it, not what was there at the opening.
+    const came = open.filter((i) => i.state === 'exists' && i.there?.met && !met.has(i.id));
+    if (came.length) {
+      for (const i of came) met.add(i.id);
+      page.changed();
+      if (list && at('list')) load();
+    }
     const existing = open.filter((i) => i.state === 'exists').length;
     const replaceable = open.filter(canReplace).length;
     if (existing > 1) rows.unshift({ key: `all:${existing}:${replaceable}`, html: `<div class="s3p-act">${replaceable > 1 ? btn(T('send.replace_all', { n: replaceable }), { act: 'send-all', size: 'sm' }) : ''}${btn(T('send.skip_all'), { act: 'skip-all', size: 'sm', variant: 'ghost' })}</div>` });

@@ -100,8 +100,34 @@ export const errorBox = (err, actions = '') => `<div class="tb-window-error" rol
 /** A line above the content that says what to reckon with. */
 export const warning = (message) => `<div class="s3p-warning" role="status">${ico('warning')}<span>${esc(message)}</span></div>`;
 
-/** "Somebody was first": what they changed, one sentence each, and what happens with the change made here. */
-export const metBox = (title, lines, then) => `<div class="tb-window-error" role="alert">${ico('info')}<div><div><b>${esc(title)}</b></div>${lines.map((s) => `<div>${esc(s)}</div>`).join('')}<div>${esc(then)}</div></div></div>`;
+/** Why a button cannot be pressed now, as text beside it: a phone has no tooltip, and not every reader of the screen says one. */
+export const whyOff = (reasons) => {
+  const said = [...new Set(reasons.filter(Boolean))];
+  return said.length ? `<div class="s3p-why">${said.map((s) => `<span>${esc(s)}</span>`).join('')}</div>` : '';
+};
+
+const lines = (all) => (all.length ? `<ul class="s3p-met-list">${all.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : '');
+
+/**
+ * "Somebody was first", honestly: what they changed (`theirs`), where both
+ * changed the same thing a choice between the two values (`clashes`:
+ * `[{ id, what, theirs, mine, chosen }]`, radio groups `clash-<id>`), what a
+ * save will leave (`result`, in `data-role="met-result"`), and what to do
+ * (`then`). Nothing failed, so it is not drawn as an error.
+ */
+export const meetingBox = ({ title, theirs = [], clashes = [], result = [], lost = '', then }) => `<div class="s3p-met" role="status">${ico('info')}<div class="stack">
+  <div><b>${esc(title)}</b></div>
+  ${theirs.length ? `<div>${esc(T('met.theirs'))}${lines(theirs)}</div>` : ''}
+  ${clashes.map((c) => `<div>${esc(T('met.both', { what: c.what }))}${radios(`clash-${c.id}`, '', c.chosen || '', [['theirs', T('met.keep_theirs', { value: c.theirs })], ['mine', T('met.keep_mine', { value: c.mine })]])}</div>`).join('')}
+  ${lost}
+  <div data-role="met-result">${resultHtml(result)}</div>
+  <div>${esc(then)}</div></div></div>`;
+
+/** "Po zapisie będzie tak:" and the lines. */
+export const resultHtml = (result) => (result.length ? `<div>${esc(T('met.result'))}${lines(result)}</div>` : '');
+
+/** The choices made in a meeting box: `{ [id]: 'mine' | 'theirs' | '' }`. */
+export const choicesIn = (box, clashes) => Object.fromEntries(clashes.map((c) => [c.id, box.querySelector(`[data-role="clash-${c.id}"]`)?.value || '']));
 
 // ---- copying ----
 
@@ -132,6 +158,15 @@ export const retyped = (w, name) => {
 // ---- windows ----
 
 let openerAct;
+let touch = null;
+/** The close button keeps its 13 px dot, but a finger may hit 44 px round it. */
+function touchSheet() {
+  if (!touch) {
+    touch = new CSSStyleSheet();
+    touch.replaceSync('@media (max-width: 767px), (pointer: coarse) { .tf-window-controls { margin-right: 4px; } .tf-window-control::after { content: ""; position: absolute; inset: -15.5px; border-radius: 50%; } }');
+  }
+  return touch;
+}
 /** After this long a window says that its change is still on the way. */
 const SLOW_MS = 2000;
 const focusable = (el) => el?.querySelector?.('button:not([disabled]), input:not([disabled]), a[href]') || el;
@@ -155,7 +190,7 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
   el.innerHTML = `<div slot="body" class="stack"><div data-role="met"></div><div class="stack" data-role="content">${body}</div>
     <div class="s3p-loading" role="status" data-role="busy" hidden><tf-spinner></tf-spinner><span>${esc(T('common.working'))}</span></div>
     <div class="tb-window-error" role="alert" data-role="error" hidden>${ico('alert')}<div data-role="error-text"></div></div>
-    <div class="tb-window-error" role="alert" data-role="discard" hidden>${ico('alert')}<div>${esc(T('common.discard'))}</div></div></div>
+    <div class="s3p-met" role="alert" data-role="discard" hidden>${ico('alert')}<div class="stack"><div>${esc(T('common.discard'))}</div><div class="s3p-act">${btn(T('leave.drop'), { variant: 'danger', act: 'discard-yes' })}${btn(T('common.discard_back'), { act: 'discard-no' })}</div></div></div></div>
     <div slot="footer" data-role="footer">${footer}</div>`;
   let busy = false;
   let gone = false;
@@ -240,6 +275,8 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
     const { act } = b.dataset;
     if (act === 'copy') { copyText(b.closest('.s3p-copy').querySelector('tf-input').value); return; }
     if (act === 'cancel') { el.close(); return; }
+    if (act === 'discard-yes') { el.close(true); return; }
+    if (act === 'discard-no') { w.role('discard').hidden = true; focusable(w.role('content'))?.focus?.(); return; }
     if (on[act]) w.run(() => on[act](w, b));
   });
   el.addEventListener('keydown', (e) => {
@@ -249,6 +286,8 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
     if (main) { e.preventDefault(); main.click(); }
   });
   document.body.append(el);
+  // The window draws its close button in its own shadow, where this page's styles do not reach: 44 px for a finger there too.
+  if (el.shadowRoot && typeof CSSStyleSheet === 'function') el.shadowRoot.adoptedStyleSheets = [...el.shadowRoot.adoptedStyleSheets, touchSheet()];
   wire?.(w);
   w.sync();
   return w;

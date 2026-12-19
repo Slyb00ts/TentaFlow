@@ -2,15 +2,17 @@
 //
 // A change is remembered as what it does (this person gets that right), not
 // as the new list. When somebody else has saved in the meantime the list is
-// read again, the window shows what they changed, and the same change is
-// saved on top of it: nobody's work is lost (S3-7-KOMUNIKATY.md, `access_changed`).
+// read again and the window shows what they changed and what a second save
+// will leave. Where both changed the same person in the same place, the
+// window shows both and the person chooses: nothing is given back or taken
+// away without them seeing it (S3-7-KOMUNIKATY.md, `access_changed`).
 
 import { T, fmtList, folderPath, folderShown, isOddFolder, tailOf, twins } from '/js/modules/s3/format.js';
 import { brokenRules, reasonCode } from '/js/modules/s3/errors.js';
-import { accessRows, changeAccess, changedRows, isPattern, rowsAt } from '/js/modules/s3/access-model.js';
+import { accessRows, changeAccess, changedRows, changeWithout, isNoChange, isPattern, placeOfRow, placesOf, policyLoss, rowsAfter, rowsAt } from '/js/modules/s3/access-model.js';
 import { nowText } from '/js/modules/s3/rights.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
-import { GO, btn, cancelBtn, chip, closeBtn, common, disclosure, emptyState, esc, fillTable, finds, goCell, hint, ico, input, loading, mark, metBox, openWindow, radios, seg, spacer, table, text } from '/js/modules/s3/ui.js';
+import { GO, btn, cancelBtn, chip, choicesIn, closeBtn, common, disclosure, emptyState, esc, fillTable, finds, goCell, hint, ico, input, loading, mark, meetingBox, openWindow, radios, resultHtml, seg, spacer, table, text } from '/js/modules/s3/ui.js';
 import { whoBox } from '/js/modules/s3/who-box.js';
 import { escapeAttr } from '/js/utils.js';
 
@@ -22,7 +24,9 @@ export const programsOf = (keys) => keys.filter((k) => k.kind === 'service' && k
 
 const whoText = (r) => {
   if (r.kind === 'rule') return r.who.includes('*') ? T('who.everybody') : T('who.rule');
-  return r.name || T('who.gone');
+  if (r.name) return r.name;
+  // The name is not known because the list of people may not be read, not because the account is gone.
+  return r.hidden ? T('who.hidden', { kind: T(`who.${TYPES.includes(r.type) ? r.type : 'other'}`), tail: tailOf(r.subjectId || r.login || '') }) : T('who.gone');
 };
 const kindText = (r) => {
   if (r.kind === 'rule') return T('who.rule_kind');
@@ -39,8 +43,17 @@ export function levelWords(r) {
 const whereText = (r) => (r.kind === 'rule' ? T('where.rule') : r.folder ? T('where.folder', { name: folderShown(r.folder) }) : T('where.bucket'));
 const rowText = (r) => `${whoText(r)}: ${levelWords(r)}, ${whereText(r)}`;
 
-/** What somebody else changed, one sentence each. */
-const differences = (before, after) => changedRows(before, after).map(({ before: b, after: a }) => (!b ? T('access.added', { row: rowText(a) }) : !a ? T('access.removed', { row: rowText(b) }) : T('access.now_is', { row: rowText(a) })));
+/** One difference between two lists, as a sentence. */
+const differenceText = ({ before: b, after: a }) => (!b ? T('access.added', { row: rowText(a) }) : !a ? T('access.removed', { row: rowText(b) }) : T('access.now_is', { row: rowText(a) }));
+/** What one person may do in one place, in words. */
+const levelAt = (rows, place) => {
+  const here = rows.filter((r) => (r.kind === 'grant' || r.kind === 'folder') && placeOfRow(r) === place);
+  return here.length ? here.map(levelWords).join(', ') : T('met.no_access');
+};
+/** The other rows of the same person: "ma też: czytanie, folder badania/2026". */
+const sameSubject = (a, b) => a.id !== b.id && a.type === b.type && (a.subjectId && b.subjectId ? a.subjectId === b.subjectId : a.login === b.login);
+const otherRows = (rows, r) => (r.kind === 'grant' || r.kind === 'folder' ? rows.filter((o) => (o.kind === 'grant' || o.kind === 'folder') && sameSubject(o, r)) : []);
+const placeWords = (rows) => rows.map((o) => `${levelWords(o)}, ${whereText(o)}`).join('; ');
 
 export function accessSection(ctx, view, first, page) {
   const name = first.name;
@@ -62,11 +75,15 @@ export function accessSection(ctx, view, first, page) {
       el('search').addEventListener('search', (e) => { query = e.detail.value || ''; at = 1; draw(); });
       el('rows').addEventListener('page-change', (e) => { at = e.detail.page; draw(); });
     }
-    const found = rows.filter((r) => finds(query, whoText(r), kindText(r))).sort((a, b) => order[a.kind] - order[b.kind] || whoText(a).localeCompare(whoText(b)));
+    // The rows of one person stand together: the whole bucket first, then the folders.
+    const rank = (r) => (r.kind === 'owner' ? 0 : r.kind === 'rule' ? 2 : 1);
+    const found = rows.filter((r) => finds(query, whoText(r), kindText(r)))
+      .sort((a, b) => rank(a) - rank(b) || whoText(a).localeCompare(whoText(b)) || a.type.localeCompare(b.type) || (a.folder || '').localeCompare(b.folder || '') || order[a.kind] - order[b.kind]);
     const doubled = twins(rows.filter((r) => r.kind === 'grant' && r.type === 'key').map((r) => r.name));
     at = fillTable(el('rows'), found.map((r) => {
       const tail = r.kind === 'grant' && r.type === 'key' && doubled.has(r.name) ? `, ${tailOf(r.subjectId)}` : '';
-      const who = `<span>${esc(kindText(r) + tail)}</span>`;
+      const also = otherRows(rows, r);
+      const who = `<span>${esc(kindText(r) + tail)}</span>${also.length ? `<span>${esc(T('access.also', { list: placeWords(also) }))}</span>` : ''}`;
       const opens = r.kind !== 'owner';
       return {
         who: `<div class="s3p-cell">${opens ? `<a role="button" tabindex="0" data-open="${escapeAttr(r.id)}">${esc(whoText(r))}</a>` : `<b>${esc(whoText(r))}</b>`}${who}</div>`,
@@ -88,28 +105,76 @@ export function accessSection(ctx, view, first, page) {
 
   /**
    * Saves one change of an open window on the list the window was opened
-   * with (`held`). `change(rows)` gives `{ remove, put }`. Answers whether it
-   * was saved; when somebody else was first, the window shows their changes,
-   * holds their list from then on, and the next press saves on top of it.
+   * with (`held`). `change(rows)` gives `{ remove, put }`. Answers `true`
+   * when it was saved, `kept` when nothing is left to save because the
+   * person chose the other person's change, `false` when somebody else was
+   * first: the window then shows what a second press will save.
    */
   async function save(w, held, change) {
+    const plan = changeWithout(change(held.rows), given(held));
+    if (held.clashes && isNoChange(plan)) return 'kept';
     try {
-      await ctx.api.slow('BucketAccessSet', { bucket: name, revision: held.access.revision, ...changeAccess(held.access, name, change(held.rows)) });
+      await ctx.api.slow('BucketAccessSet', { bucket: name, revision: held.access.revision, ...changeAccess(held.access, name, plan) });
       return true;
     } catch (err) {
       if (reasonCode(err) !== 'access_changed') throw err;
-      const before = held.rows;
-      Object.assign(held, hold(await ctx.api.access(name)));
-      w.met(metBox(T('access.met'), differences(before, held.rows), T('access.met_again')));
+      meet(w, held, change, await ctx.api.access(name));
       return false;
     }
   }
+
+  /**
+   * Somebody else saved first. The change made here is laid on what is
+   * there now. Their change of the same person in the same place is not
+   * overwritten and not lost: both are shown, and the person chooses.
+   */
+  function meet(w, held, change, now) {
+    const [base, baseAccess] = [held.rows, held.access];
+    const nowRows = accessRows(now, name);
+    const theirs = changedRows(base, nowRows);
+    const theirPlaces = new Set(theirs.map((c) => placeOfRow(c.after || c.before)));
+    const mine = change(base);
+    const minePlaces = placesOf(mine);
+    const mineRows = rowsAfter(baseAccess, name, mine);
+    const clashes = [...minePlaces].filter((place) => theirPlaces.has(place)).map((place, i) => {
+      const row = theirs.map((c) => c.after || c.before).find((r) => placeOfRow(r) === place);
+      return { id: String(i), place, what: `${whoText(row)}, ${whereText(row)}`, theirs: levelAt(nowRows, place), mine: levelAt(mineRows, place), chosen: '' };
+    });
+    Object.assign(held, hold(now));
+    held.clashes = clashes;
+    const result = () => {
+      const open = new Set(clashes.filter((k) => !k.chosen).map((k) => k.place));
+      const theirsKept = given(held);
+      return changedRows(base, rowsAfter(now, name, changeWithout(change(nowRows), theirsKept))).filter((c) => !open.has(placeOfRow(c.after || c.before))).map((c) => {
+        const place = placeOfRow(c.after || c.before);
+        const by = theirPlaces.has(place) && (!minePlaces.has(place) || theirsKept.has(place)) ? 'met.by_theirs' : 'met.by_mine';
+        return T(by, { line: differenceText(c).replace(/\.$/, '') });
+      });
+    };
+    w.met(meetingBox({ title: T('access.met'), theirs: theirs.map(differenceText), clashes, result: result(), then: T(clashes.length ? 'met.then_choose' : 'met.then') }));
+    const box = w.role('met');
+    box.onchange = () => {
+      const chosen = choicesIn(box, clashes);
+      for (const k of clashes) k.chosen = chosen[k.id];
+      box.querySelector('[data-role="met-result"]').innerHTML = resultHtml(result());
+      w.sync();
+    };
+  }
+  /** A choice is still to be made after a meeting. */
+  const undecided = (held) => Boolean(held.clashes?.some((k) => !k.chosen));
+  /** The places where the person chose to keep the other person's change. */
+  const given = (held) => new Set((held.clashes || []).filter((k) => k.chosen === 'theirs').map((k) => k.place));
 
   const saved = async (w, message) => {
     w.close();
     ctx.said(message);
     // The person may have changed what they themselves may do here.
     await page.changed();
+  };
+  /** What a press of the main button ended with. */
+  const ended = async (w, outcome, message) => {
+    if (outcome === 'kept') await saved(w, T('met.kept_theirs'));
+    else if (outcome) await saved(w, message);
   };
 
   const LEVEL_OPTIONS = [['read', 'grant.read', 'grant.read_hint'], ['write', 'grant.write', 'grant.write_hint'], ['full', 'grant.full', 'grant.full_hint'], ['deny', 'grant.deny', 'grant.deny_hint']];
@@ -154,10 +219,14 @@ export function accessSection(ctx, view, first, page) {
     let who = null;
     const taken = (w, all = held.rows) => (who.picked ? rowsAt(all, who.picked, folderOf(w, type)) : []);
     const line = (w, message) => { w.role('now').textContent = message; };
+    /** The access the one chosen has in the chosen place already, when it is exactly what the window says. */
+    const already = (w) => { const there = taken(w); return there.length === 1 && there[0].level === w.role('level').value; };
     /** One person has one entry for one place: which one goes is said, and the button no longer says "add". */
     const showTaken = (w) => {
       const there = taken(w);
-      w.role('takes').textContent = there.length ? T('access.replaces', { row: there.map(rowText).join('; ') }) : '';
+      const same = already(w);
+      w.role('same').textContent = same ? T('access.same', { name: who.picked.name }) : '';
+      w.role('takes').textContent = there.length && !same ? T('access.replaces', { row: there.map(rowText).join('; ') }) : '';
       const label = T(there.length ? 'access.change' : 'access.add_do');
       if (w.role('footer').dataset.label !== label) {
         w.role('footer').dataset.label = label;
@@ -179,7 +248,7 @@ export function accessSection(ctx, view, first, page) {
     openWindow({
       title: T('access.add'), subtitle: name, icon: 'users',
       body: `<div class="field"><label>${esc(T('access.col_who'))}</label>${seg('type', T('access.col_who'), types.map((t) => [t, T(`who.tab_${t}`)]), type)}<tf-combobox data-role="subject" clearable></tf-combobox><div class="s3p-hint" data-role="now" aria-live="polite"></div></div>
-        ${levelField('read')}${placeField(null)}<div class="s3p-hint is-warn" data-role="takes" aria-live="polite"></div>`,
+        ${levelField('read')}${placeField(null)}<div class="s3p-hint" data-role="same" aria-live="polite"></div><div class="s3p-hint is-warn" data-role="takes" aria-live="polite"></div>`,
       footer: cancelBtn() + btn(T('access.add_do'), { variant: 'primary', act: 'save', main: true }),
       wire(w) {
         const box = w.role('subject');
@@ -189,19 +258,29 @@ export function accessSection(ctx, view, first, page) {
           syncFields(w, type);
           showTaken(w);
         };
-        who = whoBox(box, { api: ctx.api, programs, say: (message) => line(w, message), onPick(subject) { if (subject) say(w, subject); showTaken(w); } });
+        who = whoBox(box, { api: ctx.api, programs, say: (message) => line(w, message), onPick(subject) {
+          if (subject) {
+            say(w, subject);
+            // Somebody with access here starts from what they have: "replaces" is then said only of a real change.
+            const there = taken(w);
+            if (there.length === 1 && ['read', 'write', 'full', 'deny'].includes(there[0].level)) { w.role('level').value = there[0].level; syncFields(w, type); }
+          }
+          showTaken(w);
+        } });
+        w.role('level').addEventListener('change', () => showTaken(w));
         w.role('type').addEventListener('change', (e) => { e.stopPropagation(); type = e.detail.value; start(); });
         start();
         wirePlace(w, () => type, () => showTaken(w));
       },
-      ready: (w) => Boolean(who?.picked) && folderFits(w, type),
+      ready: (w) => Boolean(who?.picked) && folderFits(w, type) && !already(w) && !undecided(held),
       dirty: () => Boolean(who.picked),
       onClosed: () => who.stop(),
       on: {
         async save(w) {
           const { picked } = who;
           const put = { subject: picked, level: w.role('level').value, folder: folderOf(w, type) };
-          if (await save(w, held, (all) => ({ remove: taken(w, all), put }))) await saved(w, T('access.added_done', { name: picked.name }));
+          const outcome = await save(w, held, (all) => ({ remove: taken(w, all), put }));
+          if (outcome) await ended(w, outcome, T('access.added_done', { name: picked.name }));
           else showTaken(w);
         },
       },
@@ -228,7 +307,7 @@ export function accessSection(ctx, view, first, page) {
       title: T('access.change'), subtitle: T('access.of_in', { name: whoText(row), bucket: name }), icon: 'users',
       body: `${row.level === 'mixed' ? text(T('access.mixed', { what: levelWords(row) })) : ''}${locked ? text(T('where.admin_only')) : ''}
         <div class="stack" data-role="fields"${fixed || locked ? ' hidden' : ''}>${levelField(level)}${placeField(row.folder)}<div class="s3p-hint is-warn" data-role="takes" aria-live="polite"></div></div>
-        ${fixed ? text(T('access.gone_only_remove')) : ''}${type === 'user' && !locked ? hint(T('access.remove_hint')) : ''}`,
+        ${fixed ? text(T('access.gone_only_remove')) : ''}${type === 'user' && !locked ? hint(T('access.remove_hint')) : ''}${!locked && otherRows(held.rows, row).length ? hint(T('access.stays', { list: placeWords(otherRows(held.rows, row)) })) : ''}`,
       footer: (locked ? '' : btn(T('access.remove'), { variant: 'ghost', act: 'remove' })) + spacer + cancelBtn(locked ? common('close') : undefined) + (fixed || locked ? '' : btn(common('save'), { variant: 'primary', act: 'save', main: true })),
       wire(w) {
         syncFields(w, type);
@@ -239,16 +318,17 @@ export function accessSection(ctx, view, first, page) {
           w.role('takes').textContent = others.length ? T(moved(w) ? 'access.replaces' : 'access.beside', { row: others.map(rowText).join('; ') }) : '';
         });
       },
-      ready: (w) => changed(w) && w.role('level').value !== '' && folderFits(w, type),
+      ready: (w) => (changed(w) || Boolean(held.clashes)) && w.role('level').value !== '' && folderFits(w, type) && !undecided(held),
       dirty: changed,
       on: {
         async save(w) {
           const put = { subject, ...asked(w) };
           const change = (all) => ({ remove: [...all.filter((r) => r.id === row.id), ...(moved(w) ? beside(w, all) : [])], put });
-          if (await save(w, held, change)) await saved(w, T('access.saved', { name: row.name }));
+          await ended(w, await save(w, held, change), T('access.saved', { name: row.name }));
         },
         async remove(w) {
-          if (await save(w, held, (all) => ({ remove: all.filter((r) => r.id === row.id) }))) await saved(w, T('access.removed_done', { name: whoText(row) }));
+          // Taking the access away is a decision of its own: it is made on what is there now, shown above.
+          await ended(w, await save(w, held, (all) => ({ remove: all.filter((r) => r.id === row.id) })), T('access.removed_done', { name: whoText(row) }));
         },
       },
     });
@@ -323,9 +403,14 @@ export async function openPolicy(ctx, bucket, { onSaved }) {
           await ctx.api.slow('BucketAccessSet', { bucket: bucket.name, revision: access.revision, grants: access.grants, policy });
         } catch (err) {
           if (reasonCode(err) !== 'access_changed') throw err;
-          // The text stays as it was typed; what is there now stands above it to compare.
+          // The text stays as it was typed; what a second save would cost is named rule by rule.
+          const base = access.policy;
           access = await ctx.api.access(bucket.name);
-          w.met(`<div class="tb-window-error" role="alert">${ico('info')}<div><div><b>${esc(T('access.met'))}</b></div>${disclosure(T('policy.theirs'), `<div class="s3-tech"><code>${esc(access.policy ? pretty(access.policy) : T('common.none'))}</code></div>`, { open: true })}<div>${esc(T('policy.met_again'))}</div></div></div>`);
+          const loss = policyLoss(base, typed(w), access.policy);
+          const code = (list) => `<div class="s3-tech"><code>${esc(list.join('\n'))}</code></div>`;
+          const lost = !loss ? `<div>${esc(T('policy.unreadable'))}</div>`
+            : `${loss.lost.length ? `<div>${esc(T('policy.lost', { n: loss.lost.length }))}${code(loss.lost)}</div>` : ''}${loss.back.length ? `<div>${esc(T('policy.back', { n: loss.back.length }))}${code(loss.back)}</div>` : ''}${!loss.lost.length && !loss.back.length ? `<div>${esc(T('policy.nothing_lost'))}</div>` : ''}`;
+          w.met(meetingBox({ title: T('access.met'), lost: lost + disclosure(T('policy.theirs'), `<div class="s3-tech"><code>${esc(access.policy ? pretty(access.policy) : T('common.none'))}</code></div>`), then: T('policy.met_again') }));
           return;
         }
         w.close();
@@ -386,7 +471,9 @@ export async function openRepair(ctx, bucket) {
     const ownerKey = keys.find((k) => k.subject === owner);
     const ownerName = ownerKey?.name || people.user.find((u) => `user:${u.id}` === owner)?.name || '';
     const back = accessRows({ owner, ownerName, grants, names: [...directory.users, ...directory.groups, ...people.key].map((s) => ({ subjectType: s.type, subjectId: s.id, name: s.name, members: s.members ?? null })), policy: null }, bucket)
-      .filter((r) => r.level !== 'deny');
+      .filter((r) => r.level !== 'deny')
+      .map((r) => (r.kind === 'owner' ? { ...r, subjectId: owner.replace(/^[a-z]+:/, '') } : r))
+      .map((r) => ({ ...r, hidden: !directory.known && r.type !== 'key' }));
     broken = true;
     const icons = { user: 'user', group: 'users', key: 'key' };
     w.role('who').innerHTML = `<div class="stack">${text(T('repair.broken'))}${text(T('repair.gets_back'))}

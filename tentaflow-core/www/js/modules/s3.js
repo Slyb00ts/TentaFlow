@@ -13,7 +13,7 @@ import { patchHtml } from '/js/lib/dom-patch.js';
 import { createRefresher } from '/js/lib/refresh.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { createApi, readDirectory, readProjects } from '/js/modules/s3/api.js';
-import { errorText, reasonCode } from '/js/modules/s3/errors.js';
+import { errorText, reasonCode, viewerIsAdmin, viewerRunsPlatform } from '/js/modules/s3/errors.js';
 import { T } from '/js/modules/s3/format.js';
 import { TABS, parseRoute, routeParams, href } from '/js/modules/s3/routes.js';
 import { createUploads } from '/js/modules/s3/uploads.js';
@@ -131,13 +131,16 @@ function createShell(root, instance, all) {
     async store(fresh = false) {
       if (fresh) shared.delete('store');
       return once('store', async () => {
-        const [hosts, overview] = await Promise.all([api.hosts(), api.overview()]);
+        const [hosts, overview, me] = await Promise.all([api.hosts(), api.overview(), ctx.me().catch(() => null)]);
+        viewerIsAdmin(hosts !== null);
+        viewerRunsPlatform(Boolean(me?.platform));
         return { admin: hosts !== null, hosts: hosts || [], addresses: overview.addresses, pathStyle: overview.pathStyle };
       });
     },
     me: () => once('me', async () => {
       const me = await ApiBinary.one('authMeRequest');
-      return { id: uuidFromBytes(me.userId), login: me.username };
+      // An administrator of the platform also opens Mesh, where a silent node is looked at.
+      return { id: uuidFromBytes(me.userId), login: me.username, platform: String(me.role || '').toLowerCase() === 'admin' };
     }),
     directory: () => once('directory', readDirectory),
     projects: () => once('projects', readProjects),

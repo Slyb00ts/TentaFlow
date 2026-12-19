@@ -142,6 +142,8 @@ export async function readDirectory() {
   const ask = (kind) => ApiBinary.action(kind).catch(() => null);
   const [users, groups] = await Promise.all([ask('iamListUsersRequest'), ask('iamListGroupsRequest')]);
   return {
+    // Without the right to read the list of people their names are not known; they are not gone.
+    known: Boolean(users && groups),
     users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username })),
     groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: g.name, members: Number(g.memberCount) })),
   };

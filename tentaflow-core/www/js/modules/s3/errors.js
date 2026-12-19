@@ -44,6 +44,15 @@ export function reasonCode(err) {
 /** The access rules of a bucket do not read: the one refusal that has a repair. */
 export const brokenRules = (err) => reasonCode(err) === 'settings_unreadable' && err.reason.params?.part === 'policy';
 
+/** Whether the person runs the store: only they are told which node is silent. */
+let admin = false;
+export const viewerIsAdmin = (yes) => { admin = Boolean(yes); };
+/** Whether the person runs the platform too: only they can open Mesh and look at the node. */
+let platform = false;
+export const viewerRunsPlatform = (yes) => { platform = Boolean(yes); };
+/** What a store administrator does about a silent node: look at it in Mesh, or tell who can. */
+export const nodeAdvice = () => T(platform ? 'error.node_check' : 'error.node_tell');
+
 function wordsOf(code, p) {
   const day = p.until_ms ? fmtDay(Number(p.until_ms)) : '';
   switch (code) {
@@ -55,7 +64,7 @@ function wordsOf(code, p) {
     case 'past_project_end': return T('error.past_project_end', { day });
     case 'link_too_long': return T('error.link_too_long', { days: Math.floor(Number(p.max_secs || 604800) / 86400) });
     case 'too_many': return T('error.too_many', { limit: p.limit || '' });
-    case 'node_unreachable': return T('error.node_unreachable', { name: p.name || p.node || '' });
+    case 'node_unreachable': return admin ? `${T('error.node_unreachable', { name: p.name || p.node || '' })} ${nodeAdvice()}` : T('error.part_silent');
     case 'invalid': {
       const field = FIELD_OF[p.field] || p.field;
       if (!FIELDS.includes(field)) return T('error.invalid');

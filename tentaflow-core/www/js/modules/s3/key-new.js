@@ -177,6 +177,13 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
   });
 }
 
+/** An address that works only on the server itself: a program on another computer will not get through it. */
+export function isLoopback(url) {
+  let host;
+  try { host = new URL(url).hostname; } catch { return false; }
+  return host === 'localhost' || host === '[::1]' || host === '::1' || /^127\./.test(host);
+}
+
 /**
  * "Klucz ... jest gotowy". `rotated` is the sentence about the old key after
  * an exchange: then there is nothing to connect, only a value to replace.
@@ -191,8 +198,10 @@ export function openSecret(ctx, { key, secret, store, buckets = null, writes = t
     title: T('secret.title', { name: key.name }), icon: 'key',
     body: `${note(`<b>${esc(T('secret.once'))}</b> ${esc(T('secret.once_more'))}`)}
       ${copyRow(T('secret.id'), key.accessKeyId)}${copyRow(T('secret.secret'), secret, { role: 'secret', copy: T('secret.copy_all') })}${rotated ? text(rotated.text) : ''}
-      ${check('kept', T('secret.kept'))}`,
+      ${check('kept', T('secret.kept'))}<div class="s3p-why" data-role="kept-why">${esc(T('secret.kept_first'))}</div>`,
     footer: btn(T('secret.file'), { icon: 'download', act: 'file' }) + spacer + btn(T(rotated ? 'secret.done' : 'ready.program'), { variant: 'primary', act: 'next', main: true }),
+    // The main button waits for the box, and says so in words beside it.
+    wire(win) { win.el.addEventListener('change', () => { win.role('kept-why').hidden = kept(win); }); },
     ready: kept,
     // Closing without the box ticked is how a secret gets lost: it is asked about in a window of its own.
     close(win) {
@@ -301,7 +310,7 @@ export function openConnect(ctx, { key, buckets, writes, all, store, later = fal
 
   openWindow({
     title: T('ready.program'), subtitle: key.name, icon: 'link',
-    body: `${text(T(later ? 'connect.text_later' : 'connect.text'))}${address ? copyRow(T('connect.address'), address.url) : text(T('connect.no_address'))}
+    body: `${text(T(later ? 'connect.text_later' : 'connect.text'))}${address ? copyRow(T('connect.address'), address.url, { hint: isLoopback(address.url) ? T('connect.loopback') : '' }) : text(T('connect.no_address'))}
       ${names.slice(0, BUCKETS_SHOWN).map((b) => copyRow(T('connect.bucket'), b)).join('')}${names.length > BUCKETS_SHOWN ? text(T('connect.more_buckets', { n: names.length - BUCKETS_SHOWN })) : ''}${copyRow(T('secret.id'), key.accessKeyId)}
       ${address ? disclosure(T('connect.more'), vrows(
     vrow(T('connect.region'), mono(address.region)), vrow(T('connect.path_style'), esc(T(store.pathStyle ? 'connect.on' : 'connect.off'))),

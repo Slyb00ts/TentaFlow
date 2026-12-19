@@ -75,12 +75,16 @@ export function fmtWhen(ms, nowMs = Date.now()) {
 }
 
 /** The same for one of several versions: with seconds when another one shares its minute. */
+const sharesMinute = (ms, all) => all.filter((t) => Math.floor(t / 60_000) === Math.floor(ms / 60_000)).length > 1;
+const withSeconds = (ms) => dateTimeFormat(uiLocale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(ms));
+
 export function fmtWhenAmong(ms, all) {
-  const minute = (t) => Math.floor(t / 60_000);
-  if (all.filter((t) => minute(t) === minute(ms)).length < 2) return fmtWhen(ms);
-  const time = dateTimeFormat(uiLocale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(ms));
-  return T(dayOf(ms) === dayOf(Date.now()) ? 'time.today' : 'time.at', { day: fmtDay(ms), time });
+  if (!sharesMinute(ms, all)) return fmtWhen(ms);
+  return T(dayOf(ms) === dayOf(Date.now()) ? 'time.today' : 'time.at', { day: fmtDay(ms), time: withSeconds(ms) });
 }
+
+/** The hour alone, with seconds when another of `all` falls in the same minute. */
+export const fmtTimeAmong = (ms, all) => (sharesMinute(ms, all) ? withSeconds(ms) : fmtTime(ms));
 
 /** The same moment inside a sentence: "dziś o 9:40", "18.12.2026 o 9:31". */
 export const fmtWhenIn = (ms, nowMs = Date.now()) => T(dayOf(ms) === dayOf(nowMs) ? 'time.today_in' : 'time.at_in', { day: fmtDay(ms), time: fmtTime(ms) });

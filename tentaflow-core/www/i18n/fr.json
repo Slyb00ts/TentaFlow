@@ -22441,7 +22441,8 @@
       "ok": "fonctionne",
       "full": "bientôt plein",
       "off": "accès interrompu",
-      "silent": "le nœud ne répond pas"
+      "silent": "le nœud ne répond pas",
+      "away": "momentanément indisponible"
     },
     "size": {
       "used_of": "{used} sur {limit}",
@@ -22465,7 +22466,7 @@
       "change_what": "Modifier : {what}",
       "copy_what": "Copier : {what}",
       "copy_failed": "Copie impossible. Sélectionnez le texte et copiez-le à la main.",
-      "discard": "Des modifications ne sont pas enregistrées. Fermez la fenêtre encore une fois pour les abandonner.",
+      "discard": "Vous avez des modifications non enregistrées.",
       "more_settings": "Plus de paramètres",
       "tech": "Détails techniques",
       "yes": "oui",
@@ -22478,7 +22479,8 @@
       "no_undo": "Cette action est irréversible.",
       "nothing_found": "Rien ne correspond à la recherche.",
       "retype": "Pour confirmer, saisissez {name} :",
-      "off_plural": "désactivées"
+      "off_plural": "désactivées",
+      "discard_back": "Revenir à la modification"
     },
     "instance": {
       "label": "Stockage",
@@ -22504,11 +22506,11 @@
       "none_title": "Il n’y a pas encore de bucket",
       "none_admin": "Un bucket est un emplacement pour des fichiers d’un même type. Créez le premier.",
       "none_reader": "Personne ne vous a encore donné accès à un bucket.",
-      "node_silent": "Le nœud {name} ne répond pas. {n} {n|bucket est indisponible|buckets sont indisponibles}.",
-      "away": "Il manque des buckets, car ces nœuds ne répondent pas : {list}.",
-      "incomplete": "Il manque des buckets, car une partie du stockage ne répond pas.",
+      "node_silent": "Le nœud {name} ne répond pas. Les fichiers de {n} {n|bucket|buckets} sont indisponibles pour l’instant.",
+      "incomplete": "Une partie du stockage ne répond pas pour l’instant, donc tous les buckets ne sont pas dans la liste. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage.",
       "unsure_title": "Aucun bucket n’est visible pour le moment",
-      "unsure": "La liste se complétera d’elle-même quand tous les nœuds répondront."
+      "unsure": "La liste se complétera d’elle-même quand tout le stockage répondra de nouveau.",
+      "what": "Un bucket est un ensemble de fichiers à part, avec son propre accès et sa propre limite d’espace."
     },
     "bucket": {
       "new": "Nouveau bucket",
@@ -22530,7 +22532,16 @@
       "owner_me": "moi",
       "owner_program": "{name} (programme)",
       "owned_by": "Propriétaire : {name}",
-      "node_free": "{name}, {size} libres"
+      "node_free": "{name}, {size} libres",
+      "disk_encrypted": "disque chiffré",
+      "disk_plain": "disque non chiffré",
+      "disk_unknown": "on ne sait pas si le disque est chiffré",
+      "node_any_encrypted": "choisir pour moi (disques chiffrés uniquement)",
+      "node_goes": "Les données des patients iront sur le nœud {name}, dont le disque est chiffré.",
+      "node_none_encrypted": "Aucun nœud n’a de disque chiffré : les données des patients seraient donc sur un disque non chiffré. Demandez à l’administrateur de la plateforme avant d’envoyer ici de telles données.",
+      "node_plain": "Le nœud {name} a un disque non chiffré. Gardez les données des patients sur un nœud dont le disque est chiffré.",
+      "node_unsure": "On ne sait pas si le nœud {name} a un disque chiffré. Pour des données de patients, choisissez un nœud dont le disque est chiffré.",
+      "owner_hint": "Le propriétaire a toujours tous les droits sur le bucket. Choisissez un programme si le bucket doit appartenir à un système plutôt qu’à vous."
     },
     "ready": {
       "title": "Le bucket {name} est prêt",
@@ -22551,7 +22562,9 @@
       "below": "C’est moins que l’espace déjà utilisé. Le bucket n’acceptera plus de fichiers.",
       "wrong": "Saisissez un nombre, par exemple 50 ou 0,5.",
       "saved": "Limite modifiée.",
-      "free": "Il reste {size} d’espace libre sur le nœud {name}."
+      "free": "Il reste {size} d’espace libre sur le nœud {name}.",
+      "free_left": "il reste {size} sur le disque",
+      "over_free": "La limite dépasse l’espace libre du nœud ({size}). Les fichiers ne rentreront plus avant cela, quand le disque sera plein."
     },
     "lock": {
       "title": "Interdiction de supprimer",
@@ -22571,7 +22584,10 @@
       "ask_compliance_title": "Activer une interdiction que personne ne peut raccourcir ?",
       "ask_compliance": "Pendant {term}, personne ne pourra supprimer un nouveau fichier, pas même un administrateur ou l’assistance. L’espace ne se libère qu’ensuite.",
       "turn_on": "Activer l’interdiction",
-      "new_title": "Interdiction de supprimer les fichiers"
+      "new_title": "Interdiction de supprimer les fichiers",
+      "governance_hint": "un administrateur peut la lever avant le terme",
+      "compliance_hint": "personne ne peut la lever avant le terme",
+      "compliance_off": "Une interdiction que personne ne peut raccourcir n’existe que dans une archive sans données personnelles. Un administrateur de la plateforme désigne l’archive."
     },
     "versions": {
       "title": "Versions précédentes",
@@ -22580,7 +22596,8 @@
       "empty_forever": "Champ vide : les anciennes versions restent pour toujours.",
       "fewer": "Les anciennes versions de plus de {n} {n|jour|jours} disparaîtront définitivement sous un jour.",
       "off_text": "Un fichier remplacé ou supprimé disparaît tout de suite et définitivement.",
-      "locked_on": "L’interdiction de supprimer a été activée dans ce bucket ; les versions précédentes ne peuvent donc plus être désactivées."
+      "locked_on": "L’interdiction de supprimer a été activée un jour dans ce bucket ; les versions précédentes ne peuvent donc pas être désactivées.",
+      "forever": "pour toujours"
     },
     "hold": {
       "title": "Blocage juridique",
@@ -22601,7 +22618,14 @@
       "remove": "Retirer la protection",
       "save": "Enregistrer les modifications",
       "saved": "Modifications enregistrées.",
-      "partly": "Enregistré : {done}. Non enregistré : {left}."
+      "partly": "Enregistré : {done}. Non enregistré : {left}.",
+      "met": "Quelqu’un a modifié entre-temps la protection de ce bucket.",
+      "what_days": "Combien de temps les versions précédentes restent",
+      "what_term": "Durée de l’interdiction de supprimer",
+      "what_mode": "Qui peut supprimer plus tôt",
+      "mode_governance": "une personne ayant tous les droits",
+      "mode_compliance": "personne",
+      "none_version": "Cette version n’est pas protégée. Elle peut être supprimée."
     },
     "guard": {
       "until": "Suppression impossible jusqu’au {day}",
@@ -22636,7 +22660,7 @@
       "checking": "vérification de l’existence du fichier",
       "finishing": "finalisation",
       "sent_of": "{sent} envoyés sur {size}",
-      "cancel": "Interrompre",
+      "cancel": "Interrompre l’envoi",
       "cancel_what": "Interrompre l’envoi : {name}",
       "forget": "Retirer de la liste",
       "forget_what": "Retirer de la liste : {name}",
@@ -22737,9 +22761,12 @@
       "hint": "{n} {n|étiquette|étiquettes} au maximum. N’indiquez pas de données de patients ici.",
       "no_name": "Une étiquette n’a pas de nom. Saisissez-en un ou retirez la ligne.",
       "twice": "Deux étiquettes portent le même nom.",
-      "met": "Quelqu’un a modifié les étiquettes pendant que cette fenêtre était ouverte. Les voici maintenant :",
+      "met": "Quelqu’un a modifié les étiquettes pendant que cette fenêtre était ouverte.",
       "met_none": "Il n’y a plus aucune étiquette.",
-      "met_again": "Si vous enregistrez encore une fois, votre liste remplacera la leur."
+      "added": "Nouvelle étiquette : {tag}",
+      "changed": "Étiquette modifiée : {tag}",
+      "removed": "Étiquette supprimée : {name}",
+      "what": "Étiquette {name}"
     },
     "tech": {
       "type": "Type",
@@ -22757,7 +22784,7 @@
       "add": "Ajouter un accès",
       "add_do": "Ajouter",
       "change": "Modifier l’accès",
-      "remove": "Retirer cette entrée",
+      "remove": "Retirer cet accès",
       "of_in": "{name} dans {bucket}",
       "col_who": "Qui",
       "col_what": "Ce qui est permis",
@@ -22767,18 +22794,20 @@
       "now_settings": "Peut aussi modifier les paramètres du bucket et les accès.",
       "not_usable": "Ne peut pas utiliser ce stockage pour l’instant : pas de droit dans l’application, ou compte désactivé.",
       "mixed": "Actuellement : {what}. Choisissez un des niveaux pour simplifier.",
-      "gone_only_remove": "Ce compte ou cette clé n’existe plus. Vous pouvez seulement retirer cette entrée.",
+      "gone_only_remove": "Ce compte ou cette clé n’existe plus. Vous pouvez seulement lui retirer l’accès.",
       "met": "Quelqu’un a modifié les accès pendant que cette fenêtre était ouverte.",
-      "met_again": "Votre modification attend. Enregistrez encore une fois et elle s’ajoutera aux leurs.",
-      "added": "Nouvelle entrée : {row}.",
-      "removed": "Entrée retirée : {row}.",
-      "now_is": "Entrée modifiée : {row}.",
+      "added": "Nouvel accès : {row}.",
+      "removed": "Accès retiré : {row}.",
+      "now_is": "Accès modifié : {row}.",
       "added_done": "{name} a accès.",
       "saved": "Accès modifié : {name}.",
-      "removed_done": "Entrée retirée : {name}.",
-      "remove_hint": "Même sans cette entrée, la personne peut encore avoir accès par un groupe.",
-      "replaces": "Remplace l’entrée : {row}.",
-      "beside": "Il y a aussi une entrée distincte ici : {row}."
+      "removed_done": "Accès retiré : {name}.",
+      "remove_hint": "Même si vous retirez cet accès, la personne peut encore avoir accès par un groupe.",
+      "replaces": "Remplace l’accès : {row}.",
+      "beside": "Il a aussi un accès distinct ici : {row}.",
+      "same": "{name} a déjà cet accès.",
+      "also": "a aussi : {list}",
+      "stays": "L’autre accès reste : {list}."
     },
     "who": {
       "user": "personne",
@@ -22801,7 +22830,8 @@
       "type_user": "Saisissez au moins {n} {n|caractère|caractères} du nom ou de l’identifiant.",
       "type_group": "Saisissez au moins {n} {n|caractère|caractères} du nom du groupe.",
       "longer": "Il y a trop de noms pour les afficher tous. Saisissez plus de caractères.",
-      "not_found": "Rien ne correspond à ce nom."
+      "not_found": "Rien ne correspond à ce nom.",
+      "hidden": "{kind} {tail} (un administrateur de la plateforme voit le nom)"
     },
     "where": {
       "bucket": "tout le bucket",
@@ -22868,7 +22898,11 @@
       "hint": "Règles au format S3 Bucket Policy. Une règle erronée peut vous couper, vous aussi, l’accès au bucket. Un champ vide les supprime toutes.",
       "saved": "Règles enregistrées.",
       "theirs": "Les règles enregistrées par cette personne",
-      "met_again": "Si vous enregistrez encore une fois, vos règles remplaceront les leurs. Reprenez d’abord dans les vôtres ce qui doit rester."
+      "met_again": "À l’enregistrement, votre texte remplace les règles enregistrées par cette personne. Reportez-y ce qui doit rester.",
+      "lost": "{n|Cette règle|Ces règles} de l’autre personne {n|disparaîtra|disparaîtront} après l’enregistrement :",
+      "back": "{n|Cette règle, que l’autre personne a retirée, reviendra|Ces règles, que l’autre personne a retirées, reviendront} après l’enregistrement :",
+      "nothing_lost": "Votre texte contient toutes les règles de l’autre personne et ne rétablit aucune de celles qu’elle a retirées. Rien ne sera perdu.",
+      "unreadable": "Votre texte ne se lit pas comme des règles, on ne sait donc pas ce qui serait perdu. Corrigez-le avant d’enregistrer."
     },
     "repair": {
       "title": "Réparer l’accès à {name}",
@@ -22901,7 +22935,12 @@
       "changed_files": "Délai de suppression des fichiers complets : {after}, avant : {before}.",
       "changed_others": "Les règles particulières de nettoyage ont changé. Il y en a maintenant {n}.",
       "met": "Quelqu’un a modifié entre-temps le nettoyage de ce bucket.",
-      "met_again": "Votre modification attend. Enregistrez encore une fois et elle s’ajoutera aux leurs."
+      "result_uploads": "Envois inachevés : {value}",
+      "result_files": "Fichiers complets : {value}",
+      "what_uploads": "Suppression des envois inachevés",
+      "what_files": "Suppression des fichiers complets",
+      "after_days": "supprimés après {n} {n|jour|jours}",
+      "kept": "ne sont pas supprimés"
     },
     "cors": {
       "title": "Accès depuis des pages web (CORS)",
@@ -22911,9 +22950,11 @@
       "read": "télécharger des fichiers",
       "write": "télécharger, envoyer et supprimer des fichiers",
       "many": "Ce bucket a {n} {n|règle|règles} écrites par un programme. Vous pouvez seulement les consulter ici.",
-      "met": "Quelqu’un a modifié cet accès pendant que cette fenêtre était ouverte. Voici l’état actuel :",
+      "met": "Quelqu’un a modifié cet accès pendant que cette fenêtre était ouverte.",
       "met_none": "Aucune page n’a accès.",
-      "met_again": "Si vous enregistrez encore une fois, vos paramètres remplaceront les leurs."
+      "added": "Nouvelle page : {page}",
+      "removed": "Page retirée : {page}",
+      "now_can": "Les pages peuvent maintenant : {what}"
     },
     "settings": {
       "advanced": "Avancé",
@@ -22926,7 +22967,10 @@
       "archive": "Archive sans données personnelles",
       "address": "Adresse",
       "id": "Identifiant",
-      "saved": "Paramètres enregistrés."
+      "saved": "Paramètres enregistrés.",
+      "ro_admin": "Cela ne se modifie pas dans cette console. Un administrateur de la plateforme le modifie.",
+      "owner_hint": "Le propriétaire se choisit à la création du bucket.",
+      "keyless_hint": "Découle des règles d’accès (JSON) et du blocage de l’accès public, que fixe un administrateur de la plateforme."
     },
     "remove": {
       "title": "Supprimer le bucket",
@@ -22945,7 +22989,8 @@
       "col_state": "État",
       "none_title": "Il n’y a pas encore de clé",
       "none": "Avec une clé, un programme se connecte au stockage à votre place.",
-      "away": "Les droits des clés peuvent être incomplets, car ces nœuds ne répondent pas : {list}."
+      "away": "Le nœud {list} ne répond pas, donc ce que peuvent faire les clés peut être incomplet.",
+      "away_other": "Une partie du stockage ne répond pas pour l’instant, donc ce que peuvent faire les clés peut être incomplet. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage."
     },
     "key": {
       "ok": "fonctionne",
@@ -22994,7 +23039,7 @@
       "delete_used": "Elle a été utilisée pour la dernière fois {when}.",
       "delete_never": "Personne ne l’a encore utilisée.",
       "deleted": "Clé {name} supprimée.",
-      "used_here": "Seule l’utilisation par le nœud auquel cette page est reliée est visible ici. La clé a pu servir plus tard par un autre.",
+      "used_here": "Seule l’utilisation enregistrée sur le nœud auquel cette page se connecte est visible ici. Sur un autre nœud, la clé a pu servir plus tard.",
       "delete_elsewhere": "La clé a pu servir plus tard par un autre nœud.",
       "delete_never_here": "Personne ne l’a encore utilisée par ce nœud, mais peut-être par un autre.",
       "w_in": "Écrit dans {list}",
@@ -23040,7 +23085,8 @@
       "kept": "Le mot de passe de la clé est conservé en lieu sûr",
       "file": "Télécharger un fichier",
       "done": "Terminé",
-      "copy_all": "Copier tout le mot de passe"
+      "copy_all": "Copier tout le mot de passe",
+      "kept_first": "Cochez que le mot de passe est conservé pour continuer."
     },
     "unsaved": {
       "title": "Le mot de passe n’est pas conservé",
@@ -23076,7 +23122,8 @@
       "file_new": "Un nouveau fichier {name} est apparu dans le bucket {bucket} à {time}.",
       "file_came": "Le fichier {name} est arrivé dans le bucket {bucket} à {time}.",
       "file_maybe": "On ne sait pas si ce programme l’a envoyé.",
-      "waiting_read": "Téléchargez dans le programme n’importe quel fichier ou leur liste, et vous verrez ici si la clé a fonctionné."
+      "waiting_read": "Téléchargez dans le programme n’importe quel fichier ou leur liste, et vous verrez ici si la clé a fonctionné.",
+      "loopback": "Cette adresse ne fonctionne que sur le serveur lui-même. Demandez à l’administrateur une adresse pour les autres ordinateurs."
     },
     "rotate": {
       "title": "Remplacer la clé",
@@ -23101,11 +23148,11 @@
       "in_bucket": "{bucket} : {text}",
       "outcome_unknown": "On ne sait pas si la modification est passée. Vérifiez avant de la répéter.",
       "sessions_ended": "Les sessions ouvertes de cette clé ont déjà été fermées.",
-      "offline": "Pas de connexion au serveur. Si vous étiez en train de modifier quelque chose, vérifiez ensuite si c’est passé.",
+      "offline": "Il n’y a pas de connexion au stockage. Vérifiez le réseau et réessayez. Si vous étiez en train de modifier quelque chose, vérifiez ensuite que la modification est passée.",
       "storage_unreachable": "Le navigateur ne peut pas se connecter à l’adresse du stockage. Vérifiez le réseau ou demandez à un administrateur de vérifier l’adresse et le certificat.",
-      "storage_refused": "Le stockage n’a pas accepté ce fichier.",
+      "storage_refused": "Le stockage n’a pas accepté ce fichier. Envoyez-le encore une fois. Si cela échoue de nouveau, donnez le nom du fichier à l’administrateur du stockage.",
       "file_gone": "Ce fichier ne peut plus être lu sur l’ordinateur : il a changé ou disparu. Choisissez-le à nouveau.",
-      "unreachable_name": "Un navigateur ne peut pas télécharger un fichier portant ce nom. Un programme le peut, par exemple rclone.",
+      "unreachable_name": "Un navigateur ne peut pas télécharger un fichier portant ce nom. Demandez au service informatique de le télécharger avec un programme de transfert de fichiers.",
       "role": "Vous n’avez pas le droit de faire cela dans le Stockage de données. Un administrateur l’accorde.",
       "role_read": "Vous n’avez pas le droit de lecture dans le Stockage de données. Un administrateur l’accorde.",
       "role_write": "Vous n’avez pas le droit d’écriture dans le Stockage de données. Un administrateur l’accorde.",
@@ -23127,7 +23174,7 @@
       "legal_hold": "Ce fichier ne peut pas être supprimé : il a un blocage juridique.",
       "retention": "Ce fichier ne peut pas être supprimé avant le {day}.",
       "retention_compliance": "Personne ne peut supprimer ce fichier avant le {day}. Cette interdiction ne peut pas être raccourcie.",
-      "lock_unreadable": "L’enregistrement de protection de ce fichier est endommagé ; il est donc traité comme protégé.",
+      "lock_unreadable": "La protection de ce fichier est illisible, il ne peut donc pas être supprimé pour l’instant. Signalez-le à l’administrateur du stockage.",
       "lock_off": "L’interdiction de supprimer n’est pas activée dans ce bucket. Elle s’active dans l’onglet Protection.",
       "lock_stays": "Cette protection du bucket ne peut plus être désactivée.",
       "lock_needs_versions": "Avec l’interdiction de supprimer, les versions précédentes ne peuvent pas être désactivées.",
@@ -23152,19 +23199,22 @@
       "not_in_project": "Vous n’appartenez pas à ce projet.",
       "key_inactive": "Cette clé est désactivée ou expirée. Activez-la d’abord.",
       "key_changed": "Quelqu’un a modifié cette clé entre-temps. Rouvrez-la.",
-      "writes_paused": "L’écriture sur ce nœud est suspendue.",
+      "writes_paused": "Sur ce nœud, les fichiers peuvent seulement être téléchargés pour l’instant. Envoyez-les plus tard ou demandez à l’administrateur du stockage.",
       "busy": "Le stockage est occupé pour l’instant. Réessayez dans un instant.",
-      "not_running": "Le stockage ne fonctionne pas sur ce nœud pour l’instant.",
+      "not_running": "Le stockage de ce nœud ne fonctionne pas pour l’instant. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage.",
       "node_unreachable": "Le nœud {name} ne répond pas. Ses buckets sont indisponibles pour l’instant.",
-      "bucket_unreachable": "Ce bucket est indisponible pour l’instant. Réessayez plus tard.",
-      "internal": "Le serveur n’a pas pu le faire. Les détails sont dans le journal du nœud.",
+      "node_check": "Vérifiez le nœud dans Mesh.",
+      "node_tell": "Signalez-le à un administrateur de la plateforme.",
+      "bucket_unreachable": "Ce bucket est indisponible pour l’instant, car une partie du stockage ne répond pas. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage.",
+      "internal": "Quelque chose s’est mal passé du côté du stockage. Réessayez. Si l’erreur revient, signalez-la à l’administrateur du stockage en indiquant l’heure.",
       "object_changed": "Quelqu’un a remplacé ou supprimé ce fichier entre-temps, donc rien n’a été fait. Vérifiez ce qu’il y a ici maintenant.",
       "plan_changed": "Les versions de ce fichier ont changé entre-temps, donc rien n’a été supprimé. Vérifiez ce qui disparaîtra maintenant et confirmez à nouveau.",
       "policy_readable": "Les règles d’accès de ce bucket fonctionnent déjà, donc rien n’a été supprimé.",
       "work_unknown": "On ne sait pas comment ce travail s’est terminé. Actualisez la page et vérifiez ce qu’il reste.",
       "cleanup_changed": "Quelqu’un a modifié entre-temps le nettoyage de ce bucket. Vérifiez les modifications et enregistrez à nouveau.",
       "tags_changed": "Quelqu’un a modifié les étiquettes entre-temps. Vérifiez les modifications et enregistrez à nouveau.",
-      "cors_changed": "Quelqu’un a modifié l’accès depuis des pages web entre-temps. Vérifiez les modifications et enregistrez à nouveau."
+      "cors_changed": "Quelqu’un a modifié l’accès depuis des pages web entre-temps. Vérifiez les modifications et enregistrez à nouveau.",
+      "part_silent": "Une partie du stockage ne répond pas pour l’instant. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage."
     },
     "field": {
       "name": "nom",
@@ -23185,6 +23235,20 @@
     "scope": {
       "folders": "{n|dossier|dossiers} {list}",
       "except": "sauf {n|le dossier|les dossiers} {list}"
+    },
+    "met": {
+      "theirs": "Modifié par l’autre personne :",
+      "both": "Vous avez tous deux modifié « {what} ». Choisissez ce qui reste :",
+      "keep_theirs": "modification de l’autre personne : {value}",
+      "keep_mine": "votre modification : {value}",
+      "result": "Après l’enregistrement :",
+      "then": "Rien n’est encore enregistré. Vérifiez puis appuyez sur Enregistrer.",
+      "then_choose": "Rien n’est encore enregistré. Choisissez ce qui reste puis appuyez sur Enregistrer.",
+      "by_theirs": "{line} (modification de l’autre personne)",
+      "by_mine": "{line} (votre modification)",
+      "no_access": "aucun accès",
+      "removed": "supprimée",
+      "kept_theirs": "La modification de l’autre personne reste. Rien n’a été enregistré."
     }
   }
 }

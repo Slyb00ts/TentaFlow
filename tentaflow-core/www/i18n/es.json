@@ -22441,7 +22441,8 @@
       "ok": "funciona",
       "full": "queda poco espacio",
       "off": "acceso interrumpido",
-      "silent": "el nodo no responde"
+      "silent": "el nodo no responde",
+      "away": "no disponible por ahora"
     },
     "size": {
       "used_of": "{used} de {limit}",
@@ -22465,7 +22466,7 @@
       "change_what": "Cambiar: {what}",
       "copy_what": "Copiar: {what}",
       "copy_failed": "No se pudo copiar. Selecciona el texto y cópialo a mano.",
-      "discard": "Hay cambios sin guardar. Cierra la ventana otra vez para descartarlos.",
+      "discard": "Tienes cambios sin guardar.",
       "more_settings": "Más ajustes",
       "tech": "Detalles técnicos",
       "yes": "sí",
@@ -22478,7 +22479,8 @@
       "no_undo": "Esto no se puede deshacer.",
       "nothing_found": "Nada coincide con la búsqueda.",
       "retype": "Para confirmar, escribe {name}:",
-      "off_plural": "desactivados"
+      "off_plural": "desactivados",
+      "discard_back": "Volver a editar"
     },
     "instance": {
       "label": "Almacén",
@@ -22504,11 +22506,11 @@
       "none_title": "Todavía no hay buckets",
       "none_admin": "Un bucket es un lugar para archivos de un mismo tipo. Crea el primero.",
       "none_reader": "Nadie te ha dado todavía acceso a un bucket.",
-      "node_silent": "El nodo {name} no responde. {n|No está disponible|No están disponibles} {n} {n|bucket|buckets}.",
-      "away": "Faltan buckets en la lista porque no responden: {list}.",
-      "incomplete": "Faltan buckets en la lista porque una parte del almacén no responde.",
+      "node_silent": "El nodo {name} no responde. Los archivos de {n} {n|bucket|buckets} no están disponibles ahora.",
+      "incomplete": "Una parte del almacenamiento no responde por ahora, así que no todos los buckets están en la lista. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento.",
       "unsure_title": "Ahora no se ve ningún bucket",
-      "unsure": "La lista se completará sola cuando respondan todos los nodos."
+      "unsure": "La lista se completará sola cuando todo el almacenamiento vuelva a responder.",
+      "what": "Un bucket es un conjunto aparte de archivos con su propio acceso y límite de espacio."
     },
     "bucket": {
       "new": "Nuevo bucket",
@@ -22530,7 +22532,16 @@
       "owner_me": "yo",
       "owner_program": "{name} (programa)",
       "owned_by": "Propietario: {name}",
-      "node_free": "{name}, {size} libres"
+      "node_free": "{name}, {size} libres",
+      "disk_encrypted": "disco cifrado",
+      "disk_plain": "disco sin cifrar",
+      "disk_unknown": "no se sabe si el disco está cifrado",
+      "node_any_encrypted": "elegir por mí (solo discos cifrados)",
+      "node_goes": "Los datos de pacientes irán al nodo {name}, que tiene el disco cifrado.",
+      "node_none_encrypted": "Ningún nodo tiene el disco cifrado, así que los datos de pacientes quedarían en un disco sin cifrar. Pregunta al administrador de la plataforma antes de enviar aquí esos datos.",
+      "node_plain": "El nodo {name} tiene el disco sin cifrar. Guarda los datos de pacientes en un nodo con el disco cifrado.",
+      "node_unsure": "No se sabe si el nodo {name} tiene el disco cifrado. Para datos de pacientes elige un nodo con el disco cifrado.",
+      "owner_hint": "El propietario siempre tiene todos los derechos sobre el bucket. Elige un programa si el bucket debe pertenecer a un sistema y no a ti."
     },
     "ready": {
       "title": "El bucket {name} está listo",
@@ -22551,7 +22562,9 @@
       "below": "Es menos de lo que ya está en uso. El bucket dejará de aceptar archivos enseguida.",
       "wrong": "Escribe un número, por ejemplo 50 o 0,5.",
       "saved": "Límite cambiado.",
-      "free": "En el nodo {name} quedan {size} libres."
+      "free": "En el nodo {name} quedan {size} libres.",
+      "free_left": "quedan {size} en el disco",
+      "over_free": "El límite es mayor que el espacio libre del nodo ({size}). Los archivos dejarán de entrar antes, cuando se llene el disco."
     },
     "lock": {
       "title": "Prohibición de eliminar",
@@ -22571,7 +22584,10 @@
       "ask_compliance_title": "¿Activar una prohibición que nadie puede acortar?",
       "ask_compliance": "Durante {term} nadie podrá eliminar un archivo nuevo, ni un administrador ni el soporte. El espacio solo se libera después.",
       "turn_on": "Activar la prohibición",
-      "new_title": "Prohibición de eliminar archivos"
+      "new_title": "Prohibición de eliminar archivos",
+      "governance_hint": "un administrador puede quitarla antes del plazo",
+      "compliance_hint": "nadie puede quitarla antes del plazo",
+      "compliance_off": "Una prohibición que nadie puede acortar solo funciona en un archivo histórico sin datos personales. El archivo lo marca un administrador de la plataforma."
     },
     "versions": {
       "title": "Versiones anteriores",
@@ -22580,7 +22596,8 @@
       "empty_forever": "Campo vacío: las versiones antiguas se quedan para siempre.",
       "fewer": "Las versiones antiguas de más de {n} {n|día|días} desaparecerán para siempre en un día.",
       "off_text": "Un archivo sustituido o eliminado desaparece enseguida y para siempre.",
-      "locked_on": "En este bucket se activó la prohibición de eliminar, así que las versiones anteriores no se pueden desactivar."
+      "locked_on": "En este bucket se activó alguna vez la prohibición de eliminar, así que las versiones anteriores no se pueden desactivar.",
+      "forever": "para siempre"
     },
     "hold": {
       "title": "Retención legal",
@@ -22601,7 +22618,14 @@
       "remove": "Quitar la protección",
       "save": "Guardar los cambios",
       "saved": "Cambios guardados.",
-      "partly": "Guardado: {done}. Sin guardar: {left}."
+      "partly": "Guardado: {done}. Sin guardar: {left}.",
+      "met": "Alguien cambió mientras tanto la protección de este bucket.",
+      "what_days": "Cuánto tiempo se guardan las versiones anteriores",
+      "what_term": "Cuánto dura la prohibición de eliminar",
+      "what_mode": "Quién puede eliminar antes",
+      "mode_governance": "una persona con todos los permisos",
+      "mode_compliance": "nadie",
+      "none_version": "Esta versión no está protegida. Se puede eliminar."
     },
     "guard": {
       "until": "No se puede eliminar hasta el {day}",
@@ -22636,7 +22660,7 @@
       "checking": "comprobando si ya existe ese archivo",
       "finishing": "terminando",
       "sent_of": "enviado {sent} de {size}",
-      "cancel": "Detener",
+      "cancel": "Detener el envío",
       "cancel_what": "Detener el envío: {name}",
       "forget": "Quitar de la lista",
       "forget_what": "Quitar de la lista: {name}",
@@ -22737,9 +22761,12 @@
       "hint": "Como máximo {n} {n|etiqueta|etiquetas}. No escribas aquí datos de pacientes.",
       "no_name": "Hay una etiqueta sin nombre. Escríbelo o quita la fila.",
       "twice": "Dos etiquetas tienen el mismo nombre.",
-      "met": "Alguien cambió las etiquetas mientras esta ventana estaba abierta. Ahora son estas:",
+      "met": "Alguien cambió las etiquetas mientras esta ventana estaba abierta.",
       "met_none": "Ahora no hay ninguna etiqueta.",
-      "met_again": "Si guardas otra vez, tu lista sustituirá a la suya."
+      "added": "Etiqueta nueva: {tag}",
+      "changed": "Etiqueta cambiada: {tag}",
+      "removed": "Etiqueta eliminada: {name}",
+      "what": "Etiqueta {name}"
     },
     "tech": {
       "type": "Tipo",
@@ -22757,7 +22784,7 @@
       "add": "Añadir acceso",
       "add_do": "Añadir",
       "change": "Cambiar el acceso",
-      "remove": "Eliminar esta entrada",
+      "remove": "Quitar este acceso",
       "of_in": "{name} en {bucket}",
       "col_who": "Quién",
       "col_what": "Qué puede hacer",
@@ -22767,18 +22794,20 @@
       "now_settings": "También puede cambiar los ajustes del bucket y el acceso.",
       "not_usable": "Ahora no puede usar este almacén: no tiene permiso en la aplicación o la cuenta está desactivada.",
       "mixed": "Ahora: {what}. Elige uno de los niveles para simplificarlo.",
-      "gone_only_remove": "Esta cuenta o clave ya no existe. Solo puedes eliminar esta entrada.",
+      "gone_only_remove": "Esta cuenta o clave ya no existe. Solo puedes quitarle el acceso.",
       "met": "Alguien cambió el acceso mientras esta ventana estaba abierta.",
-      "met_again": "Tu cambio está esperando. Guarda otra vez y se sumará a los suyos.",
-      "added": "Nueva entrada: {row}.",
-      "removed": "Entrada eliminada: {row}.",
-      "now_is": "Entrada cambiada: {row}.",
+      "added": "Acceso nuevo: {row}.",
+      "removed": "Acceso quitado: {row}.",
+      "now_is": "Acceso cambiado: {row}.",
       "added_done": "{name} tiene acceso.",
       "saved": "Acceso cambiado: {name}.",
-      "removed_done": "Entrada eliminada: {name}.",
-      "remove_hint": "Aunque elimines esta entrada, la persona puede seguir teniendo acceso por un grupo.",
-      "replaces": "Sustituye la entrada: {row}.",
-      "beside": "Aquí hay también una entrada aparte: {row}."
+      "removed_done": "Acceso quitado: {name}.",
+      "remove_hint": "Aunque quites este acceso, la persona puede seguir teniendo acceso por un grupo.",
+      "replaces": "Sustituye el acceso: {row}.",
+      "beside": "Aquí también tiene un acceso aparte: {row}.",
+      "same": "{name} ya tiene este acceso.",
+      "also": "también tiene: {list}",
+      "stays": "Se mantiene el otro acceso: {list}."
     },
     "who": {
       "user": "persona",
@@ -22801,7 +22830,8 @@
       "type_user": "Escribe al menos {n} {n|carácter|caracteres} del nombre o del usuario.",
       "type_group": "Escribe al menos {n} {n|carácter|caracteres} del nombre del grupo.",
       "longer": "Hay demasiados nombres para mostrarlos todos. Escribe más caracteres.",
-      "not_found": "Nada coincide con este nombre."
+      "not_found": "Nada coincide con este nombre.",
+      "hidden": "{kind} {tail} (el nombre lo ve un administrador de la plataforma)"
     },
     "where": {
       "bucket": "todo el bucket",
@@ -22868,7 +22898,11 @@
       "hint": "Reglas en formato S3 Bucket Policy. Una regla errónea puede dejarte también a ti sin acceso al bucket. Un campo vacío las elimina todas.",
       "saved": "Reglas guardadas.",
       "theirs": "Las reglas que guardó esa persona",
-      "met_again": "Si guardas otra vez, tus reglas sustituirán a las suyas. Copia antes en las tuyas lo que deba quedar."
+      "met_again": "Al guardar, tu texto sustituye las reglas que guardó esa persona. Copia en él lo que deba quedarse.",
+      "lost": "{n|Esta regla|Estas reglas} de la otra persona {n|desaparecerá|desaparecerán} al guardar:",
+      "back": "{n|Esta regla, que la otra persona quitó, volverá|Estas reglas, que la otra persona quitó, volverán} al guardar:",
+      "nothing_lost": "Tu texto tiene todas las reglas de la otra persona y no recupera ninguna de las que quitó. No se perderá nada.",
+      "unreadable": "Tu texto no se puede leer como reglas, así que no se sabe qué se perdería. Corrígelo antes de guardar."
     },
     "repair": {
       "title": "Reparar el acceso a {name}",
@@ -22901,7 +22935,12 @@
       "changed_files": "Plazo para eliminar los archivos completos: {after}, antes: {before}.",
       "changed_others": "Han cambiado las reglas propias de limpieza. Ahora hay {n}.",
       "met": "Alguien ha cambiado mientras tanto la limpieza de este bucket.",
-      "met_again": "Tu cambio está esperando. Guarda otra vez y se sumará a los suyos."
+      "result_uploads": "Envíos sin terminar: {value}",
+      "result_files": "Archivos completos: {value}",
+      "what_uploads": "Eliminación de envíos sin terminar",
+      "what_files": "Eliminación de archivos completos",
+      "after_days": "se eliminan a los {n} {n|día|días}",
+      "kept": "no se eliminan"
     },
     "cors": {
       "title": "Acceso desde páginas web (CORS)",
@@ -22911,9 +22950,11 @@
       "read": "descargar archivos",
       "write": "descargar, enviar y eliminar archivos",
       "many": "Este bucket tiene {n} {n|regla|reglas} que escribió un programa. Aquí solo puedes verlas.",
-      "met": "Alguien cambió este acceso mientras esta ventana estaba abierta. Ahora es así:",
+      "met": "Alguien cambió este acceso mientras esta ventana estaba abierta.",
       "met_none": "Ninguna página tiene acceso.",
-      "met_again": "Si guardas otra vez, tus ajustes sustituirán a los suyos."
+      "added": "Página nueva: {page}",
+      "removed": "Página eliminada: {page}",
+      "now_can": "Ahora las páginas pueden: {what}"
     },
     "settings": {
       "advanced": "Avanzado",
@@ -22926,7 +22967,10 @@
       "archive": "Archivo histórico sin datos personales",
       "address": "Dirección",
       "id": "Identificador",
-      "saved": "Ajustes guardados."
+      "saved": "Ajustes guardados.",
+      "ro_admin": "Esto no se cambia en esta consola. Lo cambia un administrador de la plataforma.",
+      "owner_hint": "El propietario se elige al crear el bucket.",
+      "keyless_hint": "Depende de las reglas de acceso (JSON) y del bloqueo de acceso público, que fija un administrador de la plataforma."
     },
     "remove": {
       "title": "Eliminar bucket",
@@ -22945,7 +22989,8 @@
       "col_state": "Estado",
       "none_title": "Todavía no hay claves",
       "none": "Con una clave, un programa se conecta al almacén en tu lugar.",
-      "away": "Lo que permiten las claves puede estar incompleto porque no responden: {list}."
+      "away": "El nodo {list} no responde, así que lo que pueden hacer las claves puede estar incompleto.",
+      "away_other": "Una parte del almacenamiento no responde por ahora, así que lo que pueden hacer las claves puede estar incompleto. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento."
     },
     "key": {
       "ok": "funciona",
@@ -22994,7 +23039,7 @@
       "delete_used": "Se usó por última vez {when}.",
       "delete_never": "Nadie la ha usado todavía.",
       "deleted": "Clave {name} eliminada.",
-      "used_here": "Aquí solo se ve el uso a través del nodo con el que habla esta página. A través de otro, la clave pudo usarse más tarde.",
+      "used_here": "Aquí solo se ve el uso registrado en el nodo al que se conecta esta página. En otro nodo la clave pudo usarse más tarde.",
       "delete_elsewhere": "A través de otro nodo, la clave pudo usarse más tarde.",
       "delete_never_here": "A través de este nodo nadie la ha usado todavía, pero quizá sí a través de otro.",
       "w_in": "Escribe en {list}",
@@ -23040,7 +23085,8 @@
       "kept": "La contraseña de la clave está guardada en un lugar seguro",
       "file": "Descargar un archivo",
       "done": "Listo",
-      "copy_all": "Copiar toda la contraseña"
+      "copy_all": "Copiar toda la contraseña",
+      "kept_first": "Marca que la contraseña está guardada para continuar."
     },
     "unsaved": {
       "title": "La contraseña no está guardada",
@@ -23076,7 +23122,8 @@
       "file_new": "En el bucket {bucket} apareció un archivo nuevo, {name}, a las {time}.",
       "file_came": "El archivo {name} llegó al bucket {bucket} a las {time}.",
       "file_maybe": "No se sabe si lo envió este programa.",
-      "waiting_read": "Descarga en el programa cualquier archivo o la lista, y aquí verás si la clave ha funcionado."
+      "waiting_read": "Descarga en el programa cualquier archivo o la lista, y aquí verás si la clave ha funcionado.",
+      "loopback": "Esta dirección solo funciona en el propio servidor. Pide al administrador una dirección para otros equipos."
     },
     "rotate": {
       "title": "Renovar clave",
@@ -23101,11 +23148,11 @@
       "in_bucket": "{bucket}: {text}",
       "outcome_unknown": "No se sabe si el cambio llegó. Compruébalo antes de repetirlo.",
       "sessions_ended": "Las sesiones abiertas de esta clave ya se han cerrado.",
-      "offline": "No hay conexión con el servidor. Si estabas cambiando algo, comprueba después si el cambio llegó.",
+      "offline": "No hay conexión con el almacenamiento. Comprueba la red e inténtalo de nuevo. Si estabas cambiando algo, comprueba después si el cambio llegó.",
       "storage_unreachable": "El navegador no puede conectarse a la dirección del almacén. Comprueba la red o pide a un administrador que revise la dirección y el certificado.",
-      "storage_refused": "El almacén no ha aceptado este archivo.",
+      "storage_refused": "El almacenamiento no aceptó este archivo. Envíalo de nuevo. Si vuelve a fallar, indica el nombre del archivo al administrador del almacenamiento.",
       "file_gone": "Este archivo ya no se puede leer en el ordenador: ha cambiado o ha desaparecido. Elígelo de nuevo.",
-      "unreachable_name": "Un navegador no puede descargar un archivo con ese nombre. Un programa sí, por ejemplo rclone.",
+      "unreachable_name": "Un navegador no puede descargar un archivo con ese nombre. Pide al departamento de TI que lo descargue con un programa de transferencia de archivos.",
       "role": "No tienes permiso para esto en el Almacén de datos. Lo concede un administrador.",
       "role_read": "No tienes permiso de lectura en el Almacén de datos. Lo concede un administrador.",
       "role_write": "No tienes permiso de escritura en el Almacén de datos. Lo concede un administrador.",
@@ -23127,7 +23174,7 @@
       "legal_hold": "Este archivo no se puede eliminar: tiene una retención legal.",
       "retention": "Este archivo no se puede eliminar hasta el {day}.",
       "retention_compliance": "Nadie puede eliminar este archivo hasta el {day}. Esta prohibición no se puede acortar.",
-      "lock_unreadable": "El registro de protección de este archivo está dañado, así que se trata como protegido.",
+      "lock_unreadable": "La protección de este archivo no se puede leer, así que ahora no se puede eliminar. Avisa al administrador del almacenamiento.",
       "lock_off": "Este bucket no tiene activada la prohibición de eliminar. Se activa en la pestaña Protección.",
       "lock_stays": "Esta protección del bucket ya no se puede desactivar.",
       "lock_needs_versions": "Con la prohibición de eliminar, las versiones anteriores no se pueden desactivar.",
@@ -23152,19 +23199,22 @@
       "not_in_project": "No perteneces a este proyecto.",
       "key_inactive": "Esta clave está desactivada o ha caducado. Actívala primero.",
       "key_changed": "Alguien cambió esta clave mientras tanto. Ábrela otra vez.",
-      "writes_paused": "La escritura en este nodo está en pausa.",
+      "writes_paused": "En este nodo ahora solo se pueden descargar archivos. Envíalos más tarde o pregunta al administrador del almacenamiento.",
       "busy": "El almacén está ocupado ahora. Inténtalo en un momento.",
-      "not_running": "El almacén no funciona ahora en este nodo.",
+      "not_running": "El almacenamiento de este nodo no funciona ahora. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento.",
       "node_unreachable": "El nodo {name} no responde. Sus buckets no están disponibles ahora.",
-      "bucket_unreachable": "Este bucket no está disponible ahora. Inténtalo más tarde.",
-      "internal": "El servidor no ha podido hacerlo. Los detalles están en el registro del nodo.",
+      "node_check": "Revisa el nodo en Mesh.",
+      "node_tell": "Avisa a un administrador de la plataforma.",
+      "bucket_unreachable": "Este bucket no está disponible ahora porque una parte del almacenamiento no responde. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento.",
+      "internal": "Algo ha fallado en el almacenamiento. Inténtalo de nuevo. Si el error vuelve, avisa al administrador del almacenamiento e indica la hora.",
       "object_changed": "Alguien ha sustituido o eliminado este archivo mientras tanto, así que no se ha hecho nada con él. Comprueba qué hay aquí ahora.",
       "plan_changed": "Las versiones de este archivo han cambiado mientras tanto, así que no se ha eliminado nada. Comprueba qué desaparecerá ahora y confirma otra vez.",
       "policy_readable": "Las reglas de acceso de este bucket ya funcionan, así que no se ha eliminado nada.",
       "work_unknown": "No se sabe cómo terminó este trabajo. Actualiza la página y comprueba qué queda.",
       "cleanup_changed": "Alguien ha cambiado mientras tanto la limpieza de este bucket. Revisa los cambios y guarda otra vez.",
       "tags_changed": "Alguien ha cambiado las etiquetas mientras tanto. Revisa los cambios y guarda otra vez.",
-      "cors_changed": "Alguien ha cambiado el acceso desde páginas web mientras tanto. Revisa los cambios y guarda otra vez."
+      "cors_changed": "Alguien ha cambiado el acceso desde páginas web mientras tanto. Revisa los cambios y guarda otra vez.",
+      "part_silent": "Una parte del almacenamiento no responde por ahora. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento."
     },
     "field": {
       "name": "nombre",
@@ -23185,6 +23235,20 @@
     "scope": {
       "folders": "{n|carpeta|carpetas} {list}",
       "except": "excepto {n|la carpeta|las carpetas} {list}"
+    },
+    "met": {
+      "theirs": "Cambios de la otra persona:",
+      "both": "Los dos cambiasteis «{what}». Elige qué se queda:",
+      "keep_theirs": "cambio de la otra persona: {value}",
+      "keep_mine": "tu cambio: {value}",
+      "result": "Al guardar quedará así:",
+      "then": "Aún no se ha guardado nada. Revísalo y pulsa Guardar.",
+      "then_choose": "Aún no se ha guardado nada. Elige qué se queda y pulsa Guardar.",
+      "by_theirs": "{line} (cambio de la otra persona)",
+      "by_mine": "{line} (tu cambio)",
+      "no_access": "sin acceso",
+      "removed": "eliminada",
+      "kept_theirs": "Se queda el cambio de la otra persona. No se ha guardado nada."
     }
   }
 }

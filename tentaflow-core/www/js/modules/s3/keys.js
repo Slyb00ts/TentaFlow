@@ -3,6 +3,7 @@
 import { patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtList, tailOf, twins } from '/js/modules/s3/format.js';
 import { keyNote, keyState, placesOfAnswer, untilText } from '/js/modules/s3/key-model.js';
+import { nodeAdvice } from '/js/modules/s3/errors.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { GO, PER_PAGE, btn, chip, emptyState, esc, fillTable, finds, goCell, nameCell, table, warning } from '/js/modules/s3/ui.js';
@@ -23,6 +24,7 @@ export function keysPage(ctx) {
   let query = '';
   let page = 1;
   let away = [];
+  let admin = false;
   const places = new Map();
   const asked = new Set();
   const at = (role) => ctx.body.querySelector(`[data-role="${role}"]`);
@@ -39,7 +41,7 @@ export function keysPage(ctx) {
       at('search').addEventListener('search', (e) => { query = e.detail.value || ''; page = 1; draw(); });
       at('list').addEventListener('page-change', (e) => { page = e.detail.page; draw(); });
     }
-    patchHtml(at('warnings'), away.length ? warning(T('keys.away', { list: fmtList(away) })) : '');
+    patchHtml(at('warnings'), !away.length ? '' : warning(admin ? `${T('keys.away', { list: fmtList(away) })} ${nodeAdvice()}` : T('keys.away_other')));
     const doubled = twins(keys.map((k) => k.name));
     const label = (k) => (doubled.has(k.name) ? `${k.name} (${tailOf(k.accessKeyId)})` : k.name);
     const found = keys.filter((k) => finds(query, k.name, note(k), k.accessKeyId)).sort((a, b) => a.name.localeCompare(b.name));
@@ -89,6 +91,8 @@ export function keysPage(ctx) {
       ctx.busy();
       ctx.body.addEventListener('click', onClick);
       ctx.changedKeys = () => load(true).catch(() => {});
+      // Who runs the store is told which node is silent; the list does not wait for it.
+      ctx.store().then((s) => { admin = s.admin; if (keys && readings.open) draw(); }).catch(() => {});
       try { await load(); } catch (err) { ctx.failed(err); }
     },
     async refresh() {

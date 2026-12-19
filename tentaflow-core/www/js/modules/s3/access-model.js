@@ -228,3 +228,45 @@ export function changedRows(before, after) {
   for (const r of before) if (!now.has(r.id)) out.push({ before: r, after: null });
   return out;
 }
+
+// ---- two changes of one list ------------------------------------------------------
+
+/**
+ * Where a row stands: who, and the folder or the whole bucket. A folder is
+ * written for a name in the policy, the whole bucket for an identity.
+ */
+export const placeOfRow = (r) => `${r.type}:${r.kind === 'folder' ? r.login : r.subjectId}|${r.folder || ''}`;
+/** The same for a `put` of `changeAccess`. */
+export const placeOfPut = (put) => `${put.subject.type}:${put.folder ? principalOf(put.subject.arn).name : put.subject.id}|${put.folder || ''}`;
+/** The places a change touches. */
+export const placesOf = (change) => new Set([...(change.remove || []).map(placeOfRow), ...(change.put ? [placeOfPut(change.put)] : [])]);
+/** A change without what it would do in `places`. */
+export const changeWithout = (change, places) => ({
+  remove: (change.remove || []).filter((r) => !places.has(placeOfRow(r))),
+  put: change.put && places.has(placeOfPut(change.put)) ? null : change.put || null,
+});
+export const isNoChange = (change) => !(change.remove || []).length && !change.put;
+
+/** The rows of the access `access` holds after `change`. */
+export const rowsAfter = (access, bucket, change) => accessRows({ ...access, ...changeAccess(access, bucket, change) }, bucket);
+
+const statementsOf = (json) => (json && json.trim() ? [].concat(JSON.parse(json).Statement || []) : []);
+/** A statement as one line with its keys in order, so two writings of the same rule compare equal. */
+export const statementText = (statement) => JSON.stringify(statement, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v));
+
+/**
+ * JSON rules are saved whole, so a second save replaces what somebody else
+ * saved meanwhile. What that costs, rule by rule: `lost` are the other
+ * person's new or changed rules the typed text does not have, `back` the
+ * rules they took away that the typed text still has. `null` when the typed
+ * text does not read as rules at all.
+ */
+export function policyLoss(base, mine, theirs) {
+  let typed;
+  try { typed = new Set(statementsOf(mine).map(statementText)); } catch { return null; }
+  const [was, now] = [new Set(statementsOf(base).map(statementText)), statementsOf(theirs).map(statementText)];
+  return {
+    lost: now.filter((s) => !was.has(s) && !typed.has(s)),
+    back: [...was].filter((s) => !now.includes(s) && typed.has(s)),
+  };
+}

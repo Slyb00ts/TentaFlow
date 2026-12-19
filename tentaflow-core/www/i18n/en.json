@@ -22441,7 +22441,8 @@
       "ok": "works",
       "full": "running out of space",
       "off": "access is blocked",
-      "silent": "node does not answer"
+      "silent": "node does not answer",
+      "away": "unavailable for now"
     },
     "size": {
       "used_of": "{used} of {limit}",
@@ -22465,7 +22466,7 @@
       "change_what": "Change: {what}",
       "copy_what": "Copy: {what}",
       "copy_failed": "Could not copy. Select the text and copy it by hand.",
-      "discard": "You have unsaved changes. Close the window once more to drop them.",
+      "discard": "You have unsaved changes.",
       "more_settings": "More settings",
       "tech": "Technical details",
       "yes": "yes",
@@ -22478,7 +22479,8 @@
       "no_undo": "This cannot be undone.",
       "nothing_found": "Nothing matches the search.",
       "retype": "To confirm, type {name}:",
-      "off_plural": "off"
+      "off_plural": "off",
+      "discard_back": "Back to editing"
     },
     "instance": {
       "label": "Storage",
@@ -22504,11 +22506,11 @@
       "none_title": "There are no buckets yet",
       "none_admin": "A bucket is a place for files of one kind. Make the first one.",
       "none_reader": "Nobody has given you access to a bucket yet.",
-      "node_silent": "Node {name} does not answer. {n} {n|bucket is|buckets are} unavailable.",
-      "away": "Some buckets are missing here, because these nodes do not answer: {list}.",
-      "incomplete": "Some buckets are missing here, because a part of the storage does not answer.",
+      "node_silent": "Node {name} does not answer. Files in {n} {n|bucket|buckets} are unavailable now.",
+      "incomplete": "A part of the storage does not answer for now, so not every bucket is on the list. Try again in a few minutes. If it lasts, tell the storage administrator.",
       "unsure_title": "No bucket can be seen right now",
-      "unsure": "The list fills up by itself once every node answers."
+      "unsure": "The list fills up by itself once the whole storage answers again.",
+      "what": "A bucket is a separate set of files with its own access and space limit."
     },
     "bucket": {
       "new": "New bucket",
@@ -22530,7 +22532,16 @@
       "owner_me": "me",
       "owner_program": "{name} (program)",
       "owned_by": "Owner: {name}",
-      "node_free": "{name}, {size} free"
+      "node_free": "{name}, {size} free",
+      "disk_encrypted": "encrypted disk",
+      "disk_plain": "disk not encrypted",
+      "disk_unknown": "not known whether the disk is encrypted",
+      "node_any_encrypted": "choose for me (encrypted disks only)",
+      "node_goes": "Patients’ data will go to node {name}, whose disk is encrypted.",
+      "node_none_encrypted": "No node has an encrypted disk, so patients’ data would be on a disk that is not encrypted. Ask the platform administrator before you send such data here.",
+      "node_plain": "Node {name} has a disk that is not encrypted. Keep patients’ data on a node with an encrypted disk.",
+      "node_unsure": "It is not known whether node {name} has an encrypted disk. For patients’ data choose a node with an encrypted disk.",
+      "owner_hint": "The owner always has full rights to the bucket. Choose a program if the bucket should belong to a system rather than to you."
     },
     "ready": {
       "title": "Bucket {name} is ready",
@@ -22551,7 +22562,9 @@
       "below": "This is less than is already used. The bucket will stop taking files at once.",
       "wrong": "Type a number, for example 50 or 0.5.",
       "saved": "Limit changed.",
-      "free": "Node {name} still has {size} of free space."
+      "free": "Node {name} still has {size} of free space.",
+      "free_left": "{size} left on the disk",
+      "over_free": "The limit is larger than the free space on the node ({size}). Files will stop fitting earlier, when the disk runs out."
     },
     "lock": {
       "title": "Ban on deletion",
@@ -22571,7 +22584,10 @@
       "ask_compliance_title": "Turn on a ban nobody can shorten?",
       "ask_compliance": "For {term} nobody will be able to delete a new file, not even an administrator or support. The space is freed only after that.",
       "turn_on": "Turn on the ban",
-      "new_title": "Ban on deleting files"
+      "new_title": "Ban on deleting files",
+      "governance_hint": "an administrator can lift it before the term ends",
+      "compliance_hint": "nobody can lift it before the term ends",
+      "compliance_off": "A ban nobody can shorten works only in an archive without personal data. A platform administrator marks a bucket as such an archive."
     },
     "versions": {
       "title": "Previous versions",
@@ -22580,7 +22596,8 @@
       "empty_forever": "Empty field: old versions stay for good.",
       "fewer": "Old versions past {n} {n|day|days} will be gone for good within a day.",
       "off_text": "A replaced or deleted file is gone at once and for good.",
-      "locked_on": "The ban on deletion has been turned on in this bucket, so previous versions cannot be turned off."
+      "locked_on": "The ban on deletion was once turned on in this bucket, so previous versions cannot be turned off.",
+      "forever": "forever"
     },
     "hold": {
       "title": "Legal hold",
@@ -22601,7 +22618,14 @@
       "remove": "Remove protection",
       "save": "Save changes",
       "saved": "Changes saved.",
-      "partly": "Saved: {done}. Not saved: {left}."
+      "partly": "Saved: {done}. Not saved: {left}.",
+      "met": "Somebody changed the protection of this bucket meanwhile.",
+      "what_days": "How long old versions are kept",
+      "what_term": "How long the ban on deletion lasts",
+      "what_mode": "Who can delete earlier",
+      "mode_governance": "a person with full rights",
+      "mode_compliance": "nobody",
+      "none_version": "This version is not protected. It can be deleted."
     },
     "guard": {
       "until": "Cannot be deleted until {day}",
@@ -22636,7 +22660,7 @@
       "checking": "checking whether there is such a file already",
       "finishing": "finishing",
       "sent_of": "sent {sent} of {size}",
-      "cancel": "Stop",
+      "cancel": "Stop uploading",
       "cancel_what": "Stop sending: {name}",
       "forget": "Remove from the list",
       "forget_what": "Remove from the list: {name}",
@@ -22737,9 +22761,12 @@
       "hint": "At most {n} {n|label|labels}. Do not put patient data here.",
       "no_name": "A label has no name. Type one or remove the row.",
       "twice": "Two labels have the same name.",
-      "met": "Somebody changed the labels while this window was open. Now they are:",
+      "met": "Somebody changed the labels while this window was open.",
       "met_none": "There are no labels now.",
-      "met_again": "If you save once more, your list will replace theirs."
+      "added": "New label: {tag}",
+      "changed": "Changed label: {tag}",
+      "removed": "Removed label: {name}",
+      "what": "Label {name}"
     },
     "tech": {
       "type": "Type",
@@ -22757,7 +22784,7 @@
       "add": "Add access",
       "add_do": "Add",
       "change": "Change access",
-      "remove": "Remove this entry",
+      "remove": "Take this access away",
       "of_in": "{name} in {bucket}",
       "col_who": "Who",
       "col_what": "What they can do",
@@ -22767,18 +22794,20 @@
       "now_settings": "Can also change the settings of the bucket and who has access.",
       "not_usable": "Cannot use this storage now: there is no right in the application, or the account is off.",
       "mixed": "Now: {what}. Choose one of the levels to make it simple.",
-      "gone_only_remove": "This account or key is gone. You can only remove this entry.",
+      "gone_only_remove": "This account or key is gone. You can only take its access away.",
       "met": "Somebody changed the access while this window was open.",
-      "met_again": "Your change is waiting. Save again and it joins theirs.",
-      "added": "New entry: {row}.",
-      "removed": "Removed entry: {row}.",
-      "now_is": "Changed entry: {row}.",
+      "added": "New access: {row}.",
+      "removed": "Access taken away: {row}.",
+      "now_is": "Changed access: {row}.",
       "added_done": "{name} has access.",
       "saved": "Access changed: {name}.",
-      "removed_done": "Entry removed: {name}.",
-      "remove_hint": "After you remove this entry the person may still have access through a group.",
-      "replaces": "Replaces the entry: {row}.",
-      "beside": "There is also a separate entry here: {row}."
+      "removed_done": "Access taken away: {name}.",
+      "remove_hint": "After you take this access away the person may still have access through a group.",
+      "replaces": "Replaces the access: {row}.",
+      "beside": "There is also separate access here: {row}.",
+      "same": "{name} already has this access.",
+      "also": "also has: {list}",
+      "stays": "The other access stays: {list}."
     },
     "who": {
       "user": "person",
@@ -22801,7 +22830,8 @@
       "type_user": "Type at least {n} {n|character|characters} of the name or login.",
       "type_group": "Type at least {n} {n|character|characters} of the group's name.",
       "longer": "There are too many names to show them all. Type more characters.",
-      "not_found": "Nothing matches this name."
+      "not_found": "Nothing matches this name.",
+      "hidden": "{kind} {tail} (a platform administrator sees the name)"
     },
     "where": {
       "bucket": "whole bucket",
@@ -22868,7 +22898,11 @@
       "hint": "Rules in the S3 Bucket Policy format. A wrong rule can cut you off from the bucket too. An empty field removes all of them.",
       "saved": "Rules saved.",
       "theirs": "The rules this person saved",
-      "met_again": "If you save once more, your rules will replace theirs. First copy into yours what should stay."
+      "met_again": "When you save, your text replaces the rules that person saved. Copy into it what should stay.",
+      "lost": "{n|This rule|These rules} of the other person will be gone after saving:",
+      "back": "{n|This rule, which the other person removed, will come|These rules, which the other person removed, will come} back after saving:",
+      "nothing_lost": "Your text has all the other person’s rules and brings back none of those they removed. Nothing will be lost.",
+      "unreadable": "Your text does not read as rules, so it is not known what would be lost. Fix it before you save."
     },
     "repair": {
       "title": "Repair access to {name}",
@@ -22901,7 +22935,12 @@
       "changed_files": "Finished files are deleted after: {after}, previously: {before}.",
       "changed_others": "The bucket’s own cleanup rules have changed. Now there {n|is|are} {n}.",
       "met": "Somebody has changed the cleanup of this bucket in the meantime.",
-      "met_again": "Your change is waiting. Save once more and it will be added to theirs."
+      "result_uploads": "Unfinished uploads: {value}",
+      "result_files": "Finished files: {value}",
+      "what_uploads": "Removing unfinished uploads",
+      "what_files": "Removing finished files",
+      "after_days": "removed after {n} {n|day|days}",
+      "kept": "not removed"
     },
     "cors": {
       "title": "Access from web pages (CORS)",
@@ -22911,9 +22950,11 @@
       "read": "download files",
       "write": "download, send and delete files",
       "many": "This bucket has {n} {n|rule|rules} written by a program. Here you can only look at them.",
-      "met": "Somebody changed this access while this window was open. Now it is:",
+      "met": "Somebody changed this access while this window was open.",
       "met_none": "No page has access.",
-      "met_again": "If you save once more, your settings will replace theirs."
+      "added": "New page: {page}",
+      "removed": "Removed page: {page}",
+      "now_can": "The pages may now: {what}"
     },
     "settings": {
       "advanced": "Advanced",
@@ -22926,7 +22967,10 @@
       "archive": "Archive without personal data",
       "address": "Address",
       "id": "Identifier",
-      "saved": "Settings saved."
+      "saved": "Settings saved.",
+      "ro_admin": "This cannot be changed in this console. A platform administrator changes it.",
+      "owner_hint": "The owner is chosen when the bucket is created.",
+      "keyless_hint": "It follows from the access rules (JSON) and the public access block, which a platform administrator sets."
     },
     "remove": {
       "title": "Delete bucket",
@@ -22945,7 +22989,8 @@
       "col_state": "State",
       "none_title": "There are no keys yet",
       "none": "With a key a program connects to the storage instead of you.",
-      "away": "What the keys can do may be incomplete, because these nodes do not answer: {list}."
+      "away": "Node {list} does not answer, so what the keys can do may be incomplete.",
+      "away_other": "A part of the storage does not answer for now, so what the keys can do may be incomplete. Try again in a few minutes. If it lasts, tell the storage administrator."
     },
     "key": {
       "ok": "works",
@@ -22994,7 +23039,7 @@
       "delete_used": "It was last used {when}.",
       "delete_never": "Nobody has used it yet.",
       "deleted": "Key {name} deleted.",
-      "used_here": "Only use through the node this page talks to is seen here. The key may have been used later through another one.",
+      "used_here": "Only use recorded on the node this page connects to is seen here. On another node the key may have been used later.",
       "delete_elsewhere": "The key may have been used later through another node.",
       "delete_never_here": "Nobody has used it through this node yet, but somebody may have through another.",
       "w_in": "Writes in {list}",
@@ -23040,7 +23085,8 @@
       "kept": "The key’s password is kept in a safe place",
       "file": "Download a file",
       "done": "Done",
-      "copy_all": "Copy the whole password"
+      "copy_all": "Copy the whole password",
+      "kept_first": "Tick that the secret is kept safe to go on."
     },
     "unsaved": {
       "title": "The password is not kept",
@@ -23076,7 +23122,8 @@
       "file_new": "A new file {name} appeared in the bucket {bucket} at {time}.",
       "file_came": "The file {name} reached the bucket {bucket} at {time}.",
       "file_maybe": "It is not known whether this program sent it.",
-      "waiting_read": "Download any file or their list in the program, and here you will see whether the key worked."
+      "waiting_read": "Download any file or their list in the program, and here you will see whether the key worked.",
+      "loopback": "This address works only on the server itself. Ask the administrator for an address for other computers."
     },
     "rotate": {
       "title": "Exchange key",
@@ -23101,11 +23148,11 @@
       "in_bucket": "{bucket}: {text}",
       "outcome_unknown": "It is not known whether the change got through. Check before you repeat it.",
       "sessions_ended": "The open sessions of this key have already been ended.",
-      "offline": "There is no connection to the server. If you were changing something, check afterwards whether the change got through.",
+      "offline": "There is no connection to the storage. Check the network and try again. If you were changing something, check afterwards whether the change got through.",
       "storage_unreachable": "The browser cannot connect to the storage address. Check the network, or ask an administrator to check the address and the certificate.",
-      "storage_refused": "The storage did not take this file.",
+      "storage_refused": "The storage did not take this file. Send it once more. If it fails again, give the file name to the storage administrator.",
       "file_gone": "This file can no longer be read from the computer: it changed or is gone. Pick it again.",
-      "unreachable_name": "A browser cannot download a file with such a name. A program can, for example rclone.",
+      "unreachable_name": "A browser cannot download a file with such a name. Ask the IT department to download it with a file transfer program.",
       "role": "You have no right to do this in Data storage. An administrator grants it.",
       "role_read": "You have no right to read in Data storage. An administrator grants it.",
       "role_write": "You have no right to write in Data storage. An administrator grants it.",
@@ -23127,7 +23174,7 @@
       "legal_hold": "This file cannot be deleted: it has a legal hold.",
       "retention": "This file cannot be deleted until {day}.",
       "retention_compliance": "Nobody can delete this file until {day}. This ban cannot be shortened.",
-      "lock_unreadable": "The protection record of this file is damaged, so it is treated as protected.",
+      "lock_unreadable": "The protection of this file does not read, so it cannot be deleted now. Tell the storage administrator.",
       "lock_off": "The ban on deletion is not turned on in this bucket. You turn it on on the Protection tab.",
       "lock_stays": "This protection of the bucket can no longer be turned off.",
       "lock_needs_versions": "With the ban on deletion, previous versions cannot be turned off.",
@@ -23152,19 +23199,22 @@
       "not_in_project": "You do not belong to this project.",
       "key_inactive": "This key is off or has ended. Turn it on first.",
       "key_changed": "Somebody changed this key in the meantime. Open it again.",
-      "writes_paused": "Writing on this node is paused.",
+      "writes_paused": "Files can only be downloaded on this node now. Send them later or ask the storage administrator.",
       "busy": "The storage is busy now. Try again in a moment.",
-      "not_running": "The storage does not run on this node now.",
+      "not_running": "The storage on this node is not running now. Try again in a few minutes. If it lasts, tell the storage administrator.",
       "node_unreachable": "Node {name} does not answer. Its buckets are unavailable now.",
-      "bucket_unreachable": "This bucket is unavailable now. Try again later.",
-      "internal": "The server could not do this. The details are in the node’s log.",
+      "node_check": "Check the node in Mesh.",
+      "node_tell": "Report it to a platform administrator.",
+      "bucket_unreachable": "This bucket is unavailable now, because a part of the storage does not answer. Try again in a few minutes. If it lasts, tell the storage administrator.",
+      "internal": "Something went wrong on the storage side. Try again. If the error comes back, tell the storage administrator and give the time.",
       "object_changed": "Somebody replaced or deleted this file in the meantime, so nothing was done to it. Check what is here now.",
       "plan_changed": "The versions of this file have changed in the meantime, so nothing was deleted. Check what will go now and confirm again.",
       "policy_readable": "The access rules of this bucket work again, so nothing was removed.",
       "work_unknown": "It is not known how this work ended. Refresh the page and check what is left.",
       "cleanup_changed": "Somebody changed the cleanup of this bucket in the meantime. Check the changes and save again.",
       "tags_changed": "Somebody changed the labels in the meantime. Check the changes and save again.",
-      "cors_changed": "Somebody changed the access from web pages in the meantime. Check the changes and save again."
+      "cors_changed": "Somebody changed the access from web pages in the meantime. Check the changes and save again.",
+      "part_silent": "A part of the storage does not answer for now. Try again in a few minutes. If it lasts, tell the storage administrator."
     },
     "field": {
       "name": "name",
@@ -23185,6 +23235,20 @@
     "scope": {
       "folders": "{n|folder|folders} {list}",
       "except": "except {n|folder|folders} {list}"
+    },
+    "met": {
+      "theirs": "Changed by the other person:",
+      "both": "You both changed “{what}”. Choose what stays:",
+      "keep_theirs": "the other person’s change: {value}",
+      "keep_mine": "your change: {value}",
+      "result": "After saving it will be:",
+      "then": "Nothing is saved yet. Check it and press Save.",
+      "then_choose": "Nothing is saved yet. Choose what stays and press Save.",
+      "by_theirs": "{line} (the other person’s change)",
+      "by_mine": "{line} (your change)",
+      "no_access": "no access",
+      "removed": "removed",
+      "kept_theirs": "The other person’s change stays. Nothing was saved."
     }
   }
 }

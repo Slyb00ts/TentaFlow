@@ -1,13 +1,13 @@
 // ===== File: modules/s3/key-page.js - one key: what it may do, exchanging it, switching it off and deleting it =====
 
 import { T, daysLeft, endOfDay, fmtDay, fmtDayOrToday, fmtList, fmtWhen, fmtWhenIn, isoDay, tailOf } from '/js/modules/s3/format.js';
-import { localError } from '/js/modules/s3/errors.js';
+import { localError, nodeAdvice } from '/js/modules/s3/errors.js';
 import { SOON_DAYS, isFree, keyState, ownerText, placesOfAnswer, suggestedEnd, untilText } from '/js/modules/s3/key-model.js';
 import { knownOf, stateOfKey } from '/js/modules/s3/keys.js';
 import { scopeLines, scopeOf } from '/js/modules/s3/rights.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { openConnect, openSecret } from '/js/modules/s3/key-new.js';
-import { btn, cancelBtn, common, copyText, dangerZone, dateField, dzRow, esc, mono, openWindow, radios, retype, retyped, select, text, vrow, vrows } from '/js/modules/s3/ui.js';
+import { btn, cancelBtn, common, copyText, dangerZone, dateField, dzRow, esc, mono, openWindow, radios, retype, retyped, select, text, vrow, vrows, whyOff } from '/js/modules/s3/ui.js';
 
 const DAY_SECS = 86_400;
 
@@ -22,6 +22,8 @@ export function keyPage(ctx, view) {
   let unsure = false;
   /** Another key has the same name: the end of the identifier tells them apart. */
   let twin = false;
+  /** Who runs the store is told which node did not answer; anybody else what to do. */
+  let admin = false;
   const crumbs = (name) => [[T('tab.keys'), { tab: 'keys' }], [name]];
 
   const used = () => (key.lastUsedAtMs == null ? T('key.never') : fmtWhen(Number(key.lastUsedAtMs)));
@@ -37,14 +39,17 @@ export function keyPage(ctx, view) {
     const off = s.state === 'off';
     const creator = known.people.find((u) => u.id === key.createdBy)?.name || (key.createdBy === known.meId ? T('key.you') : '');
     const fresh = key.lastUsedAtMs == null && s.state !== 'off' && s.state !== 'ended';
+    // Two keys of one name are told apart by the end of the identifier, as on the list.
+    const label = twin ? `${key.name} (${tailOf(id)})` : key.name;
     ctx.frame({
-      crumbs: crumbs(key.name), title: `${esc(key.name)} ${stateOfKey(key)}`, sub: esc(ownerText(key, known)),
+      crumbs: crumbs(label), title: `${esc(label)} ${stateOfKey(key)}`, sub: esc(ownerText(key, known)),
       actions: btn(T('rotate.title'), { icon: 'rotate', act: 'rotate', variant: fresh || off ? 'secondary' : 'primary', off: off ? T('rotate.off') : '' })
-        + (fresh ? btn(T('ready.program'), { variant: 'primary', icon: 'link', act: 'connect' }) : ''),
+        + (fresh ? btn(T('ready.program'), { variant: 'primary', icon: 'link', act: 'connect' }) : '')
+        + whyOff([off ? T('rotate.off') : '']),
     });
     const program = key.kind === 'service';
     ctx.draw(JSON.stringify([key, places, away, unsure]), () => `<div class="section-card">${vrows(
-      vrow(T('key.can'), what(), { hint: away.length ? T('keys.away', { list: fmtList(away) }) : '' }),
+      vrow(T('key.can'), what(), { hint: !away.length ? '' : admin ? `${T('keys.away', { list: fmtList(away) })} ${nodeAdvice()}` : T('keys.away_other') }),
       key.scope.createBuckets ? vrow(T('newkey.create'), esc(T('common.yes'))) : '',
       key.scope.sourceIps.length ? vrow(T('newkey.addresses'), esc(key.scope.sourceIps.join(', '))) : '',
       vrow(T('key.until'), esc(untilText(key))),
@@ -71,6 +76,7 @@ export function keyPage(ctx, view) {
       places = rights ? placesOfAnswer(rights, id) : null;
       away = rights ? rights.away.filter(Boolean) : [];
       unsure = (!rights || rights.incomplete || rights.away.length > 0) && store?.addresses.length > 1;
+      admin = Boolean(store?.admin);
       draw();
     },
   );

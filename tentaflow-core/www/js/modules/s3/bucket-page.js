@@ -35,7 +35,7 @@ export function bucketFrame(ctx, bucket, view) {
   if (bucket.manage) {
     ctx.frame({
       crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [name]],
-      title: `${esc(name)} ${stateChip(stateOf(info, bucket.store))}`,
+      title: `${esc(name)} ${stateChip(stateOf(info, bucket.store), bucket.store.admin)}`,
       sub: [bucketNote(info, bucket.projects), roomText(info)].filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join('<span aria-hidden="true">·</span>'),
       tabs: SECTIONS.map((id) => [id, T(`section.${id}`)]), active: view.section,
     });

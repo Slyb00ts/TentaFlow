@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const { LOCAL_REASONS, REASONS, errorText, explain, localError } = await import('./errors.js');
+const { LOCAL_REASONS, REASONS, errorText, explain, localError, viewerIsAdmin, viewerRunsPlatform } = await import('./errors.js');
 const { GROUNDS } = await import('./rights.js');
 const { KINDS } = await import('./bucket-model.js');
 const { SECTIONS, TABS } = await import('./routes.js');
@@ -78,7 +78,19 @@ test('a refusal is worded from its code and values, and the raw text waits in th
   assert.equal(at('retention', { mode: 'COMPLIANCE', until_ms: String(new Date(2027, 11, 18, 12).getTime()) }).text, 'Tego pliku nikt nie usunie do 18.12.2027. Tego zakazu nie da się skrócić.');
   assert.equal(at('invalid', { field: 'noncurrent_days', index: '1' }).text, 'Popraw pole: liczba dni. Chodzi o pozycję 2.');
   assert.equal(at('role', { permission: 's3.admin' }).text, 'To może zrobić tylko administrator magazynu.');
-  assert.match(at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text, /vm-s3-2 nie odpowiada.*Sprawdź to, zanim ją powtórzysz/);
+  // A silent node is named only to the one who runs the store. Who runs the platform too is sent to Mesh,
+  // where the node is looked at; a store administrator without Mesh is told whom to tell; anybody else what to do.
+  viewerIsAdmin(true);
+  viewerRunsPlatform(true);
+  assert.match(at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text, /vm-s3-2 nie odpowiada.*Sprawdź węzeł w Mesh.*Sprawdź to, zanim ją powtórzysz/);
+  viewerRunsPlatform(false);
+  const storeOnly = at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text;
+  assert.match(storeOnly, /vm-s3-2 nie odpowiada.*Zgłoś to administratorowi platformy.*Sprawdź to, zanim ją powtórzysz/);
+  assert.doesNotMatch(storeOnly, /Mesh/);
+  viewerIsAdmin(false);
+  const other = at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text;
+  assert.doesNotMatch(other, /vm-s3-2|węzeł/i);
+  assert.match(other, /Część magazynu chwilowo nie odpowiada.*zgłoś to administratorowi magazynu.*Sprawdź to, zanim ją powtórzysz/);
   assert.equal(at('quota_exceeded', { bucket: 'cmc-dicom' }).text.startsWith('cmc-dicom: '), true);
   assert.deepEqual(at('brand_new', {}, 'raw text'), { code: 'brand_new', text: 'Nie udało się tego zrobić. Spróbuj ponownie za chwilę.', tech: 'raw text' });
   assert.equal(at('legal_hold', {}, 'raw text').tech, '');

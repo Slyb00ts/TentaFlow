@@ -1,13 +1,13 @@
 // ===== File: modules/s3/file-page.js - one file: a look at it, its protection, its versions and what can be done with it =====
 
-import { T, fileIcon, fileName, fmtDay, fmtSize, fmtTime, fmtWhen, fmtWhenAmong, folderOf, isPicture, isUnreachable, pathOf } from '/js/modules/s3/format.js';
+import { T, fileIcon, fileName, fmtDay, fmtSize, fmtTimeAmong, fmtWhen, fmtWhenAmong, folderOf, isPicture, isUnreachable, pathOf } from '/js/modules/s3/format.js';
 import { localError, reasonCode } from '/js/modules/s3/errors.js';
 import { fileButtons, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { readBucket } from '/js/modules/s3/bucket-page.js';
 import { linkToShown, openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { btn, card, chip, common, copyText, disclosure, esc, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning } from '/js/modules/s3/ui.js';
+import { btn, card, chip, common, copyText, disclosure, esc, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning, whyOff } from '/js/modules/s3/ui.js';
 
 const OBJECT_TAGS_MAX = 10;
 const GONE = new Set(['no_such_key', 'no_such_version', 'no_such_bucket', 'object_deleted']);
@@ -52,18 +52,22 @@ export function filePage(ctx, view) {
     const e = entry();
     const b = buttons();
     const when = Number(e.modifiedAtMs);
-    const button = (what, label, o) => (b[what] ? btn(label, { act: what, off: b[what].off, ...o }) : '');
+    // Two versions of one minute are told apart by their seconds, here as on the list.
+    const times = (versions?.versions || []).filter((v) => !v.deleted).map((v) => Number(v.modifiedAtMs));
+    const why = [];
+    const button = (what, label, o) => { if (!b[what]) return ''; why.push(b[what].off); return btn(label, { act: what, off: b[what].off, ...o }); };
     const actions = e.deleted
       ? button('restore', T('file.restore'), { variant: 'primary', icon: 'restore' }) + button('purge', T('file.purge'), { icon: 'trash' })
       : isOld()
         ? button('restore', T('file.restore_version'), { variant: 'primary', icon: 'restore' }) + button('download', T('file.download'), { icon: 'download' }) + button('remove', T('file.remove_version'), { icon: 'trash' })
         : button('download', T('file.download'), { variant: 'primary', icon: 'download' }) + button('link', T('file.link'), { icon: 'link' }) + button('remove', common('delete'), { icon: 'trash' });
+    // A greyed button says why beside it: a phone has no tooltip.
     ctx.frame({
       crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]),
-        ...(isOld() ? [[name, { bucket: bucketName, key }], [T('file.version_from', { time: fmtTime(when) })]] : [[name]])],
+        ...(isOld() ? [[name, { bucket: bucketName, key }], [T('file.version_from', { time: fmtTimeAmong(when, times) })]] : [[name]])],
       title: `${esc(name)}${e.deleted ? ` ${chip('neutral', T('file.deleted'))}` : isOld() ? ` ${chip('neutral', T('file.old_version'))}` : ''}`,
-      sub: esc((e.deleted ? [fmtSize(e.size)] : [fmtSize(e.size), fmtWhen(when), e.byName]).filter(Boolean).join(', ')),
-      actions,
+      sub: esc((e.deleted ? [fmtSize(e.size)] : [fmtSize(e.size), fmtWhenAmong(when, times), e.byName]).filter(Boolean).join(', ')),
+      actions: actions + whyOff(why),
     });
   }
 
@@ -83,7 +87,7 @@ export function filePage(ctx, view) {
     const says = guardText(guard);
     const body = says ? `<p class="s3p-text s3p-lockline">${ico('lock')}<b>${esc(says)}</b></p>`
       : !guard.known ? text(T('protect.unknown'))
-        : textHtml(`${esc(T('protect.none'))}${bucket.manage && !bucket.info.objectLock ? ` <a class="s3p-link" href="${ctx.href({ bucket: bucketName, section: 'protection' })}">${esc(T('protect.where'))}</a>` : ''}`);
+        : textHtml(`${esc(T(isOld() ? 'protect.none_version' : 'protect.none'))}${bucket.manage && !bucket.info.objectLock ? ` <a class="s3p-link" href="${ctx.href({ bucket: bucketName, section: 'protection' })}">${esc(T('protect.where'))}</a>` : ''}`);
     return card('shield', T('protect.card'), body, canChange ? btn(T('common.change'), { size: 'sm', act: 'protect', aria: T('protect.title') }) : '');
   }
 
@@ -227,6 +231,7 @@ export function filePage(ctx, view) {
           act(load);
           return null;
         },
+        kept: () => { ctx.said(T('met.kept_theirs')); act(load); },
       });
     },
     'copy-address': () => copyText(`s3://${bucketName}/${key}`),

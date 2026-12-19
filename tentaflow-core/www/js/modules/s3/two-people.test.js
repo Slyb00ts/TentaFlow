@@ -27,6 +27,8 @@ test('B1: a name taken while a file was on its way is asked about, with whose fi
   await release();
   assert.equal(store.files('b', KEY)[0].by, 'Ewa Lis');
   assert.match(page(), /Taki plik już tu jest \(Ewa Lis, dziś, [\d:]+, 14 B\)\. Pojawił się, gdy Twój był wysyłany\. Gdy go podmienisz, zniknie na stałe\./);
+  assert.match(page(), /wynik\.txt\s*14 B/, 'the list shows the file that came');
+  assert.doesNotMatch(page(), /pusty/, 'and the room counts it');
   store.put('b', KEY, 'theirs again');
   await click('send-go');
   assert.equal(store.files('b', KEY)[0].size, 12, 'agreed to one file, not to the next');
@@ -261,7 +263,7 @@ test('B6: labels made for one file are never put on the next one', async () => {
   assert.match(said(), /Ktoś podmienił albo usunął ten plik/);
 });
 
-test('B6: labels somebody else has saved are shown before mine replace them', async () => {
+test('B6: a label both people changed waits for a choice, and nothing is saved over theirs before it', async () => {
   store.bucket('b');
   store.put('b', KEY, 'one', { tags: [{ name: 'stan', value: 'nowy' }] });
   await openScreen({ bucket: 'b', key: KEY });
@@ -269,10 +271,34 @@ test('B6: labels somebody else has saved are shown before mine replace them', as
   await type('tag-value', 'sprawdzony');
   store.files('b', KEY)[0].tags = [{ name: 'stan', value: 'odrzucony' }];
   await click('save');
-  assert.equal(store.files('b', KEY)[0].tags[0].value, 'odrzucony');
-  assert.match(said(), /stan: odrzucony/);
+  assert.deepEqual(store.files('b', KEY)[0].tags, [{ name: 'stan', value: 'odrzucony' }]);
+  const words = said();
+  assert.match(words, /Oboje zmieniliście „Etykieta stan”/);
+  assert.match(words, /zmiana innej osoby: odrzucony/);
+  assert.match(words, /Twoja zmiana: sprawdzony/);
+  assert.doesNotMatch(words, /dołączy do tamtych/);
+  assert.doesNotMatch(words, /Po zapisie będzie tak/, 'a label still to be chosen is not promised either way');
+  assert.ok(button('save').hasAttribute('disabled'), 'no save before the choice');
+  await choose('clash-0', 'mine');
+  assert.match(said(), /Po zapisie będzie tak: stan: sprawdzony/);
   await click('save');
-  assert.equal(store.files('b', KEY)[0].tags[0].value, 'sprawdzony');
+  assert.deepEqual(store.files('b', KEY)[0].tags, [{ name: 'stan', value: 'sprawdzony' }]);
+});
+
+test('B6: labels changed apart are put together, and the window says whose each one is', async () => {
+  store.bucket('b');
+  store.put('b', KEY, 'one', { tags: [{ name: 'stan', value: 'nowy' }, { name: 'autor', value: 'jan' }] });
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('tags');
+  await type('tag-value', 'sprawdzony');
+  store.files('b', KEY)[0].tags = [{ name: 'stan', value: 'nowy' }];
+  await click('save');
+  assert.equal(store.files('b', KEY)[0].tags.length, 1, 'nothing was saved yet');
+  assert.match(said(), /Usunięta etykieta: autor/);
+  assert.match(said(), /Po zapisie będzie tak: stan: sprawdzony/);
+  assert.doesNotMatch(said(), /Oboje/);
+  await click('save');
+  assert.deepEqual(store.files('b', KEY)[0].tags, [{ name: 'stan', value: 'sprawdzony' }], 'the label they took away does not come back');
 });
 
 const group = (level) => ['read', 'write', 'admin'].slice(0, level).map((action) => ({ subjectType: 'group', subjectId: 'g1', action, effect: 'allow' }));
@@ -289,10 +315,35 @@ test('B7: access changed by somebody else is shown, also when the page under the
   await choose('level', 'deny');
   await click('save');
   assert.deepEqual(b.access.grants.map((g) => g.effect), ['allow', 'allow', 'allow'], 'their change was not replaced unseen');
-  assert.match(said(), /Ktoś zmienił dostęp, gdy to okno było otwarte/);
-  assert.match(said(), /Radiologia: pełne prawa, cały bucket/);
+  const words = said();
+  assert.match(words, /Ktoś zmienił dostęp, gdy to okno było otwarte/);
+  assert.match(words, /Radiologia: pełne prawa, cały bucket/);
+  assert.match(words, /Oboje zmieniliście „Radiologia, cały bucket”/);
+  assert.match(words, /zmiana innej osoby: pełne prawa/);
+  assert.match(words, /Twoja zmiana: zabronione/);
+  assert.doesNotMatch(words, /dołączy do tamtych/);
+  assert.ok(button('save').hasAttribute('disabled'), 'no save before the choice');
+  await choose('clash-0', 'mine');
+  assert.match(said(), /Po zapisie będzie tak: Zmieniony dostęp: Radiologia: zabronione, cały bucket \(Twoja zmiana\)/);
   await click('save');
   assert.deepEqual(b.access.grants.map((g) => g.effect), ['deny', 'deny', 'deny']);
+});
+
+test('B7: an access somebody took away while it was being changed comes back only if the person chooses so', async () => {
+  const b = store.bucket('b', { grants: group(1), names });
+  await openScreen({ bucket: 'b', section: 'access' });
+  await openRow('rows', 'Radiologia');
+  await choose('level', 'write');
+  b.access.grants = [];
+  await click('save');
+  assert.deepEqual(b.access.grants, [], 'nothing came back unseen');
+  assert.match(said(), /Odebrany dostęp: Radiologia: czytanie, cały bucket/);
+  assert.match(said(), /zmiana innej osoby: bez dostępu/);
+  await choose('clash-0', 'theirs');
+  await click('save');
+  assert.equal(Boolean(top()), false);
+  assert.deepEqual(b.access.grants, []);
+  assert.match(toasts.at(-1), /Zostaje zmiana innej osoby\. Nic nie zapisano\./);
 });
 
 test('B8: a second repair does not take away rules that read again', async () => {
@@ -327,7 +378,7 @@ test('B9: taking a folder away from somebody leaves the ban that stands beside i
   const words = said();
   await click('remove');
   assert.deepEqual(JSON.parse(b.access.policy || '{"Statement":[]}').Statement, [ban]);
-  assert.match(words, /Usuń ten wpis/);
+  assert.match(words, /Odbierz ten dostęp/);
   assert.match(words, /nadal mieć dostęp przez grupę/);
 });
 
@@ -390,6 +441,7 @@ test('B12: rules changed while the form was open are shown first and joined afte
   await click('save-protection');
   assert.equal(b.config.cleanup[0].noncurrentDays, 30);
   assert.match(page(), /Termin usuwania gotowych plików: nigdy, przedtem: 10 dni/);
+  assert.match(page(), /Po zapisie będzie tak: .*Jak długo zostają stare wersje: 50 dni \(Twoja zmiana\)/);
   assert.equal(role('days').value, '50', 'what was typed stays');
   await click('save-protection');
   assert.deepEqual(b.config.cleanup.map((r) => [r.noncurrentDays, r.expireDays ?? null]), [[50, null]]);
@@ -405,8 +457,63 @@ test('B12: the cleanup window shows what was changed under it and adds to it', a
   await click('save');
   assert.equal(b.config.cleanup[0].abortUploadsDays, 7);
   assert.match(said(), /Termin usuwania gotowych plików: nigdy, przedtem: 10 dni/);
+  assert.match(said(), /Niedokończone wysyłki: usuwane po 3 dniach \(Twoja zmiana\)/);
+  assert.match(said(), /Gotowe pliki: nie są usuwane \(zmiana innej osoby\)/);
   await click('save');
   assert.deepEqual(b.config.cleanup.map((r) => [r.abortUploadsDays, r.expireDays ?? null]), [[3, null]]);
+});
+
+test('B12: a cleanup field both people changed shows both values, and choosing theirs saves nothing', async () => {
+  const b = store.bucket('b', { cleanup: [rule({ expireDays: 10 })] });
+  await openScreen({ bucket: 'b', section: 'settings' });
+  await click('cleanup');
+  await type('expireDays', '20');
+  b.config.cleanup = [rule({ expireDays: 30 })];
+  await click('save');
+  assert.equal(b.config.cleanup[0].expireDays, 30);
+  assert.match(said(), /Oboje zmieniliście „Usuwanie gotowych plików”/);
+  assert.match(said(), /zmiana innej osoby: usuwane po 30 dniach/);
+  assert.match(said(), /Twoja zmiana: usuwane po 20 dniach/);
+  assert.ok(button('save').hasAttribute('disabled'), 'no save before the choice');
+  await choose('clash-expireDays', 'theirs');
+  assert.equal(role('expireDays').value, '30');
+  await click('save');
+  assert.equal(Boolean(top()), false);
+  assert.equal(b.config.cleanup[0].expireDays, 30);
+  assert.match(toasts.at(-1), /Zostaje zmiana innej osoby/);
+  assert.match(page(), /pliki po 30 dniach/, 'the page shows the rules that stay');
+});
+
+test('B12: the protection form asks about days both people changed before it saves them', async () => {
+  const b = store.bucket('b', { versioning: 'enabled', cleanup: [rule({ noncurrentDays: 30 })] });
+  await openScreen({ bucket: 'b', section: 'protection' });
+  await type('days', '50');
+  b.config.cleanup = [rule({ noncurrentDays: 60 })];
+  await click('save-protection');
+  assert.equal(b.config.cleanup[0].noncurrentDays, 60);
+  assert.match(page(), /Oboje zmieniliście „Jak długo zostają stare wersje”/);
+  assert.ok(button('save-protection').hasAttribute('disabled'), 'no save before the choice');
+  await choose('clash-days', 'mine');
+  assert.equal(role('days').value, '50');
+  await click('save-protection');
+  assert.equal(b.config.cleanup[0].noncurrentDays, 50);
+});
+
+test('a label both people changed, left to the other person, closes with their value on the page', async () => {
+  const b = store.bucket('b');
+  b.config.tags = [{ name: 'dział', value: 'rtg' }];
+  await openScreen({ bucket: 'b', section: 'settings' });
+  await click('tags');
+  await type('tag-value', 'lab');
+  b.config.tags = [{ name: 'dział', value: 'usg' }];
+  await click('save');
+  assert.match(said(), /Oboje zmieniliście/);
+  await choose('clash-0', 'theirs');
+  await click('save');
+  assert.equal(Boolean(top()), false);
+  assert.deepEqual(b.config.tags, [{ name: 'dział', value: 'usg' }]);
+  assert.match(toasts.at(-1), /Zostaje zmiana innej osoby/);
+  assert.match(page(), /usg/, 'the page shows the label that stays');
 });
 
 test('labels of a bucket and its access from web pages are not saved over somebody else\'s unseen', async () => {
@@ -420,9 +527,9 @@ test('labels of a bucket and its access from web pages are not saved over somebo
   await refresh();
   await click('save');
   assert.deepEqual(b.config.tags, [{ name: 'autor', value: 'ewa' }]);
-  assert.match(said(), /autor: ewa/);
+  assert.match(said(), /Nowa etykieta: autor: ewa/);
   await click('save');
-  assert.deepEqual(b.config.tags, [{ name: 'dział', value: 'lab' }]);
+  assert.deepEqual(b.config.tags, [{ name: 'autor', value: 'ewa' }, { name: 'dział', value: 'lab' }], 'both labels stay');
 
   await click('cors');
   await choose('level', 'write');
@@ -430,9 +537,10 @@ test('labels of a bucket and its access from web pages are not saved over somebo
   await refresh();
   await click('save');
   assert.deepEqual(b.config.cors[0].methods, ['GET', 'HEAD']);
-  assert.match(said(), /https:\/\/b\.pl: GET, HEAD/);
+  assert.match(said(), /Nowa strona: https:\/\/b\.pl/);
+  assert.match(said(), /Usunięta strona: https:\/\/a\.pl/);
   await click('save');
-  assert.deepEqual([b.config.cors[0].origins, b.config.cors[0].methods.includes('PUT')], [['https://a.pl'], true]);
+  assert.deepEqual([b.config.cors[0].origins, b.config.cors[0].methods.includes('PUT')], [['https://b.pl'], true], 'their page and my level');
 });
 
 const reader = () => ({ accessKeyId: 'TFREADER0001', name: 'pacs', kind: 'service', status: 'active', subject: 'key:TFREADER0001', scope: { buckets: [], prefixes: [], actions: [], createBuckets: false, sourceIps: [] }, expiresAtMs: null, lastUsedAtMs: null, createdAtMs: Date.now() - 1000, createdBy: 'u0', can: [{ bucket: 'b', read: right(true), write: right(true) }] });
@@ -545,14 +653,19 @@ test('an owner who may not read the directory finds a person by name and gives t
   assert.deepEqual(b.access.grants, [{ subjectType: 'user', subjectId: 'u5', action: 'read', effect: 'allow' }]);
 });
 
-test('an entry that is already there is said to be replaced before the button is pressed', async () => {
+test('the same access again is said to be there already, and a different one to replace it', async () => {
   store = createStore({ groups: [{ id: 'g1', name: 'radiologia', memberCount: 3 }] });
   store.bucket('b', { grants: group(1), names });
   await openScreen({ bucket: 'b', section: 'access' });
   await click('add');
   await choose('type', 'group');
   await find('subject', 'radio', 'radiologia');
-  assert.match(said(), /Zastąpi wpis: Radiologia: czytanie, cały bucket/);
+  assert.equal(role('level').value, 'read', 'the level it has is chosen');
+  assert.match(said(), /ma już taki dostęp/);
+  assert.doesNotMatch(said(), /Zastąpi/);
+  assert.ok(button('save').hasAttribute('disabled'));
+  await choose('level', 'write');
+  assert.match(said(), /Zastąpi dostęp: Radiologia: czytanie, cały bucket/);
   assert.match(button('save').textContent, /Zmień dostęp/);
 });
 
@@ -577,6 +690,44 @@ test('two programs of one name are told apart where one of them is chosen to own
   await click('new-bucket');
   const owners = [...role('owner').querySelectorAll('option')].map((o) => o.textContent);
   assert.deepEqual(owners.slice(1), ['pacs-archiwum, …AAAA (program)', 'pacs-archiwum, …BBBB (program)', 'orthanc (program)']);
+});
+
+const TIB = 1024 ** 4;
+const dicom = [{ id: 'dicom', quotaBytes: 50 * TIB }, { id: 'other', quotaBytes: null }];
+
+test('patients\' data goes to an encrypted disk when the node is left to the console, and a plain one is named', async () => {
+  store = createStore({ templates: dicom, nodes: [
+    { nodeId: 'n1', name: 'vm-s3-1', freeBytes: 2 * TIB, volumeEncryption: 'not_encrypted' },
+    { nodeId: 'n2', name: 'vm-s3-2', freeBytes: TIB, volumeEncryption: 'encrypted' },
+  ] });
+  await openScreen({});
+  await click('new-bucket');
+  const options = () => [...role('node').querySelectorAll('option')].map((o) => o.textContent);
+  assert.deepEqual(options(), ['wybierz za mnie (tylko zaszyfrowane dyski)', 'vm-s3-1, wolne 2 TiB, dysk bez szyfrowania', 'vm-s3-2, wolne 1 TiB, dysk zaszyfrowany']);
+  assert.match(said(), /Dane pacjentów trafią na węzeł vm-s3-2, który ma zaszyfrowany dysk\./);
+  assert.match(said(), /Limit jest większy niż wolne miejsce na węźle \(1 TiB\)/);
+  await choose('node', 'n1');
+  assert.match(said(), /Węzeł vm-s3-1 ma dysk bez szyfrowania\./);
+  await choose('node', '');
+  await type('name', 'cmc-dicom');
+  await click('create');
+  assert.equal(store.asked('s3SpaceCreateRequest')[0].spec.nodeId, 'n2', 'the encrypted one, chosen and sent');
+});
+
+test('where no disk is encrypted the window says so for patients\' data, and other data is placed as before', async () => {
+  store = createStore({ templates: dicom, nodes: [
+    { nodeId: 'n1', name: 'vm-s3-1', freeBytes: 2 * TIB, volumeEncryption: 'not_encrypted' },
+    { nodeId: 'n2', name: 'vm-s3-2', freeBytes: TIB, volumeEncryption: 'unknown' },
+  ] });
+  await openScreen({});
+  await click('new-bucket');
+  assert.match(said(), /Żaden węzeł nie ma zaszyfrowanego dysku/);
+  assert.equal(role('node').querySelector('option').textContent, 'wybierz za mnie', 'no promise of an encrypted disk there is not');
+  await choose('kind', 'other');
+  assert.doesNotMatch(said(), /Żaden węzeł|zaszyfrowane dyski\)/);
+  await type('name', 'inne-pliki');
+  await click('create');
+  assert.equal(store.asked('s3SpaceCreateRequest')[0].spec.nodeId, null, 'the server places it');
 });
 
 test('who wrote a file stands beside it, and a file of before that was kept says nothing', async () => {
@@ -639,4 +790,15 @@ test('the bucket of the journal is not a place for files, and two keys of one na
   await go('access=TFREADER0002');
   await click('delete');
   assert.match(said(), /kończy się na …0002/);
+});
+
+test('a silent node sends who runs the platform to Mesh, and a store administrator without Mesh to them', async () => {
+  for (const [directory, advice, not] of [[true, /Sprawdź węzeł w Mesh\./, /Zgłoś to administratorowi platformy/], [false, /Zgłoś to administratorowi platformy\./, /Mesh/]]) {
+    store = createStore({ directory, nodes: [{ nodeId: 'n1', name: 'vm-s3-1', online: false }] });
+    store.bucket('b');
+    await openScreen({});
+    assert.match(page(), /Węzeł vm-s3-1 nie odpowiada\. Pliki w 1 buckecie są teraz niedostępne\./);
+    assert.match(page(), advice);
+    assert.doesNotMatch(page(), not);
+  }
 });

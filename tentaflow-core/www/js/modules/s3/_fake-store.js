@@ -29,7 +29,9 @@ const sum = (value) => [...JSON.stringify(value)].reduce((a, c) => (a * 31 + c.c
 export const person = (id, name, login) => ({ userId: id, displayName: name, username: login, isActive: true });
 
 /** `admin`: an administrator of the store; `directory`: also of the platform, who may read people and groups. */
-export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [] } = {}) {
+export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [], nodes = null, templates = null } = {}) {
+  // One node unless a test needs more: `{ nodeId, name, freeBytes, volumeEncryption }`.
+  const hosts = (nodes || [{ nodeId: NODE, name: 'vm-s3-1', freeBytes: 5 * 1024 ** 3 }]).map((h) => ({ online: true, ...h }));
   const buckets = new Map();
   const log = [];
   const gates = [];
@@ -74,14 +76,14 @@ export function createStore({ admin = true, directory = true, users = [], groups
   }
 
   const answers = {
-    authMeRequest: () => ({ userId: new Uint8Array(16), username: 'anna' }),
+    authMeRequest: () => ({ userId: new Uint8Array(16), username: 'anna', role: directory ? 'admin' : 'user' }),
     projectStudioProjectsListRequest: () => ({ projects: [] }),
     iamListUsersRequest: () => { if (!directory) throw refuse('role'); return { users: users.map((u) => ({ id: u.userId, ...u })) }; },
     iamListGroupsRequest: () => { if (!directory) throw refuse('role'); return { groups }; },
-    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts: [{ nodeId: NODE, name: 'vm-s3-1', online: true, freeBytes: 5 * 1024 ** 3 }] }; },
-    s3InstanceOverviewRequest: () => ({ addresses: [{ nodeId: NODE, name: 'vm-s3-1', url: 'https://s3.example:9000', running: true, region: 'us-east-1' }], pathStyle: true }),
+    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts }; },
+    s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: true, region: 'us-east-1' })), pathStyle: true }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
-    s3SpaceTemplateListRequest: () => ({ templates: [{ id: 'other', quotaBytes: null }] }),
+    s3SpaceTemplateListRequest: () => ({ templates: templates || [{ id: 'other', quotaBytes: null }] }),
     s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },
     s3BucketListRequest: () => ({ buckets: admin ? [...buckets.values()].map(infoOf) : [], away: [] }),
     s3SharedBucketListRequest: () => ({ buckets: [...buckets.values()].map((b) => {
