@@ -1333,13 +1333,15 @@ async fn a_link_has_the_rights_of_its_maker_at_the_moment_of_use() {
 }
 
 /// The console uploads a large file in parts through links, from its own
-/// page: the browser may read the answers there, and nowhere else.
+/// page: the browser may read the answers there, and nowhere else. Each link
+/// is written down with its page (audit N5).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_console_uploads_in_parts_from_its_own_page() {
     let l = Live::start("parts");
     let owner = l.user("owner", &["s3.read", "s3.write"]);
     l.bucket(B, &owner, true).await;
     let page = "https://tentaflow.example:8090";
+    l.state.page_origin.set(page.into()).unwrap();
     let links = |op: &str, id: Option<&str>, parts: &[u32]| {
         l.link(&owner, "big", op, |p| {
             if let S3Payload::ObjectPresignRequest {
@@ -1410,20 +1412,60 @@ async fn the_console_uploads_in_parts_from_its_own_page() {
         }
     });
     assert_eq!(why(wrong_page), "invalid");
-    assert!(
-        l.audit("s3.link.create").is_empty(),
-        "the console's own transfers are in the access log only"
+    let made = l.audit("s3.link.create");
+    let pages: Vec<_> = made
+        .iter()
+        .map(|(_, _, details)| {
+            let details: serde_json::Value = serde_json::from_str(details).unwrap();
+            details["origin"].as_str().unwrap_or_default().to_string()
+        })
+        .collect();
+    assert_eq!(
+        pages,
+        [page, page, page],
+        "upload_start, upload_part, upload_complete"
     );
-    l.link(&owner, "big", "download", |p| {
-        if let S3Payload::ObjectPresignRequest {
-            origin, ttl_secs, ..
-        } = p
-        {
-            (*origin, *ttl_secs) = (Some(page.into()), 3601);
-        }
-    })
-    .unwrap();
-    assert_eq!(l.audit("s3.link.create").len(), 1);
+}
+
+/// Audit N5: a link answers only a page the instance knows: the console's
+/// own, where this session runs, and an address of a host of the instance.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_answers_only_a_page_the_instance_knows() {
+    let l = Live::start("pages");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let key = l.key(&owner);
+    l.bucket(B, &owner, false).await;
+    l.file(&key, "f", &[]).await;
+    let page = "https://tentaflow.example:8090";
+    l.state.page_origin.set(page.into()).unwrap();
+    let from_page = |page: &str| {
+        l.link(&owner, "f", "download", |p| {
+            if let S3Payload::ObjectPresignRequest { origin, .. } = p {
+                *origin = Some(page.into());
+            }
+        })
+    };
+    for wrong in [
+        "https://evil.example",
+        "https://tentaflow.example:8091",
+        "http://tentaflow.example:8090",
+        "https://tentaflow.example:8090/",
+    ] {
+        assert_eq!(why(from_page(wrong)), "invalid", "{wrong}");
+    }
+    for known in [page, l.base.as_str()] {
+        let link = from_page(known).unwrap().remove(0);
+        let got = l
+            .http(
+                "GET",
+                link.url.expose(),
+                &[("origin".into(), known.into())],
+                b"",
+            )
+            .await;
+        assert!(got.ok(), "{known}: {got:?}");
+        assert_eq!(got.headers["access-control-allow-origin"], known);
+    }
 }
 
 /// Every message about files stops at the door: without a right to the

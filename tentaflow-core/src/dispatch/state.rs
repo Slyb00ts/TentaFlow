@@ -80,6 +80,11 @@ pub struct AppState {
     /// only in tests / headless deploys that never wired the FlowDispatcher;
     /// the sub-agent builtins then refuse with a recoverable tool error.
     pub agent_run_manager: Option<Arc<crate::agents::AgentRunManager>>,
+    /// The origin of the page that opened this WebSocket, as the browser named
+    /// it (`Origin`): the address of this dashboard the person uses. Empty
+    /// for a client that named none and for the state of forwarded requests.
+    /// Links to S3 objects answer pages of it (audit N5).
+    pub page_origin: std::sync::OnceLock<String>,
 }
 
 impl AppState {
@@ -143,6 +148,7 @@ impl AppState {
                 crate::processes::simulation::SimulationRegistry::new(),
             ),
             agent_run_manager: crate::agents::agent_run_manager_global(),
+            page_origin: std::sync::OnceLock::new(),
         })
     }
 }

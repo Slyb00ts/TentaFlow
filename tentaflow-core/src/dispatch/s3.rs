@@ -3373,7 +3373,17 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
 
 fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, ProtocolError> {
     use S3Payload as P;
-    if let Some((node, bucket_id)) = serving_node(ctx, payload)? {
+    let serving = serving_node(ctx, payload)?;
+    // Where the page is known: on the node the console talks to.
+    if let P::ObjectPresignRequest {
+        instance_id,
+        origin: Some(origin),
+        ..
+    } = payload
+    {
+        objects::require_known_origin(ctx, instance_id, origin)?;
+    }
+    if let Some((node, bucket_id)) = serving {
         return pass_to(ctx, &node, bucket_id, payload);
     }
     let reply = match payload {

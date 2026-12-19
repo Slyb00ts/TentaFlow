@@ -41,9 +41,6 @@ const MAX_KEPT: usize = 1000;
 /// Pages read for one page of a folder with its deleted files: one file with
 /// very many versions may take several.
 const MAX_PAGES: usize = 20;
-/// A page of the console uses a link at once. One valid for longer is
-/// recorded like a link made for somebody.
-const PAGE_LINK_SECS: u32 = 3600;
 /// How long an answer waits for work that goes on without it; below the time
 /// another node waits for this one.
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -872,6 +869,35 @@ fn valid_origin(origin: &str) -> bool {
         })
 }
 
+/// A link answers the pages of `origin` only when the instance knows that
+/// address (audit N5): the page of the console this session runs in, as the
+/// browser named it when it opened the socket, or the address of one of the
+/// instance's hosts. A request another node passed on was checked there,
+/// against the page that node serves.
+pub(super) fn require_known_origin(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    origin: &str,
+) -> Result<(), ProtocolError> {
+    if !valid_origin(origin) {
+        return Err(invalid("origin"));
+    }
+    if !ctx.origin.is_local() || ctx.state.page_origin.get().is_some_and(|p| p == origin) {
+        return Ok(());
+    }
+    for node in &repo::s3_instance_nodes(&ctx.state.db, instance_id).map_err(db_err)? {
+        let Some(s) = app::node_settings(&ctx.state.db, instance_id, node).map_err(db_err)? else {
+            continue;
+        };
+        let name = super::super::app_route::node_display_name(ctx, node);
+        let base = app::console::public_base(&s, &format!("https://{}", s.bind), &name);
+        if url::Url::parse(&base).is_ok_and(|u| u.origin().ascii_serialization() == origin) {
+            return Ok(());
+        }
+    }
+    Err(invalid("origin"))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn presign(
     ctx: &HandlerContext,
@@ -1024,22 +1050,20 @@ pub(super) fn presign(
         })
         .collect::<Result<Vec<_>, ProtocolError>>()?;
     let expires_at_ms = now + i64::from(ttl_secs) * 1000;
-    // A link without a page of its own is for somebody else, and naming a
-    // page does not keep a long one out of the log.
-    if origin.is_none() || ttl_secs > PAGE_LINK_SECS {
-        audit(
-            ctx,
-            instance_id,
-            bucket,
-            Some(key),
-            "s3.link.create",
-            serde_json::json!({
-                "operation": operation,
-                "version_id": version_id,
-                "expires_at_ms": expires_at_ms,
-            }),
-        )?;
-    }
+    // Every link is written down, with the page it answers (audit N5).
+    audit(
+        ctx,
+        instance_id,
+        bucket,
+        Some(key),
+        "s3.link.create",
+        serde_json::json!({
+            "operation": operation,
+            "version_id": version_id,
+            "expires_at_ms": expires_at_ms,
+            "origin": origin,
+        }),
+    )?;
     Ok(S3Payload::ObjectPresignResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

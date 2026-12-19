@@ -1069,6 +1069,7 @@ pub fn build_app_state(
             crate::processes::simulation::SimulationRegistry::new(),
         ),
         agent_run_manager: crate::agents::agent_run_manager_global(),
+        page_origin: std::sync::OnceLock::new(),
     });
     crate::dispatch::ui_channel::install_stream_completion(
         &state,
@@ -1275,6 +1276,13 @@ pub async fn handle_request(
             port_allocator.clone(),
             mesh_services_registry.clone(),
         );
+        // The page that opens the socket, as the browser names it; a page
+        // cannot choose it.
+        if let Some(page) = req.headers().get(hyper::header::ORIGIN) {
+            if let Ok(page) = page.to_str() {
+                let _ = app_state.page_origin.set(page.to_string());
+            }
+        }
 
         let upgrade = hyper::upgrade::on(&mut req);
 

@@ -18,7 +18,8 @@ pub(super) struct Live {
     pub inst: String,
     /// `s3.admin` of the instance, without rights of its own on any bucket.
     pub admin: String,
-    base: String,
+    /// The address of the S3 API of the instance.
+    pub base: String,
     http: reqwest::Client,
     _cipher: Arc<SettingsCipher>,
     _dir: tempfile::TempDir,
