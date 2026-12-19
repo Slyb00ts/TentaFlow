@@ -88,6 +88,10 @@ fn map_store_error(e: BridgeStoreError) -> ProtocolError {
         BridgeStoreError::NameTaken => {
             refusal(ProtocolErrorCode::Conflict, "bus.bridge_name_taken")
         }
+        BridgeStoreError::OrganizationDeleted(org_id) => refusal(
+            ProtocolErrorCode::PolicyDenied,
+            &format!("bus.organization_deleted: '{org_id}'"),
+        ),
         BridgeStoreError::NotFound => not_found(),
         BridgeStoreError::Changed => refusal(ProtocolErrorCode::Conflict, "bus.bridge_changed"),
         BridgeStoreError::Immutable => {

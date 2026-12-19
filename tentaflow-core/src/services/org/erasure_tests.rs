@@ -6,9 +6,12 @@
 // TentaBus engine on it. The mesh is a replay of the operations one node
 // recorded on the database of the other, at the moment the test wants them to
 // arrive. Writes of topics go to the ledger directly, which no test has one per
-// node of, so `create_topic` and `delete_topic` keep theirs (`topic_writes`). Both nodes host the same instance, and the registry of running
-// instances is one per process, so only one node at a time is registered
-// (`start`); the other one is off, or its engine is called directly.
+// node of, so `create_topic` and `delete_topic` keep theirs (`topic_writes`).
+// Both nodes host the same instance, and the registry of running instances is one
+// per process, so only one node at a time is registered (`start`); the other one
+// is off, or its engine is called directly. What has to happen between two steps
+// happens in a hook (`topics::test_hooks`); one that panics is the process ending
+// there.
 // =============================================================================
 
 use super::*;
@@ -159,22 +162,29 @@ impl Node {
         }
     }
 
-    fn create_topic(&self, bus: &BusService, org: &str, topic: &str) {
-        bus.create_topic(
-            &self.ctx(org),
-            topic,
-            crate::bus::topics::TopicOptions {
-                partitions: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    fn create_topic(
+        &self,
+        bus: &BusService,
+        org: &str,
+        topic: &str,
+    ) -> crate::bus::topics::TopicConfig {
+        let created = bus
+            .create_topic(
+                &self.ctx(org),
+                topic,
+                crate::bus::topics::TopicOptions {
+                    partitions: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         self.note_topic_write(org, topic, SqlWriteAction::Insert);
+        created
     }
 
     fn delete_topic(&self, bus: &BusService, org: &str, topic: &str) {
         self.note_topic_write(org, topic, SqlWriteAction::Delete);
-        bus.delete_topic(&self.ctx(org), topic).unwrap();
+        bus.delete_topic(&self.ctx(org), topic, None).unwrap();
     }
 
     fn note_topic_write(&self, org: &str, topic: &str, action: SqlWriteAction) {
@@ -549,6 +559,7 @@ fn a_topic_created_again_while_a_node_was_off_drops_the_old_data_and_keeps_the_n
         &org,
         "orders.created",
         first,
+        crate::bus::now_ms(),
     )
     .unwrap();
     bus_b.erase_deleted_topics(crate::bus::now_ms());
@@ -627,6 +638,7 @@ fn a_start_leaves_a_log_no_recorded_delete_is_about() {
                 &org,
                 topic,
                 deleted,
+                crate::bus::now_ms(),
             )
             .unwrap();
         }
@@ -664,6 +676,136 @@ async fn the_worker_finishes_a_deleted_topic_after_a_restart() {
         1,
         "only the row of the deleted topic goes"
     );
+}
+
+/// A placement of the one partition of `topic`.
+fn place(node: &Node, org: &str, topic: &str) {
+    repository::bus_assignment_upsert(
+        &node.pool,
+        &repository::DbBusPartitionAssignment {
+            instance_id: node.instance.to_string(),
+            org_id: org.to_string(),
+            topic: topic.to_string(),
+            partition: 0,
+            leader_node_id: "node-a".to_string(),
+            replicas: vec!["node-a".to_string()],
+            isr: vec!["node-a".to_string()],
+            leader_epoch: 1,
+            environment: "prod".to_string(),
+            updated_at_ms: crate::bus::now_ms(),
+            topic_generation: node.generation(org, topic),
+            epoch_slots: Default::default(),
+        },
+    )
+    .unwrap();
+}
+
+fn placements(node: &Node, org: &str, topic: &str) -> Vec<u64> {
+    repository::bus_assignment_list_for_topic(&node.pool, node.instance.as_str(), org, topic)
+        .unwrap()
+        .iter()
+        .map(|placement| placement.topic_generation)
+        .collect()
+}
+
+/// A topic with a message, a reader that has read it, a placement and a
+/// dead-letter topic.
+fn topic_in_use(node: &Node, bus: &BusService, org: &str, topic: &str, text: &str) {
+    let source = node.create_topic(bus, org, topic);
+    node.publish(bus, org, topic, text).unwrap();
+    bus.ensure_dlq_topic(&node.ctx(org), topic, &source)
+        .unwrap();
+    for name in [topic.to_string(), crate::bus::dlq::dlq_topic_name(topic)] {
+        place(node, org, &name);
+    }
+    let reader = bus
+        .open_consumer(
+            &node.ctx(org),
+            "lab",
+            &[topic.to_string()],
+            ConsumerConfig {
+                commit_mode: crate::bus::groups::CommitMode::Explicit,
+            },
+        )
+        .unwrap();
+    assert_eq!(reader.fetch(1 << 20, 0).unwrap().records.len(), 1);
+}
+
+/// The topic and all that belongs to it, as `topic_in_use` left them.
+fn assert_in_use(node: &Node, bus: &BusService, org: &str, topic: &str, text: &str) {
+    assert_eq!(node.messages(bus, org, topic), [text]);
+    assert_eq!(
+        placements(node, org, topic),
+        [node.generation(org, topic)],
+        "its placement"
+    );
+    let dead_letters = crate::bus::dlq::dlq_topic_name(topic);
+    assert_eq!(
+        placements(node, org, &dead_letters),
+        [node.generation(org, &dead_letters)],
+        "its dead-letter topic"
+    );
+    assert_eq!(
+        repository::bus_group_list(bus.local_db(), org)
+            .unwrap()
+            .len(),
+        1,
+        "its reader"
+    );
+}
+
+/// The name is free as soon as the rows are gone, while the request that deleted
+/// the topic still clears its data: a flow that publishes then makes the topic
+/// again, and what it was acknowledged is the new topic's.
+#[test]
+fn a_topic_made_again_while_the_old_one_is_being_cleared_keeps_its_data() {
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let bus = Arc::new(node.engine());
+    topic_in_use(&node, &bus, &org, "orders.created", "old");
+    let first = node.generation(&org, "orders.created");
+    {
+        let (node, bus, org) = (node.clone(), bus.clone(), org.clone());
+        topics::test_hooks::at(
+            "topic_rows_deleted",
+            &org.clone(),
+            "orders.created",
+            move || topic_in_use(&node, &bus, &org, "orders.created", "new"),
+        );
+    }
+    node.delete_topic(&bus, &org, "orders.created");
+    assert!(node.generation(&org, "orders.created") > first);
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+    bus.erase_deleted_topics(crate::bus::now_ms());
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+}
+
+/// The answer to a request was lost and the console sends it again, after an
+/// application made the topic again.
+#[test]
+fn a_repeated_request_does_not_delete_the_topic_made_since() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let bus = node.engine();
+    topic_in_use(&node, &bus, &org, "orders.created", "old");
+    let seen = Some(node.generation(&org, "orders.created"));
+    let request = || bus.delete_topic(&node.ctx(&org), "orders.created", seen);
+    request().unwrap();
+    topic_in_use(&node, &bus, &org, "orders.created", "new");
+    assert!(matches!(
+        request(),
+        Err(BusServiceError::TopicCreatedAgain { name }) if name == "orders.created"
+    ));
+    bus.erase_deleted_topics(crate::bus::now_ms());
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+    // A request that does not say which one it saw works as before.
+    bus.delete_topic(&node.ctx(&org), "orders.created", None)
+        .unwrap();
+    assert!(!node.topic_dir(&org, "orders.created").exists());
 }
 
 // =============================================================================
@@ -942,6 +1084,272 @@ async fn a_crash_between_the_rows_and_the_files_leaves_no_files() {
     assert_eq!(node.erasure(&org).unwrap().removed.topics, 1);
 }
 
+/// A step removes and only then knows how much: the process that ends between
+/// the two leaves a number that is too low, and the page must not show it as the
+/// whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_before_the_count_leaves_a_number_that_says_at_least() {
+    for step in [Step::Bus, Step::Journals] {
+        let node = Node::new(&unique_instance());
+        let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+            .unwrap()
+            .org_id;
+        write_journal(&node, "journal", &[(&org, 4)]);
+        {
+            let running = node.start();
+            fill(&node, &running.bus, &org);
+            delete_organization(&node.pool, &org, None).unwrap();
+            let job = node.erasure(&org).unwrap();
+            topics::test_hooks::at("org_data_removed", &org, "", || panic!("it ends here"));
+            assert!(node.eraser().run(step, &job).await.is_err());
+        }
+        assert!(!node.erasure(&org).unwrap().removed.at_least);
+        let _running = node.start();
+        node.eraser().round(crate::bus::now_ms()).await;
+        assert_clear(&node, &org);
+        let account = node.erasure(&org).unwrap();
+        assert!(account.done);
+        assert!(account.removed.at_least, "{step:?}: {:?}", account.removed);
+        let counted = (account.removed.topics, account.removed.journal_rows);
+        assert_eq!(counted, if step == Step::Bus { (0, 4) } else { (1, 0) });
+        assert!(node.audit("org.data_removed", &org)[0]
+            .1
+            .contains("\"at_least\":true"));
+    }
+}
+
+/// The pumps of the removed bridges get a few seconds to end. The count does not
+/// wait for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_removed_is_counted_before_the_pumps_are_waited_for() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    {
+        let running = node.start();
+        fill(&node, &running.bus, &org);
+        add_external_journal(&node, &org);
+        delete_organization(&node.pool, &org, None).unwrap();
+        let job = node.erasure(&org).unwrap();
+        let eraser = node.eraser();
+        let counted = async {
+            while node.erasure(&org).unwrap().removed.bridges == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = counted => {}
+            done = eraser.run(Step::Bus, &job) => panic!("waited first: {done:?}"),
+        }
+        // The process ends in the wait.
+    }
+    let _running = node.start();
+    node.eraser().round(crate::bus::now_ms()).await;
+    let removed = node.erasure(&org).unwrap().removed;
+    assert_eq!((removed.topics, removed.bridges), (1, 1));
+    assert!(!removed.at_least);
+}
+
+/// The configuration of a bridge is in one database and what it did here in
+/// another: a process that ends between the two still finds the second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_between_a_bridge_and_its_history_leaves_no_history() {
+    use crate::bus::bridge::status;
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let history = |bus: &BusService| -> Vec<(String, i64)> {
+        let db = bus.local_db().read().unwrap();
+        ["bus_bridge_state", "bus_bridge_samples"]
+            .iter()
+            .flat_map(|table| {
+                db.prepare(&format!(
+                    "SELECT '{table} ' || bridge_id, COUNT(*) FROM {table} GROUP BY bridge_id"
+                ))
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+            })
+            .collect()
+    };
+    {
+        let running = node.start();
+        fill(&node, &running.bus, &org);
+        add_external_journal(&node, &org);
+        add_external_bridge(&node, DEFAULT_ORG_ID, "b-kept", "db.example.test");
+        for bridge in ["b-1", "b-kept"] {
+            let db = running.bus.local_db();
+            status::write_state(db, bridge, "r-1", Some(1), None).unwrap();
+            let sample = status::Sample {
+                sampled_at_ms: crate::bus::now_ms(),
+                lag: 1,
+                out_msgs: 1,
+                in_msgs: 0,
+                errors: 0,
+            };
+            status::write_sample(db, bridge, "r-1", &sample).unwrap();
+        }
+        delete_organization(&node.pool, &org, None).unwrap();
+        let job = node.erasure(&org).unwrap();
+        topics::test_hooks::at("org_bridges_deleted", &org, "", || panic!("it ends here"));
+        assert!(node.eraser().run(Step::Bus, &job).await.is_err());
+        assert_eq!(history(&running.bus).len(), 4, "the crash came before it");
+    }
+    let running = node.start();
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert!(node.erasure(&org).unwrap().done);
+    assert_eq!(
+        history(&running.bus),
+        [
+            ("bus_bridge_state b-kept".to_string(), 1),
+            ("bus_bridge_samples b-kept".to_string(), 1)
+        ]
+    );
+}
+
+/// Requests that were under way when the organization was deleted write nothing
+/// behind the back of the worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_created_late_is_refused_and_leaves_no_key() {
+    use crate::bus::bridge::model::{BridgeConfig, BridgeKind, BridgeRoute, RouteDirection};
+    use crate::bus::bridge::store::{create_bridge, Actor, BridgeStoreError};
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    fill(&node, &running.bus, &org);
+    let keys = |node: &Node| -> i64 {
+        let db = node.pool.read().unwrap();
+        db.query_row("SELECT COUNT(*) FROM api_keys", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = keys(&node);
+    delete_organization(&node.pool, &org, None).unwrap();
+
+    let refused = Arc::new(std::sync::Mutex::new(None));
+    {
+        let (node, refused, org) = (node.clone(), refused.clone(), org.clone());
+        let object = |value: serde_json::Value| value.as_object().unwrap().clone();
+        let config = BridgeConfig {
+            name: "maszyny".to_string(),
+            kind: BridgeKind::Mqtt,
+            environment: "prod".to_string(),
+            endpoint: object(serde_json::json!({"hosts": ["broker.example.test"]})),
+            tls: Default::default(),
+            auth: object(serde_json::json!({"mechanism": "plain", "username": "svc"})),
+            limits: None,
+            routes: vec![BridgeRoute {
+                route_id: uuid::Uuid::new_v4().to_string(),
+                direction: RouteDirection::Out,
+                topic: "orders.created".to_string(),
+                enabled: true,
+                external: serde_json::Value::Null,
+                mapping: serde_json::Value::Null,
+                loop_guard: serde_json::Value::Null,
+                on_reject: serde_json::Value::Null,
+                created_at_ms: None,
+            }],
+        };
+        // The bridges were listed and removed; the topic is still there.
+        topics::test_hooks::at("org_bridges_deleted", &org.clone(), "", move || {
+            let actor = Actor {
+                user_id: None,
+                node_id: None,
+            };
+            let late = create_bridge(
+                &node.pool,
+                node.instance.as_str(),
+                &org,
+                &config,
+                actor,
+                &[],
+            );
+            *refused.lock().unwrap() = Some(late);
+        });
+    }
+    node.eraser().round(crate::bus::now_ms()).await;
+    let refused = refused.lock().unwrap().take().expect("it was asked");
+    assert!(
+        matches!(&refused, Err(BridgeStoreError::OrganizationDeleted(id)) if *id == org),
+        "{:?}",
+        refused.map(|bridge| bridge.bridge_id)
+    );
+    assert!(node.erasure(&org).unwrap().done);
+    assert!(
+        repository::bus_bridges::bus_bridge_list(&node.pool, node.instance.as_str(), &org)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(keys(&node), before);
+}
+
+/// One topic has only its directory here, deleted a moment ago; the other only
+/// its row, never opened on this node.
+#[tokio::test(flavor = "multi_thread")]
+async fn topics_are_counted_by_name_whatever_is_left_of_them() {
+    let (a, b, org) = two_nodes_with_org();
+    let bus_a = a.engine();
+    a.create_topic(&bus_a, &org, "orders.old");
+    deliver(&a, &b);
+    let running = b.start();
+    b.publish(&running.bus, &org, "orders.old", "one").unwrap();
+    a.delete_topic(&bus_a, &org, "orders.old");
+    a.create_topic(&bus_a, &org, "orders.new");
+    deliver(&a, &b);
+    let held = || crate::bus::native::org_footprint(&b.pool, b.instance.as_str(), &org).unwrap();
+    assert_eq!((held().topics, held().at_least), (2, false));
+    delete_organization(&b.pool, &org, None).unwrap();
+    b.eraser().round(crate::bus::now_ms()).await;
+    let removed = b.erasure(&org).unwrap().removed;
+    assert_eq!((removed.topics, removed.at_least), (2, false));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_that_cannot_be_read_is_not_counted_as_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    fill(&node, &running.bus, &org);
+    let dir = node.topic_dir(&org, "orders.created");
+    let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    allow(0o000).unwrap();
+    let held = crate::bus::native::org_footprint(&node.pool, node.instance.as_str(), &org).unwrap();
+    allow(0o700).unwrap();
+    assert!(held.at_least && held.bytes == 0, "{held:?}");
+}
+
+/// The state and the entry that says so are written together.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_not_done_without_the_audit_entry_of_it() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let _running = node.start();
+    delete_organization(&node.pool, &org, None).unwrap();
+    let run = |sql: &str| node.pool.write().unwrap().execute_batch(sql).unwrap();
+    run(
+        "CREATE TRIGGER no_entry BEFORE INSERT ON audit_log WHEN NEW.action = 'org.data_removed' \
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+    );
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert!(!node.erasure(&org).unwrap().done);
+    run("DROP TRIGGER no_entry");
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert!(node.erasure(&org).unwrap().done);
+    assert_eq!(node.audit("org.data_removed", &org).len(), 1);
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_is_told_and_tried_again_after_a_pause() {
@@ -1091,6 +1499,15 @@ async fn an_organization_deleted_before_this_build_is_cleared() {
 
 /// A journal in a database the nodes may not delete from.
 fn add_external_journal(node: &Node, org: &str) {
+    add_external_bridge(node, org, "b-1", "db.example.test");
+}
+
+fn add_external_bridge(node: &Node, org: &str, bridge_id: &str, host: &str) {
+    let endpoint = serde_json::json!({
+        "backend": "postgres", "hosts": [format!("{host}:5432")], "database": "audit",
+        "schema": "szpital", "table": "message_log", "schema_mode": "external",
+        "retention_days": 30,
+    });
     node.pool
         .write()
         .unwrap()
@@ -1098,19 +1515,67 @@ fn add_external_journal(node: &Node, org: &str) {
             "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, \
                  environment, endpoint_json, tls_json, auth_json, routes_json, key_uid, \
                  created_at_ms, updated_at_ms) \
-             VALUES (?1, ?2, 'b-1', 'Baza szpitala', 'message_log', 0, 'prod', ?3, '{}', ?4, \
+             VALUES (?1, ?2, ?6, 'Baza szpitala', 'message_log', 0, 'prod', ?3, '{}', ?4, \
                  '[]', ?5, 1, 1)",
             rusqlite::params![
                 node.instance.as_str(),
                 org,
-                r#"{"backend":"postgres","hosts":["db.example.test:5432"],"database":"audit",
-                    "schema":"szpital","table":"message_log","schema_mode":"external",
-                    "retention_days":30}"#,
+                endpoint.to_string(),
                 r#"{"mechanism":"scram_sha_256","username":"tf"}"#,
                 uuid::Uuid::new_v4().to_string(),
+                bridge_id,
             ],
         )
         .unwrap();
+}
+
+fn databases_of(node: &Node, org: &str) -> Vec<erasures::OrgErasureDatabase> {
+    erasures::org_erasure_databases(&node.pool, org).unwrap()
+}
+
+/// Split, two nodes kept the statistics in two databases under the one setting.
+/// What the administrator of one says is not about the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_databases_of_the_statistics_are_confirmed_one_by_one() {
+    use erasures::ErasureDatabaseState::{Confirmed, Pending};
+    let (a, b, org) = two_nodes_with_org();
+    let admin = user(&a);
+    let setting = traffic::PgBridgeRef {
+        instance_id: a.instance.to_string(),
+        org_id: DEFAULT_ORG_ID.to_string(),
+        bridge_id: "b-stats".to_string(),
+    };
+    for (node, host) in [(&a, "q.example.test"), (&b, "p.example.test")] {
+        add_external_bridge(node, DEFAULT_ORG_ID, "b-stats", host);
+        node.pool
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                [traffic::settings::PG_BRIDGE_KEY, &setting.to_json()],
+            )
+            .unwrap();
+    }
+    delete_organization(&a.pool, &org, Some(&admin)).unwrap();
+    deliver(&a, &b);
+    let only = |node: &Node| {
+        let found = databases_of(node, &org);
+        assert_eq!(found.len(), 1);
+        found.into_iter().next().unwrap()
+    };
+    let (q, p) = (only(&a), only(&b));
+    assert_eq!(q.place(), "q.example.test:5432/audit/szpital");
+    assert_eq!(p.place(), "p.example.test:5432/audit/szpital");
+    assert_ne!(q.target_id, p.target_id);
+
+    assert!(confirm_database_cleared(&a.pool, &org, &q.target_id, &admin, false).unwrap());
+    deliver(&a, &b);
+    assert_eq!((only(&a).state, only(&b).state), (Confirmed, Pending));
+    // A never wrote to the other one; its word still reaches the node that did.
+    assert!(!confirm_database_cleared(&a.pool, &org, &p.target_id, &admin, false).unwrap());
+    assert!(confirm_database_cleared(&a.pool, &org, &p.target_id, &admin, true).unwrap());
+    deliver(&a, &b);
+    assert_eq!(only(&b).state, Confirmed);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1129,7 +1594,7 @@ async fn an_external_database_waits_for_its_administrator_on_every_node() {
         let _running = b.start();
         b.eraser().round(crate::bus::now_ms()).await;
     }
-    let databases = |node: &Node| erasures::org_erasure_databases(&node.pool, &org).unwrap();
+    let databases = |node: &Node| databases_of(node, &org);
     for node in [&a, &b] {
         assert!(node.erasure(&org).unwrap().done, "its own part is done");
         let found = databases(node);
@@ -1142,12 +1607,11 @@ async fn an_external_database_waits_for_its_administrator_on_every_node() {
     }
 
     let target = databases(&a)[0].target_id.clone();
-    assert!(!confirm_database_cleared(&a.pool, &org, "another", &admin).unwrap());
-    assert!(confirm_database_cleared(&a.pool, &org, &target, &admin).unwrap());
-    assert!(
-        !confirm_database_cleared(&a.pool, &org, &target, &admin).unwrap(),
-        "once"
-    );
+    let confirm =
+        |target: &str| confirm_database_cleared(&a.pool, &org, target, &admin, false).unwrap();
+    assert!(!confirm("another"));
+    assert!(confirm(&target));
+    assert!(!confirm(&target), "once");
     deliver(&a, &b);
     for node in [&a, &b] {
         let found = databases(node);

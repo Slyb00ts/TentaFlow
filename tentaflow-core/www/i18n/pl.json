@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Nieprawidłowa konfiguracja topiku.",
       "corrupt_topic_row": "Uszkodzony rekord konfiguracji topiku w bazie.",
       "topic_already_exists": "Topik o tej nazwie już istnieje.",
+      "topic_created_again": "Ten topik usunięto i utworzono ponownie po otwarciu tego okna. Nic nie usunięto. Zamknij okno i otwórz je jeszcze raz, żeby usunąć nowy topik.",
       "topic_not_found": "Nie znaleziono topiku.",
       "partition_out_of_range": "Partycja poza zakresem dla tego topiku.",
       "group_not_found": "Nie znaleziono odbiorcy.",
@@ -15851,6 +15852,8 @@
       },
       "held": {
         "nothing": "Nic",
+        "at_least": "Co najmniej {what}",
+        "unknown": "Liczba nieznana",
         "topics": "{count} {n|topik|topiki|topików}",
         "partitions": "{count} {n|partycja|partycje|partycji}",
         "groups": "{count} {n|odbiorca|odbiorców|odbiorców}",
@@ -15890,6 +15893,7 @@
         "note_failed": "Ponawia próby sam.",
         "note_finished": "Zakończono {when}",
         "note_after_nodes": "Zaczyna się, gdy serwer usunie swoje dane.",
+        "note_script_later": "Skrypt pojawi się, gdy wszystkie serwery przestaną tam zapisywać.",
         "note_confirmed": "Wykonanie skryptu potwierdzono: {user}, {when}",
         "reason": "Powód: {reason}"
       },
@@ -15897,6 +15901,7 @@
         "button": "Pokaż skrypt",
         "title": "Skrypt dla administratora bazy: {name}",
         "lead": "Przekaż ten skrypt administratorowi bazy danych. Usuwa tylko wiersze tej organizacji i można go uruchomić kilka razy.",
+        "where": "Baza: {place}.",
         "download": "Pobierz plik",
         "confirm": "Potwierdzam wykonanie",
         "note": "TentaFlow nie sprawdzi tej bazy, więc opiera się na Twoim potwierdzeniu. Zapisze się ono w dzienniku audytu z Twoją nazwą.",
@@ -15909,6 +15914,7 @@
         "name_taken": "Jest już organizacja o tej nazwie.",
         "name_mismatch": "Nazwa się nie zgadza. Niczego nie usunięto.",
         "blocked": "Tej organizacji nie można teraz usunąć. Niczego nie usunięto. Zamknij okno i otwórz je ponownie, aby zobaczyć powód.",
+        "still_writing": "Nie wszystkie serwery przestały zapisywać dane tej organizacji, więc skrypt jest jeszcze za wcześnie. Zamknij okno: tabela pokaże, na który serwer czekamy.",
         "database_not_waiting": "Ta baza nie czeka już na potwierdzenie."
       }
     }

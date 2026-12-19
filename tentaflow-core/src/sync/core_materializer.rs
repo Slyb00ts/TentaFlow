@@ -632,7 +632,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         crate::bus::topics::bump_config_generation();
     }
     // An op that removed a topic or replaced its incarnation left a mark of the
-    // data this node still has of it (`record_topic_erasure`).
+    // data this node still has of it (`bus_topic_erasures`).
     if descriptor.kind == CoreSyncResourceKind::BusTopic {
         crate::bus::erasure::wake();
     }
@@ -4763,7 +4763,12 @@ fn apply_bus_topic(
                 if row.generation != 0 && held != Some(row.generation) {
                     let created = generation_instant(row.generation);
                     drop_topic_rules_written_before(tx, &row, &created)?;
-                    drop_dead_letter_topic(tx, &row, Some(row.generation))?;
+                    drop_dead_letter_topic(
+                        tx,
+                        &row,
+                        Some(row.generation),
+                        created.wall_time_ms,
+                    )?;
                     // And its data: the delete of the held incarnation will
                     // find this row and win nothing here any more.
                     if let Some(replaced) = held {
@@ -4773,6 +4778,7 @@ fn apply_bus_topic(
                             &row.org_id,
                             &row.name,
                             replaced,
+                            created.wall_time_ms,
                         )
                         .map_err(sql_error)?;
                     }
@@ -4807,7 +4813,24 @@ fn apply_bus_topic(
             let removed = removed
                 .map(|g| (g as u64).max(row.generation))
                 .unwrap_or(row.generation);
-            record_bus_topic_tombstone(tx, &row.instance_id, &row.org_id, &row.name, removed)?;
+            // An op of a build that does not say when the topic was deleted was
+            // written down at about that instant.
+            let deleted_at_ms = match operation
+                .body
+                .changed_fields
+                .get(crate::db::repository::TOPIC_DELETED_AT_FIELD)
+            {
+                Some(FieldValue::I64(at)) => *at,
+                _ => operation.body.hlc_timestamp.wall_time_ms,
+            };
+            record_bus_topic_tombstone(
+                tx,
+                &row.instance_id,
+                &row.org_id,
+                &row.name,
+                removed,
+                deleted_at_ms,
+            )?;
             // The deleted incarnation's placements go with it. Left behind,
             // they kept electing leaders for a topic that no longer existed.
             // The delete itself stays in the LWW order through
@@ -4821,7 +4844,7 @@ fn apply_bus_topic(
             )
             .map_err(sql_error)?;
             drop_topic_rules_written_before(tx, &row, &operation.body.hlc_timestamp)?;
-            drop_dead_letter_topic(tx, &row, None)?;
+            drop_dead_letter_topic(tx, &row, None, deleted_at_ms)?;
             Ok(deleted)
         }
     }
@@ -4999,6 +5022,7 @@ fn drop_dead_letter_topic(
     tx: &rusqlite::Transaction<'_>,
     source: &crate::db::repository::DbBusTopic,
     below: Option<u64>,
+    deleted_at_ms: i64,
 ) -> LedgerResult<()> {
     if source.name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX) {
         return Ok(());
@@ -5024,7 +5048,14 @@ fn drop_dead_letter_topic(
         rusqlite::params![source.instance_id, source.org_id, name],
     )
     .map_err(sql_error)?;
-    record_bus_topic_tombstone(tx, &source.instance_id, &source.org_id, &name, generation)?;
+    record_bus_topic_tombstone(
+        tx,
+        &source.instance_id,
+        &source.org_id,
+        &name,
+        generation,
+        deleted_at_ms,
+    )?;
     tx.execute(
         "DELETE FROM bus_partition_assignments \
          WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3",
@@ -5200,6 +5231,7 @@ pub(crate) fn record_bus_topic_tombstone(
     org_id: &str,
     name: &str,
     removed_generation: u64,
+    deleted_at_ms: i64,
 ) -> LedgerResult<()> {
     tx.execute(
         "INSERT INTO bus_topic_tombstones (instance_id, org_id, name, generation) \
@@ -5215,6 +5247,7 @@ pub(crate) fn record_bus_topic_tombstone(
         org_id,
         name,
         removed_generation,
+        deleted_at_ms,
     )
     .map_err(sql_error)
 }
@@ -10795,6 +10828,28 @@ mod tests {
         );
     }
 
+    /// A node told late of a delete has to know when it was: what the others
+    /// counted under the name since is not the deleted topic's.
+    #[test]
+    fn a_late_delete_marks_the_instant_the_topic_was_deleted() {
+        let row = incarnation(1_000);
+        let mut told_late = at(bus_topic_op(&row, ActionType::Delete), 9_000);
+        let old_build = told_late.clone();
+        told_late.body.changed_fields.insert(
+            repository::TOPIC_DELETED_AT_FIELD.to_string(),
+            FieldValue::I64(2_000),
+        );
+        for (delete, deleted_at_ms) in [(told_late, 2_000), (old_build, 9_000)] {
+            let db = bus_db();
+            apply_core_operation(&db, &at(bus_topic_op(&row, ActionType::Insert), 1_000)).unwrap();
+            apply_core_operation(&db, &delete).unwrap();
+            let marks =
+                repository::erasures::topic_erasures_due(&db, &row.instance_id, i64::MAX).unwrap();
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].deleted_at_ms, deleted_at_ms);
+        }
+    }
+
     /// X5: the local delete, its row and its tombstone commit together. A
     /// tombstone that cannot be written leaves the topic in place and the
     /// caller told - never a delete nothing orders.
@@ -10808,7 +10863,8 @@ mod tests {
             .execute("DROP TABLE bus_topic_tombstones", [])
             .unwrap();
         assert!(
-            repository::bus_topic_delete(&db, &row.instance_id, &row.org_id, &row.name).is_err()
+            repository::bus_topic_delete(&db, &row.instance_id, &row.org_id, &row.name, None)
+                .is_err()
         );
         assert!(
             repository::bus_topic_get(&db, &row.instance_id, &row.org_id, &row.name)

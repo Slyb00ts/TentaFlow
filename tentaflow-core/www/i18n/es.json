@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Configuración de tema no válida.",
       "corrupt_topic_row": "Registro de configuración de tema dañado en la base de datos.",
       "topic_already_exists": "Ya existe un tema con este nombre.",
+      "topic_created_again": "Este tema se eliminó y se creó de nuevo después de abrir esta ventana. No se ha eliminado nada. Cierre la ventana y ábrala otra vez para eliminar el tema nuevo.",
       "topic_not_found": "Tema no encontrado.",
       "partition_out_of_range": "La partición está fuera del rango de este topic.",
       "group_not_found": "Grupo de consumidores no encontrado.",
@@ -15851,6 +15852,8 @@
       },
       "held": {
         "nothing": "Nada",
+        "at_least": "Al menos {what}",
+        "unknown": "Número desconocido",
         "topics": "{count} {n|tópico|tópicos|tópicos}",
         "partitions": "{count} {n|partición|particiones|particiones}",
         "groups": "{count} {n|consumidor|consumidores|consumidores}",
@@ -15890,6 +15893,7 @@
         "note_failed": "Lo reintenta por sí solo.",
         "note_finished": "Terminado {when}",
         "note_after_nodes": "Empieza cuando el servidor haya eliminado sus datos.",
+        "note_script_later": "El script aparecerá cuando todos los servidores dejen de escribir ahí.",
         "note_confirmed": "Ejecución del script confirmada por {user}, {when}",
         "reason": "Motivo: {reason}"
       },
@@ -15897,6 +15901,7 @@
         "button": "Ver el script",
         "title": "Script para el administrador de la base de datos: {name}",
         "lead": "Entrega este script al administrador de la base de datos. Elimina solo las filas de esta organización y se puede ejecutar varias veces.",
+        "where": "Base de datos: {place}.",
         "download": "Descargar el archivo",
         "confirm": "Confirmo que se ejecutó",
         "note": "TentaFlow no comprobará esta base de datos, así que se basa en tu confirmación. Queda en el registro de auditoría con tu nombre.",
@@ -15909,6 +15914,7 @@
         "name_taken": "Ya existe una organización con ese nombre.",
         "name_mismatch": "El nombre no coincide. No se ha eliminado nada.",
         "blocked": "Esta organización no se puede eliminar ahora. No se ha eliminado nada. Cierra la ventana y ábrela de nuevo para ver el motivo.",
+        "still_writing": "No todos los servidores han dejado de escribir datos de esta organización, así que aún es pronto para el script. Cierra la ventana: la tabla muestra a qué servidor esperamos.",
         "database_not_waiting": "Esta base de datos ya no espera confirmación."
       }
     }

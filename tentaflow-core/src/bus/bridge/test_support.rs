@@ -212,9 +212,6 @@ impl ReplicationCoordinator for Roles {
     ) -> Result<u32, ReplError> {
         Ok(0)
     }
-    fn stop_topic(&self, _: &str, _: &str) -> Result<u32, ReplError> {
-        Ok(0)
-    }
     fn snapshot(&self, _: &str, _: Option<&str>) -> ReplicationSnapshot {
         ReplicationSnapshot::default()
     }

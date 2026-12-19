@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Configuration de sujet invalide.",
       "corrupt_topic_row": "Enregistrement de configuration du sujet corrompu en base.",
       "topic_already_exists": "Un sujet portant ce nom existe déjà.",
+      "topic_created_again": "Ce sujet a été supprimé puis recréé après l'ouverture de cette fenêtre. Rien n'a été supprimé. Fermez la fenêtre et ouvrez-la de nouveau pour supprimer le nouveau sujet.",
       "topic_not_found": "Sujet introuvable.",
       "partition_out_of_range": "La partition est hors de la plage de ce topic.",
       "group_not_found": "Groupe de consommateurs introuvable.",
@@ -15851,6 +15852,8 @@
       },
       "held": {
         "nothing": "Rien",
+        "at_least": "Au moins {what}",
+        "unknown": "Nombre inconnu",
         "topics": "{count} {n|topic|topics|topics}",
         "partitions": "{count} {n|partition|partitions|partitions}",
         "groups": "{count} {n|consommateur|consommateurs|consommateurs}",
@@ -15890,6 +15893,7 @@
         "note_failed": "Il réessaie de lui-même.",
         "note_finished": "Terminé {when}",
         "note_after_nodes": "Commence une fois que le serveur a supprimé ses données.",
+        "note_script_later": "Le script apparaîtra quand tous les serveurs auront cessé d’y écrire.",
         "note_confirmed": "Exécution du script confirmée par {user}, {when}",
         "reason": "Raison : {reason}"
       },
@@ -15897,6 +15901,7 @@
         "button": "Afficher le script",
         "title": "Script pour l’administrateur de la base : {name}",
         "lead": "Donnez ce script à l’administrateur de la base de données. Il supprime uniquement les lignes de cette organisation et peut être exécuté plusieurs fois.",
+        "where": "Base de données : {place}.",
         "download": "Télécharger le fichier",
         "confirm": "Je confirme l’exécution",
         "note": "TentaFlow ne vérifiera pas cette base et se fie à votre confirmation. Elle est inscrite au journal d’audit sous votre nom.",
@@ -15909,6 +15914,7 @@
         "name_taken": "Une organisation porte déjà ce nom.",
         "name_mismatch": "Le nom ne correspond pas. Rien n’a été supprimé.",
         "blocked": "Cette organisation ne peut pas être supprimée maintenant. Rien n’a été supprimé. Fermez la fenêtre et rouvrez-la pour voir la raison.",
+        "still_writing": "Tous les serveurs n’ont pas encore cessé d’écrire des données de cette organisation : il est trop tôt pour le script. Fermez la fenêtre : le tableau indique quel serveur est attendu.",
         "database_not_waiting": "Cette base n’attend plus de confirmation."
       }
     }

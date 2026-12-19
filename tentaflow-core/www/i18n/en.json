@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Invalid topic configuration.",
       "corrupt_topic_row": "Corrupt topic configuration row in the database.",
       "topic_already_exists": "A topic with this name already exists.",
+      "topic_created_again": "This topic was deleted and created again after this window was opened. Nothing was deleted. Close the window and open it again to delete the new topic.",
       "topic_not_found": "Topic not found.",
       "partition_out_of_range": "Partition is out of range for this topic.",
       "group_not_found": "Consumer group not found.",
@@ -15851,6 +15852,8 @@
       },
       "held": {
         "nothing": "Nothing",
+        "at_least": "At least {what}",
+        "unknown": "Number unknown",
         "topics": "{count} {n|topic|topics|topics}",
         "partitions": "{count} {n|partition|partitions|partitions}",
         "groups": "{count} {n|consumer|consumers|consumers}",
@@ -15890,6 +15893,7 @@
         "note_failed": "It keeps trying by itself.",
         "note_finished": "Finished {when}",
         "note_after_nodes": "It starts once the server has deleted its own data.",
+        "note_script_later": "The script appears once all servers have stopped writing there.",
         "note_confirmed": "Running the script was confirmed by {user}, {when}",
         "reason": "Reason: {reason}"
       },
@@ -15897,6 +15901,7 @@
         "button": "Show the script",
         "title": "Script for the database administrator: {name}",
         "lead": "Give this script to the database administrator. It deletes only the rows of this organization and can be run more than once.",
+        "where": "Database: {place}.",
         "download": "Download the file",
         "confirm": "I confirm it was run",
         "note": "TentaFlow will not check this database, so it relies on your confirmation. It is recorded in the audit log under your name.",
@@ -15909,6 +15914,7 @@
         "name_taken": "There is already an organization of that name.",
         "name_mismatch": "The name does not match. Nothing was deleted.",
         "blocked": "This organization cannot be deleted now. Nothing was deleted. Close the window and open it again to see why.",
+        "still_writing": "Not every server has stopped writing data of this organization, so it is too early for the script. Close the window: the table shows which server we are waiting for.",
         "database_not_waiting": "This database is no longer waiting for a confirmation."
       }
     }

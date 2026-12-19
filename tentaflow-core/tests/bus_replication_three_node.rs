@@ -4308,9 +4308,6 @@ impl ReplicationCoordinator for HeldWrite {
         self.inner
             .add_replicas(org, topic, partition, expected_epoch, replicas)
     }
-    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
-        self.inner.stop_topic(org, topic)
-    }
     fn reorder_replicas(
         &self,
         org: &str,

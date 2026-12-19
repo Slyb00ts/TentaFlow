@@ -142,7 +142,7 @@ function makeTranslate(dict) {
 
 const ERROR_CODES = [
   'not_initialized', 'db_error', 'fjall_error', 'codec_error', 'io_error', 'engine_error',
-  'invalid_topic_name', 'invalid_topic_config', 'corrupt_topic_row', 'topic_already_exists',
+  'invalid_topic_name', 'invalid_topic_config', 'corrupt_topic_row', 'topic_already_exists', 'topic_created_again',
   'topic_not_found', 'group_not_found', 'permission_denied', 'quota_exceeded',
   'quota_request_too_large', 'max_topics_exceeded', 'max_partitions_exceeded',
   'max_bytes_total_exceeded', 'throttled',

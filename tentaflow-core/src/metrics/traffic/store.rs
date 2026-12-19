@@ -166,15 +166,21 @@ pub const MAX_PENDING_MINUTES: usize = 5;
 type Drained = Vec<(i64, Vec<(StatsKey, CellSample)>)>;
 
 /// The statistics of a deleted topic: what was counted under its name before the
-/// topic that has the name now was made.
+/// topic that has the name now was made. The numbers are not split by topic
+/// incarnation, so the bucket in which the name changed hands holds both topics
+/// and stays with the one that has the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TopicRows<'a> {
     pub instance_id: &'a str,
     pub org_id: &'a str,
     pub topic: &'a str,
-    /// When the topic that has the name now was made; `None` when there is none
-    /// and everything goes.
+    /// When the topic that has the name now was made; `None` when this node
+    /// knows of none, so it never counted one and all its own rows go.
     pub before_ms: Option<i64>,
+    /// When the topic was deleted. In the history the nodes share, this bounds
+    /// what goes of the others' rows while `before_ms` is `None`: one of them may
+    /// have made the topic again already and be counting it.
+    pub deleted_at_ms: i64,
 }
 
 impl TopicRows<'_> {
@@ -201,8 +207,18 @@ impl TopicRows<'_> {
             .then_some(unbound)
     }
 
-    fn covers(&self, bucket_ms: i64) -> bool {
-        self.before_ms.is_none_or(|before| bucket_ms < before)
+    /// Whether the minute ended before the topic that has the name now was made.
+    fn covers(&self, minute_ms: i64) -> bool {
+        self.before_ms
+            .is_none_or(|before| minute_ms + MINUTE_MS <= before)
+    }
+
+    /// The last bucket of `step_ms` that goes from the shared history: `(of the
+    /// rows this node wrote, of the rows any node wrote)`.
+    pub(super) fn last_shared_buckets(&self, step_ms: i64) -> (i64, i64) {
+        let own = self.before_ms.map_or(i64::MAX, |before| before - step_ms);
+        let any = self.before_ms.unwrap_or(self.deleted_at_ms) - step_ms;
+        (own, any)
     }
 }
 
@@ -416,7 +432,10 @@ fn existing_row(
 /// Removes from `table` the rows of a deleted topic and takes it out of the
 /// binding of the flow and step rows that name it.
 fn erase_topic_rows(conn: &Connection, table: &str, rows: &TopicRows<'_>) -> Result<u64> {
-    let before = rows.before_ms.unwrap_or(i64::MAX);
+    // The end of what goes: minutes that ended before the name changed hands.
+    let before = rows
+        .before_ms
+        .map_or(i64::MAX, |before| floor(before, MINUTE_MS));
     const OF_THE_TOPIC: &str = "org_id = ?1 AND instance_id = ?2 \
          AND kind IN ('publish', 'consume', 'fetch') \
          AND (subject = ?3 OR substr(subject, 1, length(?3) + 1) = ?3 || char(31))";
@@ -2227,6 +2246,7 @@ mod tests {
             org_id: ORG,
             topic: "t",
             before_ms,
+            deleted_at_ms: H + 2 * MINUTE_MS,
         };
 
         // Created again in minute 3: what was counted since is the new topic's.
@@ -2253,6 +2273,43 @@ mod tests {
         let mut expected: Vec<_> = others(0).into_iter().chain(others(5)).collect();
         expected.sort();
         assert_eq!(left(&store), expected);
+    }
+
+    /// Deleted and made again within a minute: what is counted of that minute is
+    /// both topics', and the one that has the name keeps it, whether it is still
+    /// in memory or written down.
+    #[test]
+    fn the_minute_in_which_a_topic_was_made_again_stays() {
+        for dumped in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = store(&dir);
+            let rec = TrafficRecorder::standalone();
+            let count = || {
+                rec.cell(TrafficKind::Publish, "inst", ORG, "t")
+                    .record_call(1, 1, Some(1), false);
+            };
+            count();
+            store.dump(&rec.drain(), H + 2 * MINUTE_MS).unwrap();
+            let minute = H + 3 * MINUTE_MS;
+            count();
+            if dumped {
+                store.dump(&rec.drain(), minute).unwrap();
+            }
+            let rows = TopicRows {
+                instance_id: "inst",
+                org_id: ORG,
+                topic: "t",
+                before_ms: Some(minute + 20_000),
+                deleted_at_ms: minute + 10_000,
+            };
+            store.erase_topic(&rec, &rows, minute + 30_000).unwrap();
+            store.dump_recorder(&rec, minute);
+            assert_eq!(
+                left(&store),
+                [(ORG.to_string(), "inst".to_string(), "t".to_string(), 3)],
+                "written down: {dumped}"
+            );
+        }
     }
 
     #[test]

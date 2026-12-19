@@ -3020,12 +3020,18 @@ ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
 /// `bus_topic_erasures`: deleted topic incarnations whose log, groups, keys and
 /// statistics are still here. Written in the transaction that removes the topic
 /// row, whoever removed it, and keyed by the removed generation, so a topic
-/// created again under the name is never mistaken for the deleted one.
+/// created again under the name is never mistaken for the deleted one. `deleted_at_ms`
+/// is when the topic was deleted, whenever this node heard of it: rows other
+/// nodes counted later in the shared statistics may be of a newer topic.
 /// `announce_json` is the removed row while the other nodes are still to be told
 /// of the delete, so a node that stops between the two tells them later.
 ///
 /// `org_erasures`: one row per deleted organization, written with the status
 /// `deleted`. It stays after the work is done as the node's account of it.
+/// `writes_ended`: nothing here writes rows of the organization any more.
+/// `counting` is set while a step removes data (a `target_id` of the table below,
+/// or empty for what the node keeps itself) and cleared with the count of it, so
+/// a step cut off in between is known not to have been counted.
 ///
 /// `org_erasure_databases`: the PostgreSQL databases this node may have written
 /// rows of the organization to, copied (secrets still sealed) before the
@@ -3036,6 +3042,7 @@ CREATE TABLE IF NOT EXISTS bus_topic_erasures (
     org_id             TEXT NOT NULL,
     topic              TEXT NOT NULL,
     generation         INTEGER NOT NULL,
+    deleted_at_ms      INTEGER NOT NULL,
     requested_at_ms    INTEGER NOT NULL,
     announce_json      TEXT,
     local_done         INTEGER NOT NULL DEFAULT 0,
@@ -3057,6 +3064,8 @@ CREATE TABLE IF NOT EXISTS org_erasures (
     next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
     last_error         TEXT,
     removed_json       TEXT NOT NULL DEFAULT '{}',
+    writes_ended       INTEGER NOT NULL DEFAULT 0,
+    counting           TEXT,
     finished_at_ms     INTEGER
 );
 CREATE TABLE IF NOT EXISTS org_erasure_databases (
@@ -3070,6 +3079,7 @@ CREATE TABLE IF NOT EXISTS org_erasure_databases (
     state           TEXT NOT NULL DEFAULT 'pending'
                     CHECK (state IN ('pending', 'done', 'confirmed')),
     rows_deleted    INTEGER NOT NULL DEFAULT 0,
+    rows_at_least   INTEGER NOT NULL DEFAULT 0,
     last_error      TEXT,
     confirmed_by    TEXT,
     confirmed_at_ms INTEGER,

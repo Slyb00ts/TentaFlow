@@ -16,16 +16,19 @@
 // a mark that is late or repeated finds nothing of its own and is dropped.
 //
 // Who runs it: the erasure worker (`services::org::erasure::spawn`), poked by
-// `wake` and otherwise looking every few seconds.
+// `wake` and otherwise looking every few seconds. The node a topic is deleted on
+// does the local part within the request (`clear_deleted_topic`), by the same
+// rules: its name is free as soon as the rows are gone.
 // =============================================================================
 
 use tokio::sync::Notify;
 
 use super::{
-    audit_details, holds_a_topic_log, read_topic_incarnation, topics, BusService, BusServiceError,
-    LocalTopicPurge,
+    audit_details, holds_a_topic_log, read_topic_incarnation, topics, BusCallContext, BusService,
+    BusServiceError, LocalTopicPurge,
 };
 use crate::db::repository::erasures::{self, TopicErasure};
+use crate::db::repository::DeletedTopic;
 use crate::db::DbPool;
 use crate::metrics::traffic;
 use crate::metrics::traffic::store::TopicRows;
@@ -81,11 +84,82 @@ fn made_at_ms(generation: u64) -> i64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopicRemains {
     pub mark: TopicErasure,
-    /// Statistics older than this go; `None`: all of them.
+    /// When the topic that has the name now was made; `None`: this node knows of
+    /// none (`TopicRows::before_ms`).
     pub before_ms: Option<i64>,
 }
 
+/// What the removal of a deleted incarnation found on this node.
+#[derive(Debug, Default)]
+struct Cleared {
+    /// There was a log directory.
+    log: bool,
+    bytes: u64,
+    offset_keys: usize,
+    producer_seq_keys: usize,
+    discarded_keys: usize,
+    groups: usize,
+}
+
+impl Cleared {
+    fn anything(&self) -> bool {
+        self.log || self.keys() + self.groups > 0
+    }
+
+    fn keys(&self) -> usize {
+        self.offset_keys + self.producer_seq_keys + self.discarded_keys
+    }
+}
+
 impl BusService {
+    /// The local part of a topic this node has just deleted, with the audit entry
+    /// of the delete. The delete itself has happened: what could not be removed
+    /// now is removed by the worker, from the mark the delete left, and so are the
+    /// statistics.
+    pub(super) fn clear_deleted_topic(&self, ctx: &BusCallContext, deleted: &DeletedTopic) {
+        let mark = TopicErasure {
+            org_id: ctx.org_id.clone(),
+            topic: deleted.name.clone(),
+            generation: deleted.generation,
+            deleted_at_ms: deleted.deleted_at_ms,
+            announce_json: None,
+            local_done: false,
+            attempts: 0,
+        };
+        let cleared = match self.erase_local_log(&mark) {
+            Ok((_, cleared)) => cleared,
+            Err(e) => {
+                tracing::warn!(
+                    org_id = %ctx.org_id, topic = %deleted.name, error = %e,
+                    "delete_topic: the data of the topic is not all removed yet, will retry"
+                );
+                Cleared::default()
+            }
+        };
+        let _ = crate::db::repository::log_audit(
+            &self.db,
+            ctx.audit_actor().as_deref(),
+            None,
+            "bus.topic.delete",
+            Some(&deleted.name),
+            Some(&audit_details(
+                &ctx.org_id,
+                Some(&format!(
+                    "offset_keys_purged={} producer_seq_keys_purged={} discarded_keys_purged={} groups_purged={} assignments_deleted={} acl_entries_removed={} field_policies_removed={}",
+                    cleared.offset_keys,
+                    cleared.producer_seq_keys,
+                    cleared.discarded_keys,
+                    cleared.groups,
+                    deleted.assignments,
+                    deleted.rules.acl_entries,
+                    deleted.rules.field_policies.len(),
+                )),
+            )),
+            None,
+            None,
+        );
+    }
+
     /// Removes what this node keeps of every deleted topic whose turn it is, and
     /// returns the marks whose rows in the shared history of the statistics are
     /// still to go ([`finish_topic`] ends them). One topic
@@ -132,7 +206,21 @@ impl BusService {
         let fate = if mark.local_done {
             self.fate_of(mark)?
         } else {
-            self.erase_local_log(mark)?
+            let (fate, cleared) = self.erase_local_log(mark)?;
+            // The node that deleted the topic removed its data with the row; here
+            // only a node that had something left says so.
+            if cleared.anything() {
+                self.audit_removed(
+                    mark,
+                    &format!(
+                        "log_bytes={} keys_purged={} groups_purged={}",
+                        cleared.bytes,
+                        cleared.keys(),
+                        cleared.groups
+                    ),
+                );
+            }
+            fate
         };
         let before_ms = match fate {
             Fate::InForce => {
@@ -149,6 +237,7 @@ impl BusService {
                     org_id,
                     topic,
                     before_ms,
+                    deleted_at_ms: mark.deleted_at_ms,
                 };
                 store.erase_topic(traffic::recorder(), &rows, now_ms)?;
             }
@@ -184,10 +273,10 @@ impl BusService {
 
     /// Ends what runs on the deleted incarnations of the topic and removes their
     /// data, unless the name is in force again.
-    fn erase_local_log(&self, mark: &TopicErasure) -> Result<Fate, BusServiceError> {
+    fn erase_local_log(&self, mark: &TopicErasure) -> Result<(Fate, Cleared), BusServiceError> {
         let (org_id, topic) = (mark.org_id.as_str(), mark.topic.as_str());
         if self.fate_of(mark)? == Fate::InForce {
-            return Ok(Fate::InForce);
+            return Ok((Fate::InForce, Cleared::default()));
         }
         // Before the incarnation lock: ending a replica waits for its writer,
         // which may be waiting for that lock to open a partition.
@@ -195,44 +284,50 @@ impl BusService {
             coordinator.forget_topic(org_id, topic, mark.generation);
         }
         let dir = topics::topic_dir(&self.bus_dir, org_id, topic);
-        let removed = {
-            let incarnation = self.topic_incarnation_lock.lock();
-            // Asked again under the lock every open of a topic takes: a topic
-            // created since is opened after this, on an empty directory.
-            let fate = self.fate_of(mark)?;
-            if fate != Fate::Gone {
-                drop(incarnation);
-                return self.drop_log_older_than(mark, fate);
-            }
-            let held = dir.exists();
-            let bytes = if held {
+        let incarnation = self.topic_incarnation_lock.lock();
+        // Asked again under the lock every open of a topic takes: a topic
+        // created since is opened after this, on an empty directory.
+        let fate = self.fate_of(mark)?;
+        if fate != Fate::Gone {
+            drop(incarnation);
+            return Ok((self.drop_log_older_than(mark, fate)?, Cleared::default()));
+        }
+        let log = dir.exists();
+        let measure = || {
+            if log {
                 self.topic_log_bytes(org_id, topic)
             } else {
                 0
-            };
-            let LocalTopicPurge {
-                offset_keys_purged,
-                producer_seq_keys_purged,
-                discarded_keys_purged,
-                groups_purged,
-                log_removed,
-            } = self.purge_local_topic_state(org_id, topic)?;
-            log_removed.map_err(|e| BusServiceError::PartitionUnavailable {
-                reason: format!("the log of the deleted topic '{topic}' could not be removed: {e}"),
-            })?;
-            self.sub_org_stored_bytes(org_id, bytes);
-            let keys = offset_keys_purged + producer_seq_keys_purged + discarded_keys_purged;
-            (held || keys + groups_purged > 0).then_some((bytes, keys, groups_purged))
+            }
         };
-        // The node that deleted the topic removed its data with the row; here
-        // only a node that had something left says so.
-        if let Some((bytes, keys, groups)) = removed {
-            self.audit_removed(
-                mark,
-                &format!("log_bytes={bytes} keys_purged={keys} groups_purged={groups}"),
-            );
+        let bytes = measure();
+        let LocalTopicPurge {
+            offset_keys_purged,
+            producer_seq_keys_purged,
+            discarded_keys_purged,
+            groups_purged,
+            log_removed,
+        } = self.purge_local_topic_state(org_id, topic)?;
+        if let Err(e) = log_removed {
+            // What did go no longer counts against the organization's quota; the
+            // next attempt measures only what it finds.
+            self.sub_org_stored_bytes(org_id, bytes.saturating_sub(measure()));
+            return Err(BusServiceError::PartitionUnavailable {
+                reason: format!("the log of the deleted topic '{topic}' could not be removed: {e}"),
+            });
         }
-        Ok(Fate::Gone)
+        self.sub_org_stored_bytes(org_id, bytes);
+        Ok((
+            Fate::Gone,
+            Cleared {
+                log,
+                bytes,
+                offset_keys: offset_keys_purged,
+                producer_seq_keys: producer_seq_keys_purged,
+                discarded_keys: discarded_keys_purged,
+                groups: groups_purged,
+            },
+        ))
     }
 
     /// The name is in use again: the log of the deleted topic goes now rather
@@ -307,6 +402,41 @@ pub(crate) fn topic_failed(
         now_ms + pause_ms(mark.attempts),
     ) {
         tracing::warn!(error = %e, "bus erasure: the failure could not be recorded");
+    }
+}
+
+/// Where a test steps in at the moment between two steps that another request or
+/// a crash would have to hit by chance.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::collections::HashMap;
+
+    type Hook = Box<dyn FnOnce() + Send>;
+    type Place = (&'static str, String, String);
+
+    static HOOKS: parking_lot::Mutex<Option<HashMap<Place, Hook>>> = parking_lot::Mutex::new(None);
+
+    /// Runs `hook` once, the next time `place` is reached for `name` of `org_id`.
+    pub(crate) fn at(
+        place: &'static str,
+        org_id: &str,
+        name: &str,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        HOOKS.lock().get_or_insert_default().insert(
+            (place, org_id.to_string(), name.to_string()),
+            Box::new(hook),
+        );
+    }
+
+    pub(crate) fn reach(place: &'static str, org_id: &str, name: &str) {
+        let hook = HOOKS
+            .lock()
+            .as_mut()
+            .and_then(|hooks| hooks.remove(&(place, org_id.to_string(), name.to_string())));
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }
 

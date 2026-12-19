@@ -31,12 +31,17 @@ pub enum BridgeStoreError {
     Changed,
     #[error("name and kind of a bridge cannot be changed")]
     Immutable,
+    #[error("organization {0} is deleted")]
+    OrganizationDeleted(String),
     #[error("database error: {0}")]
     Db(String),
 }
 
 impl From<anyhow::Error> for BridgeStoreError {
     fn from(e: anyhow::Error) -> Self {
+        if let Some(deleted) = e.downcast_ref::<crate::db::repository::OrganizationDeleted>() {
+            return BridgeStoreError::OrganizationDeleted(deleted.0.clone());
+        }
         match e.downcast_ref::<BridgeRepoError>() {
             Some(BridgeRepoError::NameTaken) => BridgeStoreError::NameTaken,
             Some(BridgeRepoError::NotFound) => BridgeStoreError::NotFound,

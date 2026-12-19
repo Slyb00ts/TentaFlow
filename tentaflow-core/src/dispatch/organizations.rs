@@ -184,6 +184,7 @@ fn one_held_here(
         data.partitions += found.partitions;
         data.bytes += found.bytes;
         data.groups += found.groups;
+        data.at_least |= found.at_least;
         data.bridges +=
             repository::bus_bridges::bus_bridge_list(db, instance_id, org_id)?.len() as u64;
     }
@@ -211,6 +212,7 @@ fn one_held_here(
                 (None, false) => "running",
             }
             .to_string(),
+            writes_ended: erasure.writes_ended,
             removed: OrganizationData {
                 topics: erasure.removed.topics,
                 partitions: erasure.removed.partitions,
@@ -219,6 +221,7 @@ fn one_held_here(
                 bridges: erasure.removed.bridges,
                 statistics_rows: erasure.removed.statistics_rows,
                 journal_rows: erasure.removed.journal_rows,
+                at_least: erasure.removed.at_least,
             },
             error: erasure.last_error,
             finished_at_ms: erasure.finished_at_ms,
@@ -242,6 +245,7 @@ fn database_wire(database: &erasures::OrgErasureDatabase) -> OrganizationDatabas
     OrganizationDatabase {
         target_id: database.target_id.clone(),
         label: database.label.clone(),
+        place: database.place(),
         kind: database.kind.as_str().to_string(),
         managed: database.managed,
         rows: None,
@@ -251,6 +255,7 @@ fn database_wire(database: &erasures::OrgErasureDatabase) -> OrganizationDatabas
             database.state.as_str().to_string()
         },
         rows_deleted: database.rows_deleted,
+        rows_at_least: database.rows_at_least,
         error: database.last_error.clone(),
         confirmed_by: database.confirmed_by.clone(),
         confirmed_at_ms: database.confirmed_at_ms,
@@ -500,19 +505,35 @@ fn merged_databases(nodes: &[Node], org_id: &str) -> Vec<OrganizationDatabase> {
             continue;
         };
         known.rows_deleted += database.rows_deleted;
+        known.rows_at_least |= database.rows_at_least;
         // The word of the administrator holds for every node, also before the
         // others have heard of it.
         let theirs = database.state == "confirmed";
         let ours = known.state == "confirmed";
         if (theirs && !ours) || (theirs == ours && rank(&database.state) > rank(&known.state)) {
-            let rows_deleted = known.rows_deleted;
             *known = OrganizationDatabase {
-                rows_deleted,
+                rows_deleted: known.rows_deleted,
+                rows_at_least: known.rows_at_least,
                 ..database.clone()
             };
         }
     }
     merged.into_values().collect()
+}
+
+/// The first node that has not said that it stopped writing rows of a deleted
+/// organization. One that does not answer may be writing: it is connected to the
+/// database, not to this node. One removed from the mesh is not among `nodes`.
+fn still_writing<'a>(nodes: &'a [Node], org_id: &str) -> Option<&'a str> {
+    nodes
+        .iter()
+        .find(|node| {
+            !node
+                .of(org_id)
+                .and_then(|org| org.erasure.as_ref())
+                .is_some_and(|erasure| erasure.writes_ended)
+        })
+        .map(|node| node.label.as_str())
 }
 
 /// One word for the whole deletion, the most pressing one first.
@@ -740,6 +761,8 @@ async fn preview(
             .zip(rows)
             .map(|(database, rows)| OrganizationDatabase {
                 rows,
+                // The nodes still write there.
+                script: String::new(),
                 ..database_wire(database)
             })
             .collect(),
@@ -898,7 +921,13 @@ async fn progress(
     })
     .await?;
     let nodes = ask_every_node(ctx, Some(org_id)).await?;
+    let still_writing = still_writing(&nodes, org_id).map(str::to_string);
     let (db, mut databases) = (ctx.state.db.clone(), merged_databases(&nodes, org_id));
+    if still_writing.is_some() {
+        for database in &mut databases {
+            database.script.clear();
+        }
+    }
     let databases = blocking(move || {
         for database in &mut databases {
             if let Some(user) = &database.confirmed_by {
@@ -927,6 +956,7 @@ async fn progress(
         overall: overall(&wire, &databases),
         nodes: wire,
         databases,
+        still_writing,
     })
 }
 
@@ -950,21 +980,31 @@ async fn confirm_database(
     target_id: &str,
 ) -> Result<(), ProtocolError> {
     let user = actor(ctx)?;
+    let nodes = ask_every_node(ctx, Some(org_id)).await?;
+    if let Some(label) = still_writing(&nodes, org_id) {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!("organizations.still_writing: '{label}' has not stopped writing yet"),
+        ));
+    }
+    let waits_elsewhere = merged_databases(&nodes, org_id).iter().any(|database| {
+        database.target_id == target_id && matches!(database.state.as_str(), "pending" | "failed")
+    });
     let (db, id, target) = (
         ctx.state.db.clone(),
         org_id.to_string(),
         target_id.to_string(),
     );
-    blocking(
-        move || match org::confirm_database_cleared(&db, &id, &target, &user) {
+    blocking(move || {
+        match org::confirm_database_cleared(&db, &id, &target, &user, waits_elsewhere) {
             Ok(true) => Ok(()),
             Ok(false) => Err(ProtocolError::new(
                 ProtocolErrorCode::NotFound,
                 "organizations.database_not_waiting: no such database is waiting",
             )),
             Err(e) => Err(internal(e)),
-        },
-    )
+        }
+    })
     .await
 }
 
