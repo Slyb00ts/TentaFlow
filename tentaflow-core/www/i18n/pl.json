@@ -15860,7 +15860,8 @@
         "bridges": "{count} {n|mostek|mostki|mostków}",
         "journal_rows": "{count} {n|wpis|wpisy|wpisów} dziennika",
         "statistics_rows": "{count} {n|wiersz|wiersze|wierszy} statystyk",
-        "rows": "{count} {n|wiersz|wiersze|wierszy}"
+        "rows": "{count} {n|wiersz|wiersze|wierszy}",
+        "unanswered": "Brak danych z {n|serwera|serwerów|serwerów} {names}: {n|jest wyłączony albo nie odpowiada|są wyłączone albo nie odpowiadają|są wyłączone albo nie odpowiadają}"
       },
       "progress": {
         "title": "Usuwanie organizacji {name}",

@@ -15860,7 +15860,8 @@
         "bridges": "{count} {n|pont|ponts|ponts}",
         "journal_rows": "{count} {n|entrée|entrées|entrées} de journal",
         "statistics_rows": "{count} {n|ligne|lignes|lignes} de statistiques",
-        "rows": "{count} {n|ligne|lignes|lignes}"
+        "rows": "{count} {n|ligne|lignes|lignes}",
+        "unanswered": "Aucune donnée {n|du serveur|des serveurs|des serveurs} {names} : {n|il est éteint ou ne répond pas|ils sont éteints ou ne répondent pas|ils sont éteints ou ne répondent pas}"
       },
       "progress": {
         "title": "Suppression de l’organisation {name}",

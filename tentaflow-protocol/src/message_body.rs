@@ -7945,6 +7945,10 @@ pub struct OrganizationOverview {
     pub nodes: Vec<String>,
     /// `None` while it is in use.
     pub deletion: Option<OrganizationDeletionState>,
+    /// Labels of the nodes that did not answer: what they hold is not in
+    /// `topics`, `bytes` and `nodes`.
+    #[serde(default)]
+    pub unanswered: Vec<String>,
 }
 
 /// How far the deletion of an organization is, over every node.

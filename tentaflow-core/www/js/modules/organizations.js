@@ -19,6 +19,7 @@ import { T, fmtCount, fmtBytes } from '/js/modules/tentabus/format.js';
 import { openChangeWindow, windowEl } from '/js/modules/tentabus/windows.js';
 import {
   O, blockerText, errorText, namesText, overallNotice, previewRows, progressRows, requestedText, splitOrganizations, stateOf, sublineOf,
+  unansweredText,
 } from '/js/modules/organizations-model.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
@@ -118,7 +119,7 @@ function listRow(org) {
     name: `${title(org.name)}${sub(sublineOf(org))}`,
     members: Number(org.members),
     topics: fmtCount(Number(org.topics)),
-    bytes: fmtBytes(Number(org.bytes)),
+    bytes: `${escapeHtml(fmtBytes(Number(org.bytes)))}${sub(unansweredText(org))}`,
     nodes: escapeHtml(org.nodes.join(', ') || '-'),
     state: chip(stateOf(org.deletion)),
     _org: org,
@@ -158,7 +159,7 @@ function listHtml() {
         <tf-column key="name" label="${escapeAttr(O('col_org'))}" renderer="html" fill></tf-column>
         <tf-column key="members" label="${escapeAttr(O('col_users'))}" renderer="num" hide-below="900"></tf-column>
         <tf-column key="topics" label="${escapeAttr(O('col_topics'))}" renderer="num"></tf-column>
-        <tf-column key="bytes" label="${escapeAttr(O('col_data'))}" align="num"></tf-column>
+        <tf-column key="bytes" label="${escapeAttr(O('col_data'))}" renderer="html" align="num"></tf-column>
         <tf-column key="nodes" label="${escapeAttr(O('col_nodes'))}" renderer="html" hide-below="900"></tf-column>
         <tf-column key="state" label="${escapeAttr(O('col_state'))}" renderer="html"></tf-column>
       </tf-table>

@@ -72,7 +72,7 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
     iamOrganizationsOverviewRequest: {
       orgs: [
         org('org-default', 'TentaFlow', { isDefault: true }),
-        org('org-2', 'Szpital'),
+        org('org-2', 'Szpital', { unanswered: ['serwer-b'] }),
         org('org-3', 'Przychodnia', { deletion: { state: 'waiting_node', subject: 'serwer-b' } }),
         org('org-4', 'Stara', { deletion: { state: 'done', subject: '' } }),
       ],
@@ -81,7 +81,7 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   const rows = cells(table(root, 'current'));
   assert.equal(rows.length, 3);
   assert.match(rows[0], /TentaFlow.*Domyślna · Utworzona 01\.12\.2026/);
-  assert.match(rows[1], /331 MB.*Aktywna/);
+  assert.match(rows[1], /331 MB ?Brak danych z serwera serwer-b: jest wyłączony albo nie odpowiada.*Aktywna/);
   assert.match(rows[2], /Usuwanie: czeka na serwer serwer-b/);
   assert.deepEqual(cells(table(root, 'deleted')).map((r) => /Stara.*Usunięta/.test(r)), [true]);
   const [locked, remove, progress] = buttonsOf(table(root, 'current'));

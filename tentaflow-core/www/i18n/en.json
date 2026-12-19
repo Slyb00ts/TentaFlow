@@ -15860,7 +15860,8 @@
         "bridges": "{count} {n|bridge|bridges|bridges}",
         "journal_rows": "{count} journal {n|entry|entries|entries}",
         "statistics_rows": "{count} statistics {n|row|rows|rows}",
-        "rows": "{count} {n|row|rows|rows}"
+        "rows": "{count} {n|row|rows|rows}",
+        "unanswered": "No data from {n|server|servers|servers} {names}: {n|it is off or does not answer|they are off or do not answer|they are off or do not answer}"
       },
       "progress": {
         "title": "Deletion of organization {name}",

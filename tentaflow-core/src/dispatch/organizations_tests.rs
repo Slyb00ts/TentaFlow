@@ -226,6 +226,14 @@ async fn a_node_that_is_off_is_waited_for_and_one_elsewhere_is_not_asked() {
     )
     .unwrap();
 
+    // Regression (TB-08 S3): the list did not say that the numbers lack a node.
+    let unanswered: Vec<Vec<String>> = listed(&ctx)
+        .await
+        .into_iter()
+        .map(|org| org.unanswered)
+        .collect();
+    assert!(unanswered.iter().all(|labels| labels == &["rentgen"]));
+
     ask(&ctx, delete_request(&org_id, "Szpital")).await.unwrap();
     let asked = erasures::org_erasure_get(&state.db, &org_id)
         .unwrap()

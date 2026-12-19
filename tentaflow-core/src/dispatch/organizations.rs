@@ -650,6 +650,11 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
     })
     .await?;
     let nodes = ask_every_node(ctx, None).await?;
+    let unanswered: Vec<String> = nodes
+        .iter()
+        .filter(|node| !matches!(node.answer, Answer::Ok(_)))
+        .map(|node| node.label.clone())
+        .collect();
     Ok(orgs
         .into_iter()
         .map(|(org, members)| {
@@ -683,6 +688,7 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
                     .map(|node| node.label.clone())
                     .collect(),
                 deletion,
+                unanswered: unanswered.clone(),
                 org_id: org.org_id,
                 name: org.name,
                 created_at: org.created_at,

@@ -60,6 +60,12 @@ export function heldText(data) {
   return parts.length ? parts.join(', ') : O('held.nothing');
 }
 
+/** What the numbers of a row lack: the servers that did not answer. Empty when every one did. */
+export function unansweredText(org) {
+  const names = org.unanswered || [];
+  return names.length ? O('held.unanswered', { n: names.length, names: names.join(', ') }) : '';
+}
+
 /** The rows deleted from a database so far. */
 function rowsDeletedText(database) {
   const n = Number(database.rowsDeleted) || 0;
