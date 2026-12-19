@@ -79,7 +79,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 // `std_mpsc` carries `WriterCommand`s to the writer thread and the *reply*
 // for `Truncate`/`PersistMeta`: std's channels have no Tokio awareness, so
 // blocking on them never trips tokio's "cannot block from within a
@@ -457,9 +457,31 @@ struct PartitionState {
     #[cfg(test)]
     fail_next_group_fsync: AtomicBool,
     /// Set once by `Partition::detach` (the owning topic/organization was
-    /// deleted). Every read/write operation checks this before touching
-    /// `segments`, which `detach` has cleared.
+    /// deleted) or `Partition::close`, with `directory` held for itself. Every
+    /// read/write operation checks this before touching `segments`, which is
+    /// empty from then on.
     detached: AtomicBool,
+    /// Held (shared) by whatever writes into the partition directory, for as
+    /// long as it does (`PartitionState::directory`). `detach` takes it for
+    /// itself, so it waits for a write that is half way, and none follows: every
+    /// file there is written by name, and after the topic is made again the
+    /// names are those of its new partition.
+    ///
+    /// Never held while waiting for the writer thread, which needs it too. Taken
+    /// before `segments`, after `incarnation_lock` and `rewrite_lock`.
+    directory: RwLock<()>,
+}
+
+impl PartitionState {
+    /// The right to write into the directory until the guard goes, or
+    /// `PartitionDetached` once the directory is not this partition's any more.
+    fn directory(&self) -> Result<RwLockReadGuard<'_, ()>> {
+        let held = self.directory.read();
+        if self.detached.load(Ordering::Acquire) {
+            return Err(BusError::PartitionDetached);
+        }
+        Ok(held)
+    }
 }
 
 /// What one listing of `dir` finds: the base offsets of the segments, the
@@ -967,9 +989,9 @@ fn append_one(
         return Err(e);
     }
 
-    // Emptied by `detach` while this batch was landing: it is taken back like
-    // any refused one, also when the files are about to go. Not a panic, which
-    // ends the whole process in a release build.
+    // Never empty while the group holds the directory. Refused like any other
+    // failed batch all the same: a panic ends the whole process in a release
+    // build.
     let landed_in = state.segments.read().last().map(Arc::clone);
     let Some(desc) = landed_in else {
         take_back(state, handles, pos_before, 1, base_offset);
@@ -1141,6 +1163,15 @@ fn process_group(
     unsynced_since: &mut Option<Instant>,
     jobs: Vec<AppendJob>,
 ) -> bool {
+    // Held until the group is published: `close` must not write down the offsets
+    // of before a group whose records are acknowledged.
+    let Ok(_directory) = state.directory() else {
+        // `detach` came between the check of the caller and this thread.
+        for job in jobs {
+            let _ = job.resp.send(Err(BusError::PartitionDetached));
+        }
+        return false;
+    };
     let mut cursor = state.log_end_offset.load(Ordering::Acquire);
     let claim_before = state.epochs.read().claim_at(cursor);
     let mut landed: Vec<(oneshot::Sender<Result<AppendResult>>, Result<Landed>)> =
@@ -1385,6 +1416,7 @@ fn rewrite_epochs_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
 fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Result<()> {
     match op {
         FenceOp::RaiseEpoch(epoch) => {
+            let _directory = state.directory()?;
             let have = state.leader_epoch.load(Ordering::Acquire);
             if epoch < have {
                 return Err(BusError::LeaderEpochStale { have, got: epoch });
@@ -1393,6 +1425,7 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
             persist_meta_now(dir, state)
         }
         FenceOp::ClaimEpoch { epoch, at } => {
+            let _directory = state.directory()?;
             // Checked here, between two appends: a record that landed since
             // the caller looked means the log no longer ends where the leader
             // said its term begins, and a newer Hello or leadership stamped
@@ -1491,6 +1524,7 @@ fn truncate(
     to_offset: u64,
     authority: Option<u32>,
 ) -> Result<u64> {
+    let _directory = state.directory()?;
     let reset_hw = authority.is_some();
     if let Some(epoch) = authority {
         // Read where it is raised, like `append_one` does: the records above
@@ -1522,10 +1556,6 @@ fn truncate(
     }
 
     let mut segments = state.segments.write();
-    if segments.is_empty() {
-        // `detach` came between the check of the caller and this thread.
-        return Err(BusError::PartitionDetached);
-    }
     let target_idx = segments
         .partition_point(|s| s.base_offset <= to_offset)
         .saturating_sub(1);
@@ -2047,6 +2077,7 @@ fn persist_meta_and_track(
     last_meta_flush: &mut Instant,
     last_persisted_hw: &mut u64,
 ) -> Result<()> {
+    let _directory = state.directory()?;
     rewrite_epochs_if_dirty(dir, state)?;
     let result = persist_meta_now(dir, state);
     if result.is_ok() {
@@ -2225,22 +2256,32 @@ fn writer_loop(
     // partition last knew (PLAN-M2 §1a: persisted "przy ... Drop" - every
     // shutdown path, including the panicked and fsync-poisoned ones,
     // `break`s down to here), then fsync so a clean shutdown leaves data
-    // durable even under `Durability::Os`.
-    if let Err(e) = rewrite_epochs_if_dirty(&dir, &state) {
-        tracing::warn!(
-            path = %dir.display(),
-            error = %e,
-            "failed to write partition.epochs on writer shutdown"
-        );
-    }
-    if let Err(e) = persist_meta_now(&dir, &state) {
-        tracing::warn!(
-            path = %dir.display(),
-            error = %e,
-            "failed to persist partition.meta on writer shutdown"
-        );
+    // durable even under `Durability::Os`. A detached partition has written its
+    // last: `close` did this part itself, and after `detach` the directory may
+    // be another partition's.
+    if let Ok(_directory) = state.directory() {
+        persist_on_shutdown(&dir, &state);
     }
     let _ = handles.active_segment.fsync();
+}
+
+/// What a partition leaves in its small files when it ends in an orderly way.
+/// Best effort: what is missing after it is what a crash would have left.
+fn persist_on_shutdown(dir: &Path, state: &PartitionState) {
+    if let Err(e) = rewrite_epochs_if_dirty(dir, state) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %e,
+            "failed to write partition.epochs on shutdown"
+        );
+    }
+    if let Err(e) = persist_meta_now(dir, state) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %e,
+            "failed to persist partition.meta on shutdown"
+        );
+    }
 }
 
 /// Next command for the writer, or `None` once the channel is closed or an
@@ -2682,6 +2723,7 @@ impl Partition {
             #[cfg(test)]
             fail_next_group_fsync: AtomicBool::new(false),
             detached: AtomicBool::new(false),
+            directory: RwLock::new(()),
         });
 
         let (tx, rx) = std_mpsc::sync_channel(channel_capacity.max(1));
@@ -2762,6 +2804,7 @@ impl Partition {
         // while the old handle still runs); they share the temporary file
         // below, so the read-increment-store runs one at a time.
         let _serial = self.inner.incarnation_lock.lock();
+        let _directory = self.inner.state.directory()?;
         let path = self.inner.dir.join("leader-incarnation");
         let stored = match std::fs::read_to_string(&path) {
             Ok(text) => text.trim().parse::<u64>().unwrap_or_else(|e| {
@@ -2785,15 +2828,18 @@ impl Partition {
     /// returns; `meta::read_set_change` reads it back, also without opening
     /// the partition.
     pub fn store_set_change(&self, payload: &[u8]) -> Result<()> {
-        if self.inner.state.detached.load(Ordering::Acquire) {
-            return Err(BusError::PartitionDetached);
-        }
-        let _serial = self.inner.incarnation_lock.lock();
-        crate::meta::write_set_change(&self.inner.dir, payload)?;
-        // The file first: a crash in between leaves it readable, where a
-        // marker without a file would read as an agreement that was lost.
         let state = &self.inner.state;
-        if !state.set_change_stored.swap(true, Ordering::AcqRel) {
+        let _serial = self.inner.incarnation_lock.lock();
+        // The file first: a crash in between leaves it readable, where a
+        // marker without a file would read as an agreement that was lost. Both
+        // before the directory is let go, so that a `close` coming next writes
+        // the marker too.
+        let first = {
+            let _directory = state.directory()?;
+            crate::meta::write_set_change(&self.inner.dir, payload)?;
+            !state.set_change_stored.swap(true, Ordering::AcqRel)
+        };
+        if first {
             if let Err(e) = self.flush_meta() {
                 state.set_change_stored.store(false, Ordering::Release);
                 return Err(e);
@@ -3454,7 +3500,11 @@ impl Partition {
         let (resp_tx, resp_rx) = std_mpsc::sync_channel(1);
         send_and_wait_via_writer_thread(move || {
             send_writer_command_blocking(tx, WriterCommand::PersistMeta { resp: resp_tx })?;
-            resp_rx.recv().map_err(|_| BusError::WriterClosed)?
+            match resp_rx.recv().map_err(|_| BusError::WriterClosed)? {
+                // Detached meanwhile: the same no-op.
+                Err(BusError::PartitionDetached) => Ok(()),
+                flushed => flushed,
+            }
         })
     }
 
@@ -3535,9 +3585,7 @@ impl Partition {
     /// leaves the list only once its log is gone: a failure on the way
     /// leaves it listed, as it still is on disk, and retention tries again.
     pub fn delete_sealed_segment(&self, base_offset: u64) -> Result<()> {
-        if self.inner.state.detached.load(Ordering::Acquire) {
-            return Err(BusError::PartitionDetached);
-        }
+        let _directory = self.inner.state.directory()?;
         let mut segments = self.inner.state.segments.write();
         if segments.len() <= 1 {
             return Err(BusError::SegmentNotDeletable {
@@ -3591,7 +3639,8 @@ impl Partition {
     /// still the sealed one that was read - otherwise nothing changes and
     /// `BusError::SegmentNotRewritable` comes back. A reader that took its
     /// snapshot of the segment list before the install keeps reading the old
-    /// file. One rewrite at a time per partition.
+    /// file. One rewrite at a time per partition. `detach` waits for a rewrite,
+    /// so `keep` must not take a lock that a caller of `detach` holds.
     ///
     /// A failure before the commit point leaves the segment as it was. One
     /// that leaves the commit's durability unknown poisons the partition
@@ -3604,16 +3653,14 @@ impl Partition {
         keep: impl FnMut(u64, &RecordView) -> bool,
     ) -> Result<RewriteOutcome> {
         let state = &self.inner.state;
-        if state.detached.load(Ordering::Acquire) {
-            return Err(BusError::PartitionDetached);
-        }
+        let _serial = self.inner.rewrite_lock.lock();
+        let _directory = state.directory()?;
         if state.poisoned.load(Ordering::Acquire) {
             return Err(BusError::WriterPoisoned);
         }
         if state.fsync_poisoned.load(Ordering::Acquire) {
             return Err(BusError::PartitionPoisoned);
         }
-        let _serial = self.inner.rewrite_lock.lock();
         let dir = &self.inner.dir;
         let (desc, segment_end) = {
             let segments = state.segments.read();
@@ -3688,21 +3735,48 @@ impl Partition {
     /// the segment list - which holds every descriptor, active segment
     /// included, so this also drops the last reference readers use to reach
     /// the active segment's file - under the same write lock every other
-    /// segment-list mutation uses, then sets `detached` so every later
+    /// segment-list mutation uses, after setting `detached`, so every later
     /// `fetch_from_offset`/`fetch_from_timestamp`/`append_batch`/
     /// `append_batch_async`/`delete_sealed_segment` call on this handle (and
     /// on every `PartitionReader` cloned from it, since they share this
     /// `PartitionState`) fails fast with `BusError::PartitionDetached`
-    /// instead of racing the deletion for a raw ENOENT. Idempotent: calling
-    /// it again is a no-op (the list is already empty).
+    /// instead of racing the deletion for a raw ENOENT. Idempotent.
     ///
-    /// Does not stop the writer thread or release the directory lock - the
-    /// caller is expected to drop every `Partition`/`PartitionReader` handle
-    /// right after this call, which does both (see `Drop for
-    /// PartitionInner`).
+    /// Once this returns, nothing of this partition writes into the directory
+    /// again, whoever still holds a handle and whenever the last one goes: it
+    /// waits for a write that is half way, the group the writer is landing
+    /// included. The directory may then be removed, and one made again under
+    /// the name is safe from the files of this one.
+    ///
+    /// Does not stop the writer thread or release the directory lock - both end
+    /// with the last `Partition` handle (see `Drop for PartitionInner`).
     pub fn detach(&self) {
-        self.inner.state.segments.write().clear();
-        self.inner.state.detached.store(true, Ordering::Release);
+        self.end(|| ());
+    }
+
+    /// `detach` for a directory that stays: an engine that stops, with handles
+    /// others may hold for longer. Writes what an orderly end leaves behind
+    /// first, as dropping the last handle would have. A partition that is
+    /// already detached writes nothing.
+    pub fn close(&self) {
+        self.end(|| persist_on_shutdown(&self.inner.dir, &self.inner.state));
+    }
+
+    /// Ends the writing into the directory, with `last` as the last of it.
+    fn end(&self, last: impl FnOnce()) {
+        let state = &self.inner.state;
+        let _directory = state.directory.write();
+        if !state.detached.load(Ordering::Acquire) {
+            last();
+            state.detached.store(true, Ordering::Release);
+            state.segments.write().clear();
+        }
+    }
+
+    /// Whether someone else holds a handle of this partition too. The writer
+    /// thread and the directory lock live as long as any of them does.
+    pub fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.inner) > 1
     }
 
     /// A non-owning reference to this partition's shared writer/flock state
@@ -4312,34 +4386,141 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
     }
 
-    /// `detach` can come while the writer holds a batch that passed the check:
-    /// the batch is refused like any later one and the writer lives on, so a
-    /// topic deleted under a busy producer does not take the process with it.
+    /// `detach` can come while the writer holds a batch that passed the check: it
+    /// waits for what is half way, and the batch behind it is refused like any
+    /// later one. The writer lives on, so a topic deleted under a busy producer
+    /// does not take the process with it.
     #[test]
-    fn a_batch_and_a_truncation_caught_by_a_detach_are_refused() {
+    fn detach_waits_for_a_write_that_is_half_way_and_refuses_the_next() {
         let dir = temp_dir("partition-detach-race");
         let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
-        // A copy of a follower: nothing in it is committed by itself.
-        part.set_hw_tracking(HwTracking::Manual);
         for ts in 1..=3 {
             part.append_batch(one_record_batch(ts, 8)).unwrap();
         }
-        // The first half of `detach`, as the writer sees it half way.
-        part.inner.state.segments.write().clear();
-        for _ in 0..2 {
+        let half_way = part.inner.state.directory().unwrap();
+        std::thread::scope(|scope| {
+            let detach = scope.spawn(|| part.detach());
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!detach.is_finished(), "a write is half way");
+            // Both pass the check of the caller and meet the writer thread.
+            let append = scope.spawn(|| part.append_batch(one_record_batch(4, 8)));
+            let cut = scope.spawn(|| part.truncate_to_offset_for_leader_authority(1, 1));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!append.is_finished() && !cut.is_finished());
+            drop(half_way);
+            detach.join().unwrap();
             assert!(matches!(
-                part.append_batch(one_record_batch(4, 8)),
+                append.join().unwrap(),
                 Err(BusError::PartitionDetached)
             ));
-        }
-        assert!(matches!(
-            part.truncate_to_offset_for_leader_authority(1, 1),
-            Err(BusError::PartitionDetached)
-        ));
+            assert!(matches!(
+                cut.join().unwrap(),
+                Err(BusError::PartitionDetached)
+            ));
+        });
         // Nothing refused is left for the next open to take for a record.
         drop(part);
         let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
         assert_eq!(part.log_end_offset(), 3);
+    }
+
+    /// Every file in `dir` with what it holds.
+    fn files_in(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap().to_string();
+                (name, std::fs::read(path).unwrap())
+            })
+            .collect()
+    }
+
+    /// Regression (B3): a consumer kept the handle of a deleted topic, and when
+    /// it went, the old writer put its epoch, watermark and agreement marker over
+    /// the ones of the partition made again under the name.
+    #[test]
+    fn a_partition_made_again_keeps_its_files_when_the_old_handle_goes() {
+        use crate::meta::{read_meta, read_set_change};
+        let dir = temp_dir("partition-made-again");
+        let policy = RollPolicy {
+            max_bytes: 200,
+            ..RollPolicy::default()
+        };
+        let old = Partition::open(&dir, policy.clone(), Durability::Os, 8).unwrap();
+        old.set_leader_epoch(7).unwrap();
+        for ts in 1..=9 {
+            old.append_batch(one_record_batch(ts, 64)).unwrap();
+        }
+        let sealed = old.sealed_segments()[0].base_offset;
+        old.store_set_change(b"agreed").unwrap();
+        old.detach();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let new = Partition::open(&dir, policy.clone(), Durability::Os, 8).unwrap();
+        new.set_leader_epoch(1).unwrap();
+        for ts in 1..=2 {
+            new.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        new.flush_meta().unwrap();
+        let files = files_in(&dir);
+
+        // Whatever the old handle is asked for.
+        assert!(old.append_batch(one_record_batch(9, 8)).is_err());
+        assert!(old.next_incarnation(5).is_err());
+        assert!(old.store_set_change(b"late").is_err());
+        assert!(old.delete_sealed_segment(sealed).is_err());
+        assert!(old.rewrite_sealed_segment(sealed, |_, _| false).is_err());
+        assert!(old.truncate_to_offset_for_leader_authority(0, 9).is_err());
+        assert!(old.confirm_epoch(7, 9).is_err());
+        let _ = old.set_leader_epoch(9);
+        let _ = old.flush_meta();
+        assert_eq!(files_in(&dir), files);
+
+        // And when the last one goes, which ends its writer thread.
+        drop(old);
+        assert_eq!(files_in(&dir), files);
+        let meta = read_meta(&dir).unwrap().unwrap();
+        assert_eq!((meta.leader_epoch, meta.high_watermark), (1, 2));
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+
+        drop(new);
+        let new = Partition::open(&dir, policy, Durability::Os, 8).unwrap();
+        assert_eq!((new.leader_epoch(), new.high_watermark()), (1, 2));
+    }
+
+    /// An engine that stops while somebody still holds a handle: what the last
+    /// handle would have written on its way out is written by `close`, and
+    /// nothing comes after it.
+    #[test]
+    fn a_closed_partition_leaves_its_watermark_and_writes_nothing_later() {
+        let dir = temp_dir("partition-closed");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        for ts in 1..=3 {
+            part.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        let held = part.clone();
+        assert!(part.is_shared());
+        part.close();
+        drop(part);
+        assert!(!held.is_shared());
+        assert_eq!(
+            crate::meta::read_meta(&dir)
+                .unwrap()
+                .unwrap()
+                .high_watermark,
+            3
+        );
+        assert!(matches!(
+            held.append_batch(one_record_batch(4, 8)),
+            Err(BusError::PartitionDetached)
+        ));
+        // Detached is for good: closing it again must not write.
+        std::fs::remove_file(dir.join("partition.meta")).unwrap();
+        let files = files_in(&dir);
+        held.close();
+        drop(held);
+        assert_eq!(files_in(&dir), files);
     }
 
     /// The file holds a promise: without it the copy must not pass for one

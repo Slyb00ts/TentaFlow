@@ -45,25 +45,16 @@ const DEFAULT_RETENTION_INTERVAL: Duration = Duration::from_secs(300);
 /// default... is 10,000 msg/s".
 const DEFAULT_DEDUP_RATE_PER_SEC: u64 = 10_000;
 /// `BusInitConfig::partition_handle_lru` stays `None` here - arming it is
-/// NOT the one-line change the M2 A9 note implies, and two hazards in
-/// `bus::mod` have to be closed first.
+/// NOT the one-line change the M2 A9 note implies, and a hazard in
+/// `bus::mod` has to be closed first: `partition_access` is pruned only
+/// inside a successful eviction; `run_retention_sweep`'s close-out,
+/// `delete_topic` and `purge_org` all drop from `partitions` without it, so
+/// it grows once per partition ever touched. Whenever the map sits above the
+/// cap because candidates keep being skipped, every publish pays a full
+/// clone-and-sort of that map - and the 5-minute sweep opens every partition
+/// of every topic, so a node past the cap stays there.
 ///
-/// 1. `partition_handle`'s miss path rescues a key an open `ConsumerHandle`
-///    still references (`consumer_partitions`, mod.rs:2694) but has no
-///    equivalent for a PRODUCER holding a `Partition` clone. Evicting under
-///    a live producer drops the map entry while that clone keeps the
-///    directory flock, so a concurrent publish re-opens the directory and
-///    gets `PartitionLocked` - the exact outage `partition_handle`'s own
-///    doc (mod.rs:2680-2683) describes.
-/// 2. `partition_access` is pruned only inside a successful eviction
-///    (mod.rs:2770); `run_retention_sweep`'s close-out, `delete_topic` and
-///    `purge_org` all drop from `partitions` without it, so it grows once
-///    per partition ever touched. Whenever the map sits above the cap
-///    because candidates keep being skipped, every publish pays a full
-///    clone-and-sort of that map - and the 5-minute sweep opens every
-///    partition of every topic, so a node past the cap stays there.
-///
-/// Until both are fixed, `None` keeps M1's unbounded-but-correct behavior.
+/// Until that is fixed, `None` keeps M1's unbounded-but-correct behavior.
 /// plan-app-platform §8 R7: how many TentaBus engines this node is sized for
 /// (the register's own "expected N (2-3)"). Purely advisory - nothing refuses
 /// an enable past it; `warn_if_instance_budget_exceeded` names the per-instance

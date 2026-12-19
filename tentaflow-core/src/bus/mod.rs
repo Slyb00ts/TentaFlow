@@ -68,16 +68,11 @@
 // any MAP entry it opened for itself that was not already present before
 // the sweep started, so a periodic system-wide sweep never permanently
 // accumulates a writer thread/flock per partition on a node nobody is
-// otherwise consuming from. Because `ConsumerPartition` keeps its own
-// `Partition` clone (not just a `PartitionReader`), the sweeper removing the
-// SHARED MAP's entry can never silently stop a live consumer: the `Arc` the
-// consumer holds keeps the writer thread and flock alive regardless of what
-// happens to the map, and the consumer's own `Drop` is what actually
-// releases them once it goes away. The only place this matters is
-// `purge_org`/`delete_topic`'s `detach()` call, which must reach a
-// consumer's clone even when the sweeper has already removed it from the
-// map - `BusService::consumer_partitions` is a `Weak`-referenced side
-// registry kept exactly for that (see its own doc).
+// otherwise consuming from. It leaves an entry somebody else holds by then
+// (`BusService::close_if_unused`): `purge_org`/`delete_topic`'s `detach()` must
+// reach every handle that lives - a replica's and a producer's, not only a
+// consumer's - because one that was missed would write its files over those of
+// a topic made again under the name.
 
 mod binary_projection;
 pub mod bridge;
@@ -4351,13 +4346,9 @@ pub struct BusService {
     /// Populated in `open_consumer`'s phase 2, one entry appended per
     /// `(org, topic, partition)` key.
     ///
-    /// Exists ONLY to make `delete_topic`/`purge_org`'s `detach()` reach a
-    /// consumer's clone even after `run_retention_sweep` has already
-    /// removed that key from `partitions` (see the module doc's PARTITION
-    /// HANDLE LIFETIME section) - without it, a consumer opened while a key
-    /// was temporarily absent from `partitions` would hold a partition
-    /// `delete_topic`/`purge_org` can no longer reach through the main map,
-    /// silently serving a deleted/purged org's data. Entries are pruned
+    /// Makes `delete_topic`/`purge_org`'s `detach()` reach a consumer's clone
+    /// whatever became of that key in `partitions` - a consumer they miss
+    /// would silently serve a deleted/purged org's data. Entries are pruned
     /// opportunistically: every push first drops dead (already-upgraded-to-
     /// `None`) weak refs for that key, so this never accumulates one entry
     /// per HISTORICAL `open_consumer` call, only one per still-live handle.
@@ -5132,17 +5123,17 @@ impl BusService {
         });
     }
 
-    /// Detaches every still-live `Partition` this service knows ANY
+    /// Closes every still-live `Partition` this service knows ANY
     /// `ConsumerHandle` is holding, across every org - `shutdown`'s own use
     /// (review finding F1/F3): unlike `detach_consumer_partitions` above
     /// (scoped to one org, used by `delete_topic`/`purge_org`), a full
     /// engine shutdown must reach every entry regardless of which org it
-    /// belongs to.
-    fn detach_all_consumer_partitions(&self) {
+    /// belongs to, and the directories stay (`Partition::close`).
+    fn close_all_consumer_partitions(&self) {
         self.consumer_partitions.retain(|_, weak_parts| {
             for w in weak_parts.iter() {
                 if let Some(part) = w.upgrade() {
-                    part.detach();
+                    part.close();
                 }
             }
             false
@@ -5212,8 +5203,9 @@ impl BusService {
     /// `stop_background_sweeper` - eagerly releases every OTHER resource
     /// this service can reach through `&self`: every cached partition
     /// handle this node opened for `publish`/`open_consumer` (`partitions`
-    /// - each carries its own writer thread + flock, `delete_topic`'s own
-    /// `detach()` loop is the model this reuses), every partition a still-
+    /// - each carries its own writer thread + flock; `Partition::close` writes
+    /// the last of its small files, since a handle somebody still holds writes
+    /// nothing after it), every partition a still-
     /// open `ConsumerHandle` is separately holding (`consumer_partitions`,
     /// weak-tracked precisely so this reaches handles the sweeper already
     /// dropped from `partitions` - see that field's doc), and the hot-path
@@ -5263,10 +5255,10 @@ impl BusService {
         self.sweeper_shutdown.store(true, Ordering::Release);
         self.flush_audit_windows();
         self.partitions.retain(|_, v| {
-            v.detach();
+            v.close();
             false
         });
-        self.detach_all_consumer_partitions();
+        self.close_all_consumer_partitions();
         self.dedup_stores.clear();
         self.round_robin.clear();
         self.topic_config_cache.clear();
@@ -5978,14 +5970,10 @@ impl BusService {
     /// On a cache MISS, first checks `consumer_partitions` (see that
     /// field's doc) for a still-live `Partition` a `ConsumerHandle` is
     /// already holding for this exact key before opening a fresh one from
-    /// disk. Without this, `run_retention_sweep`'s cleanup - which removes
-    /// a `self.partitions` entry it opened for itself, even when a
-    /// consumer grabbed the SAME key while the sweep was in flight and is
-    /// still holding its own live clone - would leave the NEXT caller
-    /// racing that consumer's still-held directory flock: a fresh
-    /// `Partition::open` on the same directory fails with `PartitionLocked`
-    /// (a real, if transient, outage) instead of transparently rejoining
-    /// the handle that is already open and already accepting writes.
+    /// disk: a second `Partition::open` on the same directory fails with
+    /// `PartitionLocked` (a real outage) for as long as the first handle
+    /// lives. An entry somebody holds does not leave `self.partitions` in the
+    /// first place (`close_if_unused`).
     fn partition_handle(
         &self,
         org_id: &str,
@@ -6085,11 +6073,21 @@ impl BusService {
                     PartitionRole::Unavailable { .. } => {}
                 }
             }
-            if self.partitions.remove(&key).is_some() {
+            if self.close_if_unused(&key) {
                 self.partition_access.remove(&key);
                 to_evict -= 1;
             }
         }
+    }
+
+    /// Lets go of the handle of `key` unless somebody else holds it too - a
+    /// replica, a publish, a consumer. The removal of a topic or an organization
+    /// has to reach every handle that lives (`Partition::detach`), and the next
+    /// caller must get that handle: its directory cannot be opened twice.
+    fn close_if_unused(&self, key: &PartitionKey) -> bool {
+        self.partitions
+            .remove_if(key, |_, part| !part.is_shared())
+            .is_some()
     }
 
     /// Opens (or returns the already-open) dedup store for `(org, topic)`.
@@ -12782,9 +12780,10 @@ impl BusService {
         // last `Partition` clone stops its writer thread and releases its
         // directory flock - see the engine's `Drop for PartitionInner`).
         // A handle that was ALREADY open before this sweep (a live
-        // producer/consumer) is left untouched.
+        // producer/consumer) is left untouched, and so is one that somebody
+        // took meanwhile.
         for key in opened_by_this_sweep {
-            self.partitions.remove(&key);
+            self.close_if_unused(&key);
         }
         // One summary row per sweep, only when something was actually
         // deleted - never per topic or per segment, so a
@@ -16737,6 +16736,125 @@ pub(crate) mod tests {
             .check("org-1", "orders.reincarnated", 0, &identity)
             .unwrap();
         assert_eq!(outcome, producer::CheckOutcome::Fresh);
+    }
+
+    /// `test_service` with a topic of one partition, `records` published to it and
+    /// a consumer of it.
+    fn consumed_topic(
+        topic: &str,
+        records: usize,
+    ) -> (tempfile::TempDir, BusService, ConsumerHandle) {
+        let (tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, records);
+        let consumer = svc
+            .open_consumer(
+                &ctx,
+                "workers",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .unwrap();
+        (tmp, svc, consumer)
+    }
+
+    fn one_partition() -> topics::TopicOptions {
+        topics::TopicOptions {
+            partitions: Some(1),
+            ..Default::default()
+        }
+    }
+
+    fn publish_to_first(svc: &BusService, topic: &str, records: usize) {
+        for i in 0..records {
+            svc.publish(
+                &test_ctx("org-1"),
+                topic,
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![record(&format!("{i}"))],
+                },
+            )
+            .unwrap();
+        }
+    }
+
+    /// Regression (B3): a consumer of a deleted topic holds its partition, and
+    /// the writer behind it wrote the epoch, the watermark and the agreement
+    /// marker of the deleted log over those of the topic made again.
+    #[test]
+    fn a_topic_made_again_keeps_its_files_when_a_consumer_of_the_old_one_goes() {
+        let topic = "orders.again";
+        let (_tmp, svc, consumer) = consumed_topic(topic, 5);
+        let ctx = test_ctx("org-1");
+        let dir = topics::partition_dir(&svc.bus_dir, "org-1", topic, 0);
+        let old = &consumer.partitions[0].handle;
+        old.set_leader_epoch(4).unwrap();
+        old.store_set_change(b"agreed").unwrap();
+
+        svc.delete_topic(&ctx, topic, None).unwrap();
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, 2);
+        let cfg = svc.topic_config("org-1", topic).unwrap();
+        let new = svc.partition_handle("org-1", topic, 0, &cfg).unwrap();
+        new.flush_meta().unwrap();
+        let meta = || std::fs::read(dir.join("partition.meta")).unwrap();
+        let before = meta();
+
+        drop(consumer);
+        assert_eq!(meta(), before);
+        assert_eq!(
+            tentaflow_bus::meta::read_set_change(&dir).unwrap(),
+            None,
+            "the topic made again never had a change of its set"
+        );
+    }
+
+    /// The sweeper lets go of the partitions it opened, but not of one that
+    /// somebody took meanwhile: a delete could not reach that handle, and nobody
+    /// else could open the partition while it lives.
+    #[test]
+    fn a_partition_handle_in_use_stays_where_a_delete_finds_it() {
+        let topic = "orders.swept";
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        let cfg = svc.topic_config("org-1", topic).unwrap();
+        let key = ("org-1".to_string(), topic.to_string(), 0);
+        let replica = svc.partition_handle("org-1", topic, 0, &cfg).unwrap();
+
+        assert!(!svc.close_if_unused(&key));
+        publish_to_first(&svc, topic, 1);
+        assert_eq!(replica.log_end_offset(), 1);
+
+        svc.delete_topic(&ctx, topic, None).unwrap();
+        assert!(replica.open_reader().is_detached());
+
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, 1);
+        assert!(svc.close_if_unused(&key));
+        assert!(svc.partitions.is_empty());
+    }
+
+    /// A stop of the engine writes the last watermark itself: a consumer still
+    /// open then holds the partition for as long as it likes, and nothing it does
+    /// later reaches the files.
+    #[test]
+    fn a_stopped_engine_leaves_its_watermark_under_an_open_consumer() {
+        let topic = "orders.stopped";
+        let (_tmp, svc, consumer) = consumed_topic(topic, 3);
+        let dir = topics::partition_dir(&svc.bus_dir, "org-1", topic, 0);
+        svc.shutdown();
+        let meta = tentaflow_bus::meta::read_meta(&dir).unwrap().unwrap();
+        assert_eq!(meta.high_watermark, 3);
+
+        std::fs::remove_file(dir.join("partition.meta")).unwrap();
+        drop(consumer);
+        assert!(!dir.join("partition.meta").exists());
     }
 
     /// A call that read the topic before its delete and opens a partition after
