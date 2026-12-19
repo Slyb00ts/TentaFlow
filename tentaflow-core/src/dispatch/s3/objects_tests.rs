@@ -1429,6 +1429,7 @@ async fn the_console_uploads_in_parts_from_its_own_page() {
 
 /// Audit N5: a link answers only a page the instance knows: the console's
 /// own, where this session runs, and an address of a host of the instance.
+/// Each is written down, but the console's own short look at a picture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_answers_only_a_page_the_instance_knows() {
     let l = Live::start("pages");
@@ -1467,6 +1468,35 @@ async fn a_link_answers_only_a_page_the_instance_knows() {
         assert!(got.ok(), "{known}: {got:?}");
         assert_eq!(got.headers["access-control-allow-origin"], known);
     }
+
+    // The console's own short look at a picture is not written down one by
+    // one; a longer link, one to share, one with a file name and one to
+    // upload are.
+    let written = || l.audit("s3.link.create").len();
+    let before = written();
+    let link = |op: &str, ttl: u32, page: Option<&str>, name: Option<&str>| {
+        l.link(&owner, "f", op, |p| {
+            if let S3Payload::ObjectPresignRequest {
+                ttl_secs,
+                origin,
+                download_name,
+                ..
+            } = p
+            {
+                *ttl_secs = ttl;
+                *origin = page.map(str::to_string);
+                *download_name = name.map(str::to_string);
+            }
+        })
+        .unwrap();
+    };
+    link("download", 60, Some(page), None);
+    assert_eq!(written(), before, "a preview was written down");
+    link("download", 61, Some(page), None);
+    link("download", 60, None, None);
+    link("download", 60, Some(page), Some("f.txt"));
+    link("upload", 60, Some(page), None);
+    assert_eq!(written(), before + 4);
 }
 
 /// Every message about files stops at the door: without a right to the

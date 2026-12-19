@@ -46,6 +46,11 @@ const MAX_PAGES: usize = 20;
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// How long the result of such work may be asked for after its end.
 const REMEMBERED: Duration = Duration::from_secs(3600);
+/// The longest life of a link with which the console's own page looks at a
+/// picture. The page makes one each time it shows one, and the link answers
+/// that page only; it is not written down one by one, its use is in the
+/// access log. Every other link is.
+const PREVIEW_SECS: u32 = 60;
 
 pub(super) fn reason<const N: usize>(code: &str, params: [(&str, String); N]) -> ErrorReason {
     ErrorReason {
@@ -1050,20 +1055,29 @@ pub(super) fn presign(
         })
         .collect::<Result<Vec<_>, ProtocolError>>()?;
     let expires_at_ms = now + i64::from(ttl_secs) * 1000;
-    // Every link is written down, with the page it answers (audit N5).
-    audit(
-        ctx,
-        instance_id,
-        bucket,
-        Some(key),
-        "s3.link.create",
-        serde_json::json!({
-            "operation": operation,
-            "version_id": version_id,
-            "expires_at_ms": expires_at_ms,
-            "origin": origin,
-        }),
-    )?;
+    // Every link is written down, with the page it answers (audit N5), but
+    // the console's own look at a picture: a download without a file name,
+    // for a page the instance knows, that lives no longer than
+    // [`PREVIEW_SECS`].
+    let preview = operation == "download"
+        && origin.is_some()
+        && download_name.is_none()
+        && ttl_secs <= PREVIEW_SECS;
+    if !preview {
+        audit(
+            ctx,
+            instance_id,
+            bucket,
+            Some(key),
+            "s3.link.create",
+            serde_json::json!({
+                "operation": operation,
+                "version_id": version_id,
+                "expires_at_ms": expires_at_ms,
+                "origin": origin,
+            }),
+        )?;
+    }
     Ok(S3Payload::ObjectPresignResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
