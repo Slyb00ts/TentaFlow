@@ -35,11 +35,16 @@
 //       What one client or one node may hold up (audits S3-8-1 B5, S3-8-1-3
 //       A1): an answer its client does not read stays in the stream's window,
 //       and all the streams of a connection share the connection's. A small
-//       answer is read whole into memory at once, in room that all such
-//       answers of the node share (`HELD`, audit N1). A larger one waits at
-//       the home, behind its head, until the entry says "go": it finishes
-//       its own half of the stream, which a request without a body leaves
-//       open for this. The entry does so once the answer has a place
+//       answer, and the answer to a request with a body, is read whole into
+//       memory at once when it has room there, which all such answers of the
+//       node share and of which one client has a share (`HELD`, audits N1,
+//       R1). Without room it is passed on as it comes, in a place of the
+//       connection that is never refused: the home has done what was asked,
+//       and a client told to slow down would ask again (audit R3). A larger
+//       answer to a request without a body waits at the home, behind its
+//       head, until the entry says "go": it finishes its own half of the
+//       stream, which a request without a body leaves open for this. The
+//       entry does so once the answer has a place
 //       (`tentaflow_s3::relay::Places`), and the places of a connection
 //       together are less than its window, so the head of an answer always
 //       gets through. The home says every few seconds that it is still
@@ -73,7 +78,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
 use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, HomeNote, S3Service};
-use tentaflow_s3::relay::{Client, HeldAnswers, KeyShares, PlaceLimits, Places, UploadPlaces};
+use tentaflow_s3::relay::{
+    Client, HeldAnswers, HeldLimits, KeyShares, PlaceLimits, Places, UploadPlaces,
+};
 use tentaflow_s3::server::{GuardedService, NotHome};
 use tentaflow_s3::store::Engine;
 
@@ -125,14 +132,18 @@ pub const UPLOADS_PER_OWNER: usize = UPLOADS / 4;
 /// Of those, the uploads through one link (audit R4): anybody who has it
 /// may use it.
 pub const UPLOADS_PER_LINK: usize = 4;
-/// Bytes of answers of other nodes this node holds whole at a time, over all
-/// instances and connections (audit N1): the documents of 16 answers to
-/// requests with a body, or thousands of short answers.
-const HELD: usize = 256 * 1024 * 1024;
-/// How long such an answer waits for room before its client is told to slow
-/// down.
-const HELD_WAIT: Duration = Duration::from_secs(10);
-static HELD_ANSWERS: LazyLock<HeldAnswers> = LazyLock::new(|| HeldAnswers::new(HELD, HELD_WAIT));
+/// Answers of other nodes this node holds whole at a time, over all
+/// instances and connections (audits N1, R1): the documents of 16 answers to
+/// requests with a body, or thousands of short answers; of one client, the
+/// longest document. A client takes at least 64 KiB of such an answer a
+/// minute, or loses it.
+const HELD: HeldLimits = HeldLimits {
+    bytes: 256 * 1024 * 1024,
+    share: LONGEST_REPORT,
+    least: 64 * 1024,
+    stall: Duration::from_secs(60),
+};
+static HELD_ANSWERS: LazyLock<HeldAnswers> = LazyLock::new(|| HeldAnswers::new(HELD));
 /// How often an open connection is asked whether its peer is still paired.
 const TRUST_CHECK: Duration = Duration::from_secs(1);
 const DIAL_WAIT: Duration = Duration::from_secs(5);
@@ -146,7 +157,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(4);
 const ASK_WAIT: Duration = Duration::from_secs(2);
 /// Buffer a body is read into. The pieces handed on are cut from it, and a
 /// new one is made when less than [`READ_MIN`] is left: a read often brings
-/// little, and a fresh buffer for each would cost more than the copy.
+/// little, and a fresh buffer for each would cost more than the copy. A body
+/// whose length is known gets no larger one than what is left of it (audit
+/// R2).
 const READ_CHUNK: usize = 256 * 1024;
 const READ_MIN: usize = 32 * 1024;
 
@@ -540,7 +553,12 @@ impl HttpBody for StreamBody {
             Poll::Ready(Some(Err(BodyError::from(why))))
         };
         if this.buf.len() < READ_MIN {
-            this.buf = BytesMut::zeroed(READ_CHUNK);
+            let left = this.length.map_or(u64::MAX, |n| n.saturating_sub(this.got));
+            // One byte more than is left: the end of the stream, or more
+            // than was announced, is seen in the same read.
+            let size =
+                usize::try_from(left.saturating_add(1)).map_or(READ_CHUNK, |n| n.min(READ_CHUNK));
+            this.buf = BytesMut::zeroed(size);
         }
         match this.recv.poll_read(cx, &mut this.buf) {
             Poll::Pending => {
@@ -797,15 +815,25 @@ async fn pass_on(
                 send.finish();
                 place.carry(Body::http_body(body))
             } else {
-                body.stall = Some(Stall::new(limits.silence, 1));
-                let whole = http_body_util::Limited::new(body, LONGEST_REPORT);
-                match held.read(whole).await.map_err(|e| anyhow!("{e}"))? {
-                    Some(whole) => whole,
+                // The home has done what was asked: the client gets the
+                // answer, never a request to ask again (audit R3). Held whole
+                // when its length is known and there is room for it at once,
+                // in the node's memory and the client's share (audits N1, R1,
+                // R2); else passed on as it comes, in a place of the
+                // connection.
+                let holder = holder(&request, caller.clone());
+                let room = length
+                    .filter(|n| *n <= LONGEST_REPORT as u64)
+                    .and_then(|n| held.room(&holder, n));
+                match room {
+                    Some(room) => {
+                        body.stall = Some(Stall::new(limits.silence, 1));
+                        held.read(room, body).await.map_err(|e| anyhow!("{e}"))?
+                    }
                     None => {
-                        return Err(tentaflow_s3::Error::Busy(
-                            "this node holds too many answers of other nodes".into(),
-                        )
-                        .into())
+                        let client = Client::new(request.conn.ip, caller.clone());
+                        let place = places.enter_owed(c.stable_id(), client).await;
+                        place.carry(Body::http_body(body))
                     }
                 }
             };
@@ -822,6 +850,16 @@ async fn pass_on(
         Answer::Refused { why } => bail!("{why}"),
         other => bail!("unexpected answer {other:?}"),
     }
+}
+
+/// Whose share of the answers held whole an answer takes (audit R1): that of
+/// the key the home verified, wherever its requests come from; for a link,
+/// which anybody who has it may use, and for an unsigned request, that of
+/// the address as well.
+fn holder(request: &ForwardRequest, caller: Option<String>) -> Client {
+    let link = tentaflow_s3::access::is_signed_link(request.parts.uri.query());
+    let ip = request.conn.ip.filter(|_| link || caller.is_none());
+    Client::new(ip, caller)
 }
 
 /// Does the body of an answer wait for the entry's "go"? Both ends decide it
@@ -1878,10 +1916,12 @@ mod tests {
         assert!(why.contains("fewer than 3"), "{why}");
     }
 
-    /// Audit N1: the answers an entry reads whole hold no more of its memory
-    /// than their room, whatever the requests: one that finds none in time is
-    /// refused (the client is told to slow down) and gets it once another
-    /// answer is gone.
+    /// Audits N1, R1, R2 and R3: the answers an entry reads whole hold no
+    /// more of its memory than their room, exactly their length, and those of
+    /// one client no more than its share, whatever the requests. The home has
+    /// done what was asked by then: an answer without room is never refused
+    /// (the client would ask again), it is passed on as it comes, in a place
+    /// of the connection, and arrives whole.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn answers_read_whole_hold_no_more_than_their_room() {
         let (_nodes, from, to) = pair().await;
@@ -1894,22 +1934,28 @@ mod tests {
                     };
                     assert!(head.has_body);
                     let mut resp = http::Response::new(Body::from(vec![7u8; 40 << 10]));
+                    // The key the home verified: the bucket's name here.
+                    let caller = head.uri.trim_start_matches('/').split('?').next();
                     resp.extensions_mut().insert(HomeNote {
                         made: None,
-                        caller: None,
+                        caller: caller.map(str::to_string),
                     });
                     let _ = send_answer(&mut send, None, resp, LIMITS).await;
                 });
             }
         });
         let places = Places::new(ANSWERS);
-        let held = HeldAnswers::new(100 << 10, 300 * MS);
-        let ask = || {
+        let held = HeldAnswers::new(HeldLimits {
+            bytes: 100 << 10,
+            share: 60 << 10,
+            ..HELD
+        });
+        let ask = |caller: &'static str| {
             let (from, places, held) = (from.clone(), places.clone(), held.clone());
             async move {
                 let (mut parts, _) = http::Request::new(()).into_parts();
                 parts.method = http::Method::POST;
-                parts.uri = "/b?delete".parse().unwrap();
+                parts.uri = format!("/{caller}?delete").parse().unwrap();
                 let request = ForwardRequest {
                     parts,
                     body: Body::from("<Delete/>".to_string()),
@@ -1918,30 +1964,54 @@ mod tests {
                     bucket_id: None,
                 };
                 match pass_on(&from, INSTANCE, request, &places, &held, LIMITS).await {
-                    Ok(Forwarded::Response(r)) => Ok(r),
+                    Ok(Forwarded::Response(r)) => r,
                     Ok(Forwarded::NotHome { .. }) => panic!("not home"),
-                    Err(e) => Err(e),
+                    Err(e) => panic!("{e:#}"),
                 }
             }
         };
-        let first = ask().await.unwrap();
-        let second = ask().await.unwrap();
-        let refused = ask().await.unwrap_err();
-        assert!(
-            matches!(
-                refused.downcast_ref::<tentaflow_s3::Error>(),
-                Some(tentaflow_s3::Error::Busy(_))
-            ),
-            "{refused:#}"
-        );
+        let line = from.stable_id();
+        let first = ask("a").await;
+        assert_eq!(held.free(), 60 << 10);
+        // Beyond the share of its client.
+        let second = ask("a").await;
+        assert_eq!((held.free(), places.used(line)), (60 << 10, 1));
+        let third = ask("b").await;
+        assert_eq!((held.free(), places.used(line)), (20 << 10, 1));
+        // Beyond the room of all.
+        let fourth = ask("c").await;
+        assert_eq!((held.free(), places.used(line)), (20 << 10, 2));
         drop(first);
-        let third = ask().await.unwrap();
-        let third = third.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(third.len(), 40 << 10);
-        assert_eq!(
-            second.into_body().collect().await.unwrap().to_bytes(),
-            third
-        );
+        let fifth = ask("c").await;
+        assert_eq!((held.free(), places.used(line)), (20 << 10, 2));
+        for answer in [second, third, fourth, fifth] {
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, vec![7u8; 40 << 10]);
+        }
+        assert_eq!((held.free(), places.used(line)), (100 << 10, 0));
+    }
+
+    /// Audit R2: a body of a known length is read into a buffer no larger
+    /// than what is left of it, so a short answer holds no more memory than
+    /// its length.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_short_body_is_read_into_a_buffer_of_its_length() {
+        let (_nodes, from, to) = pair().await;
+        let mut sender = Sender::new(from.open_bi().await.unwrap().0);
+        let data = Bytes::from(vec![7u8; 300]);
+        sender.stream.write_chunk(data).await.unwrap();
+        sender.finish();
+        let (_answer, recv) = to.accept_bi().await.unwrap();
+        let mut body = StreamBody::new(recv, Some(300));
+        let mut got = 0;
+        while let Some(frame) = body.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            got += data.len();
+            // A piece keeps the buffer it was cut from.
+            let held = data.len() + body.buf.capacity();
+            assert!(held <= 301, "a buffer of {held} bytes");
+        }
+        assert_eq!(got, 300);
     }
 
     /// The reader of a body learns that its sender gave up, also when no

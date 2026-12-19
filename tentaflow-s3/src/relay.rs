@@ -13,8 +13,12 @@
 //!
 //! An answer the node reads whole instead (a short one, the answer to a
 //! request with a body) takes room in the node's memory first
-//! ([`HeldAnswers`]), which all such answers share, and is watched on its way
-//! to the client like any other (audit N1).
+//! ([`HeldAnswers`]), which all such answers share and of which one client
+//! has a share, and is watched on its way to the client like any other
+//! (audit N1); a client that takes too little of it loses it (audit R1). The
+//! other node has done what was asked by then, so an answer without room is
+//! passed on as it comes, in a place no client is refused
+//! ([`Places::enter_owed`], audit R3).
 //!
 //! The other direction, the uploads a node takes from the others, is bounded
 //! by [`UploadPlaces`], given after the signature and the rights were
@@ -40,7 +44,7 @@ use tokio::time::{Instant, Sleep};
 /// owns all of it), and the access key whose signature the other node
 /// verified (of a session its parent key; `None` for nobody). The address
 /// alone would not do: behind a load balancer all programs share one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Client {
     ip: Option<IpAddr>,
     verified: Option<String>,
@@ -197,7 +201,7 @@ impl Places {
             let freed = self.freed.notified();
             tokio::pin!(freed);
             freed.as_mut().enable();
-            let until = match self.try_enter(line, &client, began) {
+            let until = match self.try_enter(line, &client, began, false) {
                 Ok(place) => return Some(place),
                 Err(Full::Client) => began + self.limits.client_wait,
                 Err(Full::Line) => Instant::now() + LOOK,
@@ -212,18 +216,62 @@ impl Places {
         }
     }
 
-    /// A place for an answer that has waited since `began`.
+    /// A place for an answer this node owes its client: the other node has
+    /// done what was asked, so the client is never told to slow down and ask
+    /// again (audit R3). A client that has all its places gives up the one of
+    /// its own answers that moved least; on a full connection the answer
+    /// waits as with [`Places::enter`], which always ends with a place.
+    pub async fn enter_owed(self: &Arc<Self>, line: usize, client: Client) -> Place {
+        let began = Instant::now();
+        loop {
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            if let Ok(place) = self.try_enter(line, &client, began, true) {
+                return place;
+            }
+            tokio::select! {
+                _ = freed => {}
+                _ = tokio::time::sleep(LOOK) => {}
+            }
+        }
+    }
+
+    /// A place for an answer that has waited since `began`. One `owed` to
+    /// its client takes the place of the client's own answer that moved
+    /// least when the client has as many as it may have.
     fn try_enter(
         self: &Arc<Self>,
         line: usize,
         client: &Client,
         began: Instant,
+        owed: bool,
     ) -> Result<Place, Full> {
         let now = Instant::now();
         let mut held = self.held.lock();
         let own = held.answers.values().filter(|a| a.client == *client);
         if own.count() >= self.limits.per_client {
-            return Err(Full::Client);
+            if !owed {
+                return Err(Full::Client);
+            }
+            let least = held
+                .answers
+                .iter()
+                .filter(|(_, a)| a.client == *client)
+                .map(|(id, a)| {
+                    let mut stream = a.stream.lock();
+                    let moves = !stream.stands_still(now);
+                    (moves, stream.waits, stream.moved(now), stream.last, *id)
+                })
+                .min();
+            if let Some(answer) = least.and_then(|(.., id)| held.answers.remove(&id)) {
+                answer.stream.lock().cut();
+                tracing::warn!(
+                    client = ?answer.client.ip,
+                    "s3: a client with all its answers of another node at once was owed one \
+                     more; its answer that moved least was cut for it"
+                );
+            }
         }
         let used = held.answers.values().filter(|a| a.line == line).count();
         if used >= self.limits.per_line {
@@ -481,13 +529,32 @@ impl Drop for KeyShare {
 /// before passing them on (audit N1): a short answer, and the answer to a
 /// request with a body, which is a document of up to 16 MiB. All of them
 /// together, whatever the requests that brought them, take no more than this
-/// room; an answer holds its part until its body is dropped, which
-/// [`Watched`] brings about for a client that takes nothing.
+/// room, and one client no more than its share of it (audit R1). An answer
+/// takes its room before anything of it is read, the whole of its announced
+/// length at once, or none: one that finds none is not held, never waits
+/// for room and never makes another answer wait (audits R1, R2). It holds
+/// the room until its body is dropped, which a client that takes nothing
+/// ([`Watched`]) or too little brings about.
 #[derive(Debug, Clone)]
 pub struct HeldAnswers {
     /// In KiB.
     room: Arc<Semaphore>,
-    wait: Duration,
+    limits: HeldLimits,
+    /// KiB each client holds now.
+    clients: Arc<Mutex<HashMap<Client, usize>>>,
+}
+
+/// The bounds of [`HeldAnswers`].
+#[derive(Debug, Clone, Copy)]
+pub struct HeldLimits {
+    /// Bytes of all the answers together.
+    pub bytes: usize,
+    /// Bytes of the answers of one client.
+    pub share: usize,
+    /// A client takes at least this much of a held answer in each `stall`,
+    /// or loses it.
+    pub least: usize,
+    pub stall: Duration,
 }
 
 const KIB: usize = 1024;
@@ -499,90 +566,209 @@ const KIB: usize = 1024;
 /// with all its memory.
 const PIECE: usize = 64 * 1024;
 
+/// The room of one held answer, in its client's share.
+#[derive(Debug)]
+pub struct Room {
+    /// The bytes it holds, the length of its answer.
+    bytes: usize,
+    kib: usize,
+    _permit: OwnedSemaphorePermit,
+    client: Client,
+    clients: Arc<Mutex<HashMap<Client, usize>>>,
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let mut clients = self.clients.lock();
+        if let Some(n) = clients.get_mut(&self.client) {
+            *n -= self.kib.min(*n);
+            if *n == 0 {
+                clients.remove(&self.client);
+            }
+        }
+    }
+}
+
 impl HeldAnswers {
-    /// `bytes` for all the answers together; an answer waits `wait` for its
-    /// room.
-    pub fn new(bytes: usize, wait: Duration) -> Self {
-        let room = bytes.div_ceil(KIB).min(Semaphore::MAX_PERMITS);
+    pub fn new(limits: HeldLimits) -> Self {
+        let room = limits.bytes.div_ceil(KIB).min(Semaphore::MAX_PERMITS);
         Self {
             room: Arc::new(Semaphore::new(room)),
-            wait,
+            limits,
+            clients: Arc::default(),
         }
     }
 
-    /// Reads `body` whole, taking room as it comes. `Ok(None)`: no room came
-    /// free in time, and what was read is dropped.
-    pub async fn read<B>(&self, body: B) -> Result<Option<s3s::Body>, B::Error>
+    /// Room for an answer of `bytes` of `client`, now or not at all: `None`
+    /// when the node or the client holds too much already.
+    pub fn room(&self, client: &Client, bytes: u64) -> Option<Room> {
+        let bytes = usize::try_from(bytes).ok()?;
+        let kib = bytes.div_ceil(KIB).max(1);
+        let mut clients = self.clients.lock();
+        let holds = clients.get(client).copied().unwrap_or(0);
+        if holds + kib > self.limits.share.div_ceil(KIB) {
+            return None;
+        }
+        let permit = self
+            .room
+            .clone()
+            .try_acquire_many_owned(u32::try_from(kib).ok()?)
+            .ok()?;
+        *clients.entry(client.clone()).or_default() += kib;
+        Some(Room {
+            bytes,
+            kib,
+            _permit: permit,
+            client: client.clone(),
+            clients: self.clients.clone(),
+        })
+    }
+
+    /// Reads `body` whole into `room`, which it must not outgrow.
+    pub async fn read<B>(&self, room: Room, body: B) -> Result<s3s::Body, BodyError>
     where
         B: hyper::body::Body<Data = bytes::Bytes>,
+        B::Error: Into<BodyError>,
+    {
+        let kept = Self::whole(&room, body).await?;
+        Ok(HeldBody::watched(kept.freeze(), Some(room), self.limits))
+    }
+
+    /// The bytes of `body`, in a buffer of exactly the room's length: what
+    /// the answer holds is what its room counts (audit R2).
+    async fn whole<B>(room: &Room, body: B) -> Result<bytes::BytesMut, BodyError>
+    where
+        B: hyper::body::Body<Data = bytes::Bytes>,
+        B::Error: Into<BodyError>,
     {
         use http_body_util::BodyExt;
         let mut body = std::pin::pin!(body);
-        let mut kept = bytes::BytesMut::new();
-        let mut room: Option<OwnedSemaphorePermit> = None;
+        let mut kept = bytes::BytesMut::with_capacity(room.bytes);
         while let Some(frame) = body.frame().await {
-            let Ok(data) = frame?.into_data() else {
+            let Ok(data) = frame.map_err(Into::into)?.into_data() else {
                 continue;
             };
-            let more = (kept.len() + data.len()).div_ceil(KIB) - kept.len().div_ceil(KIB);
-            if more > 0 {
-                let Ok(more) = u32::try_from(more) else {
-                    return Ok(None);
-                };
-                let asked = self.room.clone().acquire_many_owned(more);
-                let Ok(Ok(more)) = tokio::time::timeout(self.wait, asked).await else {
-                    return Ok(None);
-                };
-                match &mut room {
-                    Some(room) => room.merge(more),
-                    None => room = Some(more),
-                }
+            if kept.len() + data.len() > room.bytes {
+                return Err("an answer longer than its room".into());
             }
             kept.extend_from_slice(&data);
         }
-        Ok(Some(s3s::Body::http_body(HeldBody {
-            rest: kept.freeze(),
-            _room: room,
-        })))
+        Ok(kept)
     }
 
-    #[cfg(test)]
-    fn free(&self) -> usize {
+    /// Bytes no answer holds now.
+    pub fn free(&self) -> usize {
         self.room.available_permits() * KIB
     }
 }
+
+pub type BodyError = Box<dyn std::error::Error + Send + Sync>;
 
 /// A body held in memory, handed on in pieces of [`PIECE`]. Each piece is a
 /// copy of its own: one that waits for the client after the body is gone
 /// keeps only itself, not the whole answer.
 struct HeldBody {
+    state: Arc<Mutex<HeldState>>,
+}
+
+struct HeldState {
     rest: bytes::Bytes,
-    _room: Option<OwnedSemaphorePermit>,
+    room: Option<Room>,
+    /// Bytes taken since the last look.
+    taken: usize,
+    /// Given up: the client took too little of it.
+    cut: bool,
+    waker: Option<Waker>,
+}
+
+impl HeldBody {
+    fn new(rest: bytes::Bytes, room: Option<Room>) -> (Self, Arc<Mutex<HeldState>>) {
+        let state = Arc::new(Mutex::new(HeldState {
+            rest,
+            room,
+            taken: 0,
+            cut: false,
+            waker: None,
+        }));
+        (
+            Self {
+                state: state.clone(),
+            },
+            state,
+        )
+    }
+
+    /// One that takes more than a piece is looked at every `stall`: a client
+    /// that took less than `least` of it since the last look loses it, and
+    /// its room comes back (audit R1). Watching the connection is not enough:
+    /// a client that takes a byte now and then moves.
+    fn watched(rest: bytes::Bytes, room: Option<Room>, limits: HeldLimits) -> s3s::Body {
+        let long = rest.len() > PIECE;
+        let (body, state) = Self::new(rest, room);
+        if long {
+            let state = Arc::downgrade(&state);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(limits.stall).await;
+                    let Some(state) = state.upgrade() else {
+                        return;
+                    };
+                    let mut held = state.lock();
+                    if held.rest.is_empty() {
+                        return;
+                    }
+                    if held.taken < limits.least {
+                        held.cut = true;
+                        held.rest = bytes::Bytes::new();
+                        held.room = None;
+                        if let Some(w) = held.waker.take() {
+                            w.wake();
+                        }
+                        tracing::warn!(
+                            "s3: a client took {} bytes of a held answer in {:?}; it is given up",
+                            held.taken,
+                            limits.stall
+                        );
+                        return;
+                    }
+                    held.taken = 0;
+                }
+            });
+        }
+        s3s::Body::http_body(body)
+    }
 }
 
 impl hyper::body::Body for HeldBody {
     type Data = bytes::Bytes;
-    type Error = std::convert::Infallible;
+    type Error = BodyError;
 
     fn poll_frame(
-        mut self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-        if self.rest.is_empty() {
+        let mut held = self.state.lock();
+        if held.cut {
+            return Poll::Ready(Some(Err("the client took too little of the answer".into())));
+        }
+        if held.rest.is_empty() {
             return Poll::Ready(None);
         }
-        let n = self.rest.len().min(PIECE);
-        let piece = bytes::Bytes::copy_from_slice(&self.rest[..n]);
-        bytes::Buf::advance(&mut self.rest, n);
+        held.waker = Some(cx.waker().clone());
+        let n = held.rest.len().min(PIECE);
+        let piece = bytes::Bytes::copy_from_slice(&held.rest[..n]);
+        bytes::Buf::advance(&mut held.rest, n);
+        held.taken += n;
         Poll::Ready(Some(Ok(hyper::body::Frame::data(piece))))
     }
 
     fn is_end_stream(&self) -> bool {
-        self.rest.is_empty()
+        let held = self.state.lock();
+        !held.cut && held.rest.is_empty()
     }
 
     fn size_hint(&self) -> hyper::body::SizeHint {
-        hyper::body::SizeHint::with_exact(self.rest.len() as u64)
+        hyper::body::SizeHint::with_exact(self.state.lock().rest.len() as u64)
     }
 }
 
@@ -602,7 +788,7 @@ impl Relay {
         // One held in memory is watched as well: a client that takes nothing
         // of it would keep its memory for good (audit N1).
         let inner = match inner.bytes() {
-            Some(rest) => s3s::Body::http_body(HeldBody { rest, _room: None }),
+            Some(rest) => s3s::Body::http_body(HeldBody::new(rest, None).0),
             None => inner,
         };
         self.sending.fetch_add(1, Ordering::Relaxed);
@@ -1091,34 +1277,127 @@ mod tests {
         http_body_util::StreamBody::new(futures::stream::iter((0..pieces).map(piece)))
     }
 
-    /// Audit N1: the answers a node reads whole hold no more than their room
-    /// together. One that finds none in time is dropped; the room comes back
-    /// when an answer's body goes, and the answer goes out in pieces.
+    const HELD: HeldLimits = HeldLimits {
+        bytes: 256 * KIB,
+        share: 160 * KIB,
+        least: PIECE,
+        stall: Duration::from_secs(60),
+    };
+
+    fn kib(n: usize) -> u64 {
+        (n * KIB) as u64
+    }
+
+    /// Audits N1, R1 and R2: the answers a node reads whole hold no more than
+    /// their room together, and those of one client no more than its share.
+    /// An answer takes the room of its whole length before anything of it is
+    /// read, or none at once, and its buffer is no larger than that room. The
+    /// room comes back when an answer's body goes, and the answer goes out in
+    /// pieces.
     #[tokio::test(start_paused = true)]
     async fn answers_read_whole_hold_no_more_than_their_room() {
-        let held = HeldAnswers::new(100 * KIB, Duration::from_secs(10));
-        let first = held.read(arriving(4, 10 * KIB)).await.unwrap().unwrap();
-        let second = held.read(arriving(1, 40 * KIB)).await.unwrap().unwrap();
-        assert_eq!(held.free(), 20 * KIB);
-        let began = Instant::now();
-        assert!(held.read(arriving(4, 10 * KIB)).await.unwrap().is_none());
-        assert_eq!(began.elapsed(), Duration::from_secs(10));
-        assert_eq!(held.free(), 20 * KIB, "the room of a dropped answer");
-        drop(first);
-        assert_eq!(held.free(), 60 * KIB);
-        drop(second);
-        let mut third = held
-            .read(arriving(1, 3 * PIECE / 2))
+        let held = HeldAnswers::new(HELD);
+        let (a, b, c) = (
+            client("10.0.0.1", Some("a")),
+            client("10.0.0.1", Some("b")),
+            client("10.0.0.2", None),
+        );
+        let room = held.room(&a, kib(100)).unwrap();
+        assert_eq!(held.free(), 156 * KIB, "the room is taken first");
+        let first = held.read(room, arriving(10, 10 * KIB)).await.unwrap();
+        assert!(
+            held.room(&a, kib(80)).is_none(),
+            "beyond the client's share"
+        );
+        let room = held.room(&b, kib(150)).unwrap();
+        let second = held.read(room, arriving(1, 150 * KIB)).await.unwrap();
+        assert!(held.room(&c, kib(10)).is_none(), "beyond the room of all");
+        let room = held.room(&c, kib(6)).unwrap();
+        assert!(
+            held.read(room, arriving(1, 6 * KIB + 1)).await.is_err(),
+            "an answer longer than its room"
+        );
+        assert_eq!(held.free(), 6 * KIB, "the room of a refused answer");
+
+        let room = held.room(&c, kib(6)).unwrap();
+        let kept = HeldAnswers::whole(&room, arriving(3, 2 * KIB))
             .await
-            .unwrap()
             .unwrap();
+        assert_eq!(kept.capacity(), 6 * KIB, "the buffer outgrew its room");
+        drop((kept, room));
+
+        drop(first);
+        assert_eq!(held.free(), 106 * KIB);
+        drop(second);
+        let room = held.room(&a, (3 * PIECE / 2) as u64).unwrap();
+        let mut third = held.read(room, arriving(1, 3 * PIECE / 2)).await.unwrap();
         let mut pieces = Vec::new();
         while let Some(piece) = third.frame().await {
             pieces.push(piece.unwrap().into_data().unwrap().len());
         }
         assert_eq!(pieces, [PIECE, PIECE / 2]);
-        assert_eq!(held.free(), 100 * KIB - 3 * PIECE / 2);
+        assert_eq!(held.free(), 256 * KIB - 3 * PIECE / 2);
         drop(third);
-        assert_eq!(held.free(), 100 * KIB);
+        assert_eq!(held.free(), 256 * KIB);
+        assert!(held.clients.lock().is_empty());
+    }
+
+    /// Audit R1: a client that takes less than `least` of a held answer in a
+    /// `stall` loses it, and its room and its share come back; one that takes
+    /// enough keeps it.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_takes_too_little_of_a_held_answer_loses_it() {
+        let held = HeldAnswers::new(HELD);
+        let (a, b) = (client("10.0.0.1", Some("a")), client("10.0.0.2", None));
+        let room = held.room(&a, (2 * PIECE) as u64).unwrap();
+        let mut slow = held.read(room, arriving(2, PIECE)).await.unwrap();
+        let room = held.room(&b, (2 * PIECE) as u64).unwrap();
+        let mut fast = held.read(room, arriving(2, PIECE)).await.unwrap();
+        assert!(read(&mut slow, 1).await && read(&mut fast, 1).await);
+        tokio::time::sleep(HELD.stall + Duration::from_secs(1)).await;
+        assert!(read(&mut fast, 1).await, "a client that took enough");
+        assert!(fast.frame().await.is_none());
+        drop(fast);
+        assert_eq!(held.free(), 256 * KIB - 2 * PIECE);
+        tokio::time::sleep(HELD.stall).await;
+        assert_eq!(held.free(), 256 * KIB, "the room of a stalled answer");
+        assert!(held.room(&a, kib(160)).is_some(), "the share of its client");
+        assert!(
+            matches!(slow.frame().await, Some(Err(_))),
+            "a stalled answer goes on"
+        );
+    }
+
+    /// Audit R3: an answer owed to its client gets a place at once even when
+    /// the client has all of its own: the one of them that moved least gives
+    /// way, never an answer of another client.
+    #[tokio::test(start_paused = true)]
+    async fn an_owed_answer_takes_the_place_of_its_clients_own() {
+        let places = Places::new(PlaceLimits {
+            per_line: 100,
+            ..LIMITS
+        });
+        let me = client("10.0.0.1", Some("k"));
+        let mut fast = places.enter(1, me.clone()).await.unwrap().carry(endless());
+        let mut slow = places.enter(2, me.clone()).await.unwrap().carry(endless());
+        let mut other = taken(&places, 2).await;
+        for _ in 0..6 {
+            tokio::time::sleep(STEP).await;
+            assert!(read(&mut fast, 50).await && read(&mut slow, 1).await);
+            assert!(read(&mut other, 1).await);
+        }
+        assert!(places.enter(1, me.clone()).await.is_none());
+        let began = Instant::now();
+        let owed = places.enter_owed(1, me.clone());
+        let owed = tokio::time::timeout(Duration::from_secs(60), owed).await;
+        let mut owed = owed.expect("no place for an owed answer").carry(endless());
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        assert!(
+            !read(&mut slow, 1).await,
+            "its answer that moved least was not cut"
+        );
+        assert!(read(&mut fast, 1).await && read(&mut other, 1).await);
+        assert!(read(&mut owed, 1).await);
+        assert_eq!(places.used(1) + places.used(2), 3);
     }
 }

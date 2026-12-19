@@ -392,7 +392,7 @@ fn upload_share(
 }
 
 /// Does the query sign the request, or try to?
-pub(crate) fn is_signed_link(query: Option<&str>) -> bool {
+pub fn is_signed_link(query: Option<&str>) -> bool {
     query_pairs(query).any(|(k, _)| {
         matches!(
             k.to_ascii_lowercase().as_str(),
