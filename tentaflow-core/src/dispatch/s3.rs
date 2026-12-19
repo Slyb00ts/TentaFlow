@@ -4256,6 +4256,63 @@ mod tests {
         assert_eq!(row(), before, "archive mark");
     }
 
+    /// Merge of S3-7 and S3-8: the entry node passes a console request on for
+    /// the bucket it found under the name. When the name belongs to another
+    /// bucket by the time the request arrives, the request changes nothing and
+    /// says the bucket went.
+    #[test]
+    fn a_request_passed_on_for_a_bucket_that_went_changes_nothing() {
+        let (state, inst, admin) = instance();
+        state
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO s3_buckets (instance_id, bucket, bucket_id, org_id, owner_kind, \
+                 owner_id, created_at, home_node, updated_at) \
+                 VALUES (?1, 'ours', 'id-2', 'org-1', 'user', 'u-1', 7, ?2, 7)",
+                [inst.as_str(), app::local_node_id().as_str()],
+            )
+            .unwrap();
+        let row = || {
+            repo::s3_bucket_get(&state.db, &inst, "ours")
+                .unwrap()
+                .unwrap()
+        };
+        let quota = || S3Payload::BucketQuotaSetRequest {
+            instance_id: inst.clone(),
+            bucket: "ours".into(),
+            limits: Some(S3QuotaLimits {
+                bytes: Some(1),
+                objects: None,
+            }),
+            project_id: None,
+        };
+        let bound = |bucket_id: &str, request: S3Payload| S3Payload::BoundRequest {
+            bucket_id: bucket_id.into(),
+            request: Box::new(request),
+        };
+        let ctx = ctx(&state, &admin, true);
+        let before = row();
+
+        let gone = send(&ctx, bound("id-1", quota())).unwrap_err();
+        assert_eq!(gone.code, ProtocolErrorCode::Conflict, "{gone:?}");
+        assert_eq!(super::live::why::<()>(Err(gone)), "no_such_bucket");
+        assert_eq!(row(), before, "the bucket that has the name now");
+
+        let twice = send(&ctx, bound("id-2", bound("id-2", quota()))).unwrap_err();
+        assert_eq!(twice.code, ProtocolErrorCode::BadRequest, "{twice:?}");
+        let no_bucket = S3Payload::NodeStatusRequest {
+            instance_id: inst.clone(),
+        };
+        let unbound = send(&ctx, bound("id-2", no_bucket)).unwrap_err();
+        assert_eq!(unbound.code, ProtocolErrorCode::BadRequest, "{unbound:?}");
+        assert_eq!(row(), before);
+
+        send(&ctx, bound("id-2", quota())).unwrap();
+        assert_eq!(row().quota_bytes, Some(1), "the bucket it was meant for");
+    }
+
     /// A host that is gone for good goes with its settings, by an
     /// administrator with a typed confirmation; the answer names the buckets
     /// that stay registered on it. A host that works is not removed.
