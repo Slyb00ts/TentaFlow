@@ -919,9 +919,14 @@ impl MeshSecurity {
         // not seen the revocation yet would otherwise re-add it with its next
         // sync. The one legitimate case is a re-pairing approved elsewhere in
         // the fleet AFTER the revocation - its `approved_at` outranks it, and
-        // the revocation is lifted so the node propagates normally again.
+        // the revocation is lifted so the node propagates normally again. An
+        // empty or unreadable `approved_at` is older than any revocation, not
+        // "now" (audit N4).
         if let Some(revoked_at) = self.revoked_nodes.get(node_id).map(|e| e.value().clone()) {
             let approved_after_revocation = origin_approved_at
+                .filter(|ts| {
+                    chrono::NaiveDateTime::parse_from_str(ts, TRUST_TIMESTAMP_FORMAT).is_ok()
+                })
                 .map(Self::clamp_wire_timestamp)
                 .is_some_and(|approved_at| approved_at > revoked_at);
             if !approved_after_revocation {
@@ -1159,6 +1164,28 @@ mod tests {
         assert!(restarted.accept_revocation(&other, None).unwrap().is_some());
         assert!(restarted.accept_revocation(&other, None).unwrap().is_none());
         assert!(!restarted.is_trusted(&other));
+    }
+
+    /// Audit N4: a peer that missed the revocation and names a removed node
+    /// without a time of approval, or with one that cannot be read, does not
+    /// bring it back. An approval after the revocation does.
+    #[test]
+    fn an_approval_without_a_readable_time_does_not_restore_a_revoked_node() {
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        let (node, key) = another_node();
+        sec.add_trusted_key(&node, &key, "host", Some(OLD)).unwrap();
+        assert!(sec.accept_revocation(&node, Some(LATER)).unwrap().is_some());
+        assert!(!sec.is_trusted(&node));
+        for approved_at in [Some(""), Some("yesterday"), Some("2026-13-45 99:00:00"), None] {
+            assert!(
+                sec.add_trusted_key(&node, &key, "", approved_at).is_err(),
+                "{approved_at:?}"
+            );
+            assert!(!sec.is_trusted(&node) && sec.is_revoked(&node), "{approved_at:?}");
+        }
+        sec.add_trusted_key(&node, &key, "", Some(LATEST)).unwrap();
+        assert!(sec.is_trusted(&node) && !sec.is_revoked(&node));
     }
 
     /// Audit S3-8-1-3 A4: from the moment its revocation is stored a node is
