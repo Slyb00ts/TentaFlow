@@ -6,6 +6,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
+### Uwagi do aktualizacji
+
+- Migracje v238 (`bus_topic_ack_guarantee`) i v239 (`erasure_jobs`).
+- Instalację z kilkoma węzłami, w której są organizacje inne niż domyślna,
+  aktualizuj tak: zatrzymaj wszystkie węzły, zanim uruchomisz pierwszy z nową
+  wersją. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji jako rekord
+  zastępczy i potwierdza go, a po aktualizacji nikt go już nie wyśle ponownie.
+- Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
+  organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
+  Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
+- Nowy węzeł nadal nie przyjmie stanu bazowego od dawcy, który ma więcej niż
+  jedną aktywną organizację.
+
+### TentaBus
+
+- Replikacja partycji między węzłami: lider wybierany z epokami i trwałą
+  obietnicą głosu, zestawy kopii i ich zmiana zapisywana w ledgerze, węzeł
+  opuszczający zestaw czeka, aż pozostałe kopie znają nowy skład, a nowy lider
+  nie ucina potwierdzonych zapisów. Gwarancja zapisu topiku (`acks`) zapisana
+  w bazie (v238).
+- Usuwanie topiku i organizacji: jedna transakcja z generacją topiku, dane
+  usuwane na każdym węźle po jego potwierdzeniu, także statystyki i dzienniki
+  mostków w PostgreSQL; dla zewnętrznej bazy skrypt dla administratora.
+  Postęp i brakujące serwery widać w konsoli.
+- Konsola: strona „Organizacje” (zakładanie, usuwanie z postępem na każdym
+  serwerze), karta „Zapis i kopie”, kreator topiku, alerty replikacji i okno
+  „Uzupełnij kopie”. Topiki wewnętrzne (`__`) nie liczą się do organizacji.
+
+### Bezpieczeństwo
+
+- Osłona adresów przy parowaniu i `mesh_connect` ocenia adres IPv4 zapisany
+  jako IPv6 (`::ffff:127.0.0.1`) jak adres IPv4, więc nie przepuszcza pętli
+  zwrotnej.
+
 ## [0.6.0-beta] - 2026-12-07
 
 Wydanie po 0.4.0-beta.1 (wersji 0.5 nie wydawano). Poniżej najpierw uwagi do
