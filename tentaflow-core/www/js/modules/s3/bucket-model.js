@@ -1,0 +1,60 @@
+// ===== File: modules/s3/bucket-model.js - what the list and the page of a bucket say about it =====
+
+import { T, fmtSize, fmtUsed } from '/js/modules/s3/format.js';
+
+/** The kinds of data a new bucket is made for, in the order of the window; the server's templates have the same ids. */
+export const KINDS = ['dicom', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver', 'gold', 'projects', 'export', 'other'];
+const KIND_TAG = 'tentaflow:space';
+
+/** From this part of its limit a bucket is said to be running out of room. */
+const FULL_FROM = 0.9;
+
+export const kindText = (kind) => (KINDS.includes(kind) ? T(`kind.${kind}`) : '');
+/** The kind a bucket was made for, from its system tags; empty for one made by a program. */
+export const kindOf = (config) => config?.systemTags?.find((t) => t.name === KIND_TAG)?.value || '';
+
+const bytes = (v) => (v == null ? null : Number(v));
+
+/** `{ used, limit, share }`; `used` is `null` while the node that holds the bucket has not said. */
+export function roomOf(info) {
+  const used = bytes(info.bytes);
+  const limit = bytes(info.quota?.bytes);
+  return { used, limit, share: used != null && limit ? used / limit : null };
+}
+
+export function roomText(info) {
+  const { used, limit } = roomOf(info);
+  if (limit) return used == null ? T('size.limit', { limit: fmtSize(limit) }) : used === 0 ? T('size.empty_limit', { limit: fmtSize(limit) }) : fmtUsed(used, limit);
+  return used == null ? '' : used === 0 ? T('size.empty') : fmtSize(used);
+}
+
+/**
+ * Whether the node of a bucket can serve it: `{ down, name }`. `store` is what
+ * the console read about the instance (`hosts`, `addresses`, `unreadable`).
+ */
+export function nodeOf(nodeId, store) {
+  const address = store.addresses.find((a) => a.nodeId === nodeId);
+  const host = (store.hosts || []).find((h) => h.nodeId === nodeId);
+  const known = Boolean(address || host);
+  return { name: address?.name || '', known, down: known && (host?.online === false || address?.running === false) };
+}
+
+/** `ok`, `full` (running out of room) or `off` (nobody gets in now). */
+export function stateOf(info, store) {
+  if (nodeOf(info.homeNode, store).down || store.unreadable.includes(info.name)) return 'off';
+  const { share } = roomOf(info);
+  return share != null && share >= FULL_FROM ? 'full' : 'ok';
+}
+
+/** Nodes that do not answer, with the buckets they hold: `[{ name, buckets: n }]`. */
+export function silentNodes(buckets, store) {
+  const out = new Map();
+  for (const b of buckets) {
+    const node = nodeOf(b.homeNode, store);
+    if (node.down) out.set(b.homeNode, { name: node.name || b.homeNode, buckets: (out.get(b.homeNode)?.buckets || 0) + 1 });
+  }
+  return [...out.values()];
+}
+
+/** The name a bucket may have, checked as it is typed: lowercase letters, digits, dots and hyphens, 3 to 63 of them. */
+export const isBucketName = (name) => /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name) && !name.includes('..') && !/^\d+\.\d+\.\d+\.\d+$/.test(name);

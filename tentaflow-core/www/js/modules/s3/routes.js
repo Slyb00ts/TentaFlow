@@ -1,0 +1,49 @@
+// ===== File: modules/s3/routes.js - the address of "Magazyn danych": which instance, tab and thing the screen shows =====
+//
+// `#/s3?instance=…&tab=keys&access=…` and
+// `#/s3?instance=…&bucket=…&section=…&prefix=…&key=…&version=…`.
+// Written with the router's own `replaceParams`/`pushParams`, read back by
+// `mount(params)`, so a reload or a pasted link opens the same view.
+
+export const TABS = ['buckets', 'keys'];
+export const SECTIONS = ['files', 'access', 'protection', 'settings'];
+
+const text = (v) => (v == null || v === '' ? null : String(v));
+
+export function parseRoute(params = {}) {
+  const bucket = text(params.bucket);
+  const instance = text(params.instance);
+  if (bucket) {
+    const section = SECTIONS.includes(params.section) ? params.section : SECTIONS[0];
+    const files = section === 'files';
+    const key = files ? text(params.key) : null;
+    return {
+      instance, tab: 'buckets', bucket, section, key, access: null,
+      prefix: files && !key ? text(params.prefix) || '' : '',
+      version: key ? text(params.version) : null,
+    };
+  }
+  const access = text(params.access);
+  const tab = access ? 'keys' : TABS.includes(params.tab) ? params.tab : TABS[0];
+  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, access };
+}
+
+/** Router params of a view; defaults are left out so the address stays short. */
+export function routeParams({ instance, tab, bucket, section, prefix, key, version, access }) {
+  const out = {};
+  if (instance) out.instance = instance;
+  if (bucket) {
+    out.bucket = bucket;
+    if (section && section !== SECTIONS[0]) { out.section = section; return out; }
+    if (key) {
+      out.key = key;
+      if (version) out.version = version;
+    } else if (prefix) out.prefix = prefix;
+    return out;
+  }
+  if (access) { out.tab = 'keys'; out.access = access; return out; }
+  if (tab && tab !== TABS[0]) out.tab = tab;
+  return out;
+}
+
+export const href = (view) => `#/s3?${new URLSearchParams(routeParams(view)).toString()}`;
