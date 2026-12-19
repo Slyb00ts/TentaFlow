@@ -1000,6 +1000,39 @@ pub(crate) fn bump_every_sync_permission_epoch_with_conn(
     Ok(())
 }
 
+/// Set once `bump_permission_epochs_once_for_core_policy_fallback` has run here.
+const CORE_POLICY_FALLBACK_EPOCHS_KEY: &str = "sync.core_policy_fallback_epochs_bumped";
+
+/// Once per node, at start: moves the permission epoch of every organization.
+///
+/// Before an organization without core sync policies of its own fell back to
+/// those of the default organization (`get_effective_sync_policy_with_conn`),
+/// its core operations had no target. A peer that pulled the chain holds them
+/// as redacted placeholders, and nothing sends them again: the authority-side
+/// backfill looks only at organizations whose epoch moved. Moving every epoch
+/// once makes it check every operation against today's targets and send it in
+/// full, and the receiver upgrades its placeholder. The marker keeps the next
+/// start from doing it again. Answers whether the epochs moved.
+pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let done: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+        |row| row.get(0),
+    )?;
+    if done {
+        return Ok(false);
+    }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
 fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     let value = conn

@@ -171,6 +171,15 @@ pub fn init_core_state(
         Err(e) => error!("Sync Ledger nie zasiał domyślnych polityk core: {}", e),
         _ => {}
     }
+    // Operations of organizations that had no core sync policy reached peers as
+    // placeholders only; moving every permission epoch once sends them in full.
+    match db::repository::bump_permission_epochs_once_for_core_policy_fallback(db) {
+        Ok(true) => {
+            info!("Sync Ledger moved every permission epoch once for the core policy fallback")
+        }
+        Err(e) => error!("Sync Ledger could not move the permission epochs: {}", e),
+        _ => {}
+    }
     crate::bus::schema_registry::registry::warn_about_stored_hidden_characters(db);
     match db::repository::ensure_trusted_nodes_in_sync_identity(db) {
         Ok(n) if n > 0 => info!("Sync Ledger zarejestrował {} zaufanych nodów mesh", n),

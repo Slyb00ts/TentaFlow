@@ -7507,6 +7507,160 @@ mod tests {
         });
     }
 
+    /// An organization recorded while it had no core sync policy to go by, as
+    /// before the fallback to the default organization's, reached its peer as
+    /// placeholders only, and a policy that applies later sends nothing again.
+    /// Moving every permission epoch once at start sends it in full; the next
+    /// start moves nothing.
+    #[test]
+    fn an_organization_held_as_a_placeholder_arrives_once_the_epochs_move() {
+        with_tmp_home(|| {
+            let source = make_runtime(253);
+            let receiver = make_runtime(254);
+            trust_each_other(&source.runtime, &receiver.runtime);
+            for node in [&source.runtime, &receiver.runtime] {
+                for peer in [&source.runtime, &receiver.runtime] {
+                    repository::upsert_sync_node_identity(
+                        &node.db,
+                        &peer.local_node_id,
+                        "pub",
+                        "ed25519",
+                        "Node",
+                        "server",
+                        "trusted",
+                        None,
+                        "standard",
+                    )
+                    .expect("sync node");
+                }
+            }
+            repository::ensure_default_core_sync_policies(&receiver.runtime.db)
+                .expect("default core policies");
+            // Trust seeded the default organization's core policies on both. The
+            // source goes without them for now: what it records has no target,
+            // as every organization but the default one had before the fallback.
+            source
+                .runtime
+                .db
+                .write()
+                .expect("db lock")
+                .execute("DELETE FROM sync_policies", [])
+                .expect("no policies yet");
+            let name_on_receiver = |org_id: &str| {
+                crate::services::org::repo::get_organization(&receiver.runtime.db, org_id)
+                    .expect("read organization")
+                    .map(|org| org.name)
+            };
+
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            crate::sync::core_capture::drain_pending_core_captures_with(
+                &source.runtime.db,
+                256,
+                |capture| {
+                    source
+                        .runtime
+                        .record_core_capture(capture)
+                        .map(|record| Some(record.op_id))
+                },
+            )
+            .expect("drain captures");
+            // Whatever moved an epoch so far is behind us, with no target yet.
+            source
+                .runtime
+                .backfill_outbox_for_permission_grants()
+                .expect("first backfill");
+
+            let pull = MeshSyncPullPayload {
+                from_node_id: receiver.runtime.local_node_id.clone(),
+                target_node_id: source.runtime.local_node_id.clone(),
+                from_node_seq: 1,
+                limit: 256,
+            };
+            let MeshSyncPullResult::Operations(served) = source
+                .runtime
+                .handle_pull_payload(&receiver.runtime.local_node_id, pull)
+                .expect("serve chain")
+            else {
+                panic!("expected operations response");
+            };
+            assert!(served.operations.iter().any(|op| op.redacted.is_some()));
+            receiver
+                .runtime
+                .handle_pull_response_payload(&source.runtime.local_node_id, served)
+                .expect("apply chain");
+            assert_eq!(name_on_receiver(&org_id), None, "held as placeholders");
+
+            // The policy applies from now on, but no epoch moved.
+            repository::ensure_default_core_sync_policies(&source.runtime.db)
+                .expect("default core policies");
+            assert_eq!(
+                source
+                    .runtime
+                    .backfill_outbox_for_permission_grants()
+                    .expect("backfill"),
+                0,
+                "nothing sends the organization again"
+            );
+
+            assert!(
+                repository::bump_permission_epochs_once_for_core_policy_fallback(
+                    &source.runtime.db
+                )
+                .expect("first start")
+            );
+            assert!(
+                source
+                    .runtime
+                    .backfill_outbox_for_permission_grants()
+                    .expect("backfill")
+                    >= 1
+            );
+            for _ in 0..8 {
+                let Some(push) = source
+                    .runtime
+                    .build_push_payload_for_target(&receiver.runtime.local_node_id, 256)
+                    .expect("push")
+                else {
+                    break;
+                };
+                assert!(push.operations.iter().all(|op| op.redacted.is_none()));
+                let ack = receiver
+                    .runtime
+                    .handle_push_payload(&source.runtime.local_node_id, push)
+                    .expect("handle push");
+                source
+                    .runtime
+                    .handle_ack_payload(&receiver.runtime.local_node_id, ack)
+                    .expect("ack");
+            }
+            assert_eq!(name_on_receiver(&org_id).as_deref(), Some("Klinika"));
+
+            let epoch =
+                repository::get_sync_permission_epoch(&source.runtime.db, &org_id).expect("epoch");
+            assert!(
+                !repository::bump_permission_epochs_once_for_core_policy_fallback(
+                    &source.runtime.db
+                )
+                .expect("next start")
+            );
+            assert_eq!(
+                repository::get_sync_permission_epoch(&source.runtime.db, &org_id).expect("epoch"),
+                epoch,
+                "the next start moves no epoch"
+            );
+        });
+    }
+
     #[test]
     fn pull_redacts_unsubscribed_op_and_advances_chain() {
         // Regression for the per-node chain serving deadlock: one authority chain
