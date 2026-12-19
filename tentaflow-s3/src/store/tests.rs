@@ -829,11 +829,11 @@ async fn object_lock_guards_every_removal_path() {
         &e.delete_object("b", "h", Some(h.clone()), true, None).await
     ));
     let batch = vec![
-        ("g".to_string(), Some(g.clone())),
-        ("c".to_string(), Some(c.clone())),
-        ("h".to_string(), Some(h.clone())),
+        ("g".to_string(), Some(g.clone()), false),
+        ("c".to_string(), Some(c.clone()), false),
+        ("h".to_string(), Some(h.clone()), false),
     ];
-    let res = e.delete_objects("b", batch, false, None).await.unwrap();
+    let res = e.delete_objects("b", batch, None).await.unwrap();
     assert!(res.iter().all(|(_, _, r)| denied(r)), "DeleteObjects");
     assert!(denied(&e.lifecycle_delete("b", "g", Some(g.clone())).await));
     // A COMPLIANCE retention is never shortened or removed.
@@ -903,8 +903,8 @@ async fn unreadable_lock_metadata_refuses_removal() {
             &e.delete_object("b", "k", Some(v.clone()), bypass, None)
                 .await
         ));
-        let batch = vec![("k".to_string(), Some(v.clone()))];
-        let res = e.delete_objects("b", batch, bypass, None).await.unwrap();
+        let batch = vec![("k".to_string(), Some(v.clone()), bypass)];
+        let res = e.delete_objects("b", batch, None).await.unwrap();
         assert!(denied(&res[0].2));
     }
     assert!(denied(&e.lifecycle_delete("b", "k", Some(v)).await));

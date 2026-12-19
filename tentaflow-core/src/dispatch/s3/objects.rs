@@ -705,7 +705,7 @@ async fn detail(
             // list them.
             let lists = r.delete_marker
                 && person
-                    .may("ListObjectVersions", bucket, None, None)
+                    .may_list_versions(bucket, key)
                     .await
                     .map_err(engine_err)?;
             let state = match lists {
@@ -1144,11 +1144,21 @@ pub(super) fn delete(
     keys.sort();
     keys.dedup();
     let person = person(ctx, instance_id)?;
-    let may = block_on(person.may("DeleteObjects", bucket, None, None))?.map_err(engine_err)?;
+    // Who may delete none of the files is told nothing about the bucket. Of
+    // the others the service answers for each file.
+    let may = block_on(async {
+        let mut rights = Rights::new(&person, bucket).await?;
+        for key in &keys {
+            if rights.may("DeleteObject", key, None).await? {
+                return Ok(true);
+            }
+        }
+        Ok::<_, ProtocolError>(false)
+    })??;
     if !may {
         return Err(refuse(
             "access_denied",
-            [("operation", "DeleteObjects".to_string())],
+            [("operation", "DeleteObject".to_string())],
         ));
     }
     let settings = block_on(person.client.engine.bucket_settings(bucket))?.map_err(engine_err)?;
@@ -1251,7 +1261,7 @@ pub(super) fn restore(
     );
     let current = finish("restore", async move {
         match v {
-            Some(v) => make_current(&person, &b, &k, &v).await,
+            Some(v) => make_current(&person, &b, &k, &v, &[]).await,
             None => undelete(&person, &b, &k).await,
         }
     })?;
@@ -1265,13 +1275,12 @@ pub(super) fn restore(
 }
 
 /// Takes away the deletion that hides the file. Nothing is copied, so it needs
-/// no room and takes no time.
+/// no room and takes no time. It is a version, and whoever writes in a folder
+/// may delete files there but no versions: they bring the file back as S3 lets
+/// them, by writing its last version again.
 async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, ProtocolError> {
-    let may = person
-        .may("ListObjectVersions", bucket, None, None)
-        .await
-        .map_err(engine_err)?;
-    if !may {
+    let may = person.may_list_versions(bucket, key).await;
+    if !may.map_err(engine_err)? {
         return Err(refuse(
             "access_denied",
             [("operation", "ListObjectVersions".to_string())],
@@ -1285,8 +1294,19 @@ async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, Pr
             // Restored or written again already, perhaps by somebody else.
             return Ok(s.version_id);
         }
-        if s.hidden.is_none() {
+        let Some(hidden) = &s.hidden else {
             return Err(refuse("nothing_to_restore", []));
+        };
+        let marker = Some(s.version_id.as_str());
+        let takes_away = person.may("DeleteObject", bucket, Some(key), marker).await;
+        if !takes_away.map_err(engine_err)? {
+            // Only over the deletion, never over what somebody else has
+            // brought back or written since.
+            let over_nothing = [("if-none-match", "*")];
+            match make_current(person, bucket, key, &hidden.version_id, &over_nothing).await {
+                Err(e) if s3_code(&e) == Some("PreconditionFailed") => continue,
+                done => return done,
+            }
         }
         let call = Unsigned {
             method: "DELETE",
@@ -1299,13 +1319,19 @@ async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, Pr
     }
 }
 
+/// The S3 code of a refusal that has no reason of its own here.
+fn s3_code(e: &ProtocolError) -> Option<&str> {
+    e.reason.as_ref()?.params.get("s3_code").map(String::as_str)
+}
+
 /// Makes an older version the current one, as S3 does it: by copying it over
-/// the file. The older version stays.
+/// the file, under the conditions in `headers`. The older version stays.
 async fn make_current(
     person: &Person,
     bucket: &str,
     key: &str,
     version_id: &str,
+    headers: &[(&str, &str)],
 ) -> Result<String, ProtocolError> {
     let may = person
         .may("PutObject", bucket, Some(key), None)
@@ -1332,11 +1358,15 @@ async fn make_current(
         path.join("/"),
         urlencoding::encode(version_id)
     );
+    let conditions = headers.iter().map(|(k, v)| (k.to_string(), v.to_string()));
     let call = Unsigned {
         method: "PUT",
         bucket,
         key: Some(key),
-        headers: vec![("x-amz-copy-source".into(), source)],
+        headers: [("x-amz-copy-source".to_string(), source)]
+            .into_iter()
+            .chain(conditions)
+            .collect(),
         ..Default::default()
     };
     let answer = ask(person, "PutObject", call, String::new()).await?;

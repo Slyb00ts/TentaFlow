@@ -210,6 +210,24 @@ impl Person {
             .await
     }
 
+    /// Whether the person may list the versions of the file. A listing is
+    /// asked about by its prefix, so whoever has rights to one folder only
+    /// may list there.
+    pub async fn may_list_versions(&self, bucket: &str, key: &str) -> tentaflow_s3::Result<bool> {
+        self.client
+            .may(Question {
+                operation: "ListObjectVersions",
+                bucket: Some(bucket),
+                key: None,
+                list_prefix: Some(key),
+                facts: Facts {
+                    prefix: Some(key.to_string()),
+                    ..Default::default()
+                },
+            })
+            .await
+    }
+
     /// A link that makes this request for whoever has it.
     pub fn link(
         &self,

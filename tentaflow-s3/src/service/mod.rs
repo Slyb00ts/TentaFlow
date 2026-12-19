@@ -1074,20 +1074,21 @@ impl S3 for S3Engine {
             ));
         }
         let quiet = i.delete.quiet == Some(true);
-        let bypass = self
-            .bypass(&c, &i.bucket, None, i.bypass_governance_retention)
-            .await?;
         let mut errors = Vec::new();
         let mut keys = Vec::new();
         for o in i.delete.objects {
-            // `S3Access` checked DeleteObjects on the bucket; each key is
-            // checked as DeleteObject (bucket and session policies included).
+            // Each key is asked about as its own request would be, the
+            // GOVERNANCE bypass too: a policy may speak of some of them only.
             let vid = version_arg(o.version_id.as_ref());
             let allowed = self
                 .check(&c, "DeleteObject", &i.bucket, Some(&o.key), vid.as_deref())
                 .await;
             match allowed {
-                Ok(()) => keys.push((o.key, vid)),
+                Ok(()) => {
+                    let asked = i.bypass_governance_retention;
+                    let bypass = self.bypass(&c, &i.bucket, Some(&o.key), asked).await?;
+                    keys.push((o.key, vid, bypass));
+                }
                 Err(e) => {
                     let e = s3err(e);
                     errors.push(Error {
@@ -1101,7 +1102,7 @@ impl S3 for S3Engine {
         }
         let results = self
             .engine
-            .delete_objects(&i.bucket, keys, bypass, Some(&p))
+            .delete_objects(&i.bucket, keys, Some(&p))
             .await
             .map_err(s3err)?;
         let mut deleted = Vec::new();

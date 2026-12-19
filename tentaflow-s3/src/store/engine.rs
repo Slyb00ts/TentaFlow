@@ -2673,17 +2673,17 @@ impl Engine {
         Ok(true)
     }
 
-    /// DeleteObjects: `(key, version id)` pairs, each its own result.
+    /// DeleteObjects: `(key, version id, GOVERNANCE bypass)`, each its own
+    /// result.
     pub async fn delete_objects(
         &self,
         bucket: &str,
-        items: Vec<(String, Option<String>)>,
-        bypass: bool,
+        items: Vec<(String, Option<String>, bool)>,
         principal: Option<&Principal>,
     ) -> Result<Vec<(String, Option<String>, Result<DeleteOutcome>)>> {
         let h = self.bucket(bucket).await?;
         // All deletes are queued at once, so the writer commits them in a few batches.
-        let futs = items.into_iter().map(|(k, v)| {
+        let futs = items.into_iter().map(|(k, v, bypass)| {
             let h = h.clone();
             async move {
                 let r = self
