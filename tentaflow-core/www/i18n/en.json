@@ -15809,7 +15809,7 @@
         "button": "New organization",
         "name": "Name of the organization",
         "hint": "1 to 100 characters, different from the names of the other organizations.",
-        "effect": "an empty organization {name} will be created. You add topics, bridges and users later.",
+        "effect": "an empty organization {name} will be created.",
         "save": "Add organization",
         "done": "Organization {name} added"
       },

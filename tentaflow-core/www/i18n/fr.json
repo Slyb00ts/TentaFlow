@@ -15809,7 +15809,7 @@
         "button": "Nouvelle organisation",
         "name": "Nom de l’organisation",
         "hint": "De 1 à 100 caractères, différent des noms des autres organisations.",
-        "effect": "une organisation vide {name} sera créée. Vous ajouterez les topics, les ponts et les utilisateurs plus tard.",
+        "effect": "une organisation vide {name} sera créée.",
         "save": "Ajouter l’organisation",
         "done": "Organisation {name} ajoutée"
       },

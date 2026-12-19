@@ -15809,7 +15809,7 @@
         "button": "Nueva organización",
         "name": "Nombre de la organización",
         "hint": "De 1 a 100 caracteres, distinto de los nombres de las demás organizaciones.",
-        "effect": "se creará la organización vacía {name}. Los tópicos, puentes y usuarios se añaden después.",
+        "effect": "se creará la organización vacía {name}.",
         "save": "Añadir organización",
         "done": "Organización {name} añadida"
       },
