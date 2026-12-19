@@ -38,16 +38,24 @@ fn home_lock() -> &'static std::sync::Mutex<()> {
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
 }
 
+/// Runs `f` with a home of its own. `TENTAFLOW_HOME` is the one the platform
+/// reads first: with `HOME` alone, a run from a source tree resolves the
+/// tree's `.runtime`, so the tenants' files outlive the test and the next run
+/// finds them there.
 fn with_tmp_home<F: FnOnce()>(f: F) {
     let _guard = home_lock().lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().expect("tempdir");
-    let prev = std::env::var_os("HOME");
-    std::env::set_var("HOME", tmp.path());
+    let vars = ["HOME", "TENTAFLOW_HOME"];
+    let prev: Vec<_> = vars.iter().map(|v| std::env::var_os(v)).collect();
+    for var in vars {
+        std::env::set_var(var, tmp.path());
+    }
     f();
-    if let Some(p) = prev {
-        std::env::set_var("HOME", p);
-    } else {
-        std::env::remove_var("HOME");
+    for (var, value) in vars.iter().zip(prev) {
+        match value {
+            Some(p) => std::env::set_var(var, p),
+            None => std::env::remove_var(var),
+        }
     }
 }
 
