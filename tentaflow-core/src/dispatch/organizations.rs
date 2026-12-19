@@ -719,7 +719,8 @@ async fn preview(
                 repository::bus_topic_list(&db, &instance, &id)
                     .map_err(internal)?
                     .into_iter()
-                    .map(|topic| topic.name),
+                    .map(|topic| topic.name)
+                    .filter(|name| !crate::bus::topics::is_internal(name)),
             );
             bridges.extend(
                 repository::bus_bridges::bus_bridge_list(&db, &instance, &id)

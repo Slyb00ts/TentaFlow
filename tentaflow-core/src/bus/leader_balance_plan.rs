@@ -69,6 +69,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bus::dlq::DLQ_TOPIC_PREFIX;
+use crate::bus::topics::is_internal;
 
 /// Why a topic cannot move (the stable machine values of
 /// `LeaderBalanceBlockerWire::reason`).
@@ -188,12 +189,6 @@ pub struct LeaderPlan {
 /// The topic a (possibly DLQ) topic name belongs to.
 fn unit_topic(topic: &str) -> &str {
     topic.strip_prefix(DLQ_TOPIC_PREFIX).unwrap_or(topic)
-}
-
-/// `true` for a topic the broker keeps for itself (`__bus.bridge-status`): it stays
-/// where it was created.
-pub(super) fn is_internal(unit: &str) -> bool {
-    unit.starts_with("__")
 }
 
 struct Unit {

@@ -1371,6 +1371,14 @@ pub fn partition_dir(
     topic_dir(bus_dir, org_id, topic).join(format!("p{partition:04}"))
 }
 
+/// `true` for a topic the broker keeps for itself: `__bus.bridge-status` and the
+/// dead letter queues (`__dlq.*`). The console neither counts nor shows one as a
+/// topic of the organization. Leader balancing asks it of the topic a dead letter
+/// queue belongs to, so there only `__bus.bridge-status` stays where it was made.
+pub fn is_internal(topic: &str) -> bool {
+    topic.starts_with("__")
+}
+
 /// What the log directory of an organization holds on this node.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrgLogOnDisk {

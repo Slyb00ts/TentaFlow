@@ -13022,7 +13022,10 @@ impl BusService {
         )?;
 
         let report = PurgeReport {
-            topics_deleted: names.len() as u32,
+            topics_deleted: names
+                .iter()
+                .filter(|name| !topics::is_internal(name))
+                .count() as u32,
             partitions_deleted: on_disk.partitions,
             bytes_deleted: on_disk.bytes,
             groups_deleted,

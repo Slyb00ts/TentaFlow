@@ -83,8 +83,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::leader_balance::{source_of, MoveStatus, RunContext, PLAN_PROBE_BUDGET};
-use super::leader_balance_plan::{is_internal, majority, plurality_preferred, PlannedMove};
+use super::leader_balance_plan::{majority, plurality_preferred, PlannedMove};
 use super::replication::assignment::PartitionAssignment;
+use super::topics::is_internal;
 use super::{parse_autocreate_setting, BusService, NodeForwarding, ReplicationCoordinator};
 
 /// `reason` of the audit rows of a topic that went back to its preferred

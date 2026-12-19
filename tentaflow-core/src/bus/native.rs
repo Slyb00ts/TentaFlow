@@ -948,7 +948,11 @@ pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFoo
     };
     on_disk.topics.extend(rows.into_iter().map(|row| row.name));
     Ok(OrgFootprint {
-        topics: on_disk.topics.len() as u64,
+        topics: on_disk
+            .topics
+            .iter()
+            .filter(|topic| !crate::bus::topics::is_internal(topic))
+            .count() as u64,
         partitions: u64::from(on_disk.partitions),
         bytes: on_disk.bytes,
         groups: u64::from(groups.unwrap_or(0)),
@@ -1386,6 +1390,36 @@ mod tests {
             crate::bus::instance(&BusInstanceId::parse(addon_id).unwrap()).is_none(),
             "it was opened for the work alone"
         );
+    }
+
+    /// Regression (TB-08 S4): an organization with one topic and a bridge was
+    /// listed with two topics. The topic the broker keeps for the state of the
+    /// bridge is not one of them, though its data goes with the rest.
+    #[test]
+    fn a_topic_the_broker_keeps_for_itself_is_not_a_topic_of_the_organization() {
+        let _home = locked_test_home();
+        let db = test_db();
+        let addon_id = unique_addon_id();
+        let addon_id = addon_id.as_str();
+        install_row(&db, addon_id);
+        let dir = crate::addon::fs_sandbox::addon_data_dir(
+            crate::services::org::DEFAULT_ORG_ID,
+            addon_id,
+        )
+        .unwrap()
+        .join("log")
+        .join("org-1");
+        for (topic, bytes) in [("orders.created", 100), ("__bus.bridge-status", 10)] {
+            let partition = dir.join(topic).join("p0000");
+            std::fs::create_dir_all(&partition).unwrap();
+            std::fs::write(partition.join("00000000000000000000.log"), vec![1u8; bytes]).unwrap();
+        }
+        let held = org_footprint(&db, addon_id, "org-1").unwrap();
+        assert_eq!((held.topics, held.bytes), (1, 110));
+        let report = with_engine(&db, addon_id, |engine| engine.purge_org("org-1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((report.topics_deleted, report.bytes_deleted), (1, 110));
     }
 
     /// The data of a deleted topic is on an instance that does not open: nobody
