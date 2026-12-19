@@ -2401,7 +2401,7 @@ async fn handle_child_command(
             ))
         }
         ["DELETE_TOPIC", org, topic] => {
-            svc.delete_topic(&harness_ctx(svc, org), topic)
+            svc.delete_topic(&harness_ctx(svc, org), topic, None)
                 .map_err(|e| anyhow::anyhow!("delete_topic: {e}"))?;
             Ok("DELETE_TOPIC".to_string())
         }

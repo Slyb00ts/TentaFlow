@@ -1609,7 +1609,15 @@ async function openTopicDeleteWindowNow(name) {
         policyCount: policies.status === 'fulfilled' ? (policies.value?.policies || []).length : null,
       };
     },
-    remove: () => busCall('busTopicDeleteRequest', { instanceId: requireInstanceId(instanceId), name }),
+    remove: async () => {
+      try {
+        await busCall('busTopicDeleteRequest', { instanceId: requireInstanceId(instanceId), name, generation: topic.generation });
+      } catch (err) {
+        // Another topic has the name by now: the next window is to be opened on that one.
+        if (busErrorCode(err?.message) === 'topic_created_again' && state.instanceId === instanceId) loadTopics();
+        throw err;
+      }
+    },
     describeError: describeBusError,
     onDeleted: async () => {
       if (state.instanceId !== instanceId) return;

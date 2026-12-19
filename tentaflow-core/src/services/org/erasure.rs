@@ -458,6 +458,7 @@ impl Eraser {
             org_id: &left.mark.org_id,
             topic: &left.mark.topic,
             before_ms: left.before_ms,
+            deleted_at_ms: left.mark.deleted_at_ms,
         };
         traffic::ship::erase_topic(&source, store, &rows)
             .await

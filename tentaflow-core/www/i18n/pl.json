@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Nieprawidłowa konfiguracja topiku.",
       "corrupt_topic_row": "Uszkodzony rekord konfiguracji topiku w bazie.",
       "topic_already_exists": "Topik o tej nazwie już istnieje.",
+      "topic_created_again": "Ten topik usunięto i utworzono ponownie po otwarciu tego okna. Nic nie usunięto. Zamknij okno i otwórz je jeszcze raz, żeby usunąć nowy topik.",
       "topic_not_found": "Nie znaleziono topiku.",
       "partition_out_of_range": "Partycja poza zakresem dla tego topiku.",
       "group_not_found": "Nie znaleziono odbiorcy.",

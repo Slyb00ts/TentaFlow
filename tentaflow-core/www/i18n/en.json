@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Invalid topic configuration.",
       "corrupt_topic_row": "Corrupt topic configuration row in the database.",
       "topic_already_exists": "A topic with this name already exists.",
+      "topic_created_again": "This topic was deleted and created again after this window was opened. Nothing was deleted. Close the window and open it again to delete the new topic.",
       "topic_not_found": "Topic not found.",
       "partition_out_of_range": "Partition is out of range for this topic.",
       "group_not_found": "Consumer group not found.",

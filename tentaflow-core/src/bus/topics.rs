@@ -1818,20 +1818,29 @@ pub fn update_topic(
     Ok(cfg)
 }
 
-/// Deletes the topic row with its access entries and data-hiding rules;
-/// returns what went with it.
+/// Deletes the topic row, and that of its dead-letter topic, with their access
+/// entries, data-hiding rules and placements; returns the incarnations that went
+/// (`repository::bus_topic_delete`).
 pub fn delete_topic(
     db: &DbPool,
     instance_id: &str,
     org_id: &str,
     name: &str,
-) -> Result<repository::RemovedTopicRules, BusServiceError> {
-    if repository::bus_topic_get(db, instance_id, org_id, name)?.is_none() {
+    expected: Option<u64>,
+) -> Result<Vec<repository::DeletedTopic>, BusServiceError> {
+    let deleted =
+        repository::bus_topic_delete(db, instance_id, org_id, name, expected).map_err(|e| {
+            match e.downcast::<repository::TopicCreatedAgain>() {
+                Ok(again) => BusServiceError::TopicCreatedAgain { name: again.0 },
+                Err(e) => e.into(),
+            }
+        })?;
+    if deleted.is_empty() {
         return Err(BusServiceError::TopicNotFound {
             name: name.to_string(),
         });
     }
-    Ok(repository::bus_topic_delete(db, instance_id, org_id, name)?)
+    Ok(deleted)
 }
 
 pub fn list_topics(

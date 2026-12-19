@@ -32,6 +32,8 @@ pub struct TopicErasure {
     pub topic: String,
     /// The newest incarnation that is gone; data of a later one is kept.
     pub generation: u64,
+    /// When it was deleted, on the node that deleted it.
+    pub deleted_at_ms: i64,
     /// The removed row, while the mesh is still to be told of the delete. Only
     /// on the node the topic was deleted on.
     pub announce_json: Option<String>,
@@ -41,19 +43,28 @@ pub struct TopicErasure {
     pub attempts: u32,
 }
 
-/// Marks `topic` up to `generation` for removal from this node. The mark only
-/// ever moves forward, and a new deletion starts its attempts afresh.
+/// Marks `topic` up to `generation`, deleted at `deleted_at_ms`, for removal from
+/// this node. The mark only ever moves forward, and a new deletion starts its
+/// attempts afresh. Of two deletes of one incarnation the earlier one counts:
+/// the later one found nothing left to delete.
 pub(crate) fn topic_erasure_mark_tx(
     tx: &Connection,
     instance_id: &str,
     org_id: &str,
     topic: &str,
     generation: u64,
+    deleted_at_ms: i64,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO bus_topic_erasures (instance_id, org_id, topic, generation, requested_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO bus_topic_erasures \
+             (instance_id, org_id, topic, generation, deleted_at_ms, requested_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT(instance_id, org_id, topic) DO UPDATE SET \
+             deleted_at_ms = CASE \
+                 WHEN excluded.generation > generation THEN excluded.deleted_at_ms \
+                 WHEN excluded.generation = generation \
+                     THEN MIN(deleted_at_ms, excluded.deleted_at_ms) \
+                 ELSE deleted_at_ms END, \
              generation = MAX(generation, excluded.generation), local_done = 0, \
              attempts = 0, next_attempt_at_ms = 0, last_error = NULL",
         params![
@@ -61,10 +72,24 @@ pub(crate) fn topic_erasure_mark_tx(
             org_id,
             topic,
             generation as i64,
+            deleted_at_ms,
             crate::bus::now_ms()
         ],
     )?;
     Ok(())
+}
+
+/// When the incarnation of `row` was deleted, from its mark: told to the other
+/// nodes with the delete, which may reach them much later.
+pub(crate) fn topic_deleted_at(pool: &DbPool, row: &DbBusTopic) -> Result<Option<i64>> {
+    Ok(acquire_read(pool)?
+        .query_row(
+            "SELECT deleted_at_ms FROM bus_topic_erasures \
+             WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3 AND generation = ?4",
+            params![row.instance_id, row.org_id, row.name, row.generation as i64],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Notes, in the transaction that removed `row` and marked it, that the mesh is
@@ -120,7 +145,7 @@ pub fn topic_erasures_due(
 ) -> Result<Vec<TopicErasure>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT org_id, topic, generation, announce_json, local_done, attempts \
+        "SELECT org_id, topic, generation, announce_json, local_done, attempts, deleted_at_ms \
          FROM bus_topic_erasures \
          WHERE instance_id = ?1 AND next_attempt_at_ms <= ?2 AND {OF_NO_PENDING_ORG} \
          ORDER BY org_id, topic"
@@ -134,6 +159,7 @@ pub fn topic_erasures_due(
                 announce_json: r.get(3)?,
                 local_done: r.get(4)?,
                 attempts: r.get::<_, i64>(5)?.max(0) as u32,
+                deleted_at_ms: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

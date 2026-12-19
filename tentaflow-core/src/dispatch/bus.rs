@@ -458,6 +458,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             ProtocolErrorCode::Conflict,
             format!("bus.topic_used_by_bridge: '{topic}' by '{bridge}'"),
         ),
+        BusServiceError::TopicCreatedAgain { name } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!("bus.topic_created_again: '{name}'"),
+        ),
         BusServiceError::DlqRecordHandled {
             topic,
             partition,
@@ -917,6 +921,7 @@ async fn topic_to_wire(
 
 fn topic_config_to_wire(cfg: &topics::TopicConfig, labels: &SubjectLabels) -> BusTopicConfigWire {
     BusTopicConfigWire {
+        generation: cfg.generation.to_string(),
         description: cfg.description.clone(),
         created_by: cfg.created_by.clone(),
         created_by_label: cfg.created_by.as_deref().and_then(|a| labels.actor(a)),
@@ -964,6 +969,7 @@ fn topic_config_to_summary_wire(cfg: &topics::TopicConfig) -> BusTopicSummaryWir
         durability_explicit: cfg.durability_explicit(),
         content_type: cfg.content_type.clone(),
         schema_id: cfg.schema_id.clone(),
+        generation: cfg.generation.to_string(),
     }
 }
 
@@ -1628,8 +1634,8 @@ pub async fn bus_dispatch(
         BusPayload::TopicUpdateRequest { name, options } => {
             topic_update_v1(ctx, instance_id, name.clone(), options.clone()).await?
         }
-        BusPayload::TopicDeleteRequest { name } => {
-            topic_delete_v1(ctx, instance_id, name.clone()).await?
+        BusPayload::TopicDeleteRequest { name, generation } => {
+            topic_delete_v1(ctx, instance_id, name.clone(), generation.as_deref()).await?
         }
         BusPayload::TopicDetailRequest { name } => {
             topic_detail_v1(ctx, instance_id, name.clone()).await?
@@ -2515,11 +2521,20 @@ async fn topic_delete_v1(
     ctx: &HandlerContext,
     instance_id: &str,
     name: String,
+    generation: Option<&str>,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_admin(ctx, instance_id)?;
+    let expected = generation
+        .map(str::parse::<u64>)
+        .transpose()
+        .map_err(|_| ProtocolError::bad_request("bus.invalid_argument: generation"))?;
     let bctx = bus_ctx(&g);
     let svc = g.svc.clone();
-    run_blocking(move || svc.delete_topic(&bctx, &name).map_err(map_bus_error)).await?;
+    run_blocking(move || {
+        svc.delete_topic(&bctx, &name, expected)
+            .map_err(map_bus_error)
+    })
+    .await?;
     Ok(BusPayload::TopicDeleteResponse)
 }
 

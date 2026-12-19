@@ -1023,6 +1023,10 @@ pub enum BusServiceError {
     /// nothing. The route is removed first.
     #[error("topic '{topic}' is used by a route of bridge '{bridge}'; remove the route first")]
     TopicUsedByBridge { topic: String, bridge: String },
+    /// `delete_topic` refused: the topic the caller saw is gone already and
+    /// another one was made under the name since.
+    #[error("topic '{name}' was created again since; nothing was deleted")]
+    TopicCreatedAgain { name: String },
     /// `dlq_retry`/`dlq_discard` of a DLQ record that was already retried
     /// or discarded, or that a retry is republishing right now. Refused
     /// instead of acted on again: every republish is a new message that
@@ -3508,10 +3512,6 @@ pub trait ReplicationCoordinator: Send + Sync {
         expected_epoch: u32,
         replicas: &[String],
     ) -> Result<u32, ReplError>;
-    /// Stops replicating every partition of `topic` this node knows, because
-    /// the topic is going away (`delete_topic`, `purge_org`); returns how many
-    /// there were.
-    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
     /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
@@ -5328,30 +5328,6 @@ impl BusService {
     /// bytes as well.
     fn clear_org_stored_bytes(&self, org_id: &str) {
         self.org_stored_bytes.remove(org_id);
-    }
-
-    /// Stored log bytes of ONE topic, summed over its partitions through the
-    /// engine (`partition_stored_bytes`). Best-effort: a partition that
-    /// cannot be opened is skipped and logged rather than aborting the
-    /// caller, which under-counts - the direction that admits publishes
-    /// rather than locking an org out.
-    ///
-    /// Opens (through `partition_handle`, so it joins any handle already
-    /// open) every partition of the topic, and is therefore an ADMIN-path
-    /// helper only: `delete_topic` calls it while it is about to detach and
-    /// remove those same handles anyway. Never called from `publish`.
-    fn topic_stored_bytes(&self, org_id: &str, topic: &str, cfg: &topics::TopicConfig) -> u64 {
-        let mut total: u64 = 0;
-        for p in 0..cfg.partitions {
-            match self.partition_handle(org_id, topic, p, cfg) {
-                Ok(part) => total = total.saturating_add(partition_stored_bytes(&part)),
-                Err(e) => tracing::warn!(
-                    org_id, topic, partition = p, error = %e,
-                    "topic_stored_bytes: partition unreadable; its bytes stay on the org's storage counter"
-                ),
-            }
-        }
-        total
     }
 
     /// One-shot startup measurement of `org_stored_bytes` for every org that
@@ -7652,9 +7628,15 @@ impl BusService {
         Ok(cfg)
     }
 
-    /// Deletes the topic's DB row and best-effort removes its on-disk
-    /// directory. Every partition handle this service holds for the topic
-    /// - whether still in `self.partitions` or only reachable through a
+    /// Deletes the topic, and of it what this node keeps. The rows go first, in
+    /// one transaction that frees the name; what is on this node is then removed
+    /// by the incarnation that went (`clear_deleted_topic`), never by the name: a
+    /// flow that publishes meanwhile makes the topic again, and what it was
+    /// acknowledged is the new topic's. `expected` is the incarnation the caller
+    /// saw, if it says (`repository::bus_topic_delete`).
+    ///
+    /// Every partition handle this service holds for the topic - whether still
+    /// in `self.partitions` or only reachable through a
     /// live `ConsumerHandle` via `consumer_partitions` (see that field's
     /// doc: `run_retention_sweep` can have removed the `self.partitions`
     /// entry already) - is `detach()`ed before the directory is removed, so
@@ -7676,165 +7658,52 @@ impl BusService {
     ///
     /// A source topic takes its dead-letter topic (`__dlq.<name>`) with it -
     /// the messages parked there belong to the deleted topic, and a topic
-    /// re-created under the name must not start with them. The DLQ goes
-    /// FIRST, while the source still exists, so a failure leaves a delete
-    /// the caller can simply repeat; a DLQ re-created in between by a
-    /// delivery that ran out of attempts is removed after the source.
-    /// The topic's access entries and data-hiding rules are removed with its
-    /// row (`repository::bus_topic_delete`).
-    pub fn delete_topic(&self, ctx: &BusCallContext, name: &str) -> Result<(), BusServiceError> {
+    /// re-created under the name must not start with them. It goes in the same
+    /// transaction, and a delivery that runs out of attempts after it makes
+    /// none (`repository::bus_dlq_topic_create`). The topic's access entries and
+    /// data-hiding rules are removed with its row.
+    pub fn delete_topic(
+        &self,
+        ctx: &BusCallContext,
+        name: &str,
+        expected: Option<u64>,
+    ) -> Result<(), BusServiceError> {
         self.check_instance(ctx)?;
         topics::validate_org_id(&ctx.org_id)?;
         self.authorizer
             .authorize(ctx, BusAction::Admin, name)
             .map_err(|_| deny(BusAction::Admin, name))?;
-        if name.starts_with(dlq::DLQ_TOPIC_PREFIX) {
-            return self.remove_topic(ctx, name);
-        }
         // A route of a bridge to an external system names the topic: deleting
         // it would leave the route reading or writing nothing. Checked before
         // anything is removed, so the refusal changes nothing.
-        if let Some(bridge) =
-            bridge::store::bridge_using_topic(&self.db, &self.instance_id, &ctx.org_id, name)
-                .map_err(|e| BusServiceError::Db(e.to_string()))?
-        {
-            return Err(BusServiceError::TopicUsedByBridge {
-                topic: name.to_string(),
-                bridge,
-            });
-        }
-        let dlq_name = dlq::dlq_topic_name(name);
-        let dlq_exists = |svc: &Self| -> Result<bool, BusServiceError> {
-            let row = crate::db::repository::bus_topic_get(
-                &svc.db,
-                &svc.instance_id,
-                &ctx.org_id,
-                &dlq_name,
-            )?;
-            Ok(row.is_some())
-        };
-        if dlq_exists(self)? {
-            self.remove_topic(ctx, &dlq_name)?;
-        }
-        self.remove_topic(ctx, name)?;
-        match dlq_exists(self) {
-            Ok(false) => {}
-            Ok(true) => {
-                if let Err(e) = self.remove_topic(ctx, &dlq_name) {
-                    tracing::warn!(
-                        org_id = %ctx.org_id, topic = name, error = %e,
-                        "delete_topic: dead-letter topic re-created during the delete was not removed"
-                    );
-                }
+        if !name.starts_with(dlq::DLQ_TOPIC_PREFIX) {
+            if let Some(bridge) =
+                bridge::store::bridge_using_topic(&self.db, &self.instance_id, &ctx.org_id, name)
+                    .map_err(|e| BusServiceError::Db(e.to_string()))?
+            {
+                return Err(BusServiceError::TopicUsedByBridge {
+                    topic: name.to_string(),
+                    bridge,
+                });
             }
-            Err(e) => tracing::warn!(
-                org_id = %ctx.org_id, topic = name, error = %e,
-                "delete_topic: could not check for a re-created dead-letter topic"
-            ),
         }
-        Ok(())
+        self.remove_topic(ctx, name, expected)
     }
 
-    /// `delete_topic` for one topic, after the caller has been authorized.
-    fn remove_topic(&self, ctx: &BusCallContext, name: &str) -> Result<(), BusServiceError> {
-        // PLAN §7.1 `max_bytes`: measured BEFORE the `bus_topics` row goes,
-        // while `topic_config` can still say how many partitions to sum, and
-        // before the handles are detached below. SUBTRACTED, not "drop the
-        // org's entry": a missing entry reads as zero, so dropping it here
-        // would forgive every OTHER topic of this org at the same time.
-        // `0` when the topic's config cannot be read - the deletion still
-        // proceeds, the counter just keeps bytes it should have released
-        // until the next restart's seed.
-        let released_bytes = match self.topic_config(&ctx.org_id, name) {
-            Ok(cfg) => self.topic_stored_bytes(&ctx.org_id, name, &cfg),
-            // A topic that does not exist is `topics::delete_topic`'s error
-            // to report (it does, a few lines below): nothing to measure and
-            // nothing to warn about here.
-            Err(BusServiceError::TopicNotFound { .. }) => 0,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: topic config unreadable; its bytes stay on the org's storage counter"
-                );
-                0
-            }
-        };
-        let removed_rules = topics::delete_topic(&self.db, &self.instance_id, &ctx.org_id, name)?;
-        // M2 (PLAN-M2 §1e): stop replication and drop this topic's
-        // assignments BEFORE detaching local handles/removing the
-        // directory below - a feeder/follower stream still running against
-        // a directory this call is about to `remove_dir_all` is exactly
-        // the ordering bug `delete_topic`'s own module history (N3-P1-1/
-        // N-P1-1) already fixed once for local handles; the coordinator
-        // side needs the same "stop first" discipline. Both steps are
-        // best-effort: a coordinator/store error must not block the topic
-        // delete itself from completing.
-        if let Some(coordinator) = self.replication() {
-            if let Err(e) = coordinator.stop_topic(&ctx.org_id, name) {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: failed to stop replication before delete"
-                );
-            }
+    /// `delete_topic` after the caller has been authorized.
+    fn remove_topic(
+        &self,
+        ctx: &BusCallContext,
+        name: &str,
+        expected: Option<u64>,
+    ) -> Result<(), BusServiceError> {
+        let deleted =
+            topics::delete_topic(&self.db, &self.instance_id, &ctx.org_id, name, expected)?;
+        #[cfg(test)]
+        erasure::test_hooks::reach("topic_rows_deleted", &ctx.org_id, name);
+        for topic in &deleted {
+            self.clear_deleted_topic(ctx, topic);
         }
-        let assignments_deleted = match crate::db::repository::bus_assignment_delete_by_topic(
-            &self.db,
-            &self.instance_id,
-            &ctx.org_id,
-            name,
-        ) {
-            Ok(n) => n,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: failed to delete partition assignments"
-                );
-                0
-            }
-        };
-        let LocalTopicPurge {
-            offset_keys_purged,
-            producer_seq_keys_purged,
-            discarded_keys_purged,
-            groups_purged,
-            log_removed,
-        } = {
-            let _incarnation = self.topic_incarnation_lock.lock();
-            self.purge_local_topic_state(&ctx.org_id, name)?
-        };
-        // The row is gone and every handle is detached, so the delete has
-        // happened; files that could not be removed now are removed by the
-        // erasure worker, from the mark the delete left
-        // (`repository::erasures`), with the statistics of the topic.
-        let released_bytes = match log_removed {
-            Ok(()) => released_bytes,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: log directory not removed"
-                );
-                released_bytes.saturating_sub(self.topic_log_bytes(&ctx.org_id, name))
-            }
-        };
-        // The segments measured at the top of this call are gone now.
-        self.sub_org_stored_bytes(&ctx.org_id, released_bytes);
-        let _ = crate::db::repository::log_audit(
-            &self.db,
-            ctx.audit_actor().as_deref(),
-            None,
-            "bus.topic.delete",
-            Some(name),
-            Some(&audit_details(
-                &ctx.org_id,
-                Some(&format!(
-                    "offset_keys_purged={offset_keys_purged} producer_seq_keys_purged={producer_seq_keys_purged} discarded_keys_purged={discarded_keys_purged} groups_purged={groups_purged} assignments_deleted={assignments_deleted} acl_entries_removed={} field_policies_removed={}",
-                    removed_rules.acl_entries,
-                    removed_rules.field_policies.len(),
-                )),
-            )),
-            None,
-            None,
-        );
         erasure::wake();
         Ok(())
     }
@@ -11728,7 +11597,7 @@ impl BusService {
             return Ok(false);
         }
         let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
-        self.remove_topic(&ctx, &name)?;
+        self.remove_topic(&ctx, &name, None)?;
         Ok(true)
     }
 
@@ -16818,7 +16687,7 @@ pub(crate) mod tests {
             .unwrap();
         drop(handle);
 
-        svc.delete_topic(&ctx, "orders.reincarnated").unwrap();
+        svc.delete_topic(&ctx, "orders.reincarnated", None).unwrap();
         svc.create_topic(
             &ctx,
             "orders.reincarnated",
@@ -16902,7 +16771,7 @@ pub(crate) mod tests {
         svc.create_topic(&ctx, "orders.created", options()).unwrap();
         publish("old").unwrap();
         let old = generation();
-        svc.delete_topic(&ctx, "orders.created").unwrap();
+        svc.delete_topic(&ctx, "orders.created", None).unwrap();
 
         assert!(matches!(
             svc.ensure_topic_incarnation("org-1", "orders.created", old),
@@ -16957,7 +16826,6 @@ pub(crate) mod tests {
         /// Every `note_group_rows_changed` call: organisation and topic.
         note_group_rows_calls: parking_lot::Mutex<Vec<(String, String)>>,
         snapshot: parking_lot::Mutex<ReplicationSnapshot>,
-        stop_topic_calls: parking_lot::Mutex<Vec<(String, String)>>,
         local_node_id: parking_lot::Mutex<String>,
         /// Overrides `role` for single partitions.
         partition_roles: parking_lot::Mutex<std::collections::HashMap<u32, PartitionRole>>,
@@ -17033,7 +16901,6 @@ pub(crate) mod tests {
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
                 snapshot: parking_lot::Mutex::new(ReplicationSnapshot::default()),
-                stop_topic_calls: parking_lot::Mutex::new(Vec::new()),
                 local_node_id: parking_lot::Mutex::new(String::new()),
                 down_nodes: parking_lot::Mutex::new(std::collections::HashSet::new()),
                 forwarding: std::sync::atomic::AtomicBool::new(false),
@@ -17303,12 +17170,6 @@ pub(crate) mod tests {
             _replicas: &[String],
         ) -> Result<u32, ReplError> {
             Ok(0)
-        }
-        fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
-            self.stop_topic_calls
-                .lock()
-                .push((org.to_string(), topic.to_string()));
-            Ok(1)
         }
         fn snapshot(&self, _org: &str, _topic: Option<&str>) -> ReplicationSnapshot {
             self.snapshot.lock().clone()
@@ -20318,7 +20179,7 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        svc.delete_topic(&ctx, "faktury").unwrap();
+        svc.delete_topic(&ctx, "faktury", None).unwrap();
         let details: String = svc
             .db
             .read()

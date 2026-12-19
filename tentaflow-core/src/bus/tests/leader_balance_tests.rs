@@ -311,9 +311,6 @@ impl ReplicationCoordinator for ScriptedCoordinator {
     ) -> Result<u32, ReplError> {
         Ok(0)
     }
-    fn stop_topic(&self, _: &str, _: &str) -> Result<u32, ReplError> {
-        Ok(0)
-    }
     fn reorder_replicas(
         &self,
         _: &str,

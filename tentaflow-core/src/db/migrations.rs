@@ -3020,7 +3020,9 @@ ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
 /// `bus_topic_erasures`: deleted topic incarnations whose log, groups, keys and
 /// statistics are still here. Written in the transaction that removes the topic
 /// row, whoever removed it, and keyed by the removed generation, so a topic
-/// created again under the name is never mistaken for the deleted one.
+/// created again under the name is never mistaken for the deleted one. `deleted_at_ms`
+/// is when the topic was deleted, whenever this node heard of it: rows other
+/// nodes counted later in the shared statistics may be of a newer topic.
 /// `announce_json` is the removed row while the other nodes are still to be told
 /// of the delete, so a node that stops between the two tells them later.
 ///
@@ -3036,6 +3038,7 @@ CREATE TABLE IF NOT EXISTS bus_topic_erasures (
     org_id             TEXT NOT NULL,
     topic              TEXT NOT NULL,
     generation         INTEGER NOT NULL,
+    deleted_at_ms      INTEGER NOT NULL,
     requested_at_ms    INTEGER NOT NULL,
     announce_json      TEXT,
     local_done         INTEGER NOT NULL DEFAULT 0,

@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Configuration de sujet invalide.",
       "corrupt_topic_row": "Enregistrement de configuration du sujet corrompu en base.",
       "topic_already_exists": "Un sujet portant ce nom existe déjà.",
+      "topic_created_again": "Ce sujet a été supprimé puis recréé après l'ouverture de cette fenêtre. Rien n'a été supprimé. Fermez la fenêtre et ouvrez-la de nouveau pour supprimer le nouveau sujet.",
       "topic_not_found": "Sujet introuvable.",
       "partition_out_of_range": "La partition est hors de la plage de ce topic.",
       "group_not_found": "Groupe de consommateurs introuvable.",

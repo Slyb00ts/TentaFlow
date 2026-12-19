@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Configuración de tema no válida.",
       "corrupt_topic_row": "Registro de configuración de tema dañado en la base de datos.",
       "topic_already_exists": "Ya existe un tema con este nombre.",
+      "topic_created_again": "Este tema se eliminó y se creó de nuevo después de abrir esta ventana. No se ha eliminado nada. Cierre la ventana y ábrala otra vez para eliminar el tema nuevo.",
       "topic_not_found": "Tema no encontrado.",
       "partition_out_of_range": "La partición está fuera del rango de este topic.",
       "group_not_found": "Grupo de consumidores no encontrado.",

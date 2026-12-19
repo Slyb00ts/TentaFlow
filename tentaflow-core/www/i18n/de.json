@@ -12756,6 +12756,7 @@
       "invalid_topic_config": "Ungültige Themenkonfiguration.",
       "corrupt_topic_row": "Beschädigter Konfigurationsdatensatz in der Datenbank.",
       "topic_already_exists": "Ein Thema mit diesem Namen existiert bereits.",
+      "topic_created_again": "Dieses Thema wurde gelöscht und neu angelegt, nachdem dieses Fenster geöffnet wurde. Es wurde nichts gelöscht. Schließen Sie das Fenster und öffnen Sie es erneut, um das neue Thema zu löschen.",
       "topic_not_found": "Thema nicht gefunden.",
       "partition_out_of_range": "Partition liegt außerhalb des Bereichs dieses Topics.",
       "group_not_found": "Konsumentengruppe nicht gefunden.",

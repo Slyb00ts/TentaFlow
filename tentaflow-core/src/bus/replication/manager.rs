@@ -1136,8 +1136,8 @@ pub struct ReplicationManager {
     /// M2 (PLAN §8.4): running total of times a partition's ISR membership
     /// shrank, across every partition this manager touches - feeds
     /// `tentaflow_bus_isr_shrink_total`. Bumped from `remove_copy` (a node
-    /// taken out of the set) and `stop_topic`: those are the only two
-    /// places this manager itself removes a member from an assignment's
+    /// taken out of the set): the only
+    /// place this manager itself removes a member from an assignment's
     /// `isr` (as opposed to a `LeaderHandle`'s own live-ISR bookkeeping,
     /// which this registry does not own and has no single choke point to
     /// observe from here). A follower dropping out of the LIVE ISR without
@@ -1149,7 +1149,7 @@ pub struct ReplicationManager {
     /// removed-and-recreated entry never reuses one.
     leadership_seq: AtomicU64,
     /// Serializes this node's replica-set changes (`add_replicas`,
-    /// `remove_copy`, `stop_topic`, `transfer_leader`): each one reads
+    /// `remove_copy`, `transfer_leader`): each one reads
     /// the row the previous one proposed (`current_row`), so two changes
     /// made here never start from the same row and hand one slot to two
     /// nodes.
@@ -2998,7 +2998,7 @@ impl ReplicationManager {
             LocalRole::NotReplica => {
                 // What it had earned for the partition ends with its place in
                 // it: a replica added back at the same epoch starts unproven.
-                if let Some(gone) = self.remove_entry_stopping(&key) {
+                if let Some(gone) = self.remove_entry_stopping(&key, |_| true) {
                     self.follower_factory.forget_caught_up(&gone.assignment);
                 }
             }
@@ -3222,7 +3222,7 @@ impl ReplicationManager {
     /// Drops this node's replication state for `key` - stops the leader
     /// handle and follower runner and removes the entry - once the ledger no
     /// longer lists this node as a replica of it: the topic was deleted
-    /// (`stop_topic`, then the rows themselves), or this node was
+    /// (its placements go with its row), or this node was
     /// taken out of the replica set. Without it the entry outlived the topic,
     /// its handles kept running against a dead incarnation, and a recreated
     /// topic's epoch-1 placement was refused as older than the dead
@@ -3235,7 +3235,11 @@ impl ReplicationManager {
     }
 
     pub(crate) fn forget_partition(&self, key: &PartitionKey) {
-        if let Some(entry) = self.remove_entry_stopping(key) {
+        self.forget_partition_if(key, |_| true);
+    }
+
+    fn forget_partition_if(&self, key: &PartitionKey, which: impl Fn(&PartitionEntry) -> bool) {
+        if let Some(entry) = self.remove_entry_stopping(key, which) {
             tracing::info!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 epoch = entry.assignment.leader_epoch,
@@ -3252,8 +3256,13 @@ impl ReplicationManager {
     /// `Drop`, so a handle that is merely dropped with its entry leaves its
     /// supervisors running: a leader handle keeps redialing the replicas with
     /// the epoch it was built for, and they keep refusing it as stale.
-    fn remove_entry_stopping(&self, key: &PartitionKey) -> Option<PartitionEntry> {
-        let (_, mut entry) = self.registry.remove(key)?;
+    /// Only an entry `which` agrees to, asked while nothing can replace it.
+    fn remove_entry_stopping(
+        &self,
+        key: &PartitionKey,
+        which: impl Fn(&PartitionEntry) -> bool,
+    ) -> Option<PartitionEntry> {
+        let (_, mut entry) = self.registry.remove_if(key, |_, entry| which(entry))?;
         // Outside the registry's guard: `stop()` blocks on the engine's
         // writer thread.
         if let Some(leader) = entry.leader.take() {
@@ -6267,8 +6276,14 @@ impl ReplicationCoordinator for ReplicationManager {
             })
             .map(|e| e.key().clone())
             .collect();
+        #[cfg(test)]
+        crate::bus::erasure::test_hooks::reach("replicas_listed", org, topic);
         for key in keys {
-            self.forget_partition(&key);
+            // Asked again as the entry goes: the topic made again meanwhile may
+            // have its replica under the same key.
+            self.forget_partition_if(&key, |entry| {
+                entry.assignment.topic_generation <= through_generation
+            });
         }
     }
 
@@ -6352,35 +6367,6 @@ impl ReplicationCoordinator for ReplicationManager {
     ) -> Result<(), ReplError> {
         self.transfer_on_leader(org, topic, partition, target, true, &[], None)
             .map(|_| ())
-    }
-
-    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
-        let keys: Vec<PartitionKey> = self
-            .registry
-            .iter()
-            .filter(|e| e.key().0 == org && e.key().1 == topic)
-            .map(|e| e.key().clone())
-            .collect();
-        let _serial = seam::lock(&self.reconfiguring);
-        let mut stopped = 0u32;
-        for key in keys {
-            let Some(assignment) = self.current_row(&key) else {
-                continue;
-            };
-            // A row of no copies: nothing of the topic is led or followed any
-            // more, so there is no set whose agreement it would take.
-            let in_sync = !assignment.isr.is_empty();
-            let row = self.next_placement(&key, assignment, Vec::new(), &[])?;
-            self.assignments.propose(row)?;
-            if in_sync {
-                self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
-            }
-            // Torn down now rather than when the assignment poll notices that
-            // the rows are gone.
-            self.forget_partition(&key);
-            stopped += 1;
-        }
-        Ok(stopped)
     }
 
     fn add_replicas(
@@ -10794,6 +10780,25 @@ mod tests {
             fx.manager.registered_partitions(),
             [("org".to_string(), "orders.again".to_string(), 0)]
         );
+    }
+
+    /// The topic is made again, and gets its replica under the same key, after
+    /// the replicas of the deleted one were listed.
+    #[tokio::test]
+    async fn a_replica_of_the_topic_made_again_is_not_stopped_with_the_old_one() {
+        let fx = build("f");
+        let mut old = assignment("org-again", "orders", 0, "x", &["x", "f"], &["x", "f"], 1);
+        old.topic_generation = 5;
+        fx.assignments.seed(old.clone());
+        fx.manager.apply_assignment(old).await;
+        let key = ("org-again".to_string(), "orders".to_string(), 0);
+        let (manager, held) = (Arc::clone(&fx.manager), key.clone());
+        crate::bus::erasure::test_hooks::at("replicas_listed", "org-again", "orders", move || {
+            let mut entry = manager.registry.get_mut(&held).expect("registered");
+            entry.assignment.topic_generation = 9;
+        });
+        fx.manager.forget_topic("org-again", "orders", 5);
+        assert_eq!(fx.manager.registered_partitions(), [key]);
     }
 
     /// Outlasts `FAKE_LEADER_LEASE`: a follower no leader has dialed is past

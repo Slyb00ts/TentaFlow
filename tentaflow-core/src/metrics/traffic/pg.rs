@@ -979,14 +979,20 @@ pub fn erase_org_script(schema: &str, tables: &[&str], org_id: &str) -> String {
 /// wrote them, and takes it out of the binding of the flow and step rows that
 /// name it (`StatsStore::erase_topic` does the same in the file of a node). Only
 /// rows of buckets that ended before the topic that has the name now was made:
-/// a node that comes back late must not take what others wrote for that one.
-pub async fn erase_topic(target: &PgTarget, rows: &TopicRows<'_>) -> Result<u64, DriverError> {
+/// a node that comes back late must not take what others wrote for that one. A
+/// node that knows of the delete alone takes what `node_id` (itself) wrote and,
+/// of the others, what ended before the delete: it cannot tell whether one of
+/// them has the topic again.
+pub async fn erase_topic(
+    target: &PgTarget,
+    rows: &TopicRows<'_>,
+    node_id: &str,
+) -> Result<u64, DriverError> {
     let conn = connect_to_erase(target).await?;
     let mut deleted = 0;
     for table in [ShipTable::Minute, ShipTable::Hour] {
-        let last = rows
-            .before_ms
-            .map_or(i64::MAX, |before| before - table.step_ms());
+        let (own, any) = rows.last_shared_buckets(table.step_ms());
+        let node = clean(node_id);
         let name = table_name(table);
         let schema = &target.schema;
         deleted += crate::pg::delete_matching(
@@ -994,8 +1000,16 @@ pub async fn erase_topic(target: &PgTarget, rows: &TopicRows<'_>) -> Result<u64,
             schema,
             name,
             "org_id = $1 AND instance_id = $2 AND kind IN ('publish', 'consume', 'fetch') \
-             AND (subject = $3 OR starts_with(subject, $3 || chr(31))) AND bucket_ms <= $4",
-            &[&rows.org_id, &rows.instance_id, &rows.topic, &last],
+             AND (subject = $3 OR starts_with(subject, $3 || chr(31))) \
+             AND (bucket_ms <= $4 OR (node_id = $5 AND bucket_ms <= $6))",
+            &[
+                &rows.org_id,
+                &rows.instance_id,
+                &rows.topic,
+                &any,
+                &node,
+                &own,
+            ],
         )
         .await?;
         let full = quoted(schema, name);
@@ -1003,9 +1017,10 @@ pub async fn erase_topic(target: &PgTarget, rows: &TopicRows<'_>) -> Result<u64,
             .timed(conn.client().query(
                 &format!(
                     "SELECT DISTINCT kind, subject FROM {full} \
-                     WHERE org_id = $1 AND kind IN ('flow', 'step') AND bucket_ms <= $2"
+                     WHERE org_id = $1 AND kind IN ('flow', 'step') \
+                     AND (bucket_ms <= $2 OR (node_id = $3 AND bucket_ms <= $4))"
                 ),
-                &[&rows.org_id, &last],
+                &[&rows.org_id, &any, &node, &own],
             ))
             .await;
         let bound = match bound {
@@ -1028,18 +1043,20 @@ pub async fn erase_topic(target: &PgTarget, rows: &TopicRows<'_>) -> Result<u64,
                      SELECT org_id, instance_id, kind, $4, node_id, bucket_ms, calls, records, \
                      errors, bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, \
                      hist_version FROM {full} \
-                     WHERE org_id = $1 AND kind = $2 AND subject = $3 AND bucket_ms <= $5 \
+                     WHERE org_id = $1 AND kind = $2 AND subject = $3 \
+                     AND (bucket_ms <= $5 OR (node_id = $6 AND bucket_ms <= $7)) \
                      ON CONFLICT DO NOTHING"
                 ),
-                &[&rows.org_id, &kind, &subject, &unbound, &last],
+                &[&rows.org_id, &kind, &subject, &unbound, &any, &node, &own],
             ))
             .await?;
             crate::pg::delete_matching(
                 &conn,
                 schema,
                 name,
-                "org_id = $1 AND kind = $2 AND subject = $3 AND bucket_ms <= $4",
-                &[&rows.org_id, &kind, &subject, &last],
+                "org_id = $1 AND kind = $2 AND subject = $3 \
+                 AND (bucket_ms <= $4 OR (node_id = $5 AND bucket_ms <= $6))",
+                &[&rows.org_id, &kind, &subject, &any, &node, &own],
             )
             .await?;
         }

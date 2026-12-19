@@ -194,6 +194,9 @@ pub struct BusTopicConfigWire {
     /// Empty from a server before it, whose leaders apply the earlier rule.
     #[serde(default)]
     pub ack_guarantee: String,
+    /// `BusTopicSummaryWire::generation`.
+    #[serde(default)]
+    pub generation: String,
 }
 
 /// One row of `TopicListResponse`. Deliberately narrower than
@@ -242,6 +245,11 @@ pub struct BusTopicSummaryWire {
     /// (`BusTopicConfigWire::schema_id`).
     #[serde(default)]
     pub schema_id: Option<String>,
+    /// Which topic of this name it is: one deleted and made again has another
+    /// value. A number in text, past what a browser counts exactly; empty from a
+    /// server before it. `TopicDeleteRequest` takes it back.
+    #[serde(default)]
+    pub generation: String,
 }
 
 /// Per-partition size proxy for `TopicDetailResponse` (PLAN §6.2 "per-
@@ -1535,6 +1543,11 @@ pub enum BusPayload {
     },
     TopicDeleteRequest {
         name: String,
+        /// The topic the caller saw (`BusTopicSummaryWire::generation`): when
+        /// another one has the name by now, nothing is deleted. `None`: whatever
+        /// has the name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<String>,
     },
     TopicDeleteResponse,
     TopicDetailRequest {

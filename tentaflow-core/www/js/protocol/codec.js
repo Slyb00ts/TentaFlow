@@ -4222,10 +4222,11 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name }. */
+  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name, generation? } - the topic of that name the administrator saw. */
   busTopicDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''));
+    const generation = payload.generation ? String(payload.generation) : null;
+    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''), generation);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 

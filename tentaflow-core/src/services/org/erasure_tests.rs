@@ -6,9 +6,12 @@
 // TentaBus engine on it. The mesh is a replay of the operations one node
 // recorded on the database of the other, at the moment the test wants them to
 // arrive. Writes of topics go to the ledger directly, which no test has one per
-// node of, so `create_topic` and `delete_topic` keep theirs (`topic_writes`). Both nodes host the same instance, and the registry of running
-// instances is one per process, so only one node at a time is registered
-// (`start`); the other one is off, or its engine is called directly.
+// node of, so `create_topic` and `delete_topic` keep theirs (`topic_writes`).
+// Both nodes host the same instance, and the registry of running instances is one
+// per process, so only one node at a time is registered (`start`); the other one
+// is off, or its engine is called directly. What has to happen between two steps
+// happens in a hook (`topics::test_hooks`); one that panics is the process ending
+// there.
 // =============================================================================
 
 use super::*;
@@ -159,22 +162,29 @@ impl Node {
         }
     }
 
-    fn create_topic(&self, bus: &BusService, org: &str, topic: &str) {
-        bus.create_topic(
-            &self.ctx(org),
-            topic,
-            crate::bus::topics::TopicOptions {
-                partitions: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    fn create_topic(
+        &self,
+        bus: &BusService,
+        org: &str,
+        topic: &str,
+    ) -> crate::bus::topics::TopicConfig {
+        let created = bus
+            .create_topic(
+                &self.ctx(org),
+                topic,
+                crate::bus::topics::TopicOptions {
+                    partitions: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         self.note_topic_write(org, topic, SqlWriteAction::Insert);
+        created
     }
 
     fn delete_topic(&self, bus: &BusService, org: &str, topic: &str) {
         self.note_topic_write(org, topic, SqlWriteAction::Delete);
-        bus.delete_topic(&self.ctx(org), topic).unwrap();
+        bus.delete_topic(&self.ctx(org), topic, None).unwrap();
     }
 
     fn note_topic_write(&self, org: &str, topic: &str, action: SqlWriteAction) {
@@ -549,6 +559,7 @@ fn a_topic_created_again_while_a_node_was_off_drops_the_old_data_and_keeps_the_n
         &org,
         "orders.created",
         first,
+        crate::bus::now_ms(),
     )
     .unwrap();
     bus_b.erase_deleted_topics(crate::bus::now_ms());
@@ -627,6 +638,7 @@ fn a_start_leaves_a_log_no_recorded_delete_is_about() {
                 &org,
                 topic,
                 deleted,
+                crate::bus::now_ms(),
             )
             .unwrap();
         }
@@ -664,6 +676,136 @@ async fn the_worker_finishes_a_deleted_topic_after_a_restart() {
         1,
         "only the row of the deleted topic goes"
     );
+}
+
+/// A placement of the one partition of `topic`.
+fn place(node: &Node, org: &str, topic: &str) {
+    repository::bus_assignment_upsert(
+        &node.pool,
+        &repository::DbBusPartitionAssignment {
+            instance_id: node.instance.to_string(),
+            org_id: org.to_string(),
+            topic: topic.to_string(),
+            partition: 0,
+            leader_node_id: "node-a".to_string(),
+            replicas: vec!["node-a".to_string()],
+            isr: vec!["node-a".to_string()],
+            leader_epoch: 1,
+            environment: "prod".to_string(),
+            updated_at_ms: crate::bus::now_ms(),
+            topic_generation: node.generation(org, topic),
+            epoch_slots: Default::default(),
+        },
+    )
+    .unwrap();
+}
+
+fn placements(node: &Node, org: &str, topic: &str) -> Vec<u64> {
+    repository::bus_assignment_list_for_topic(&node.pool, node.instance.as_str(), org, topic)
+        .unwrap()
+        .iter()
+        .map(|placement| placement.topic_generation)
+        .collect()
+}
+
+/// A topic with a message, a reader that has read it, a placement and a
+/// dead-letter topic.
+fn topic_in_use(node: &Node, bus: &BusService, org: &str, topic: &str, text: &str) {
+    let source = node.create_topic(bus, org, topic);
+    node.publish(bus, org, topic, text).unwrap();
+    bus.ensure_dlq_topic(&node.ctx(org), topic, &source)
+        .unwrap();
+    for name in [topic.to_string(), crate::bus::dlq::dlq_topic_name(topic)] {
+        place(node, org, &name);
+    }
+    let reader = bus
+        .open_consumer(
+            &node.ctx(org),
+            "lab",
+            &[topic.to_string()],
+            ConsumerConfig {
+                commit_mode: crate::bus::groups::CommitMode::Explicit,
+            },
+        )
+        .unwrap();
+    assert_eq!(reader.fetch(1 << 20, 0).unwrap().records.len(), 1);
+}
+
+/// The topic and all that belongs to it, as `topic_in_use` left them.
+fn assert_in_use(node: &Node, bus: &BusService, org: &str, topic: &str, text: &str) {
+    assert_eq!(node.messages(bus, org, topic), [text]);
+    assert_eq!(
+        placements(node, org, topic),
+        [node.generation(org, topic)],
+        "its placement"
+    );
+    let dead_letters = crate::bus::dlq::dlq_topic_name(topic);
+    assert_eq!(
+        placements(node, org, &dead_letters),
+        [node.generation(org, &dead_letters)],
+        "its dead-letter topic"
+    );
+    assert_eq!(
+        repository::bus_group_list(bus.local_db(), org)
+            .unwrap()
+            .len(),
+        1,
+        "its reader"
+    );
+}
+
+/// The name is free as soon as the rows are gone, while the request that deleted
+/// the topic still clears its data: a flow that publishes then makes the topic
+/// again, and what it was acknowledged is the new topic's.
+#[test]
+fn a_topic_made_again_while_the_old_one_is_being_cleared_keeps_its_data() {
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let bus = Arc::new(node.engine());
+    topic_in_use(&node, &bus, &org, "orders.created", "old");
+    let first = node.generation(&org, "orders.created");
+    {
+        let (node, bus, org) = (node.clone(), bus.clone(), org.clone());
+        topics::test_hooks::at(
+            "topic_rows_deleted",
+            &org.clone(),
+            "orders.created",
+            move || topic_in_use(&node, &bus, &org, "orders.created", "new"),
+        );
+    }
+    node.delete_topic(&bus, &org, "orders.created");
+    assert!(node.generation(&org, "orders.created") > first);
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+    bus.erase_deleted_topics(crate::bus::now_ms());
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+}
+
+/// The answer to a request was lost and the console sends it again, after an
+/// application made the topic again.
+#[test]
+fn a_repeated_request_does_not_delete_the_topic_made_since() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let bus = node.engine();
+    topic_in_use(&node, &bus, &org, "orders.created", "old");
+    let seen = Some(node.generation(&org, "orders.created"));
+    let request = || bus.delete_topic(&node.ctx(&org), "orders.created", seen);
+    request().unwrap();
+    topic_in_use(&node, &bus, &org, "orders.created", "new");
+    assert!(matches!(
+        request(),
+        Err(BusServiceError::TopicCreatedAgain { name }) if name == "orders.created"
+    ));
+    bus.erase_deleted_topics(crate::bus::now_ms());
+    assert_in_use(&node, &bus, &org, "orders.created", "new");
+    // A request that does not say which one it saw works as before.
+    bus.delete_topic(&node.ctx(&org), "orders.created", None)
+        .unwrap();
+    assert!(!node.topic_dir(&org, "orders.created").exists());
 }
 
 // =============================================================================

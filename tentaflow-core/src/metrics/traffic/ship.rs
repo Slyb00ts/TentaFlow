@@ -312,7 +312,7 @@ pub async fn erase_topic(
         return Ok(0);
     }
     let _shipping = store.hold_shipping().await;
-    Ok(pg::erase_topic(&target, rows).await?)
+    Ok(pg::erase_topic(&target, rows, store.node_id()).await?)
 }
 
 /// The node's environment, read from the database: blocking. A setting that
