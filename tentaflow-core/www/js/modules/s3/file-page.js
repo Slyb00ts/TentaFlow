@@ -33,8 +33,6 @@ export function filePage(ctx, view) {
     // Somebody who may not see versions still sees the file.
     next.versions = all.status === 'fulfilled' ? all.value : null;
     if (head.status === 'fulfilled') return { ...next, file: head.value };
-    const top = next.versions?.versions[0];
-    if (reasonCode(head.reason) === 'object_deleted' && !version && top?.deleted) return { ...next, file: { entry: top } };
     throw head.reason;
   }
 

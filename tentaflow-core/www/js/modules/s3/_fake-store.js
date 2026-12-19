@@ -148,11 +148,13 @@ export function createStore({ admin = true, directory = true, users = [], groups
       const all = versionsOf(b, key);
       const v = versionId ? all.find((x) => x.versionId === versionId) : all[0];
       if (!v) throw refuse(versionId ? 'no_such_version' : 'no_such_key');
-      if (v.marker) throw refuse('object_deleted');
+      // Of a deleted file only its versions are left, for whoever may list them.
+      if (v.marker && b.versionsHidden) throw refuse('object_deleted');
       return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: [], checksumHex: '', encryption: null, expiresAtMs: null } };
     },
     s3ObjectVersionListRequest({ bucket, key, cursor, limit }) {
       const b = readable(bucketOf(bucket));
+      if (b.versionsHidden) throw refuse('access_denied');
       const all = versionsOf(b, key);
       const from = Number(cursor || 0);
       return { versions: all.slice(from, from + limit).map((v) => entryOf(b, key, v)), nextCursor: all.length > from + limit ? String(from + limit) : null };

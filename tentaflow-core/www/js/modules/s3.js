@@ -35,10 +35,14 @@ const ON_SCREEN = new Set(['frame', 'mainFrame', 'draw', 'redraw', 'busy', 'noti
 
 const uploads = createUploads({
   presign: async (item, fields) => (await createApi(item.instanceId).presign(item.bucket, item.key, fields)).links,
-  /** What stands under that name. Somebody who may only write is not told, which is not the same as "nothing". */
+  /**
+   * What stands under that name. A deleted file leaves the name free, and its versions stay. Somebody who may only
+   * write is not told, which is not the same as "nothing".
+   */
   async head(item) {
     try {
       const { entry } = await createApi(item.instanceId).head(item.bucket, item.key);
+      if (entry.deleted) return null;
       return { versionId: entry.versionId, etag: entry.etag, when: Number(entry.modifiedAtMs), size: Number(entry.size), by: entry.byName || '' };
     } catch (err) {
       const code = reasonCode(err);
