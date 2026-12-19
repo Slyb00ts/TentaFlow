@@ -1,0 +1,98 @@
+// ===== File: modules/s3/bucket-new.js - the window that makes a bucket, and the one that says it is ready =====
+
+import { T, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
+import { KINDS, isBucketName, kindText, nodeOf } from '/js/modules/s3/bucket-model.js';
+import { openNewKey } from '/js/modules/s3/key-new.js';
+import { btn, cancelBtn, closeBtn, disclosure, hint, input, mark, openWindow, select, setting, text, toggle } from '/js/modules/s3/ui.js';
+import { escapeAttr } from '/js/utils.js';
+import '/js/components/tf-choice-card.js';
+
+export const LOCK_YEARS = [1, 5, 20];
+export const yearsText = (n) => T('lock.years', { n });
+
+/** Opens "Nowy bucket" with what it can offer: kinds of data, groups, nodes, projects and programs. */
+export async function openNewBucket(ctx, { onMade }) {
+  const [{ templates }, store, directory, projects, keys] = await Promise.all([
+    ctx.api.ask('SpaceTemplateList'), ctx.store(), ctx.directory(), ctx.projects(), ctx.api.keys().catch(() => []),
+  ]).catch((err) => { ctx.refused(err); return [{ templates: null }]; });
+  if (!templates) return;
+  const kinds = KINDS.filter((k) => templates.some((t) => t.id === k));
+  const suggested = (kind) => Number(templates.find((t) => t.id === kind).quotaBytes || 0);
+  const nodes = store.addresses.filter((a) => !nodeOf(a.nodeId, store).down);
+  const programs = keys.filter((k) => k.kind === 'service' && k.status === 'active');
+  let limitTouched = false;
+  let unit = 'TiB';
+  const kind = kinds[0];
+  const limitOf = (w) => parseSize(w.role('limit').value, unit);
+
+  const showLimit = (w) => {
+    const bytes = suggested(w.role('kind').value);
+    unit = limitUnit(bytes);
+    const field = w.role('limit');
+    field.value = bytes ? limitText(bytes, unit) : '';
+    field.setAttribute('suffix', unit);
+  };
+
+  openWindow({
+    title: T('bucket.new'), icon: 'database',
+    body: `${select('kind', T('bucket.kind'), kinds.map((k) => [k, kindText(k)]), kind)}
+      ${input('name', T('bucket.name'), '', { hint: T('bucket.name_hint'), maxlength: 63 })}
+      <div class="form-grid-2">${input('limit', T('limit.room'), '', { suffix: 'TiB', hint: T('limit.room_hint') })}
+        ${select('group', T('bucket.who'), [['', T('bucket.only_me')], ...directory.groups.map((g) => [g.id, g.name])], '', { hint: T(directory.refused ? 'bucket.who_hint_admin' : 'bucket.who_hint') })}</div>
+      ${disclosure(T('common.more_settings'), `${nodes.length > 1 ? select('node', T('bucket.node'), [['', T('bucket.node_any')], ...nodes.map((n) => [n.nodeId, n.name])], '', { hint: T('bucket.node_hint') }) : ''}
+        ${setting(toggle('lock', false, T('lock.new_title')), T('lock.new_title'), `<div class="s3p-line" data-role="lock-line" hidden>${T('lock.new_for', { select: select('years', '', LOCK_YEARS.map((n) => [String(n), yearsText(n)]), '1', { aria: T('lock.how_long') }) })}</div>${hint(T('lock.new_hint'))}`)}
+        <div class="form-grid-2">${select('project', T('bucket.project'), [['', T('bucket.no_project')], ...projects.map((p) => [p.id, p.name])], '')}
+          ${select('owner', T('bucket.owner'), [['', T('bucket.owner_me')], ...programs.map((k) => [k.accessKeyId, T('bucket.owner_program', { name: k.name })])], '')}</div>`)}`,
+    footer: cancelBtn() + btn(T('bucket.create'), { variant: 'primary', act: 'create', main: true }),
+    wire(w) {
+      showLimit(w);
+      w.role('kind').addEventListener('change', () => { if (!limitTouched) showLimit(w); });
+      w.role('limit').addEventListener('input', () => { limitTouched = true; });
+      w.role('lock').addEventListener('change', (e) => { w.role('lock-line').hidden = !e.detail.checked; });
+      w.el.addEventListener('change', () => check(w));
+    },
+    ready: (w) => isBucketName(w.role('name').value.trim()) && !Number.isNaN(limitOf(w)),
+    dirty: (w) => w.role('name').value.trim() !== '',
+    on: {
+      async create(w) {
+        const value = (role) => w.role(role)?.value || null;
+        const name = w.role('name').value.trim();
+        const template = value('kind');
+        await ctx.api.slow('SpaceCreate', { spec: {
+          template, name, projectId: value('project'), quotaBytes: limitOf(w) ?? 0, groupId: value('group'), ownerAccessKeyId: value('owner'), nodeId: value('node'),
+          objectLock: w.role('lock').hasAttribute('checked'),
+          defaultRetention: w.role('lock').hasAttribute('checked') ? { mode: 'GOVERNANCE', days: null, years: Number(value('years')) } : null,
+        } });
+        ctx.kinds.set(name, template);
+        w.close();
+        onMade();
+        openReady(ctx, name);
+      },
+    },
+  });
+
+  /** A wrong value is marked once the person leaves the field, not while they type. */
+  function check(w) {
+    const name = w.role('name').value.trim();
+    mark(w.role('name'), name && !isBucketName(name) ? T('bucket.name_wrong') : '');
+    const limit = limitOf(w);
+    mark(w.role('limit'), Number.isNaN(limit) ? T('limit.wrong') : '');
+    w.sync();
+  }
+}
+
+function openReady(ctx, name) {
+  const card = (value, icon, heading, description) => `<tf-choice-card value="${value}" icon="${icon}" heading="${escapeAttr(heading)}" description="${escapeAttr(description)}"></tf-choice-card>`;
+  openWindow({
+    title: T('ready.title', { name }), icon: 'check-circle',
+    body: `${text(T('ready.what_now'))}<tf-choice-group columns="2" data-role="next" aria-label="${escapeAttr(T('ready.next'))}">${card('program', 'key', T('ready.program'), T('ready.program_text'))}${card('files', 'upload', T('ready.files'), T('ready.files_text'))}</tf-choice-group>`,
+    footer: closeBtn(),
+    wire(w) {
+      w.role('next').addEventListener('change', (e) => {
+        w.close();
+        if (e.detail.value === 'files') ctx.go({ bucket: name });
+        else openNewKey(ctx, { bucket: name });
+      });
+    },
+  });
+}

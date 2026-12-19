@@ -1,0 +1,104 @@
+// ===== File: modules/s3/keys.js - the list of keys =====
+
+import { patchHtml } from '/js/lib/dom-patch.js';
+import { T, fmtList } from '/js/modules/s3/format.js';
+import { keyNote, keyState, placesOfAnswer, untilText } from '/js/modules/s3/key-model.js';
+import { openNewKey } from '/js/modules/s3/key-new.js';
+import { GO, PER_PAGE, btn, chip, emptyState, esc, fillTable, finds, goCell, ico, nameCell, table } from '/js/modules/s3/ui.js';
+import { escapeAttr } from '/js/utils.js';
+
+/** Who the keys belong to, for their sentences. */
+export async function knownOf(ctx) {
+  const [me, directory, projects] = await Promise.all([ctx.me(), ctx.directory(), ctx.projects()]);
+  return { meId: me.id, people: directory.users, projects };
+}
+
+export const stateOfKey = (key) => { const s = keyState(key); return chip(s.tone, s.text, { dot: true }); };
+
+export function keysPage(ctx) {
+  let alive = true;
+  let keys = null;
+  let known = null;
+  let query = '';
+  let page = 1;
+  let away = [];
+  const places = new Map();
+  const asked = new Set();
+  const at = (role) => ctx.body.querySelector(`[data-role="${role}"]`);
+  const newButton = () => btn(T('newkey.title'), { variant: 'primary', icon: 'plus', act: 'new-key' });
+  const note = (k) => keyNote(k, places.get(k.accessKeyId) ?? null, known);
+
+  function draw() {
+    if (!keys.length) {
+      ctx.draw('empty', () => emptyState('key', T('keys.none_title'), T('keys.none'), newButton()));
+      return;
+    }
+    if (ctx.draw('list', () => `<div class="s3p-bar"><tf-searchbox data-role="search" placeholder="${escapeAttr(T('keys.search'))}"></tf-searchbox><span class="s3p-space"></span>${newButton()}</div><div data-role="warnings"></div>
+      ${table('list', [['name', T('keys.col_name'), { width: '56%' }], ['until', T('keys.col_until')], ['state', T('keys.col_state')], GO], { empty: T('common.nothing_found') })}`)) {
+      at('search').addEventListener('search', (e) => { query = e.detail.value || ''; page = 1; draw(); });
+      at('list').addEventListener('page-change', (e) => { page = e.detail.page; draw(); });
+    }
+    patchHtml(at('warnings'), away.length ? `<div class="s3p-warning" role="status">${ico('warning')}<span>${esc(T('keys.away', { list: fmtList(away) }))}</span></div>` : '');
+    const found = keys.filter((k) => finds(query, k.name, note(k), k.accessKeyId)).sort((a, b) => a.name.localeCompare(b.name));
+    page = fillTable(at('list'), found.map((k) => ({
+      name: nameCell(k.name, note(k), ctx.href({ access: k.accessKeyId })),
+      until: k.expiresAtMs == null ? esc(untilText(k)) : `<span class="s3p-date" data-before="${escapeAttr(T('key.until_short'))} ">${esc(untilText(k))}</span>`,
+      state: stateOfKey(k),
+      go: goCell,
+    })), page);
+    readPlaces(found.slice((page - 1) * PER_PAGE, page * PER_PAGE));
+  }
+
+  /** What the keys on the screen may do: asked after the list is drawn, once for each key;
+   *  anew with the next refresh when a node did not answer: it may hold more of their buckets. */
+  let asking = false;
+  let unsure = false;
+  async function readPlaces(shown) {
+    const ids = shown.map((k) => k.accessKeyId).filter((id) => !asked.has(id));
+    if (!ids.length || asking) return;
+    asking = true;
+    try {
+      const answer = await ctx.api.keyRights(ids);
+      if (!alive) return;
+      unsure = answer.incomplete || answer.away.length > 0;
+      for (const id of ids) { places.set(id, placesOfAnswer(answer, id)); asked.add(id); }
+      away = answer.away.filter(Boolean);
+    } catch {
+      // The names, ends and states of the keys stand without this line.
+      for (const id of ids) asked.add(id);
+      unsure = true;
+    } finally {
+      asking = false;
+    }
+    if (alive) draw();
+  }
+
+  async function load(fresh = false) {
+    const [next, who] = await Promise.all([ctx.api.keys(), known || knownOf(ctx)]);
+    if (!alive) return;
+    if (fresh || unsure) { asked.clear(); unsure = false; }
+    keys = next;
+    known = who;
+    draw();
+  }
+  const onClick = (e) => { if (e.target.closest?.('[data-act="new-key"]')) openNewKey(ctx); };
+
+  return {
+    async start() {
+      ctx.mainFrame('keys');
+      ctx.busy();
+      ctx.body.addEventListener('click', onClick);
+      ctx.changedKeys = () => load(true).catch(() => {});
+      try { await load(); } catch (err) { if (alive) ctx.failed(err); }
+    },
+    async refresh() {
+      if (!keys) return;
+      try { await load(); if (alive) ctx.notice(''); } catch (err) { if (alive) ctx.refused(err); }
+    },
+    stop() {
+      alive = false;
+      ctx.changedKeys = null;
+      ctx.body.removeEventListener('click', onClick);
+    },
+  };
+}

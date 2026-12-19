@@ -1,0 +1,175 @@
+// ===== File: modules/s3/key-page.js - one key: what it may do, exchanging it, switching it off and deleting it =====
+
+import { T, daysLeft, endOfDay, fmtDay, fmtDayOrToday, fmtList, fmtWhen, fmtWhenIn, folderName, isoDay } from '/js/modules/s3/format.js';
+import { localError } from '/js/modules/s3/errors.js';
+import { SOON_DAYS, isFree, keyState, ownerText, placesOfAnswer, suggestedEnd, untilText } from '/js/modules/s3/key-model.js';
+import { knownOf, stateOfKey } from '/js/modules/s3/keys.js';
+import { openConnect, openSecret } from '/js/modules/s3/key-new.js';
+import { btn, cancelBtn, common, copyText, dangerZone, dateField, dzRow, esc, mono, openWindow, radios, retype, retyped, select, text, vrow, vrows } from '/js/modules/s3/ui.js';
+
+const DAY_SECS = 86_400;
+
+export function keyPage(ctx, view) {
+  const id = view.access;
+  let alive = true;
+  let key = null;
+  let known = null;
+  let places = null;
+  let away = [];
+  /** More than one node serves the store: each knows only the uses it has seen itself. */
+  let cluster = false;
+  const crumbs = (name) => [[T('tab.keys'), { tab: 'keys' }], [name]];
+
+  const used = () => (key.lastUsedAtMs == null ? T('key.never') : fmtWhen(Number(key.lastUsedAtMs)));
+  function what() {
+    if (key.kind === 'user' && isFree(key.scope)) return esc(T(key.userId === known.meId ? 'key.free' : 'key.free_person'));
+    if (!places) return esc(T('common.unknown'));
+    if (!places.length) return esc(T('key.nowhere'));
+    return places.map((p) => `<div>${esc(p.bucket)}: ${esc(T(p.write ? 'level.write' : 'level.read'))}${p.folders.length ? esc(T('key.only_folders', { n: p.folders.length, list: p.folders.map(folderName).join(', ') })) : ''}</div>`).join('');
+  }
+
+  function draw() {
+    const s = keyState(key);
+    const off = s.state === 'off';
+    const creator = known.people.find((u) => u.id === key.createdBy)?.name || (key.createdBy === known.meId ? T('key.you') : '');
+    const fresh = key.lastUsedAtMs == null && s.state !== 'off' && s.state !== 'ended';
+    ctx.frame({
+      crumbs: crumbs(key.name), title: `${esc(key.name)} ${stateOfKey(key)}`, sub: esc(ownerText(key, known)),
+      actions: btn(T('rotate.title'), { icon: 'rotate', act: 'rotate', variant: fresh || off ? 'secondary' : 'primary', off: off ? T('rotate.off') : '' })
+        + (fresh ? btn(T('ready.program'), { variant: 'primary', icon: 'link', act: 'connect' }) : ''),
+    });
+    const program = key.kind === 'service';
+    ctx.draw(JSON.stringify([key, places, away, cluster]), () => `<div class="section-card">${vrows(
+      vrow(T('key.can'), what(), { hint: away.length ? T('keys.away', { list: fmtList(away) }) : '' }),
+      key.scope.createBuckets ? vrow(T('newkey.create'), esc(T('common.yes'))) : '',
+      key.scope.sourceIps.length ? vrow(T('newkey.addresses'), esc(key.scope.sourceIps.join(', '))) : '',
+      vrow(T('key.until'), esc(untilText(key))),
+      vrow(T('key.used'), esc(used()), { hint: cluster ? T('key.used_here') : '' }),
+      vrow(T('secret.id'), mono(key.accessKeyId), { action: btn(common('copy'), { size: 'sm', variant: 'ghost', icon: 'copy', act: 'copy-id', aria: T('common.copy_what', { what: T('secret.id') }) }) }),
+      vrow(T('key.made'), esc([fmtDayOrToday(Number(key.createdAtMs)), creator].filter(Boolean).join(', '))),
+    )}</div>
+    ${dangerZone(T('key.stop'),
+    off ? dzRow(`<b>${esc(T('key.is_off'))}</b> ${esc(T(program ? 'key.is_off_program' : 'key.is_off_text'))}`, btn(T('key.turn_on'), { size: 'sm', act: 'on' }))
+      : dzRow(`<b>${esc(T('key.turn_off'))}.</b> ${esc(T(program ? 'key.turn_off_program' : 'key.turn_off_text'))}`, btn(T('key.turn_off'), { size: 'sm', act: 'off' })),
+    dzRow(`<b>${esc(common('delete'))}.</b> ${esc(T('key.delete_text'))}`, btn(common('delete'), { size: 'sm', variant: 'danger', act: 'delete' })))}`);
+  }
+
+  async function load() {
+    const [keys, who, rights, store] = await Promise.all([ctx.api.keys(), known || knownOf(ctx), ctx.api.keyRights([id]).catch(() => null), ctx.store().catch(() => null)]);
+    if (!alive) return;
+    cluster = store?.addresses.length > 1;
+    const found = keys.find((k) => k.accessKeyId === id);
+    if (!found) throw localError('no_such_access_key');
+    key = found;
+    known = who;
+    places = rights ? placesOfAnswer(rights, id) : null;
+    away = rights ? rights.away.filter(Boolean) : [];
+    draw();
+  }
+
+  async function setStatus(active) {
+    await ctx.api.slow('KeySetStatus', { accessKeyId: id, active });
+    ctx.said(T(active ? 'key.on_done' : 'key.off_done', { name: key.name }));
+    await load();
+  }
+
+  function openDelete() {
+    const last = key.lastUsedAtMs == null ? T(cluster ? 'key.delete_never_here' : 'key.delete_never')
+      : `${T(key.kind === 'service' ? 'key.delete_used_program' : 'key.delete_used', { when: fmtWhenIn(Number(key.lastUsedAtMs)) })}${cluster ? ` ${T('key.delete_elsewhere')}` : ''}`;
+    openWindow({
+      title: T('key.delete_title'), subtitle: key.name, icon: 'trash', width: 500,
+      body: `${text(`${T(key.kind === 'service' ? 'key.delete_program' : 'key.delete_any')} ${last} ${T('common.no_undo')}`)}${retype(key.name)}`,
+      footer: cancelBtn() + btn(T('unsaved.delete'), { variant: 'danger', act: 'delete', main: true }),
+      ready: (w) => retyped(w, key.name),
+      on: {
+        async delete(w) {
+          await ctx.api.slow('KeyDelete', { accessKeyId: id });
+          w.close();
+          ctx.said(T('key.deleted', { name: key.name }));
+          ctx.go({ tab: 'keys' }, { replace: true });
+        },
+      },
+    });
+  }
+
+  function openRotate() {
+    const end = key.expiresAtMs == null ? null : Number(key.expiresAtMs);
+    const left = end == null ? null : daysLeft(end);
+    const longer = left != null && left <= SOON_DAYS;
+    const same = end == null ? [T('rotate.no_end')] : [T('rotate.same', { day: fmtDay(end) }), left > 0 && left <= SOON_DAYS ? T('rotate.in_days', { n: left }) : ''];
+    // An end that has passed cannot be given again.
+    const options = [['new', T(end == null ? 'rotate.with_end' : 'rotate.longer')], ...(left == null || left > 0 ? [['same', ...same]] : [])];
+    openWindow({
+      title: T('rotate.title'), subtitle: key.name, icon: 'rotate',
+      body: `${text(T('rotate.text'))}
+        ${select('old', T('rotate.old'), [['86400', T('rotate.old_day')], ['604800', T('rotate.old_week')], ['0', T('rotate.old_now')]], '86400')}
+        ${radios('term', T('rotate.new'), longer ? 'new' : options.at(-1)[0], options)}
+        <div data-role="until-field">${dateField('until', T('key.until'), suggestedEnd(), { min: isoDay(Date.now() + DAY_SECS * 1000), hint: T('newkey.until_hint') })}</div>`,
+      footer: cancelBtn() + btn(T('rotate.title'), { variant: 'primary', act: 'rotate', main: true }),
+      wire(w) {
+        const sync = () => { w.role('until-field').hidden = w.role('term').value !== 'new'; w.sync(); };
+        w.role('term').addEventListener('change', sync);
+        sync();
+      },
+      ready: (w) => w.role('term').value !== 'new' || w.role('until').valid,
+      on: {
+        async rotate(w) {
+          const overlapSecs = Number(w.role('old').value);
+          const until = w.role('until').value;
+          const renewed = w.role('term').value === 'new';
+          const store = await ctx.store();
+          const { key: made, secret } = await ctx.api.slow('KeyRotate', {
+            accessKeyId: id, overlapSecs, revokeSessions: overlapSecs === 0, newExpiresAtMs: renewed ? (until ? endOfDay(until) : 0) : null,
+          });
+          w.close();
+          const old = overlapSecs === 0 ? 'now' : overlapSecs === DAY_SECS ? 'day' : 'week';
+          openSecret(ctx, {
+            key: made, secret, store,
+            rotated: { text: T(`rotate.after_${old}`), unsaved: T(`unsaved.rotated_${old}`) },
+            onDone: () => { if (alive) ctx.go({ access: made.accessKeyId }, { replace: true }); },
+          });
+        },
+      },
+    });
+  }
+
+  async function connect() {
+    const store = await ctx.store();
+    const all = store.admin ? await ctx.api.buckets() : (await ctx.api.shared()).buckets;
+    openConnect(ctx, { key, buckets: places?.length && !(key.kind === 'user' && isFree(key.scope)) ? places.map((p) => p.bucket) : null, all, store, later: true });
+  }
+
+  const acts = { rotate: openRotate, connect, 'copy-id': () => copyText(id), on: () => setStatus(true), off: () => setStatus(false), delete: openDelete };
+  let busy = false;
+  const onClick = async (e) => {
+    const b = e.target.closest?.('[data-act]');
+    if (!b || b.hasAttribute('disabled') || busy || !key || !acts[b.dataset.act]) return;
+    busy = true;
+    try { ctx.notice(''); await acts[b.dataset.act](); } catch (err) { if (alive) ctx.refused(err); } finally { busy = false; }
+  };
+
+  return {
+    async start() {
+      ctx.root.addEventListener('click', onClick);
+      ctx.changedKeys = () => load().catch(() => {});
+      ctx.frame({ crumbs: crumbs(T('tab.keys')), title: esc(T('common.loading')) });
+      ctx.busy();
+      try {
+        await load();
+      } catch (err) {
+        if (!alive) return;
+        ctx.frame({ crumbs: crumbs(id), title: esc(id) });
+        ctx.failed(err);
+      }
+    },
+    async refresh() {
+      if (!key) return;
+      try { await load(); } catch (err) { if (alive) ctx.refused(err); }
+    },
+    stop() {
+      alive = false;
+      ctx.changedKeys = null;
+      ctx.root.removeEventListener('click', onClick);
+    },
+  };
+}

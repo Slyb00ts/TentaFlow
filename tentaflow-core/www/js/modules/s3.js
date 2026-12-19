@@ -1,0 +1,295 @@
+// ===== File: modules/s3.js - "Magazyn danych": buckets, files, access, protection and keys of one S3 store =====
+//
+// The shell: which instance is open, which view the address names, the frame
+// every view is drawn in (crumbs, title, tabs, body) and the transfers that
+// run in the background. Each view is a file of its own under `s3/`: a
+// function `(ctx, view) => ({ start, refresh?, stop?, unsaved? })`.
+
+import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { escapeHtml, escapeAttr, toast, uuidFromBytes } from '/js/utils.js';
+import { I18n } from '/js/i18n.js';
+import { Router } from '/js/router.js';
+import { patchHtml } from '/js/lib/dom-patch.js';
+import { createRefresher } from '/js/lib/refresh.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
+import { createApi, readDirectory, readProjects } from '/js/modules/s3/api.js';
+import { errorText, reasonCode } from '/js/modules/s3/errors.js';
+import { T } from '/js/modules/s3/format.js';
+import { TABS, parseRoute, routeParams, href } from '/js/modules/s3/routes.js';
+import { createUploads } from '/js/modules/s3/uploads.js';
+import { btn, common, emptyState, errorBox, ico, loading } from '/js/modules/s3/ui.js';
+import { bucketsPage } from '/js/modules/s3/buckets.js';
+import { bucketPage } from '/js/modules/s3/bucket-page.js';
+import { filePage } from '/js/modules/s3/file-page.js';
+import { keysPage } from '/js/modules/s3/keys.js';
+import { keyPage } from '/js/modules/s3/key-page.js';
+import '/js/components/tf-breadcrumb.js';
+import '/js/components/tf-select.js';
+import '/js/components/tf-tabs.js';
+import '/js/components/tf-table.js';
+
+const PACKAGE_ID = 's3';
+const REFRESH_MS = 15_000;
+
+const uploads = createUploads({
+  presign: async (item, fields) => (await createApi(item.instanceId).presign(item.bucket, item.key, fields)).links,
+  /** Whether a file of that name is there. Somebody who may only write is not told, and sends. */
+  async head(item) {
+    try {
+      await createApi(item.instanceId).head(item.bucket, item.key);
+      return true;
+    } catch (err) {
+      if (['no_such_key', 'object_deleted', 'access_denied'].includes(reasonCode(err))) return false;
+      throw err;
+    }
+  },
+});
+
+// The browser asks in its own words before a transfer is cut off by closing the tab.
+const keepOpen = (e) => { e.preventDefault(); e.returnValue = ''; };
+let guarded = false;
+uploads.subscribe(() => {
+  const busy = uploads.active().length > 0;
+  if (busy === guarded) return;
+  guarded = busy;
+  if (busy) window.addEventListener('beforeunload', keepOpen);
+  else window.removeEventListener('beforeunload', keepOpen);
+});
+// A transfer is made with the rights of the person who started it.
+ApiBinary.onSessionChange(() => { uploads.cancelAll(); });
+
+let shell = null;
+
+async function instances() {
+  const apps = await ApiBinary.list('appsListRequest', { arrayKey: 'apps' });
+  return apps.filter((a) => a.packageId === PACKAGE_ID && a.addonId)
+    .map((a) => ({ id: String(a.addonId), title: String((a.titleKey && I18n.t(a.titleKey)) || a.title || a.addonId), enabled: a.enabled !== false }));
+}
+
+const titleHtml = () => `${ico('database')} ${escapeHtml(T('title'))}`;
+
+/** No instance is open: the address names one that is gone, or there are several to choose from. */
+function drawChoice(root, all, unknown) {
+  const open = all.filter((a) => a.enabled);
+  const why = unknown ? T('instance.unknown') : open.length ? T('instance.pick') : T('instance.none');
+  root.innerHTML = `<div class="page-header"><div><h1>${titleHtml()}</h1></div></div>
+    <div class="section-card">${open.length
+    ? `<p class="s3p-text">${escapeHtml(why)}</p><div class="s3p-list">${open.map((a) => `<a class="s3p-item" href="${escapeAttr(href({ instance: a.id }))}"><span class="s3p-main"><span class="s3p-name">${escapeHtml(a.title)}</span></span>${ico('chevron-right')}</a>`).join('')}</div>`
+    : emptyState('database', T('title'), why, btn(T('instance.apps'), { act: 'apps' }))}</div>`;
+  root.querySelector('[data-act="apps"]')?.addEventListener('click', () => Router.navigate('apps-home'));
+}
+
+const FRAME = `<div data-f="crumbs"></div>
+  <div class="page-header"><div><h1 data-f="title" tabindex="-1"></h1><div class="sub" data-f="sub"></div></div><div class="actions" data-f="actions"></div></div>
+  <div class="tb-panel"><div data-f="tabs"></div><div data-f="notice"></div><div class="tb-overview" data-f="body"></div></div>`;
+
+function createShell(root, instance, all) {
+  root.innerHTML = FRAME;
+  const at = (name) => root.querySelector(`[data-f="${name}"]`);
+  const api = createApi(instance.id);
+  const self = { view: null, page: null, alive: true };
+  const shared = new Map();
+  const once = (key, read) => {
+    if (!shared.has(key)) shared.set(key, read().catch((err) => { shared.delete(key); throw err; }));
+    return shared.get(key);
+  };
+
+  function drawTabs(tabs, active) {
+    const host = at('tabs');
+    const html = tabs ? `<tf-tabs variant="underline" value="${escapeAttr(active)}">${tabs.map(([id, label]) => `<tf-tab id="${id}">${escapeHtml(label)}</tf-tab>`).join('')}</tf-tabs>` : '';
+    // The strip itself stays when only the choice changes: the arrow keys keep their focus.
+    const key = JSON.stringify(tabs);
+    if (host.__key === key && tabs) {
+      const strip = host.querySelector('tf-tabs');
+      if (strip.value !== active) strip.value = active;
+      return;
+    }
+    host.__key = key;
+    host.innerHTML = html;
+    host.querySelector('tf-tabs')?.addEventListener('change', (e) => {
+      const id = e.detail?.value;
+      if (!id || id === (self.view.bucket ? self.view.section : self.view.tab)) return;
+      go(self.view.bucket ? { bucket: self.view.bucket, section: id } : { tab: id }).then((moved) => { if (!moved) drawTabs(self.tabs, self.active); });
+    });
+  }
+
+  const ctx = {
+    api,
+    uploads,
+    instance,
+    root,
+    body: at('body'),
+    /** The store as an administrator sees it, `admin: false` for anybody else; read anew by `store(true)`. */
+    async store(fresh = false) {
+      if (fresh) shared.delete('store');
+      return once('store', async () => {
+        const [hosts, overview] = await Promise.all([api.hosts(), api.overview()]);
+        const status = hosts ? await api.ask('NodeStatus').catch(() => null) : null;
+        return { admin: hosts !== null, hosts: hosts || [], addresses: overview.addresses, pathStyle: overview.pathStyle, unreadable: (status?.unreadableSettings || []).map((u) => u.bucket) };
+      });
+    },
+    me: () => once('me', async () => {
+      const me = await ApiBinary.one('authMeRequest');
+      return { id: uuidFromBytes(me.userId), login: me.username };
+    }),
+    directory: () => once('directory', readDirectory),
+    projects: () => once('projects', readProjects),
+    /** The kind of data of buckets already asked about, by bucket name. */
+    kinds: new Map(),
+    /** Buckets opened before, so that a move between their tabs draws at once. */
+    buckets: new Map(),
+    /** Set while a window shows what cannot be shown again; asks before the page is left. */
+    holds: null,
+    /** "Pokaż usunięte" stays on from folder to folder. */
+    showDeleted: false,
+    href: (view) => href({ instance: instance.id, ...view }),
+    go,
+    /** What stands around the body. `crumbs`: `[[label, view], ..., [label]]`, none on the two main tabs. */
+    frame({ crumbs = null, title, sub = '', actions = '', tabs = null, active = '' }) {
+      patchHtml(at('crumbs'), crumbs ? `<tf-breadcrumb class="tb-crumbs"><tf-breadcrumb-item href="${escapeAttr(ctx.href({}))}">${escapeHtml(T('title'))}</tf-breadcrumb-item>${crumbs.map(([label, view]) => `<tf-breadcrumb-item${view ? ` href="${escapeAttr(ctx.href(view))}"` : ' current'}>${escapeHtml(label)}</tf-breadcrumb-item>`).join('')}</tf-breadcrumb>` : '');
+      patchHtml(at('title'), title);
+      patchHtml(at('sub'), sub);
+      patchHtml(at('actions'), actions);
+      self.tabs = tabs;
+      self.active = active;
+      drawTabs(tabs, active);
+    },
+    /** The frame of the two main tabs. */
+    mainFrame(tab, actions = '') {
+      const open = all.filter((a) => a.enabled || a.id === instance.id);
+      const name = open.length > 1
+        ? `<tf-select data-role="instance" aria-label="${escapeAttr(T('instance.label'))}" value="${escapeAttr(instance.id)}">${open.map((a) => `<option value="${escapeAttr(a.id)}"${a.id === instance.id ? ' selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}</tf-select>`
+        : instance.title === T('title') ? '' : escapeHtml(instance.title);
+      ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.map((id) => [id, T(`tab.${id}`)]), active: tab });
+    },
+    /** Draws the open view from the start, as after a reload. */
+    reload() { show(self.view); },
+    /** Forgets what the body shows: the next `draw` writes it anew. */
+    redraw() { self.drawn = null; },
+    /** One message above the body; `null` takes it away. */
+    notice(html) { patchHtml(at('notice'), html || ''); },
+    refused(err) { ctx.notice(err ? errorBox(err) : ''); },
+    /** The whole body is a refusal: nothing of the view could be read. */
+    failed(err) {
+      self.drawn = null;
+      ctx.draw('failed', `<div class="section-card">${errorBox(err, btn(T('common.retry'), { act: 'retry', size: 'sm', icon: 'refresh' }))}</div>`);
+    },
+    said(message) { toast(message, 'success'); },
+    busy() { ctx.draw('busy', loading()); },
+    /**
+     * Writes the body unless it already shows `key`, and answers whether it did: a
+     * view attaches its handlers then, and later only patches the parts that change.
+     */
+    draw(key, html) {
+      if (self.drawn === key) return false;
+      self.drawn = key;
+      at('body').innerHTML = typeof html === 'function' ? html() : html;
+      return true;
+    },
+  };
+
+  /** Moves to another view; answers whether it did (unsaved changes ask first). */
+  async function go(next, { replace = false } = {}) {
+    const view = parseRoute(routeParams({ instance: instance.id, ...next }));
+    if (self.view && href(view) === href(self.view)) return true;
+    if (!(await mayLeave())) return false;
+    if (!self.alive) return false;
+    Router[replace ? 'replaceParams' : 'pushParams'](routeParams(view));
+    show(view);
+    return true;
+  }
+
+  async function mayLeave() {
+    if (ctx.holds && !(await ctx.holds())) return false;
+    if (!self.page?.unsaved?.()) return true;
+    const leave = await confirmDialog({ title: T('leave.title'), lead: T('leave.unsaved'), confirmLabel: T('leave.drop'), cancelLabel: T('leave.stay'), variant: 'danger' });
+    if (leave) self.page = { ...self.page, unsaved: null };
+    return leave;
+  }
+
+  function show(view) {
+    const moved = self.view && !(self.view.bucket && self.view.bucket === view.bucket && self.view.section !== view.section);
+    self.page?.stop?.();
+    self.view = view;
+    self.drawn = null;
+    ctx.notice('');
+    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
+    self.page = make(ctx, view);
+    self.page.start();
+    // A reader of the screen hears where they are; a click on a tab stays on the tab.
+    if (moved && view.bucket) at('title').focus({ preventScroll: true });
+  }
+
+  root.addEventListener('click', (e) => {
+    const path = e.composedPath();
+    if (path.some((n) => n.dataset?.act === 'retry')) { show(self.view); return; }
+    if (path.some((n) => ['TF-BUTTON', 'TF-TOGGLE', 'TF-CHECKBOX'].includes(n.tagName))) return;
+    // Every way to another view is a real link; a row of a table is the link of its name.
+    const isLink = (n) => n.tagName === 'A' && n.getAttribute('href')?.startsWith('#/s3');
+    const link = path.find(isLink);
+    if (link && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
+    const target = link || path.find((n) => n.tagName === 'TR')?.querySelector('a[href^="#/s3"]');
+    if (!target) return;
+    e.preventDefault();
+    const params = Object.fromEntries(new URLSearchParams(target.getAttribute('href').split('?')[1]));
+    go(parseRoute(params));
+  });
+  root.addEventListener('change', (e) => {
+    const picker = e.target.closest?.('[data-role="instance"]');
+    if (picker && e.detail?.value && e.detail.value !== instance.id) Router.navigate('s3', { instance: e.detail.value });
+  });
+
+  const refresher = createRefresher({ run: async () => { await self.page?.refresh?.(); }, intervalMs: REFRESH_MS });
+  return {
+    show,
+    start() { refresher.start(); },
+    mayLeave,
+    stop() { self.alive = false; refresher.dispose(); self.page?.stop?.(); },
+  };
+}
+
+const S3Screen = {
+  get title() { return T('title'); },
+
+  render() { return `<div id="s3-root" class="tb-root s3-root s3p">${loading()}</div>`; },
+
+  async mount(params = {}) {
+    const view = parseRoute(params);
+    const root = document.getElementById('s3-root');
+    let all;
+    try {
+      all = await instances();
+    } catch (err) {
+      root.innerHTML = `<div class="page-header"><div><h1>${titleHtml()}</h1></div></div>${emptyState('alert', T('title'), errorText(err), btn(T('common.retry'), { act: 'again' }))}`;
+      root.querySelector('[data-act="again"]').addEventListener('click', () => Router.navigate('s3', Router.currentParams()));
+      return;
+    }
+    // The reader may have moved on while the list was on its way.
+    if (!root.isConnected) return;
+    // A named store that is gone is never answered with another one's files.
+    const enabled = all.filter((a) => a.enabled);
+    const instance = view.instance ? all.find((a) => a.id === view.instance) : enabled.length === 1 ? enabled[0] : null;
+    if (!instance) { drawChoice(root, all, Boolean(view.instance)); return; }
+    shell = createShell(root, instance, all);
+    shell.show({ ...view, instance: instance.id });
+    shell.start();
+  },
+
+  unmount() {
+    shell?.stop();
+    shell = null;
+  },
+
+  async canUnmount(next) {
+    if (shell && !(await shell.mayLeave())) return false;
+    // Another view of this screen keeps the transfers; any other screen has no place to show them.
+    if (next === 's3' || !uploads.active().length) return true;
+    const leave = await confirmDialog({
+      title: T('leave.title'), lead: T('leave.uploads', { n: uploads.active().length }), confirmLabel: T('leave.stop_uploads'), cancelLabel: T('leave.stay'), variant: 'danger',
+    });
+    if (leave) uploads.cancelAll();
+    return leave;
+  },
+};
+
+export default S3Screen;
