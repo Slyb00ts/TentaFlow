@@ -1435,7 +1435,8 @@ async fn a_link_answers_only_a_page_the_instance_knows() {
     let owner = l.user("owner", &["s3.read", "s3.write"]);
     let key = l.key(&owner);
     l.bucket(B, &owner, false).await;
-    l.file(&key, "f", &[]).await;
+    let put = l.s3(&key, call("PUT", B, "f", &[], &[]), b"content").await;
+    assert!(put.ok(), "{put:?}");
     let page = "https://tentaflow.example:8090";
     l.state.page_origin.set(page.into()).unwrap();
     let from_page = |page: &str| {
