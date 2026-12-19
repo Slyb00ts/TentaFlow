@@ -1,0 +1,190 @@
+/* =============================================================================
+ * File: css/s3.css
+ * Description: "Magazyn danych" (S3 storage): layout of its lists, files,
+ * keys and windows. Cards, value rows and window errors come from
+ * tentabus.css, which the screens share; only --tf-* tokens here.
+ * ========================================================================== */
+
+/* Secondary text has to reach 4.5:1 on cards and windows; --tf-text-3 alone does not.
+   The mix is made on the root and handed to its children, because a token cannot refer to itself. */
+.s3-root, .s3-window { --s3-text-3: color-mix(in srgb, var(--tf-text-3), var(--tf-text-2)); }
+.s3-root > *, .s3-window > * { --tf-text-3: var(--s3-text-3); }
+
+.s3p .page-header { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.s3p .page-header h1 { margin: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.s3p .page-header h1:focus:not(:focus-visible) { outline: none; }
+/* Focus comes back here when the button that opened a window is gone: a keyboard user sees where they are. */
+.s3p .page-header h1:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 4px; border-radius: 4px; }
+.s3p .page-header h1 .icon { width: 20px; height: 20px; }
+.s3p .page-header .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.s3p .page-header .actions { flex-wrap: wrap; flex-shrink: 0; }
+.s3p .page-header .actions .s3p-why { flex-basis: 100%; margin-top: 0; }
+.s3p .tb-panel tf-tabs { display: block; margin-bottom: 18px; }
+.s3p [data-f="notice"] > * { margin-bottom: 14px; }
+.s3p .section-card { padding: 18px 20px; }
+.s3p .section-card-head { margin-bottom: 10px; }
+.s3p .section-card-head .title { font-size: 15px; }
+
+.s3p-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.s3p-bar tf-searchbox { flex: 1 1 240px; max-width: 340px; }
+.s3p-bar .s3p-space { flex: 1; }
+.s3-switch { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--tf-text-2); }
+.s3p-loading { display: flex; align-items: center; gap: 12px; padding: 28px 4px; font-size: 13px; color: var(--tf-text-2); }
+.s3p-warning { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--tf-warning) 50%, transparent); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; }
+.s3p-warning .icon { flex-shrink: 0; color: var(--tf-warning); }
+/* An error on the page itself, not in a window: drawn like the one in a window, the icon beside the words. */
+.s3p .tb-window-error { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--tf-danger); border-radius: var(--tf-radius-sm); background: var(--tf-bg-2); color: var(--tf-text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.s3p .tb-window-error .icon { width: 15px; height: 15px; flex-shrink: 0; color: var(--tf-danger); margin-top: 2px; }
+/* "Somebody was first": nothing failed, a change waits for the person, so it is drawn as a warning, not an error. */
+.s3p-met { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--tf-warning) 60%, transparent); border-radius: var(--tf-radius-sm); background: var(--tf-bg-2); color: var(--tf-text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.s3p-met > .icon { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; color: var(--tf-warning); }
+.s3p-met > .stack, .s3-window .s3p-met > .stack { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; }
+.s3p-met-list { margin: 4px 0 0; padding-left: 18px; }
+.s3p-met-list li + li { margin-top: 2px; }
+.s3p-met tf-radio-group { margin-top: 8px; }
+.s3p-met .field { margin: 0; }
+.s3p-met .s3-tech code { white-space: pre-wrap; }
+/* Why a button cannot be pressed, as text: a phone has no tooltip. */
+.s3p-why { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--tf-text-2); }
+.s3p [data-role="warnings"] { display: flex; flex-direction: column; gap: 8px; }
+.s3p [data-role="warnings"]:empty, .s3p [data-role="sends"]:empty { display: none; }
+
+.s3p-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.s3p-two.is-file { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 1000px) { .s3p-two, .s3p-two.is-file { grid-template-columns: minmax(0, 1fr); } }
+
+/* Rows of a short list: a name, a line under it, one thing at the end. A row that opens a page is a link. */
+.s3p-list, .s3p-sends { display: flex; flex-direction: column; }
+.s3p-item { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--tf-border); color: inherit; text-decoration: none; }
+a.s3p-item:hover .s3p-name { color: var(--tf-accent-2); }
+a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset: 2px; border-radius: var(--tf-radius-sm); }
+.s3p-item > .icon, .s3-window .s3p-item > .icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--tf-text-3); }
+.s3p-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.s3p-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.s3p-sub { font-size: 12px; line-height: 1.45; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.s3p .section-card > .s3p-list { margin-bottom: -10px; }
+.s3p .section-card > .s3p-list:first-child .s3p-item:first-child { border-top: 0; }
+
+/* Files on their way to the bucket, above the list they will join. */
+.s3p-sends { gap: 8px; }
+.s3p-send { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-bg-2); }
+.s3p-send > .icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--tf-accent-2); }
+.s3p-send > .icon.is-err { color: var(--tf-danger); }
+.s3p-send > .icon.is-warn { color: var(--tf-warning); }
+.s3p-send tf-progress-bar { display: block; margin-top: 4px; }
+.s3p-send .s3p-act { flex-shrink: 0; align-items: center; }
+/* The whole page takes dropped files, so the whole page answers. */
+.s3p.is-dropping [data-f="body"] { outline: 2px dashed var(--tf-accent-2); outline-offset: 8px; border-radius: var(--tf-radius-sm); }
+.s3p-pager { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 13px; color: var(--tf-text-2); }
+
+/* Label - value - one button. */
+.s3p .tb-vrow { padding: 13px 0; }
+.s3p .section-card > .tb-vrows:first-child { margin-top: -10px; }
+.s3p .section-card > .tb-vrows:last-child { margin-bottom: -10px; }
+.s3p .tb-vr-label { font-size: 13px; }
+.s3p .tb-vr-value { font-weight: 600; overflow-wrap: anywhere; }
+.s3p .tb-vr-hint { font-size: 12px; color: var(--tf-text-2); }
+.s3p .tb-vr-value:has(tf-progress-bar) + .tb-vr-hint { margin-top: 8px; }
+.s3p .tb-vr-action { display: flex; flex-wrap: wrap; gap: 6px; }
+.s3p .tb-vrows + tf-disclosure { margin-top: 14px; }
+.s3p .tb-vr-value tf-progress-bar { display: block; max-width: 320px; margin-top: 8px; }
+.s3p-tag { display: inline-block; padding: 2px 8px; margin: 0 6px 4px 0; border: 1px solid var(--tf-border); border-radius: 999px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.s3p-text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--tf-text-2); max-width: 680px; overflow-wrap: anywhere; }
+.s3p-text.s3p-intro { margin-bottom: 14px; }
+.s3p-text b { color: var(--tf-text); }
+.s3p-link { color: var(--tf-accent-2); }
+.s3p .section-card > .s3p-text + *, .s3p .section-card > * + .s3p-act, .tb-window-error .s3p-act { margin-top: 14px; }
+.s3p-act { display: flex; flex-wrap: wrap; gap: 8px; }
+.s3p-hint { font-size: 12px; line-height: 1.5; color: var(--tf-text-2); }
+.s3p-hint:empty { display: none; }
+.s3p-hint.is-warn { color: var(--tf-warning); }
+.s3p-hint.is-err { color: var(--tf-danger); }
+/* A name shown to the letter: a space in it counts. */
+.s3p-exact { white-space: pre-wrap; overflow-wrap: anywhere; }
+.s3p .s3-dz { display: flex; flex-direction: column; gap: 12px; }
+.s3-root tf-disclosure, .s3-window tf-disclosure { display: block; margin-top: 10px; }
+.s3-tech { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--tf-radius-sm); background: var(--tf-bg-2); }
+.s3-tech code { flex: 1; min-width: 0; font-family: var(--tf-font-mono, monospace); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tf-text-2); }
+
+/* A setting that is on or off, with what it needs under it. */
+.s3p-set { display: flex; align-items: flex-start; gap: 14px; }
+.s3p-set > tf-toggle { margin-top: 1px; flex-shrink: 0; }
+.s3p-set > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.s3p .s3p-set .s3p-name { font-size: 15px; }
+.s3p-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--tf-text-2); }
+.s3p-line tf-input { width: 84px; }
+.s3p-line tf-select { width: 130px; }
+.s3p-line .tf-input-wrap, .s3p-line .tf-field { margin: 0; }
+.s3p tf-radio-group, .s3-window tf-radio-group { display: flex; flex-direction: column; gap: 10px; }
+.s3p .tf-radio__hint, .s3-window .tf-radio__hint { font-size: 12px; }
+
+/* One file. */
+.s3p-lockline { display: inline-flex; align-items: center; gap: 7px; color: var(--tf-text); }
+.s3p-lockline .icon { width: 14px; height: 14px; color: var(--tf-warning); }
+.s3p-path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; }
+.s3p-path a { color: var(--tf-text-2); text-decoration: none; overflow-wrap: anywhere; }
+.s3p-path a:hover { color: var(--tf-accent-2); }
+.s3p-path b { overflow-wrap: anywhere; min-width: 0; }
+.s3p-path .icon { width: 12px; height: 12px; color: var(--tf-text-3); }
+.s3-preview { display: flex; justify-content: center; align-items: center; min-height: 260px; padding: 16px; border-radius: var(--tf-radius-sm); background: var(--tf-bg); }
+.s3-preview img { display: block; max-width: 100%; max-height: 480px; }
+.s3p-no-preview { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; color: var(--tf-text-2); }
+.s3p-no-preview .icon { width: 40px; height: 40px; color: var(--tf-text-3); }
+
+/* Windows. */
+.s3p .s3p-set .stack:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
+.s3-window .stack { display: flex; flex-direction: column; gap: 16px; }
+.s3-window [hidden] { display: none !important; }
+.s3-window [data-role="busy"] { padding: 0 4px; }
+.s3-window .stack > [data-role]:empty { display: none; }
+.s3-window [data-role="met"] .tb-window-error { margin-top: 0; }
+.s3-window [data-role="place-field"] { display: flex; flex-direction: column; gap: 14px; }
+.s3-window .s3p-hint { margin-top: 6px; }
+.s3-window .s3p-set .s3p-name { font-size: 13px; }
+.s3-window .s3p-set > div { gap: 8px; }
+.s3-window .s3p-set > div > div:empty { display: none; }
+.s3-window tf-disclosure .tf-disclosure__body { display: flex; flex-direction: column; gap: 16px; padding-top: 12px; }
+.s3-window .tf-segmented { width: 100%; }
+.s3-window .tf-seg-opt { flex: 1; justify-content: center; }
+.s3-window tf-segmented + tf-combobox { display: block; margin-top: 10px; }
+.s3-window .s3p-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3-window .s3p-limit { display: flex; flex-direction: column; gap: 10px; }
+.s3-window .s3p-limit + .s3p-limit { padding-top: 14px; border-top: 1px solid var(--tf-border); }
+.s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3-window .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.s3-window .s3p-wait .icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--tf-text-3); }
+.s3-window .s3p-wait.is-ok { border-color: color-mix(in srgb, var(--tf-success) 50%, transparent); }
+.s3-window .s3p-wait.is-ok .icon { color: var(--tf-success); }
+.s3-window tf-choice-card .tf-choice-card__desc { font-size: 12px; }
+/* The footer fills the window, so a button that belongs to the left side can stay there. */
+.s3-window [slot="footer"] { flex: 1; }
+.s3-window [slot="footer"] .s3-spacer { flex: 1; }
+/* A name to retype may be 63 characters of a bucket or a long file name: it wraps instead of leaving the window. */
+.s3-window .tb-retype-name { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  .s3p { padding-bottom: 24px; }
+  .s3p-bar tf-searchbox { max-width: none; flex-basis: 100%; }
+  .s3p .page-header h1 { font-size: 19px; }
+  .s3p .tb-panel tf-tabs .tf-tab { padding-left: 7px; padding-right: 7px; }
+  .s3p .tb-panel tf-tabs .tf-tabs-underline { padding: 0; gap: 2px; justify-content: space-between; }
+  .s3p-send { flex-wrap: wrap; }
+  .s3p-send .s3p-main { flex: 1 1 60%; }
+  /* A choice with an explanation: the explanation goes under its label. */
+  .s3p .tf-radio-label, .s3-window .tf-radio-label { flex-wrap: wrap; }
+  .s3p .tf-radio-text, .s3-window .tf-radio-text { flex: 1; }
+  .s3p .tf-radio__hint, .s3-window .tf-radio__hint { flex: 0 0 100%; padding-left: 28px; margin-top: -4px; }
+  .s3p .tb-vrow:has(> .tb-vr-action) { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; }
+  .s3p .tb-vrow > .tb-vr-label, .s3p .tb-vrow > .tb-vr-label + div { grid-column: 1; }
+  .s3p .tb-vrow > .tb-vr-action { grid-column: 2; grid-row: 1 / span 2; }
+  .s3-window [slot="footer"] { flex-wrap: wrap; }
+  .s3-window .s3p-copy.is-wide { grid-template-columns: minmax(0, 1fr); }
+  .s3-window [slot="footer"] > tf-button { flex: 0 1 auto; }
+}
+
+/* A finger needs 44 px: buttons, and the "×" that empties a field (the close button of a window is sized in ui.js, inside its shadow). */
+@media (max-width: 767px), (pointer: coarse) {
+  .s3p .tf-btn, .s3-window .tf-btn { min-height: 44px; min-width: 44px; }
+  .s3-window .tf-combobox-clear::after, .s3p .tf-combobox-clear::after { content: ''; position: absolute; inset: -10px; }
+}

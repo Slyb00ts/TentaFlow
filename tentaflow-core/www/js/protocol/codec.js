@@ -11444,6 +11444,187 @@ export const encode = {
   },
 
   // ===========================================================================
+  // Magazyn danych (S3) - MessageBody::S3Body. Every request names its
+  // instance (`instanceId`) and goes to the node the page talks to; that node
+  // passes a bucket's request on to the node that keeps it. The fields are the
+  // wire's own, in camelCase.
+  // ===========================================================================
+
+  // ----- Buckets -----
+  // wire: S3Body::BucketListRequest
+  s3BucketListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketDeleteRequest
+  s3BucketDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketQuotaSetRequest
+  s3BucketQuotaSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketQuotaSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SpaceTemplateListRequest
+  s3SpaceTemplateListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SpaceTemplateListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SpaceCreateRequest
+  s3SpaceCreateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SpaceCreateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketPolicySetRequest
+  s3BucketPolicySetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketPolicySetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketSecurityGetRequest
+  s3BucketSecurityGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketSecurityGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketEventsGetRequest
+  s3BucketEventsGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketEventsGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::AclListRequest
+  s3AclListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3AclListRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Nodes and connection -----
+  // wire: S3Body::NodeStatusRequest
+  s3NodeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3NodeStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::HostListRequest
+  s3HostListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3HostListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::InstanceOverviewRequest
+  s3InstanceOverviewRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3InstanceOverviewRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::CertificateGetRequest
+  s3CertificateGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3CertificateGetRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Keys -----
+  // wire: S3Body::KeyListRequest
+  s3KeyListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyCreateRequest
+  s3KeyCreateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyCreateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyRotateRequest
+  s3KeyRotateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyRotateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeySetStatusRequest
+  s3KeySetStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeySetStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyDeleteRequest
+  s3KeyDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyRightsRequest
+  s3KeyRightsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyRightsRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Files -----
+  // wire: S3Body::ObjectListRequest
+  s3ObjectListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectVersionListRequest
+  s3ObjectVersionListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectVersionListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectHeadRequest
+  s3ObjectHeadRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectHeadRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPresignRequest
+  s3ObjectPresignRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPresignRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDeleteRequest
+  s3ObjectDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectRestoreRequest
+  s3ObjectRestoreRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectRestoreRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPurgeRequest
+  s3ObjectPurgeRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPurgeRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPurgeStatusRequest
+  s3ObjectPurgeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPurgeStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectRetentionSetRequest
+  s3ObjectRetentionSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectRetentionSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectLegalHoldSetRequest
+  s3ObjectLegalHoldSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectLegalHoldSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectTagsSetRequest
+  s3ObjectTagsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectTagsSetRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Rights and the settings of a bucket -----
+  // wire: S3Body::BucketRightsRequest
+  s3BucketRightsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketRightsRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SharedBucketListRequest
+  s3SharedBucketListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SharedBucketListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketConfigGetRequest
+  s3BucketConfigGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketConfigGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketVersioningSetRequest
+  s3BucketVersioningSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketVersioningSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketLockSetRequest
+  s3BucketLockSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketLockSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketCleanupSetRequest
+  s3BucketCleanupSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketCleanupSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketCorsSetRequest
+  s3BucketCorsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketCorsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketTagsSetRequest
+  s3BucketTagsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketTagsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketAccessGetRequest
+  s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketAccessSetRequest
+  s3BucketAccessSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SubjectFindRequest
+  s3SubjectFindRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SubjectFindRequest, payload, correlationId, sequence);
+  },
+
+  // ===========================================================================
   // TentaNas - MessageBody::TentaNasBody. Every request except NodesList is
   // forwarded to the node picked in the header (`targetNodeId`), the fields
   // are the wire's snake_case; `sudoPassword` rides the encrypted mesh in the
@@ -13904,6 +14085,20 @@ function csPropertyChanges(value) {
     value: csText(c.value),
     inherit: Boolean(c.inherit),
   }));
+}
+
+/** The S3 messages carry no map with keys of its own, so every key of a payload is a field name. */
+function s3Fields(value) {
+  if (Array.isArray(value)) return value.map(s3Fields);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .map(([k, v]) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), s3Fields(v)]));
+}
+
+function s3Frame(encodeRequest, payload, correlationId, sequence) {
+  assertReady();
+  const body = encodeRequest(JSON.stringify(s3Fields(payload)));
+  return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
 
 function assertReady() {
