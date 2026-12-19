@@ -52,7 +52,19 @@ export function createMemory(now = Date.now) {
 
 export function createApi(instanceId) {
   if (!instanceId) throw new Error('s3: a request needs an instance');
-  const ask = (name, fields = {}, options) => ApiBinary.action(`s3${name}Request`, { instanceId, ...fields }, options);
+  const send = (name, fields = {}, options) => ApiBinary.action(`s3${name}Request`, { instanceId, ...fields }, options);
+  /** A question that changes nothing. Without an answer nothing is in doubt, as it is after a change. */
+  async function ask(...question) {
+    try {
+      return await send(...question);
+    } catch (err) {
+      if (err?.reason?.params?.outcome) {
+        const { outcome, ...params } = err.reason.params;
+        err.reason = { ...err.reason, params };
+      }
+      throw err;
+    }
+  }
   const memory = createMemory();
   return {
     instanceId,
@@ -92,8 +104,11 @@ export function createApi(instanceId) {
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,
     }),
+    /** What a deletion for good would take now, and what would stay. */
+    purgePlan: (fields) => ask('ObjectPurge', { ...fields, dryRun: true, confirm: '', plan: null }, SLOW),
+    /** A change. */
     async slow(name, fields) {
-      const answer = await ask(name, fields, SLOW);
+      const answer = await send(name, fields, SLOW);
       memory.learn(name, fields, answer);
       return answer;
     },

@@ -114,6 +114,55 @@ test('B4: the end of a deletion for good says what really went and what stayed',
   assert.ok(button('purge').hasAttribute('disabled'), 'there is nothing to agree to');
 });
 
+test('a file of many versions is looked through under an open window, which can be closed', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  const slow = store.hold('s3ObjectPurgeRequest');
+  await click('purge');
+  assert.match(said(), /Wczytuję/);
+  assert.ok(button('purge').hasAttribute('disabled'));
+  await click('cancel');
+  assert.equal(Boolean(top()), false);
+  await slow.release();
+  assert.equal(Boolean(top()), false, 'the late answer opens nothing');
+  await click('purge');
+  assert.match(said(), /Zniknie na stałe\. .*Aby potwierdzić/);
+});
+
+test('a node that does not answer leaves a change in doubt, and a question not', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  const silent = { code: 'node_unreachable', params: { name: 'vm-s3-2', outcome: 'unknown' } };
+  store.refuseNext('s3ObjectPurgeRequest', silent);
+  await click('purge');
+  assert.match(said(), /vm-s3-2 nie odpowiada/);
+  assert.doesNotMatch(said(), /Nie wiadomo, czy zmiana doszła/);
+  assert.equal(has('purge'), false);
+  await click('cancel');
+  await click('purge');
+  await type('retype', 'wynik.txt');
+  store.refuseNext('s3ObjectPurgeRequest', silent);
+  await click('purge');
+  assert.match(said(), /Nie wiadomo, czy zmiana doszła/);
+});
+
+test('a change that takes long says so in its window', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('remove');
+  const slow = store.hold('s3ObjectDeleteRequest');
+  await click('delete');
+  await quiet(20);
+  assert.match(said(), /To jeszcze trwa/);
+  await slow.release();
+  assert.equal(Boolean(top()), false);
+});
+
 test('B4: one version taken away is not the whole file', async () => {
   store.bucket('b', { versioning: 'enabled' });
   const old = store.put('b', KEY, 'one');

@@ -4,7 +4,7 @@ import { T, endOfDay, fmtDay, fmtWhen, isoDay } from '/js/modules/s3/format.js';
 import { errorText, reasonCode } from '/js/modules/s3/errors.js';
 import { restoreDays } from '/js/modules/s3/cleanup-model.js';
 import { allowedAt, guardOf } from '/js/modules/s3/rights.js';
-import { btn, cancelBtn, check, closeBtn, common, copyText, dateField, hint, input, openWindow, retype, retyped, seg, setting, spacer, text, toggle } from '/js/modules/s3/ui.js';
+import { btn, cancelBtn, check, closeBtn, common, copyText, dateField, hint, input, loading, openWindow, retype, retyped, seg, setting, spacer, text, toggle } from '/js/modules/s3/ui.js';
 
 const DAY_SECS = 86_400;
 const LINK_SECS = { '1h': 3600, '1d': DAY_SECS, '7d': 7 * DAY_SECS };
@@ -189,10 +189,10 @@ function keptText(answer, tense) {
  * The end says what really happened. `onDone`: nothing of it is left;
  * `onLeft(message)`: something is.
  */
-export async function openPurge({ ctx, api, bucket, key, name, versionIds, onDone, onLeft }) {
+export function openPurge({ ctx, api, bucket, key, name, versionIds, onDone, onLeft }) {
   const one = versionIds.length > 0;
-  const ask = (bypassGovernance) => api.slow('ObjectPurge', { bucket: bucket.name, key, versionIds, bypassGovernance, dryRun: true, confirm: '', plan: null });
-  let plan = await ask(false);
+  const ask = (bypassGovernance) => api.purgePlan({ bucket: bucket.name, key, versionIds, bypassGovernance });
+  let plan = null;
   let timer = null;
   /** What to say when the window is closed before the work has ended. */
   let closing = '';
@@ -243,15 +243,12 @@ export async function openPurge({ ctx, api, bucket, key, name, versionIds, onDon
     }, LOOK_MS);
   }
 
-  const offer = allowedAt(bucket.rights.bypass_governance, key) && plan.kept.some((k) => k.reason.code === 'retention' && k.reason.params?.mode !== 'COMPLIANCE');
-  openWindow({
+  const offer = () => allowedAt(bucket.rights.bypass_governance, key) && plan.kept.some((k) => k.reason.code === 'retention' && k.reason.params?.mode !== 'COMPLIANCE');
+  const opened = openWindow({
     title: T(one ? 'purge.title_version' : 'purge.title'), subtitle: name, icon: 'trash', width: 500,
-    body: `<div class="stack" data-role="says">${says()}</div>${offer ? check('bypass', T('purge.bypass')) : ''}${retype(name)}`,
+    body: loading(),
     footer: cancelBtn() + btn(T('file.purge'), { variant: 'danger', act: 'purge', main: true }),
-    ready: (w) => (removed() > 0 || onlyMark()) && retyped(w, name),
-    wire(w) {
-      w.role('bypass')?.addEventListener('change', () => w.run(async () => show(w, await ask(bypass(w)))));
-    },
+    ready: (w) => plan !== null && (removed() > 0 || onlyMark()) && retyped(w, name),
     onClosed() { clearTimeout(timer); if (closing) onLeft(closing); },
     on: {
       async purge(w) {
@@ -268,5 +265,18 @@ export async function openPurge({ ctx, api, bucket, key, name, versionIds, onDon
         follow(w, answer);
       },
     },
+  });
+  // A file of many versions takes a while to look through, and the window can be closed meanwhile.
+  ask(false).then((first) => {
+    if (!opened.open) return;
+    plan = first;
+    opened.content(`<div class="stack" data-role="says">${says()}</div>${offer() ? check('bypass', T('purge.bypass')) : ''}${retype(name)}`);
+    opened.role('bypass')?.addEventListener('change', () => opened.run(async () => show(opened, await ask(bypass(opened)))));
+    opened.el.focusFirst?.();
+  }, (err) => {
+    if (!opened.open) return;
+    opened.content('');
+    opened.footer(closeBtn());
+    opened.error(err);
   });
 }

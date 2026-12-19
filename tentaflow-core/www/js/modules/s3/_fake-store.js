@@ -204,8 +204,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
     log.push([kind, structuredClone(payload)]);
     const gate = gates.find((g) => g.kind === kind && !g.taken);
     if (!answers[kind]) throw new Error(`the fake store has no ${kind}`);
-    let answer; let refusal;
-    try { answer = structuredClone(answers[kind](payload)); } catch (err) { refusal = err; }
+    let answer; let refusal = gate?.reason ? Object.assign(new Error('raw'), { reason: gate.reason }) : null;
+    if (!refusal) try { answer = structuredClone(answers[kind](payload)); } catch (err) { refusal = err; }
     if (gate) { gate.taken = true; await gate.wait; }
     if (refusal) throw refusal;
     return answer;
@@ -264,6 +264,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
       gates.push(gate);
       return gate;
     },
+    /** Refuses the next question of that kind, and does nothing of it. */
+    refuseNext(kind, reason) { gates.push({ kind, reason, taken: false, wait: null }); },
     asked: (kind) => log.filter(([k]) => k === kind).map(([, p]) => p),
   };
   Object.assign(sending, { store, wait: null });
