@@ -22436,7 +22436,8 @@
     "state": {
       "ok": "works",
       "full": "running out of space",
-      "off": "access is blocked"
+      "off": "access is blocked",
+      "silent": "node does not answer"
     },
     "size": {
       "used_of": "{used} of {limit}",
@@ -22512,7 +22513,7 @@
       "name_hint": "Lowercase letters, digits and hyphens. The name cannot be changed later.",
       "name_wrong": "From 3 to 63 characters: lowercase letters, digits and hyphens. It starts and ends with a letter or a digit.",
       "who": "Who has access",
-      "who_hint": "Read and write. You add programs in a moment.",
+      "who_hint": "The group can download, send, replace and delete files. You will add programs in a moment.",
       "who_hint_admin": "Only a platform administrator sees groups here. You can add access later in the bucket.",
       "only_me": "only me for now",
       "node": "Node",
@@ -22524,7 +22525,8 @@
       "owner": "Owner",
       "owner_me": "me",
       "owner_program": "{name} (program)",
-      "owned_by": "Owner: {name}"
+      "owned_by": "Owner: {name}",
+      "node_free": "{name}, {size} free"
     },
     "ready": {
       "title": "Bucket {name} is ready",
@@ -22532,8 +22534,8 @@
       "next": "Next step",
       "program": "Connect a program",
       "program_text": "For example a PACS or a backup program. It gets a key of its own.",
-      "files": "Send files",
-      "files_text": "From this computer, straight from the browser."
+      "files": "Go to the files",
+      "files_text": "You can send them from this computer, straight from the browser."
     },
     "limit": {
       "room": "Space limit",
@@ -22545,7 +22547,8 @@
       "below": "This is less than is already used. The bucket will stop taking files at once.",
       "wrong": "Type a number, for example 50 or 0.5.",
       "saved": "Limit changed.",
-      "untold": "Only an administrator of the storage sees the limit."
+      "untold": "Only an administrator of the storage sees the limit.",
+      "free": "Node {name} still has {size} of free space."
     },
     "lock": {
       "title": "Ban on deletion",
@@ -22553,11 +22556,10 @@
       "years": "{n} {n|year|years}",
       "days": "{n} {n|day|days}",
       "new_for": "for {select} from sending",
-      "new_hint": "Files already sent keep the ban, even if you turn it off later.",
+      "new_hint": "Files already sent keep the ban, even if you turn it off later. Once the ban is on, previous versions can no longer be turned off.",
       "line": "A new file cannot be deleted for {select}",
       "governance": "A person with full rights can delete it earlier",
       "compliance": "Nobody can delete it earlier",
-      "compliance_hint": "COMPLIANCE, only in an archive without personal data",
       "sent_keep": "Files already sent keep their date, even if you change something here.",
       "off_text": "New files can be deleted at once.",
       "ask_title": "Turn on the ban on deletion?",
@@ -22630,13 +22632,12 @@
       "checking": "checking whether there is such a file already",
       "finishing": "finishing",
       "sent_of": "sent {sent} of {size}",
-      "cancel": "Cancel sending",
-      "cancel_what": "Cancel sending: {name}",
+      "cancel": "Stop",
+      "cancel_what": "Stop sending: {name}",
       "forget": "Remove from the list",
       "forget_what": "Remove from the list: {name}",
       "again": "Go on sending",
-      "exists": "There is such a file here already. The old one will stay as a previous version.",
-      "exists_forever": "There is such a file here already. The old one will be gone for good.",
+      "exists": "This file is already here ({when}, {size}).",
       "replace": "Replace",
       "skip": "Skip",
       "replace_all": "Replace all ({n})",
@@ -22644,7 +22645,13 @@
       "more": "and {n} more {n|file|files}",
       "done": "{n} {n|file|files} sent.",
       "done_one": "File {name} sent.",
-      "no_folders": "{n|Folder|Folders} skipped: {list}. Drag the files inside instead."
+      "no_folders": "{n|Folder|Folders} skipped: {list}. Drag the files inside instead.",
+      "exists_by": "This file is already here ({who}, {when}, {size}).",
+      "exists_hidden": "This name is already taken, and you may not see what file it is. Rename your file and send it again.",
+      "met": "It appeared while yours was being sent.",
+      "old_stays": "If you replace it, it will stay as a previous version.",
+      "old_goes": "If you replace it, it will be gone for good.",
+      "restarted": "The parts already sent are gone from the storage, so it is being sent from the start."
     },
     "file": {
       "download": "Download",
@@ -22662,7 +22669,8 @@
       "gone_on": "goes away on {day}",
       "locked_first": "Change the protection of the file first",
       "no_preview": "This file cannot be shown here. Download it.",
-      "preview_of": "Preview of the image {name}"
+      "preview_of": "Preview of the image {name}",
+      "remove_version": "Delete this version"
     },
     "gone": {
       "title": "Deleted {when}",
@@ -22679,7 +22687,9 @@
       "week": "7 days",
       "hint": "Anyone who gets it can download the file without signing in. It works until: {when}.",
       "hint_any": "Anyone who gets it can download the file without signing in.",
-      "copy": "Copy link"
+      "copy": "Copy link",
+      "pinned": "The link leads to this version of the file.",
+      "by_name": "If somebody replaces this file, the link will lead to the new one."
     },
     "delete": {
       "title": "Delete the file?",
@@ -22700,7 +22710,17 @@
       "bypass": "Also delete what the ban on deletion protects",
       "done": "File {name} deleted for good.",
       "running": "File {name} is being deleted; this finishes by itself.",
-      "with_version": "It will be gone together with its previous version. This cannot be undone."
+      "with_version": "It will be gone together with its previous version. This cannot be undone.",
+      "only_mark": "Nothing is left of this file. Only the record of its deletion will go.",
+      "nothing": "Nothing will go now.",
+      "left": "{n} {n|version has stayed, because it is protected|versions have stayed, because they are protected}.",
+      "left_until": "{n} {n|version has stayed, because it is protected|versions have stayed, because they are protected} until {day}.",
+      "left_hold": "{n} {n|version has|versions have} stayed because of a legal hold.",
+      "done_part": "{n} {n|version|versions} of the file {name} {n|is|are} gone for good.",
+      "done_none": "Nothing of the file {name} was deleted.",
+      "done_version": "One version of the file {name} is deleted for good.",
+      "so_far": "So far {n} {n|version is|versions are} gone.",
+      "unknown": "It is not known how the deletion of the file {name} ended. Check what is left of it."
     },
     "tags": {
       "title": "Labels",
@@ -22710,7 +22730,10 @@
       "remove": "Remove the label",
       "hint": "At most {n} {n|label|labels}. Do not put patient data here.",
       "no_name": "A label has no name. Type one or remove the row.",
-      "twice": "Two labels have the same name."
+      "twice": "Two labels have the same name.",
+      "met": "Somebody changed the labels while this window was open. Now they are:",
+      "met_none": "There are no labels now.",
+      "met_again": "If you save once more, your list will replace theirs."
     },
     "tech": {
       "type": "Type",
@@ -22728,17 +22751,16 @@
       "add": "Add access",
       "add_do": "Add",
       "change": "Change access",
-      "remove": "Take access away",
+      "remove": "Remove this entry",
       "of_in": "{name} in {bucket}",
       "col_who": "Who",
       "col_what": "What they can do",
       "col_where": "Where",
       "now": "Now: {level}.",
       "now_because": "Now: {level}, because {why}.",
-      "now_folders": "Also the folders: {list}.",
       "not_usable": "Cannot use this storage now: there is no right in the application, or the account is off.",
       "mixed": "Now: {what}. Choose one of the levels to make it simple.",
-      "gone_only_remove": "This account or key no longer exists. You can only take its access away.",
+      "gone_only_remove": "This account or key is gone. You can only remove this entry.",
       "met": "Somebody changed the access while this window was open.",
       "met_again": "Your change is waiting. Save again and it joins theirs.",
       "added": "New entry: {row}.",
@@ -22746,7 +22768,10 @@
       "now_is": "Changed entry: {row}.",
       "added_done": "{name} has access.",
       "saved": "Access changed: {name}.",
-      "removed_done": "Access taken away: {name}."
+      "removed_done": "Entry removed: {name}.",
+      "remove_hint": "After you remove this entry the person may still have access through a group.",
+      "replaces": "Replaces the entry: {row}.",
+      "beside": "There is also a separate entry here: {row}."
     },
     "who": {
       "user": "person",
@@ -22759,7 +22784,6 @@
       "everybody": "Everybody, also without a key",
       "rule": "Access rule",
       "rule_kind": "written in JSON",
-      "refused": "Only a platform administrator sees people and groups here.",
       "tab_user": "Person",
       "tab_group": "Group",
       "tab_key": "Program",
@@ -22768,7 +22792,10 @@
       "pick_key": "Choose a program",
       "no_user": "There are no people yet.",
       "no_group": "There are no groups yet.",
-      "no_key": "No program has a key yet. Make one on the Keys tab."
+      "no_key": "No program has a key yet. Make one on the Keys tab.",
+      "type_name": "Type at least {n} {n|character|characters} of the name or login.",
+      "longer": "There are too many names to show them all. Type more characters.",
+      "not_found": "Nothing matches this name."
     },
     "where": {
       "bucket": "whole bucket",
@@ -22779,7 +22806,9 @@
       "folder_name": "Folder",
       "folder_example": "for example export",
       "folder_wrong": "A folder name cannot have the characters *, ? or ${.",
-      "admin_only": "An administrator of the storage sets access to one folder."
+      "admin_only": "An administrator of the storage sets access to one folder.",
+      "exact": "“{name}”",
+      "saved_as": "It will be saved exactly like this: {name}. Slashes and spaces are part of the name too."
     },
     "grant": {
       "read": "Read",
@@ -22800,8 +22829,7 @@
       "write_only": "write only",
       "listing": "only the list of files",
       "rule": "a rule of its own",
-      "denied": "forbidden: {list}",
-      "in_folders": "{level}, {n|folder|folders} {list}"
+      "denied": "forbidden: {list}"
     },
     "action": {
       "read": "read",
@@ -22832,7 +22860,8 @@
       "count": "{n} {n|rule|rules}",
       "hint": "Rules in the S3 Bucket Policy format. A wrong rule can cut you off from the bucket too. An empty field removes all of them.",
       "saved": "Rules saved.",
-      "theirs": "The rules this person saved"
+      "theirs": "The rules this person saved",
+      "met_again": "If you save once more, your rules will replace theirs. First copy into yours what should stay."
     },
     "repair": {
       "title": "Repair access to {name}",
@@ -22858,7 +22887,14 @@
       "files_field": "Delete complete files after",
       "files_hint": "Every file is gone for good this many days after it was sent. Empty field: never.",
       "files_hint_versions": "Every file is deleted this many days after it was sent and can be restored like any previous version. Empty field: never.",
-      "others_stay": "{n} {n|rule of its own stays|rules of their own stay} unchanged."
+      "others_stay": "{n} {n|rule of its own stays|rules of their own stay} unchanged.",
+      "never": "never",
+      "changed_versions": "Old versions are deleted after: {after}, previously: {before}.",
+      "changed_uploads": "Unfinished uploads are deleted after: {after}, previously: {before}.",
+      "changed_files": "Finished files are deleted after: {after}, previously: {before}.",
+      "changed_others": "The bucket’s own cleanup rules have changed. Now there {n|is|are} {n}.",
+      "met": "Somebody has changed the cleanup of this bucket in the meantime.",
+      "met_again": "Your change is waiting. Save once more and it will be added to theirs."
     },
     "cors": {
       "title": "Access from web pages (CORS)",
@@ -22867,7 +22903,10 @@
       "what": "What these pages can do",
       "read": "download files",
       "write": "download, send and delete files",
-      "many": "This bucket has {n} {n|rule|rules} written by a program. Here you can only look at them."
+      "many": "This bucket has {n} {n|rule|rules} written by a program. Here you can only look at them.",
+      "met": "Somebody changed this access while this window was open. Now it is:",
+      "met_none": "No page has access.",
+      "met_again": "If you save once more, your settings will replace theirs."
     },
     "settings": {
       "advanced": "Advanced",
@@ -22889,7 +22928,8 @@
       "empty": "The bucket is empty, so you can delete it.",
       "not_empty": "Only an empty bucket can be deleted. This one has {count} {n|file|files}.",
       "only_empty": "Only an empty bucket can be deleted.",
-      "done": "Bucket {name} deleted."
+      "done": "Bucket {name} deleted.",
+      "unseen": "Only an empty bucket can be deleted. No files are visible in this one, but old versions of them are still there."
     },
     "keys": {
       "search": "Find a key",
@@ -22920,13 +22960,10 @@
       "nowhere": "Has no access to any bucket",
       "rw_in": "Reads and writes in {list}",
       "r_in": "Reads {list}",
-      "rw_and_r": "Reads and writes in {rw}, reads {r}",
       "folder_rw": "{n|the folder|the folders} {folders} in {bucket}",
       "folder_r": "{n|the folder|the folders} {folders} in {bucket}",
       "many_rw": "Reads and writes in {n} {n|bucket|buckets}",
       "many_r": "Reads {n} {n|bucket|buckets}",
-      "many_both": "Reads and writes in {rw} {rw|bucket|buckets}, reads {r} {r|bucket|buckets}",
-      "only_folders": ", only the {n|folder|folders} {list}",
       "can": "What it can do",
       "used": "Last used",
       "never": "not yet",
@@ -22952,7 +22989,11 @@
       "deleted": "Key {name} deleted.",
       "used_here": "Only use through the node this page talks to is seen here. The key may have been used later through another one.",
       "delete_elsewhere": "The key may have been used later through another node.",
-      "delete_never_here": "Nobody has used it through this node yet, but somebody may have through another."
+      "delete_never_here": "Nobody has used it through this node yet, but somebody may have through another.",
+      "w_in": "Writes in {list}",
+      "many_w": "Writes in {n} {n|bucket|buckets}",
+      "partly": "Some of them only in chosen folders",
+      "delete_twin": "There is another key with this name. You are deleting the one whose identifier ends with {tail}."
     },
     "newkey": {
       "title": "New key",
@@ -22971,13 +23012,17 @@
       "until": "Valid until",
       "until_hint": "An empty field means a key without an end date.",
       "folders": "Only these folders",
-      "folders_all": "all",
-      "folders_hint": "With several buckets type the bucket and the folder, for example results/his.",
-      "folders_wrong": "The marked entry does not say which chosen bucket the folder is in, or has the character * or ?.",
       "addresses": "Only from these addresses",
       "addresses_any": "from any, e.g. 10.20.8.3",
       "admin": "Can change the settings of these buckets",
-      "create": "Can create new buckets"
+      "create": "Can create new buckets",
+      "read_hint": "Allows seeing the list of files and downloading them.",
+      "write_hint": "Also allows sending, replacing and deleting files.",
+      "some_folders": "Only chosen folders",
+      "folders_none": "Choose buckets first.",
+      "folder_in": "Folder in {bucket}",
+      "folder_add": "Add a folder",
+      "folder_remove": "Remove the folder from the list"
     },
     "secret": {
       "title": "Key {name} is ready",
@@ -22987,7 +23032,8 @@
       "secret": "Key password (Secret key)",
       "kept": "The key’s password is kept in a safe place",
       "file": "Download a file",
-      "done": "Done"
+      "done": "Done",
+      "copy_all": "Copy the whole password"
     },
     "unsaved": {
       "title": "The password is not kept",
@@ -23018,12 +23064,11 @@
       "waiting": "Checking the connection.",
       "waiting_file": "Send any file from the program, and you will see here whether it got through.",
       "waiting_any": "Connect from the program, and you will see here whether it worked.",
-      "works": "It works.",
-      "wrote": "The program wrote the file {name} at {time}.",
-      "came": "The program connected at {time}.",
       "see": "See the file",
-      "arrived": "A file got through:",
-      "arrived_text": "{name} at {time}. If this program sent it, the connection works."
+      "used": "The key was used at {time}.",
+      "file_new": "A new file {name} appeared in the bucket {bucket} at {time}.",
+      "file_maybe": "It is not known whether this program sent it.",
+      "waiting_read": "Download any file or their list in the program, and here you will see whether the key worked."
     },
     "rotate": {
       "title": "Exchange key",
@@ -23105,7 +23150,13 @@
       "not_running": "The storage does not run on this node now.",
       "node_unreachable": "Node {name} does not answer. Its buckets are unavailable now.",
       "bucket_unreachable": "This bucket is unavailable now. Try again later.",
-      "internal": "The server could not do this. The details are in the node’s log."
+      "internal": "The server could not do this. The details are in the node’s log.",
+      "object_changed": "Somebody replaced or deleted this file in the meantime, so nothing was done to it. Check what is here now.",
+      "plan_changed": "The versions of this file have changed in the meantime, so nothing was deleted. Check what will go now and confirm again.",
+      "policy_readable": "The access rules of this bucket work again, so nothing was removed.",
+      "cleanup_changed": "Somebody changed the cleanup of this bucket in the meantime. Check the changes and save again.",
+      "tags_changed": "Somebody changed the labels in the meantime. Check the changes and save again.",
+      "cors_changed": "Somebody changed the access from web pages in the meantime. Check the changes and save again."
     },
     "field": {
       "name": "name",
@@ -23122,6 +23173,10 @@
       "date": "date",
       "project": "project",
       "owner": "owner"
+    },
+    "scope": {
+      "folders": "{n|folder|folders} {list}",
+      "except": "except {n|folder|folders} {list}"
     }
   }
 }

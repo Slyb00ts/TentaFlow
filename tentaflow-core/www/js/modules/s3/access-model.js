@@ -17,12 +17,6 @@ const LISTING = ['s3:ListBucket', 's3:ListBucketVersions'];
 const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
 const sameList = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** `eksport/` of "eksport", "/eksport/" or " eksport/2026 "; empty when no folder is named. */
-export function folderPath(typed) {
-  const path = String(typed ?? '').trim().replace(/^\/+|\/+$/g, '');
-  return path ? `${path}/` : '';
-}
-
 /** A folder name a policy pattern cannot hold: `*` and `?` stand for other characters there. */
 export const isPattern = (folder) => /[*?]/.test(folder) || folder.includes('${');
 
@@ -55,29 +49,42 @@ function parsePolicy(text) {
 const principalsOf = (st) => (st.Principal && typeof st.Principal === 'object' && Object.keys(st.Principal).length === 1 ? list(st.Principal.AWS) : []);
 const extraKeys = (st, known) => Object.keys(st).some((k) => !known.includes(k));
 
-/**
- * A statement about folders, as this console writes it: the objects of
- * `folders`, or the listing of them. `null` for any other shape.
- */
+/** What one statement says about folders: the objects of `folders`, or the listing of them. `null` for any other shape. */
 function folderStatement(st, bucket) {
   const who = principalsOf(st);
   if (!who.length || who.includes('*') || extraKeys(st, ['Sid', 'Effect', 'Principal', 'Action', 'Resource', 'Condition'])) return null;
   const actions = list(st.Action);
   const root = `arn:aws:s3:::${bucket}`;
   const folderIn = (pattern) => {
-    const m = /^(.+\/)\*$/.exec(pattern);
+    const m = /^([\s\S]*\/)\*$/.exec(pattern);
     return m && !isPattern(m[1]) ? m[1] : null;
   };
   if (st.Condition === undefined) {
     const folders = list(st.Resource).map((r) => (String(r).startsWith(`${root}/`) ? folderIn(String(r).slice(root.length + 1)) : null));
-    if (!folders.length || folders.includes(null)) return null;
-    return { part: 'objects', who, folders, actions, effect: st.Effect };
+    const level = folderLevel(st.Effect, actions);
+    if (!folders.length || folders.includes(null) || !level) return null;
+    return { part: 'objects', who, folders, level, effect: st.Effect };
   }
   const prefixes = Object.keys(st.Condition).length === 1 && st.Condition.StringLike && Object.keys(st.Condition.StringLike).length === 1
     ? list(st.Condition.StringLike['s3:prefix']) : [];
   const folders = prefixes.map((p) => folderIn(String(p)));
-  if (!folders.length || folders.includes(null) || !sameList(list(st.Resource), [root]) || !actions.every((a) => LISTING.includes(a))) return null;
-  return { part: 'listing', who, folders, actions, effect: st.Effect };
+  if (!folders.length || folders.includes(null) || !sameList(list(st.Resource), [root]) || !actions.length || !actions.every((a) => LISTING.includes(a))) return null;
+  return { part: 'listing', who, folders, effect: st.Effect };
+}
+
+const entryId = (arn, folder, effect) => `${arn}|${folder}|${effect}`;
+const entriesOf = (known) => known.who.flatMap((arn) => known.folders.map((folder) => ({ arn, folder, id: entryId(arn, folder, known.effect) })));
+
+/**
+ * Every statement with what it says about folders, `known: null` for a rule
+ * of its own. The same reading draws the rows and takes one away, so a row
+ * never stands for more than was read into it. A ban on listing is ours only
+ * beside our ban on the files; alone it is somebody's rule.
+ */
+function readStatements(statements, bucket) {
+  const read = statements.map((st) => ({ st, known: folderStatement(st, bucket) }));
+  const banned = new Set(read.filter((x) => x.known?.part === 'objects').flatMap((x) => entriesOf(x.known).map((e) => e.id)));
+  return read.map((x) => (x.known?.part === 'listing' && x.known.effect === 'Deny' && !entriesOf(x.known).every((e) => banned.has(e.id)) ? { ...x, known: null } : x));
 }
 
 /** The level of one person in one folder, or `null` when the actions are none of ours. */
@@ -113,8 +120,8 @@ const statementsFor = (bucket, arn, folder, level) => {
 };
 
 /** One statement without `arn` in `folder`; what it says about others, or about their other folders, stays. */
-function without(st, known, arn, folder) {
-  if (!known || !known.who.includes(arn) || !known.folders.includes(folder)) return [st];
+function without({ st, known }, { arn, folder, effect }) {
+  if (!known || known.effect !== effect || !known.who.includes(arn) || !known.folders.includes(folder)) return [st];
   const pattern = (f) => (known.part === 'objects' ? String(list(st.Resource)[0]).slice(0, -known.folders[0].length - 1) + f : f);
   const limited = (folders) => {
     const all = folders.map((f) => `${pattern(f)}*`);
@@ -131,12 +138,13 @@ function without(st, known, arn, folder) {
 // ---- both together --------------------------------------------------------------
 
 /**
- * The rows of "Dostęp": `{ id, kind, type, subjectId, arn, name, members,
- * level, allow, deny, folder, owner }`. `kind` is `grant` (the whole bucket),
- * `folder`, or `rule` (a statement of another shape, with its JSON).
- * `known({ type, name })` gives the name of a principal as a person knows it.
+ * The rows of "Dostęp": `{ id, kind, type, subjectId, login, arn, name,
+ * members, level, allow, deny, folder, effect }`. `kind` is `owner`, `grant`
+ * (the whole bucket), `folder`, or `rule` (a statement of another shape, with
+ * its JSON). A permission and a ban for the same folder are two rows: they
+ * are two entries, and each can be taken away alone.
  */
-export function accessRows(access, bucket, known = () => null) {
+export function accessRows(access, bucket) {
   const rows = [];
   const named = new Map((access.names || []).map((n) => [`${n.subjectType}:${n.subjectId}`, n]));
   const bySubject = new Map();
@@ -152,20 +160,15 @@ export function accessRows(access, bucket, known = () => null) {
     const level = levelOf(grants);
     if (id === ownerGrants && level.level !== 'deny' && level.level !== 'mixed') continue;
     const n = named.get(id);
-    rows.push({ id, kind: 'grant', type: grants[0].subjectType, subjectId: grants[0].subjectId, name: n?.name || '', members: n?.members ?? null, folder: null, ...level });
+    rows.push({ id, kind: 'grant', type: grants[0].subjectType, subjectId: grants[0].subjectId, login: n?.login || '', arn: n?.arn || '', name: n?.name || '', members: n?.members ?? null, folder: null, ...level });
   }
   const folders = new Map();
-  parsePolicy(access.policy).statements.forEach((st, index) => {
-    const f = folderStatement(st, bucket);
-    const level = f?.part === 'objects' ? folderLevel(f.effect, f.actions) : null;
-    if (f?.part === 'listing' || level) {
-      for (const arn of f.who) {
-        for (const folder of f.folders) {
-          const id = `${arn}|${folder}`;
-          const at = folders.get(id) || { arn, folder, levels: new Set(), index };
-          if (level) at.levels.add(level);
-          folders.set(id, at);
-        }
+  readStatements(parsePolicy(access.policy).statements, bucket).forEach(({ st, known: f }, index) => {
+    if (f) {
+      for (const { id, arn, folder } of entriesOf(f)) {
+        const at = folders.get(id) || { arn, folder, effect: f.effect, levels: new Set() };
+        if (f.level) at.levels.add(f.level);
+        folders.set(id, at);
       }
       return;
     }
@@ -173,40 +176,48 @@ export function accessRows(access, bucket, known = () => null) {
   });
   for (const [id, f] of folders) {
     const p = principalOf(f.arn);
-    const who = known(p) || {};
-    const levels = [...f.levels];
+    const who = (access.names || []).find((n) => n.arn === f.arn || n.inPolicy?.includes(f.arn));
+    const level = f.effect === 'Deny' ? 'deny' : f.levels.has('write') ? 'write' : f.levels.has('read') ? 'read' : 'listing';
     rows.push({
-      id, kind: 'folder', type: p.type, login: p.name, arn: f.arn, subjectId: who.id || null, name: who.name || p.name, members: who.members ?? null, folder: f.folder,
-      // A refusal beats every permission, as in the check itself.
-      level: levels.includes('deny') ? 'deny' : levels.includes('write') ? 'write' : levels[0] || 'listing',
+      id, kind: 'folder', type: p.type, login: p.name, arn: f.arn, effect: f.effect, subjectId: who?.subjectId || null,
+      name: who?.name || p.name, members: who?.members ?? null, folder: f.folder, level,
     });
   }
   return rows;
 }
 
+/** The rows that speak of `subject` in one place: those a new entry there takes the place of. */
+export const rowsAt = (rows, subject, folder) => rows.filter((r) => (folder ? r.kind === 'folder' && r.folder === folder && r.type === subject.type && (r.subjectId ? r.subjectId === subject.id : r.login === subject.login)
+  : r.kind === 'grant' && r.type === subject.type && r.subjectId === subject.id));
+
 /**
- * The access after one change. `remove` is a row that goes (the one being
- * edited), `put` is `{ subject: { type, id, login }, level, folder }`; either
- * may be absent. Works on whatever was read last, so a change that met
- * somebody else's is simply made again on the new state.
+ * The access after one change. `remove` are the rows that go, `put` is
+ * `{ subject: { type, id, login, arn }, level, folder }`; either may be absent. Of
+ * the policy only what those rows were read from is taken out; the rules a
+ * person sees as rows of their own are not touched. Works on whatever was
+ * read last, so a change that met somebody else's is simply made again on
+ * the new state.
  */
-export function changeAccess(access, bucket, { remove = null, put = null }, org) {
+export function changeAccess(access, bucket, { remove = [], put = null }, org) {
   let grants = access.grants || [];
   const { doc, statements } = parsePolicy(access.policy);
   let next = statements;
   let touched = false;
   const dropGrants = (type, id) => { grants = grants.filter((g) => g.subjectType !== type || g.subjectId !== id); };
-  const dropFolder = (arn, folder) => {
+  const dropFolder = (entry) => {
     touched = true;
-    next = next.flatMap((st) => without(st, folderStatement(st, bucket), arn, folder));
+    next = readStatements(next, bucket).flatMap((x) => without(x, entry));
   };
-  if (remove?.kind === 'folder') dropFolder(remove.arn, remove.folder);
-  else if (remove?.kind === 'grant') dropGrants(remove.type, remove.subjectId);
+  for (const row of remove) {
+    if (row.kind === 'folder') dropFolder(row);
+    else if (row.kind === 'grant') dropGrants(row.type, row.subjectId);
+  }
   if (put?.folder) {
-    const arn = arnOf(org, put.subject);
-    dropFolder(arn, put.folder);
+    const arn = put.subject.arn || arnOf(org, put.subject);
+    dropFolder({ arn, folder: put.folder, effect: put.level === 'deny' ? 'Deny' : 'Allow' });
     next = [...next, ...statementsFor(bucket, arn, put.folder, put.level)];
   } else if (put) {
+    // The list holds one level for one subject in the whole bucket.
     dropGrants(put.subject.type, put.subject.id);
     grants = [...grants, ...grantsOf(put.subject, put.level)];
   }

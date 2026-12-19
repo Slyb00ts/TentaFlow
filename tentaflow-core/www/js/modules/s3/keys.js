@@ -1,10 +1,11 @@
 // ===== File: modules/s3/keys.js - the list of keys =====
 
 import { patchHtml } from '/js/lib/dom-patch.js';
-import { T, fmtList } from '/js/modules/s3/format.js';
+import { T, fmtList, tailOf, twins } from '/js/modules/s3/format.js';
 import { keyNote, keyState, placesOfAnswer, untilText } from '/js/modules/s3/key-model.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
-import { GO, PER_PAGE, btn, chip, emptyState, esc, fillTable, finds, goCell, ico, nameCell, table } from '/js/modules/s3/ui.js';
+import { createReadings } from '/js/modules/s3/snapshot.js';
+import { GO, PER_PAGE, btn, chip, emptyState, esc, fillTable, finds, goCell, nameCell, table, warning } from '/js/modules/s3/ui.js';
 import { escapeAttr } from '/js/utils.js';
 
 /** Who the keys belong to, for their sentences. */
@@ -16,7 +17,7 @@ export async function knownOf(ctx) {
 export const stateOfKey = (key) => { const s = keyState(key); return chip(s.tone, s.text, { dot: true }); };
 
 export function keysPage(ctx) {
-  let alive = true;
+  const readings = createReadings();
   let keys = null;
   let known = null;
   let query = '';
@@ -38,10 +39,12 @@ export function keysPage(ctx) {
       at('search').addEventListener('search', (e) => { query = e.detail.value || ''; page = 1; draw(); });
       at('list').addEventListener('page-change', (e) => { page = e.detail.page; draw(); });
     }
-    patchHtml(at('warnings'), away.length ? `<div class="s3p-warning" role="status">${ico('warning')}<span>${esc(T('keys.away', { list: fmtList(away) }))}</span></div>` : '');
+    patchHtml(at('warnings'), away.length ? warning(T('keys.away', { list: fmtList(away) })) : '');
+    const doubled = twins(keys.map((k) => k.name));
+    const label = (k) => (doubled.has(k.name) ? `${k.name} (${tailOf(k.accessKeyId)})` : k.name);
     const found = keys.filter((k) => finds(query, k.name, note(k), k.accessKeyId)).sort((a, b) => a.name.localeCompare(b.name));
     page = fillTable(at('list'), found.map((k) => ({
-      name: nameCell(k.name, note(k), ctx.href({ access: k.accessKeyId })),
+      name: nameCell(label(k), note(k), ctx.href({ access: k.accessKeyId })),
       until: k.expiresAtMs == null ? esc(untilText(k)) : `<span class="s3p-date" data-before="${escapeAttr(T('key.until_short'))} ">${esc(untilText(k))}</span>`,
       state: stateOfKey(k),
       go: goCell,
@@ -59,7 +62,6 @@ export function keysPage(ctx) {
     asking = true;
     try {
       const answer = await ctx.api.keyRights(ids);
-      if (!alive) return;
       unsure = answer.incomplete || answer.away.length > 0;
       for (const id of ids) { places.set(id, placesOfAnswer(answer, id)); asked.add(id); }
       away = answer.away.filter(Boolean);
@@ -70,17 +72,15 @@ export function keysPage(ctx) {
     } finally {
       asking = false;
     }
-    if (alive) draw();
+    if (readings.open) draw();
   }
 
-  async function load(fresh = false) {
-    const [next, who] = await Promise.all([ctx.api.keys(), known || knownOf(ctx)]);
-    if (!alive) return;
+  const load = (fresh = false) => readings.read(() => Promise.all([ctx.api.keys(), known || knownOf(ctx)]), ([next, who]) => {
     if (fresh || unsure) { asked.clear(); unsure = false; }
     keys = next;
     known = who;
     draw();
-  }
+  });
   const onClick = (e) => { if (e.target.closest?.('[data-act="new-key"]')) openNewKey(ctx); };
 
   return {
@@ -89,14 +89,14 @@ export function keysPage(ctx) {
       ctx.busy();
       ctx.body.addEventListener('click', onClick);
       ctx.changedKeys = () => load(true).catch(() => {});
-      try { await load(); } catch (err) { if (alive) ctx.failed(err); }
+      try { await load(); } catch (err) { ctx.failed(err); }
     },
     async refresh() {
       if (!keys) return;
-      try { await load(); if (alive) ctx.notice(''); } catch (err) { if (alive) ctx.refused(err); }
+      try { if (await load()) ctx.notice(''); } catch (err) { ctx.refused(err); }
     },
     stop() {
-      alive = false;
+      readings.stop();
       ctx.changedKeys = null;
       ctx.body.removeEventListener('click', onClick);
     },

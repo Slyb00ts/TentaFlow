@@ -30,16 +30,20 @@ import '/js/components/tf-table.js';
 
 const PACKAGE_ID = 's3';
 const REFRESH_MS = 15_000;
+/** What a page does to the screen. A page that was left does none of it: its late answers belong to nobody. */
+const ON_SCREEN = new Set(['frame', 'mainFrame', 'draw', 'redraw', 'busy', 'notice', 'refused', 'failed', 'reload', 'go']);
 
 const uploads = createUploads({
   presign: async (item, fields) => (await createApi(item.instanceId).presign(item.bucket, item.key, fields)).links,
-  /** Whether a file of that name is there. Somebody who may only write is not told, and sends. */
+  /** What stands under that name. Somebody who may only write is not told, which is not the same as "nothing". */
   async head(item) {
     try {
-      await createApi(item.instanceId).head(item.bucket, item.key);
-      return true;
+      const { entry } = await createApi(item.instanceId).head(item.bucket, item.key);
+      return { versionId: entry.versionId, etag: entry.etag, when: Number(entry.modifiedAtMs), size: Number(entry.size), by: entry.byName || '' };
     } catch (err) {
-      if (['no_such_key', 'object_deleted', 'access_denied'].includes(reasonCode(err))) return false;
+      const code = reasonCode(err);
+      if (code === 'no_such_key' || code === 'object_deleted') return null;
+      if (code === 'access_denied') return { hidden: true };
       throw err;
     }
   },
@@ -87,7 +91,7 @@ function createShell(root, instance, all) {
   root.innerHTML = FRAME;
   const at = (name) => root.querySelector(`[data-f="${name}"]`);
   const api = createApi(instance.id);
-  const self = { view: null, page: null, alive: true };
+  const self = { view: null, page: null, alive: true, shown: 0 };
   const shared = new Map();
   const once = (key, read) => {
     if (!shared.has(key)) shared.set(key, read().catch((err) => { shared.delete(key); throw err; }));
@@ -124,8 +128,7 @@ function createShell(root, instance, all) {
       if (fresh) shared.delete('store');
       return once('store', async () => {
         const [hosts, overview] = await Promise.all([api.hosts(), api.overview()]);
-        const status = hosts ? await api.ask('NodeStatus').catch(() => null) : null;
-        return { admin: hosts !== null, hosts: hosts || [], addresses: overview.addresses, pathStyle: overview.pathStyle, unreadable: (status?.unreadableSettings || []).map((u) => u.bucket) };
+        return { admin: hosts !== null, hosts: hosts || [], addresses: overview.addresses, pathStyle: overview.pathStyle };
       });
     },
     me: () => once('me', async () => {
@@ -134,8 +137,6 @@ function createShell(root, instance, all) {
     }),
     directory: () => once('directory', readDirectory),
     projects: () => once('projects', readProjects),
-    /** The kind of data of buckets already asked about, by bucket name. */
-    kinds: new Map(),
     /** Buckets opened before, so that a move between their tabs draws at once. */
     buckets: new Map(),
     /** Set while a window shows what cannot be shown again; asks before the page is left. */
@@ -207,6 +208,9 @@ function createShell(root, instance, all) {
     return leave;
   }
 
+  /** The context of one page: it stops reaching the screen when another page takes its place. */
+  const contextOf = (current) => new Proxy(ctx, { get: (all, name) => (ON_SCREEN.has(name) && !current() ? () => false : all[name]) });
+
   function show(view) {
     const moved = self.view && !(self.view.bucket && self.view.bucket === view.bucket && self.view.section !== view.section);
     self.page?.stop?.();
@@ -214,7 +218,9 @@ function createShell(root, instance, all) {
     self.drawn = null;
     ctx.notice('');
     const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
-    self.page = make(ctx, view);
+    self.shown += 1;
+    const mine = self.shown;
+    self.page = make(contextOf(() => self.alive && mine === self.shown), view);
     self.page.start();
     // A reader of the screen hears where they are; a click on a tab stays on the tab.
     if (moved && view.bucket) at('title').focus({ preventScroll: true });

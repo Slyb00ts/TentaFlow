@@ -24,6 +24,25 @@ export function cleanupOf(rules) {
   };
 }
 
+/**
+ * For how many days a file deleted now can be brought back; `null` when the
+ * rules do not promise one number: none says it, or a narrower one that may
+ * reach this file takes it sooner.
+ */
+export function restoreDays(rules, key) {
+  const days = least(rules, 'noncurrentDays');
+  const sooner = rules.some((r) => r.enabled && r.noncurrentDays != null && r.noncurrentDays < days && key.startsWith(r.prefix || ''));
+  return sooner ? null : days;
+}
+
+/** Which of the settings a person sees differ between two sets of rules: `[{ field, before, after }]`. */
+export function cleanupChanges(before, after) {
+  const [a, b] = [cleanupOf(before), cleanupOf(after)];
+  const own = (rules) => JSON.stringify(rules.filter((r) => !isWhole(r) || r.expireDateMs != null));
+  const days = Object.keys(NEW_ID).filter((f) => a[f] !== b[f]).map((field) => ({ field, before: a[field], after: b[field] }));
+  return own(before) === own(after) ? days : [...days, { field: 'others', before: a.others, after: b.others }];
+}
+
 const NEW_ID = { noncurrentDays: PREVIOUS_ID, abortUploadsDays: UPLOADS_ID, expireDays: EXPIRE_ID };
 
 /** The rules after one of the three days is set for the whole bucket; `null` takes it away. */
@@ -71,15 +90,23 @@ export function draftOf(config) {
   };
 }
 
+/** The form over settings that somebody has changed meanwhile: what was touched here stays, the rest is theirs. */
+export function rebase(before, draft, after) {
+  const [was, now] = [draftOf(before), draftOf(after)];
+  return Object.fromEntries(Object.keys(now).map((f) => [f, draft[f] === was[f] ? now[f] : draft[f]]));
+}
+
 /**
  * What has to be saved, in the order the server takes it: versions before the
- * ban that needs them. Empty when the form says what is already there.
+ * ban that needs them. Empty when the form says what is already there. Rules
+ * are saved with the mark of the ones that were read: no save is made on
+ * rules somebody has changed since.
  */
 export function protectionSteps(config, draft) {
   const was = draftOf(config);
   const steps = [];
   if (draft.versions !== was.versions) steps.push({ part: 'versions', name: 'BucketVersioningSet', fields: { enabled: draft.versions } });
-  if (draft.versions && draft.days !== was.days) steps.push({ part: 'days', name: 'BucketCleanupSet', fields: { rules: withDays(config.cleanup, 'noncurrentDays', parseDays(draft.days)) } });
+  if (draft.versions && draft.days !== was.days) steps.push({ part: 'days', name: 'BucketCleanupSet', fields: { rules: withDays(config.cleanup, 'noncurrentDays', parseDays(draft.days)), revision: config.cleanupRevision } });
   const sameTerm = draft.term === was.term && draft.mode === was.mode;
   if (draft.lock !== was.lock || (draft.lock && !sameTerm)) steps.push({ part: 'lock', name: 'BucketLockSet', fields: { objectLock: true, defaultRetention: draft.lock ? retentionOf(draft) : null } });
   return steps;

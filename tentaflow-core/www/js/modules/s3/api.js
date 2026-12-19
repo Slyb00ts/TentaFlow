@@ -12,40 +12,36 @@ export const PAGE = 200;
 /** How long another node may take to hear of a change. */
 const CATCH_UP_MS = 15_000;
 
+/** The bucket that keeps the store's journal; it has a screen of its own and is nobody's place for files. */
+const isJournal = (b) => b.name.startsWith('tentaflow-audit-');
+
 /**
- * What the node that holds a bucket has just answered about it. This page may
- * talk to another node, which hears of a change a moment later; until then the
- * answer of the change itself is what the page shows.
+ * What a change has just answered about buckets. The list comes from the node
+ * this page talks to, which hears of a change a moment later; until then the
+ * answer of the change stands in the list. It is for the list alone: what is
+ * shown to be changed (settings, access) is always read from the bucket's node.
  */
 export function createMemory(now = Date.now) {
   const told = new Map();
-  const fresh = (of) => (told.get(of)?.until >= now() ? told.get(of).value : undefined);
-  const keep = (of, value) => told.set(of, { value, until: now() + CATCH_UP_MS });
+  const fresh = (name) => (told.get(name)?.until >= now() ? told.get(name).value : undefined);
+  const keep = (name, value) => told.set(name, { value, until: now() + CATCH_UP_MS });
   return {
     learn(name, fields, answer) {
       const bucket = fields.bucket || answer.bucket?.name || fields.name;
-      if (name === 'BucketDelete') for (const of of ['info', 'config', 'access']) keep(`${of}:${bucket}`, null);
+      if (name === 'BucketDelete') keep(bucket, null);
       const info = {};
       if (answer.bucket?.name) {
         // The room taken is read with the list; here it would show for a moment and be gone.
-        const { bytes, objects, ...rest } = answer.bucket;
+        const { bytes, objects, used, ...rest } = answer.bucket;
         Object.assign(info, rest);
       }
-      if (answer.config) {
-        keep(`config:${bucket}`, answer.config);
-        Object.assign(info, { versioning: answer.config.versioning, objectLock: answer.config.objectLock });
-      }
-      if (answer.access) keep(`access:${bucket}`, answer.access);
-      if (Object.keys(info).length) keep(`info:${bucket}`, { ...fresh(`info:${bucket}`), ...info });
+      if (answer.config) Object.assign(info, { versioning: answer.config.versioning, objectLock: answer.config.objectLock });
+      if (Object.keys(info).length) keep(bucket, { ...fresh(bucket), ...info });
     },
-    /** `config` or `access` of a bucket, when a change has just answered with it. */
-    known: (what, bucket) => fresh(`${what}:${bucket}`) || undefined,
-    forget(what, bucket) { told.delete(`${what}:${bucket}`); },
     list(buckets) {
       const out = new Map(buckets.map((b) => [b.name, b]));
-      for (const of of told.keys()) {
-        const value = of.startsWith('info:') ? fresh(of) : undefined;
-        const name = of.slice('info:'.length);
+      for (const name of told.keys()) {
+        const value = fresh(name);
         if (value === null) out.delete(name);
         else if (value && (out.has(name) || value.homeNode)) out.set(name, { ...out.get(name), ...value });
       }
@@ -58,12 +54,21 @@ export function createApi(instanceId) {
   if (!instanceId) throw new Error('s3: a request needs an instance');
   const ask = (name, fields = {}, options) => ApiBinary.action(`s3${name}Request`, { instanceId, ...fields }, options);
   const memory = createMemory();
-  const readAccess = async (bucket) => (await ask('BucketAccessGet', { bucket })).access;
   return {
     instanceId,
     ask,
-    buckets: async () => memory.list((await ask('BucketList')).buckets),
-    shared: () => ask('SharedBucketList'),
+    /** `{ buckets, away }` for an administrator of the store. */
+    async bucketList() {
+      const { buckets, away = [] } = await ask('BucketList');
+      return { buckets: memory.list(buckets).filter((b) => !isJournal(b)), away };
+    },
+    /** The same, with the rights, for anybody else. Who administers a bucket is told its limit and the room it takes. */
+    async shared() {
+      const answer = await ask('SharedBucketList');
+      return { ...answer, buckets: answer.buckets.filter((b) => !isJournal(b)).map(({ admin, ...b }) => ({ ...b, ...(admin ? { quota: admin.quota, projectId: admin.projectId, ...admin.used } : {}) })) };
+    },
+    /** The buckets I may use, whichever of the two lists answers me. */
+    async buckets(admin) { return (await (admin ? this.bucketList() : this.shared())).buckets; },
     /** The hosts, for an administrator of the store; `null` for anybody else: the server decides who that is. */
     async hosts() {
       try {
@@ -76,17 +81,10 @@ export function createApi(instanceId) {
     overview: () => ask('InstanceOverview'),
     /** What I, a person or a key may do in a bucket. */
     rights: (bucket, subjectType = 'me', subjectId = '') => ask('BucketRights', { bucket, subjectType, subjectId }),
-    config: async (bucket) => memory.known('config', bucket) || (await ask('BucketConfigGet', { bucket })).config,
-    access: async (bucket) => memory.known('access', bucket) || readAccess(bucket),
-    /** The access list after somebody else's change: the one of `revision` is known to be old, also when a node still gives it out. */
-    async accessAfter(bucket, revision) {
-      memory.forget('access', bucket);
-      for (let i = 0; ; i += 1) {
-        const access = await readAccess(bucket);
-        if (access.revision !== revision || i >= 10) return access;
-        await new Promise((r) => { setTimeout(r, 500); });
-      }
-    },
+    config: async (bucket) => (await ask('BucketConfigGet', { bucket })).config,
+    access: async (bucket) => (await ask('BucketAccessGet', { bucket })).access,
+    /** People and groups whose name or login has `text` in it, `{ subjects, more }`; the server takes at least two characters. */
+    findSubjects: (text) => ask('SubjectFind', { text }),
     objects: (bucket, fields) => ask('ObjectList', { bucket, prefix: '', view: 'current', cursor: null, limit: PAGE, ...fields }),
     versions: (bucket, key, cursor = null) => ask('ObjectVersionList', { bucket, key, cursor, limit: 100 }),
     head: async (bucket, key, versionId = null) => (await ask('ObjectHead', { bucket, key, versionId })).object,
@@ -99,12 +97,18 @@ export function createApi(instanceId) {
       memory.learn(name, fields, answer);
       return answer;
     },
-    /** Rights of many keys: the server takes a hundred at a time. */
+    /**
+     * Rights of many keys: the server takes a hundred at a time. `used` is when each was last used, as far as the
+     * nodes that answered know.
+     */
     async keyRights(ids) {
-      const out = { keys: new Map(), away: new Map(), incomplete: false };
+      const out = { keys: new Map(), used: new Map(), away: new Map(), incomplete: false };
       for (let i = 0; i < ids.length; i += 100) {
         const part = await ask('KeyRights', { accessKeyIds: ids.slice(i, i + 100) });
-        for (const k of part.keys) out.keys.set(k.accessKeyId, k.buckets);
+        for (const k of part.keys) {
+          out.keys.set(k.accessKeyId, k.buckets);
+          if (k.lastUsedAtMs != null) out.used.set(k.accessKeyId, Number(k.lastUsedAtMs));
+        }
         for (const n of part.away) out.away.set(n.nodeId, n.name);
         out.incomplete ||= part.incomplete;
       }

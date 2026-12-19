@@ -56,16 +56,28 @@ test('a key says whether it works, and when it is about to stop', () => {
 });
 
 test('what a key may do reads as one sentence', () => {
-  const places = K.keyPlaces([{ bucket: 'cmc-his-fhir', read: right(true), write: right(true) }, { bucket: 'lakehouse-bronze', read: right(false, ['his/']), write: right(false, ['his/']) }]);
+  const places = [{ bucket: 'cmc-his-fhir', read: right(true), write: right(true) }, { bucket: 'lakehouse-bronze', read: right(false, ['his/']), write: right(false, ['his/']) }];
   assert.equal(K.placesText(places), 'Czyta i zapisuje w cmc-his-fhir i folderze his w lakehouse-bronze');
-  const reads = (...names) => K.keyPlaces(names.map((bucket) => ({ bucket, read: right(true), write: right(false) })));
+  const reads = (...names) => names.map((bucket) => ({ bucket, read: right(true), write: right(false) }));
   assert.equal(K.placesText(reads('cmc-dicom', 'lakehouse-silver', 'lakehouse-gold')), 'Czyta cmc-dicom, lakehouse-silver i lakehouse-gold');
   assert.equal(K.placesText(reads('a', 'b', 'c', 'd', 'e')), 'Czyta 5 bucketów');
   assert.equal(K.placesText([]), 'Nie ma dostępu do żadnego bucketu');
+  const uneven = [{ bucket: 'wyniki', read: right(true), write: right(false, ['badania/2026/']) }];
+  assert.equal(K.placesText(uneven), 'Czyta wyniki, zapisuje w folderze badania/2026 w wyniki');
+  assert.equal(K.placesText([...reads('a', 'b', 'c'), ...uneven]), 'Czyta i zapisuje w 1 buckecie, czyta 3 buckety, część tylko w wybranych folderach');
   const known = { meId: 'u1', people: [{ id: 'u2', name: 'Ewa Lis' }], projects: [{ id: 'p1', name: 'Onkologia 2027' }] };
   assert.equal(K.keyNote(key({ kind: 'user', userId: 'u1' }), null, known), 'Twój klucz, może to samo co Ty');
   assert.equal(K.keyNote(key({ kind: 'user', userId: 'u2', scope: scope({ actions: ['read'] }) }), reads('a'), known), 'Klucz osoby Ewa Lis, czyta a');
   assert.equal(K.keyNote(key({ kind: 'project', projectId: 'p1' }), reads('a'), known), 'Projekt Onkologia 2027, czyta a');
+});
+
+test('how long a deleted file can be brought back is promised only when no rule takes it sooner', () => {
+  const whole = rule({ noncurrentDays: 30 });
+  assert.equal(C.restoreDays([whole], 'raporty/a.pdf'), 30);
+  assert.equal(C.restoreDays([whole, rule({ prefix: 'raporty/', noncurrentDays: 7 })], 'raporty/a.pdf'), null);
+  assert.equal(C.restoreDays([whole, rule({ prefix: 'raporty/', noncurrentDays: 7 })], 'inne/a.pdf'), 30);
+  assert.equal(C.restoreDays([whole, rule({ tags: [{ name: 'tmp', value: '1' }], noncurrentDays: 7 })], 'inne/a.pdf'), null, 'a rule for labelled files may reach it');
+  assert.equal(C.restoreDays([], 'a'), null);
 });
 
 test('a silent node makes "no access" unknown, not true', () => {
@@ -77,7 +89,7 @@ test('a silent node makes "no access" unknown, not true', () => {
 });
 
 test('a program gets entries of the access lists, a person\'s key is only narrowed', () => {
-  const form = { kind: 'service', name: 'orthanc', projectId: '', buckets: ['a', 'b'], write: true, folders: [], addresses: ['10.20.8.3'], admin: true, create: true, expiresAtMs: null };
+  const form = { kind: 'service', name: 'orthanc', projectId: '', places: [{ bucket: 'a', folders: null }, { bucket: 'b', folders: null }], write: true, addresses: ['10.20.8.3'], admin: true, create: true, expiresAtMs: null };
   const program = K.keyRequest(form);
   assert.deepEqual(program.grants, [{ bucket: 'a', actions: ['read', 'write', 'admin'] }, { bucket: 'b', actions: ['read', 'write', 'admin'] }]);
   assert.deepEqual(program.spec.scope, { buckets: [], prefixes: [], actions: [], createBuckets: true, sourceIps: ['10.20.8.3'] });
@@ -86,18 +98,20 @@ test('a program gets entries of the access lists, a person\'s key is only narrow
   assert.deepEqual([own.spec.scope.buckets, own.spec.scope.actions, own.spec.scope.createBuckets, own.spec.projectId], [['a', 'b'], ['read'], false, null]);
 });
 
-test('folders of a new key name their bucket, and a bucket without a folder stays open whole', () => {
-  assert.deepEqual(K.keyPrefixes(['a'], ['his', '/wyniki/2026/']), { prefixes: ['a/his/', 'a/wyniki/2026/'], wrong: [] });
-  assert.deepEqual(K.keyPrefixes(['a', 'b'], ['a/his']), { prefixes: ['a/his/', 'b/'], wrong: [] });
-  assert.deepEqual(K.keyPrefixes(['a', 'b'], ['his']).wrong, ['his']);
-  assert.deepEqual(K.keyPrefixes(['a'], ['h*s']).wrong, ['h*s']);
-  assert.deepEqual(K.keyPrefixes(['a'], []), { prefixes: [], wrong: [] });
+test('every bucket of a new key says where the key gets in, and a folder is kept as it was typed', () => {
+  assert.deepEqual(K.keyPrefixes([{ bucket: 'a', folders: ['his', '/wyniki/2026/', ' x'] }]), ['a/his/', 'a//wyniki/2026/', 'a/ x/']);
+  assert.deepEqual(K.keyPrefixes([{ bucket: 'a', folders: ['his'] }, { bucket: 'b', folders: null }]), ['a/his/', 'b/'], 'the whole second bucket was chosen');
+  assert.deepEqual(K.keyPrefixes([{ bucket: 'a', folders: null }]), []);
+  assert.equal(K.limitFits({ bucket: 'b', folders: [] }), false, 'a bucket without its folder stops the key');
+  assert.equal(K.limitFits({ bucket: 'a', folders: ['h*s'] }), false);
+  assert.equal(K.limitFits({ bucket: 'a', folders: ['his'] }) && K.limitFits({ bucket: 'b', folders: null }), true);
 });
 
 test('a bucket on a node that does not answer is named, not shown as working', () => {
-  const store = { addresses: [{ nodeId: 'n1', name: 'vm-s3-1', running: true }, { nodeId: 'n2', name: 'vm-s3-2', running: false }], hosts: [], unreadable: ['b3'] };
-  const b = (name, homeNode, bytes, limit) => ({ name, homeNode, bytes, quota: { bytes: limit } });
-  assert.deepEqual([b('b1', 'n1', 10, 100), b('b2', 'n2', 10, 100), b('b3', 'n1', 10, 100), b('b4', 'n1', 95, 100), b('b5', 'n1', null, 100)].map((x) => B.stateOf(x, store)), ['ok', 'off', 'off', 'full', 'ok']);
+  const store = { addresses: [{ nodeId: 'n1', name: 'vm-s3-1', running: true }, { nodeId: 'n2', name: 'vm-s3-2', running: false }], hosts: [] };
+  const b = (name, homeNode, bytes, limit) => ({ name, homeNode, bytes, quota: { bytes: limit }, unreadable: name === 'b3' });
+  assert.deepEqual([b('b1', 'n1', 10, 100), b('b2', 'n2', 10, 100), b('b3', 'n1', 10, 100), b('b4', 'n1', 95, 100), b('b5', 'n1', null, 100)].map((x) => B.stateOf(x, store)), ['ok', 'silent', 'off', 'full', 'ok']);
+  assert.equal(B.stateOf(b('b1', 'n1', 10, 100), store, [{ nodeId: 'n1', name: 'vm-s3-1' }]), 'silent', 'a node that did not answer the list');
   assert.deepEqual(B.silentNodes([b('b2', 'n2'), b('b6', 'n2'), b('b1', 'n1')], store), [{ name: 'vm-s3-2', buckets: 2 }]);
   assert.equal(B.roomText(b('b1', 'n1', 0, 1024 ** 4)), 'pusty, limit 1 TiB');
   assert.equal(B.roomText(b('b5', 'n1', null, 1024 ** 4)), 'limit 1 TiB');
@@ -113,9 +127,6 @@ test('a change answered by another node shows at once, and only until the list h
   m.learn('SpaceCreate', { spec: {} }, { bucket: { name: 'new', homeNode: 'n2', bytes: 0 } });
   m.learn('BucketAccessSet', { bucket: 'elsewhere' }, { bucket: 'elsewhere', access: { revision: 'r2' } });
   assert.deepEqual(m.list(list), [{ name: 'a', homeNode: 'n2', bytes: 7, quota: { bytes: 5 }, versioning: 'enabled', objectLock: true }, { name: 'new', homeNode: 'n2' }]);
-  assert.equal(m.known('access', 'elsewhere').revision, 'r2');
-  assert.equal(m.known('config', 'gone'), undefined);
   now = 16_000;
   assert.deepEqual(m.list(list), list);
-  assert.equal(m.known('access', 'elsewhere'), undefined);
 });

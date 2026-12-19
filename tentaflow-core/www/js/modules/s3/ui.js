@@ -97,10 +97,16 @@ export function errorHtml(err) {
 
 export const errorBox = (err, actions = '') => `<div class="tb-window-error" role="alert">${ico('alert')}<div>${errorHtml(err)}${actions ? `<div class="s3p-act">${actions}</div>` : ''}</div></div>`;
 
+/** A line above the content that says what to reckon with. */
+export const warning = (message) => `<div class="s3p-warning" role="status">${ico('warning')}<span>${esc(message)}</span></div>`;
+
+/** "Somebody was first": what they changed, one sentence each, and what happens with the change made here. */
+export const metBox = (title, lines, then) => `<div class="tb-window-error" role="alert">${ico('info')}<div><div><b>${esc(title)}</b></div>${lines.map((s) => `<div>${esc(s)}</div>`).join('')}<div>${esc(then)}</div></div></div>`;
+
 // ---- copying ----
 
 /** A value with its own copy button. */
-export const copyRow = (label, value, o = {}) => `<div class="s3p-copy">${input(o.role || '', label, value, { readonly: true, mono: true, hint: o.hint })}${btn(common('copy'), { icon: 'copy', act: 'copy', aria: T('common.copy_what', { what: label }) })}</div>`;
+export const copyRow = (label, value, o = {}) => `<div class="s3p-copy${o.copy ? ' is-wide' : ''}">${input(o.role || '', label, value, { readonly: true, mono: true, hint: o.hint })}${btn(o.copy || common('copy'), { icon: 'copy', act: 'copy', aria: o.copy ? '' : T('common.copy_what', { what: label }) })}</div>`;
 
 export async function copyText(value) {
   try {
@@ -126,9 +132,6 @@ export const retyped = (w, name) => {
 // ---- windows ----
 
 let openerAct;
-const working = new Set();
-/** Whether a window holds something a person is doing; one that is fading away does not. */
-export const windowOpen = () => working.size > 0;
 const focusable = (el) => el?.querySelector?.('button:not([disabled]), input:not([disabled]), a[href]') || el;
 
 /**
@@ -147,7 +150,7 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
   const el = document.createElement('tf-window');
   el.className = 'tb-window s3-window';
   for (const [k, v] of Object.entries({ title, subtitle, icon, buttons: 'close', modal: '', draggable: '', width: String(width), 'min-width': '320', 'initial-x': 'center', 'initial-y': 'center' })) if (v !== '' || k === 'modal' || k === 'draggable') el.setAttribute(k, v);
-  el.innerHTML = `<div slot="body" class="stack"><div class="stack" data-role="content">${body}</div>
+  el.innerHTML = `<div slot="body" class="stack"><div data-role="met"></div><div class="stack" data-role="content">${body}</div>
     <div class="tb-window-error" role="alert" data-role="error" hidden>${ico('alert')}<div data-role="error-text"></div></div>
     <div class="tb-window-error" role="alert" data-role="discard" hidden>${ico('alert')}<div>${esc(T('common.discard'))}</div></div></div>
     <div slot="footer" data-role="footer">${footer}</div>`;
@@ -194,9 +197,13 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
         }
       }
     },
-    close() { working.delete(w); el.close(true); },
+    /** What somebody else has changed in the meantime, above the fields. */
+    met(html) {
+      w.role('met').innerHTML = html;
+      w.role('met').scrollIntoView?.({ block: 'nearest' });
+    },
+    close() { el.close(true); },
   };
-  working.add(w);
   el.addEventListener('close-request', (e) => {
     if (busy) { e.preventDefault(); return; }
     if (close?.(w) === true) { e.preventDefault(); return; }
@@ -208,7 +215,6 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
   });
   el.addEventListener('closed', () => {
     gone = true;
-    working.delete(w);
     // What the fields held (a secret, a link) goes with them.
     el.replaceChildren();
     onClosed?.();

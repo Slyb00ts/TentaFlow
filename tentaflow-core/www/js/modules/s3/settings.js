@@ -2,10 +2,12 @@
 
 import { T, fmtList, fmtNumber, fmtSize, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
 import { roomOf, roomText, nodeOf } from '/js/modules/s3/bucket-model.js';
-import { cleanupOf, parseDays, withDays } from '/js/modules/s3/cleanup-model.js';
+import { cleanupChanges, cleanupOf, parseDays, withDays } from '/js/modules/s3/cleanup-model.js';
+import { reasonCode } from '/js/modules/s3/errors.js';
 import { openPolicy } from '/js/modules/s3/access.js';
+import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { bar, btn, cancelBtn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, mono, openWindow, retype, retyped, select, tag, text, vrow, vrows } from '/js/modules/s3/ui.js';
+import { bar, btn, cancelBtn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, metBox, mono, openWindow, retype, retyped, select, tag, text, vrow, vrows } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
 
 const BUCKET_TAGS_MAX = 50;
@@ -23,10 +25,15 @@ export function cleanupText(rules) {
   ].filter(Boolean).join(', ') || T('cleanup.none');
 }
 
+const daysText = (n) => (n == null ? T('cleanup.never') : T('lock.days', { n }));
+const CHANGED = { noncurrentDays: 'cleanup.changed_versions', abortUploadsDays: 'cleanup.changed_uploads', expireDays: 'cleanup.changed_files' };
+/** What somebody else has changed in the cleanup, one sentence each. */
+export const cleanupDifferences = (before, after) => cleanupChanges(before, after).map((c) => (c.field === 'others' ? T('cleanup.changed_others', { n: c.after }) : T(CHANGED[c.field], { before: daysText(c.before), after: daysText(c.after) })));
+
 export function settingsSection(ctx, view, first, page) {
   const name = first.name;
+  const readings = createReadings();
   let bucket = first;
-  let alive = true;
   let config = null;
   let extra = {};
 
@@ -72,21 +79,27 @@ export function settingsSection(ctx, view, first, page) {
     ctx.draw(`settings:${rows.join('')}${advanced.join('')}${danger}`, () => `<div class="section-card">${vrows(...rows)}${disclosure(T('settings.advanced'), vrows(...advanced), { role: 'advanced', open })}</div>${danger}`);
   }
 
-  /** How many files stand in the way is known only of a bucket on the answering node; of any other the server says when asked. */
+  /** What stands in the way is known only when the bucket's node has said it; otherwise the server says when asked. */
   function removeRow() {
-    const n = bucket.info.objects == null ? null : Number(bucket.info.objects);
-    if (n) return dzRow(esc(T('remove.not_empty', { n: n, count: fmtNumber(n) })), btn(T('remove.title'), { size: 'sm', off: T('remove.only_empty') }));
+    const number = (v) => (v == null ? null : Number(v));
+    const n = number(bucket.info.objects);
+    if (n) {
+      // Counted are all versions; a person sees only the files, and the rest by other names.
+      const seen = number(bucket.info.used?.objects) ?? n;
+      return dzRow(esc(seen ? T('remove.not_empty', { n: seen, count: fmtNumber(seen) }) : T('remove.unseen')), btn(T('remove.title'), { size: 'sm', off: T('remove.only_empty') }));
+    }
     return dzRow(esc(T(n === 0 ? 'remove.empty' : 'remove.only_empty')), btn(T('remove.title'), { size: 'sm', variant: 'danger', act: 'remove' }));
   }
 
   async function load() {
-    const [c, access, security, events] = await Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name })]);
-    if (!alive) return;
-    if (c.status === 'rejected') throw c.reason;
-    config = c.value;
-    // A row whose setting could not be read is left out, never shown as "none".
-    extra = { access: access.value, security: security.value?.security, events: events.value };
-    draw();
+    const read = () => Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name })]);
+    await readings.read(read, ([c, access, security, events]) => {
+      if (c.status === 'rejected') throw c.reason;
+      config = c.value;
+      // A row whose setting could not be read is left out, never shown as "none".
+      extra = { access: access.value, security: security.value?.security, events: events.value };
+      draw();
+    });
   }
   const saved = async (message) => {
     ctx.said(message);
@@ -95,14 +108,35 @@ export function settingsSection(ctx, view, first, page) {
 
   // ---- the windows ----
 
+  /**
+   * Saves what was made on `seen`. When somebody has changed the same thing
+   * meanwhile (the server compares the marks), `met` gets the settings that
+   * are there now, shows them and lets the person save once more. Answers
+   * whether it was saved.
+   */
+  async function save(w, request, fields, code, met) {
+    try {
+      await ctx.api.slow(request, { bucket: name, ...fields });
+    } catch (err) {
+      if (reasonCode(err) !== code) throw err;
+      met(snapshot(await ctx.api.config(name)));
+      return false;
+    }
+    w?.close();
+    await saved(T('settings.saved'));
+    return true;
+  }
+
   function openLimit() {
-    const { used, limit } = roomOf(bucket.info);
+    const info = snapshot(bucket.info);
+    const { used, limit } = roomOf(info);
+    const node = nodeOf(info.homeNode, bucket.store);
     const unit = limitUnit(limit || 0);
     const was = limit ? limitText(limit, unit) : '';
     const typed = (w) => parseSize(w.role('limit').value, unit);
     openWindow({
       title: T('limit.room'), subtitle: name, icon: 'database', width: 460,
-      body: `${input('limit', T('limit.title'), was, { suffix: unit, hint: [used != null ? T('limit.used', { used: fmtSize(used) }) : '', T('limit.empty')].filter(Boolean).join(' ') })}<div class="s3p-hint is-warn" data-role="below" hidden>${esc(T('limit.below'))}</div>`,
+      body: `${input('limit', T('limit.title'), was, { suffix: unit, hint: [used != null ? T('limit.used', { used: fmtSize(used) }) : '', node.free != null ? T('limit.free', { name: node.name, size: fmtSize(node.free) }) : '', T('limit.empty')].filter(Boolean).join(' ') })}<div class="s3p-hint is-warn" data-role="below" hidden>${esc(T('limit.below'))}</div>`,
       footer: cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }),
       wire(w) {
         w.role('limit').addEventListener('input', () => { const b = typed(w); w.role('below').hidden = !(used != null && b && b < used); });
@@ -112,7 +146,7 @@ export function settingsSection(ctx, view, first, page) {
       dirty: (w) => w.role('limit').value.trim() !== was,
       on: {
         async save(w) {
-          await ctx.api.slow('BucketQuotaSet', { bucket: name, limits: { bytes: typed(w), objects: bucket.info.quota?.objects ?? null }, projectId: null });
+          await ctx.api.slow('BucketQuotaSet', { bucket: name, limits: { bytes: typed(w), objects: info.quota?.objects ?? null }, projectId: null });
           w.close();
           await saved(T('limit.saved'));
         },
@@ -121,34 +155,44 @@ export function settingsSection(ctx, view, first, page) {
   }
 
   function openCleanup() {
-    const now = cleanupOf(config.cleanup);
-    const was = { abortUploadsDays: now.abortUploadsDays ?? '', expireDays: now.expireDays ?? '' };
-    const typed = (w, f) => parseDays(w.role(f).value);
-    const changed = (w) => Object.keys(was).some((f) => String(was[f]) !== w.role(f).value.trim());
+    let seen = snapshot(config);
+    const FIELDS = ['abortUploadsDays', 'expireDays'];
+    const wasIn = (held) => { const c = cleanupOf(held.cleanup); return Object.fromEntries(FIELDS.map((f) => [f, String(c[f] ?? '')])); };
+    let was = wasIn(seen);
+    const asked = (w, f) => w.role(f).value.trim();
+    const typed = (w, f) => parseDays(asked(w, f));
+    const touched = (w) => FIELDS.filter((f) => was[f] !== asked(w, f));
+    const others = () => { const n = cleanupOf(seen.cleanup).others; return n ? T('cleanup.others_stay', { n }) : ''; };
     openWindow({
       title: T('cleanup.title'), subtitle: name, icon: 'trash', width: 520,
       body: `${input('abortUploadsDays', T('cleanup.uploads_field'), was.abortUploadsDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T('cleanup.uploads_hint') })}
-        ${input('expireDays', T('cleanup.files_field'), was.expireDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T(config.versioning === 'enabled' ? 'cleanup.files_hint_versions' : 'cleanup.files_hint') })}
-        ${now.others ? text(T('cleanup.others_stay', { n: now.others })) : ''}`,
+        ${input('expireDays', T('cleanup.files_field'), was.expireDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T(seen.versioning === 'enabled' ? 'cleanup.files_hint_versions' : 'cleanup.files_hint') })}
+        <p class="s3p-text" data-role="others">${esc(others())}</p>`,
       footer: cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }),
-      wire(w) { for (const f of Object.keys(was)) w.role(f).addEventListener('change', () => mark(w.role(f), Number.isNaN(typed(w, f)) ? T('error.invalid_field', { field: T('field.days') }) : '')); },
-      ready: (w) => changed(w) && !Object.keys(was).some((f) => Number.isNaN(typed(w, f))),
-      dirty: changed,
+      wire(w) { for (const f of FIELDS) w.role(f).addEventListener('change', () => mark(w.role(f), Number.isNaN(typed(w, f)) ? T('error.invalid_field', { field: T('field.days') }) : '')); },
+      ready: (w) => touched(w).length > 0 && !FIELDS.some((f) => Number.isNaN(typed(w, f))),
+      dirty: (w) => touched(w).length > 0,
       on: {
         async save(w) {
-          let rules = config.cleanup;
-          for (const f of Object.keys(was)) if (String(was[f]) !== w.role(f).value.trim()) rules = withDays(rules, f, typed(w, f));
-          await ctx.api.slow('BucketCleanupSet', { bucket: name, rules });
-          w.close();
-          await saved(T('settings.saved'));
+          const mine = touched(w);
+          const rules = mine.reduce((all, f) => withDays(all, f, typed(w, f)), seen.cleanup);
+          await save(w, 'BucketCleanupSet', { rules, revision: seen.cleanupRevision }, 'cleanup_changed', (now) => {
+            const said = cleanupDifferences(seen.cleanup, now.cleanup);
+            seen = now;
+            was = wasIn(now);
+            // A field nobody touched here shows what is there now; a touched one waits as it was typed.
+            for (const f of FIELDS) if (!mine.includes(f)) w.role(f).value = was[f];
+            w.role('others').textContent = others();
+            w.met(metBox(T('cleanup.met'), said, T('cleanup.met_again')));
+          });
         },
       },
     });
   }
 
   function openProject() {
+    const was = bucket.info.projectId || '';
     ctx.projects().then((projects) => {
-      const was = bucket.info.projectId || '';
       const options = projects.map((p) => [p.id, p.name]);
       if (was && !options.some(([id]) => id === was)) options.push([was, was]);
       openWindow({
@@ -158,8 +202,7 @@ export function settingsSection(ctx, view, first, page) {
         ready: (w) => w.role('project').value !== was,
         on: {
           async save(w) {
-            const limits = { bytes: bucket.info.quota?.bytes ?? null, objects: bucket.info.quota?.objects ?? null };
-            await ctx.api.slow('BucketQuotaSet', { bucket: name, limits, projectId: w.role('project').value });
+            await ctx.api.slow('BucketQuotaSet', { bucket: name, projectId: w.role('project').value });
             w.close();
             await saved(T('settings.saved'));
           },
@@ -170,22 +213,23 @@ export function settingsSection(ctx, view, first, page) {
 
   function openCors() {
     // One rule is a list of pages and what they may do; more of them were made by a program that knows why.
-    const single = config.cors.length <= 1;
-    const rule = config.cors[0] || null;
-    const origins = rule?.origins || [];
-    const writes = rule ? rule.methods.some((m) => !READ_METHODS.includes(m)) : false;
+    let seen = snapshot(config);
+    const single = seen.cors.length <= 1;
+    const writesIn = (held) => (held.cors[0]?.methods || []).some((m) => !READ_METHODS.includes(m));
+    const originsIn = (held) => held.cors[0]?.origins || [];
+    const corsText = (held) => held.cors.map((r) => `${fmtList(r.origins)}: ${r.methods.join(', ')}`);
     const wrong = (list) => list.filter((o) => !/^https?:\/\/[^\s/]+$/.test(o) && o !== '*');
     const asked = (w) => ({ origins: w.role('origins').tags, writes: w.role('level').value === 'write' });
-    const changed = (w) => { const a = asked(w); return a.writes !== writes || JSON.stringify(a.origins) !== JSON.stringify(origins); };
+    const changed = (w) => { const a = asked(w); return a.writes !== writesIn(seen) || JSON.stringify(a.origins) !== JSON.stringify(originsIn(seen)); };
     openWindow({
       title: T('cors.title'), subtitle: name, icon: 'globe',
       body: single ? `${field(T('cors.pages'), '<tf-tag-input data-role="origins" placeholder="https://"></tf-tag-input>', T('cors.hint'))}
-        ${select('level', T('cors.what'), [['read', T('cors.read')], ['write', T('cors.write')]], writes ? 'write' : 'read')}`
-        : `${text(T('cors.many', { n: config.cors.length }))}${vrows(...config.cors.map((r) => vrow(r.methods.join(', '), esc(r.origins.join(', ')))))}`,
+        ${select('level', T('cors.what'), [['read', T('cors.read')], ['write', T('cors.write')]], writesIn(seen) ? 'write' : 'read')}`
+        : `${text(T('cors.many', { n: seen.cors.length }))}${vrows(...seen.cors.map((r) => vrow(r.methods.join(', '), esc(r.origins.join(', ')))))}`,
       footer: single ? cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }) : cancelBtn(common('close')),
       wire(w) {
         if (!single) return;
-        w.role('origins').tags = origins;
+        w.role('origins').tags = originsIn(seen);
         w.role('origins').addEventListener('change', () => { w.role('origins').invalid = wrong(w.role('origins').tags); w.sync(); });
       },
       ready: (w) => single && changed(w) && !wrong(asked(w).origins).length,
@@ -193,10 +237,14 @@ export function settingsSection(ctx, view, first, page) {
       on: {
         async save(w) {
           const a = asked(w);
-          const rules = a.origins.length ? [{ id: null, allowedHeaders: ['*'], exposeHeaders: CORS_EXPOSED, maxAgeSecs: 3600, ...rule, origins: a.origins, methods: a.writes === writes && rule ? rule.methods : a.writes ? WRITE_METHODS : READ_METHODS }] : [];
-          await ctx.api.slow('BucketCorsSet', { bucket: name, rules });
-          w.close();
-          await saved(T('settings.saved'));
+          const rule = seen.cors[0];
+          const rules = a.origins.length ? [{ id: null, allowedHeaders: ['*'], exposeHeaders: CORS_EXPOSED, maxAgeSecs: 3600, ...rule, origins: a.origins, methods: a.writes === writesIn(seen) && rule ? rule.methods : a.writes ? WRITE_METHODS : READ_METHODS }] : [];
+          await save(w, 'BucketCorsSet', { rules, revision: seen.corsRevision }, 'cors_changed', (now) => {
+            // Rules of a program that came meanwhile are not for this form to replace.
+            if (now.cors.length > 1) { w.close(); openCors(); return; }
+            seen = now;
+            w.met(metBox(T('cors.met'), now.cors.length ? corsText(now) : [T('cors.met_none')], T('cors.met_again')));
+          });
         },
       },
     });
@@ -213,7 +261,6 @@ export function settingsSection(ctx, view, first, page) {
           await ctx.api.slow('BucketDelete', { name });
           w.close();
           ctx.buckets.delete(name);
-          ctx.kinds.delete(name);
           ctx.said(T('remove.done', { name }));
           ctx.go({ tab: 'buckets' }, { replace: true });
         },
@@ -224,13 +271,16 @@ export function settingsSection(ctx, view, first, page) {
   const acts = {
     limit: openLimit,
     cleanup: openCleanup,
-    tags: () => openTags({
-      subtitle: name, tags: config.tags, max: BUCKET_TAGS_MAX - config.systemTags.length,
-      async save(tags) {
-        await ctx.api.slow('BucketTagsSet', { bucket: name, tags });
-        await saved(T('settings.saved'));
-      },
-    }),
+    tags() {
+      let seen = snapshot(config);
+      openTags({
+        subtitle: name, tags: seen.tags, max: BUCKET_TAGS_MAX - seen.systemTags.length,
+        async save(tags) {
+          const done = await save(null, 'BucketTagsSet', { tags, revision: seen.tagsRevision }, 'tags_changed', (now) => { seen = now; });
+          return done ? null : seen.tags;
+        },
+      });
+    },
     project: openProject,
     policy: () => openPolicy(ctx, bucket, { onSaved: () => page.changed() }),
     cors: openCors,
@@ -246,13 +296,16 @@ export function settingsSection(ctx, view, first, page) {
     async start() {
       ctx.body.addEventListener('click', onClick);
       ctx.busy();
-      try { await load(); } catch (err) { if (alive) ctx.failed(err); }
+      try { await load(); } catch (err) { ctx.failed(err); }
     },
-    async refresh(next) {
+    update(next) {
+      bucket = next;
+      if (config) draw();
+    },
+    async refresh() {
       if (!config) return;
-      if (next) bucket = next;
-      try { await load(); } catch (err) { if (alive) ctx.refused(err); }
+      try { await load(); } catch (err) { ctx.refused(err); }
     },
-    stop() { alive = false; ctx.body.removeEventListener('click', onClick); },
+    stop() { readings.stop(); ctx.body.removeEventListener('click', onClick); },
   };
 }

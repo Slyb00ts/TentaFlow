@@ -4,10 +4,11 @@
 // open window only: in its field and in the functions of its buttons. Nothing
 // of it goes to the page's state, to storage or to the log.
 
-import { T, endOfDay, fmtTime, isoDay } from '/js/modules/s3/format.js';
+import { T, endOfDay, fmtTime, folderPath, folderShown, isOddFolder, isoDay } from '/js/modules/s3/format.js';
+import { isPattern } from '/js/modules/s3/access-model.js';
 import { allowedAt, byAction } from '/js/modules/s3/rights.js';
-import { keyFile, keyPrefixes, keyRequest, suggestedEnd } from '/js/modules/s3/key-model.js';
-import { btn, cancelBtn, check, closeBtn, copyRow, dateField, disclosure, esc, field, ico, input, mono, note, openWindow, seg, select, setting, spacer, text, toggle, vrow, vrows } from '/js/modules/s3/ui.js';
+import { keyFile, keyRequest, limitFits, suggestedEnd } from '/js/modules/s3/key-model.js';
+import { btn, cancelBtn, check, closeBtn, copyRow, dateField, disclosure, esc, field, ico, input, mark, mono, note, openWindow, seg, select, setting, spacer, text, toggle, vrow, vrows } from '/js/modules/s3/ui.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { downloadText } from '/js/lib/download.js';
 import { patchHtml } from '/js/lib/dom-patch.js';
@@ -31,7 +32,7 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
   let store; let projects; let buckets;
   try {
     [store, projects] = await Promise.all([ctx.store(), ctx.projects()]);
-    buckets = store.admin ? await ctx.api.buckets() : (await ctx.api.shared()).buckets;
+    buckets = await ctx.api.buckets(store.admin);
   } catch (err) {
     ctx.refused(err);
     return;
@@ -43,7 +44,9 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
   const value = (w, role) => w.role(role)?.value ?? '';
   const kindOf = (w) => value(w, 'kind');
   const chosen = (w) => w.role('buckets').value;
-  const folders = (w) => w.role('folders').tags;
+  /** The folders typed for a bucket that the key is not to get into whole, as they were typed. */
+  const limits = new Map();
+  const places = (w) => chosen(w).map((name) => ({ bucket: name, folders: limits.has(name) ? limits.get(name).filter((f) => f !== '') : null }));
   const on = (w, role) => w.role(role).hasAttribute('checked');
   const offered = (w) => (kindOf(w) === 'project' ? buckets.filter((b) => !store.admin || !b.projectId || b.projectId === value(w, 'project')) : buckets);
 
@@ -52,11 +55,36 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
     const program = kind === 'service';
     w.role('project-field').hidden = kind !== 'project';
     for (const el of w.el.querySelectorAll('[data-program]')) el.hidden = !program;
-    const wrong = keyPrefixes(chosen(w), folders(w)).wrong;
-    w.role('folders').invalid = wrong;
-    w.role('folders-note').hidden = !wrong.length;
+    w.role('what-hint').textContent = T(value(w, 'what') === 'w' ? 'newkey.write_hint' : 'newkey.read_hint');
     warn(w);
     w.sync();
+  }
+
+  const exactText = (typed) => (isOddFolder(folderPath(typed)) ? T('where.saved_as', { name: folderShown(folderPath(typed)) }) : '');
+  /** One line for every chosen bucket: what a key gets of it is said beside its name, also when it is all. */
+  function drawLimits(w) {
+    const names = chosen(w);
+    w.role('limits').innerHTML = !names.length ? text(T('newkey.folders_none')) : names.map((name) => `<div class="s3p-limit" data-bucket="${escapeAttr(name)}">
+      ${select('limit', name, [['all', T('where.whole')], ['some', T('newkey.some_folders')]], limits.has(name) ? 'some' : 'all')}
+      ${limits.has(name) ? `${limits.get(name).map((f, i) => `<div><div class="s3p-folder">${input('limit-folder', '', f, { aria: T('newkey.folder_in', { bucket: name }), placeholder: T('where.folder_example') })}${btn('', { act: 'drop-folder', id: String(i), icon: 'trash', variant: 'ghost', aria: T('newkey.folder_remove'), title: T('newkey.folder_remove') })}</div><div class="s3p-hint s3p-exact" data-role="exact" aria-live="polite">${esc(exactText(f))}</div></div>`).join('')}
+      <div class="s3p-act">${btn(T('newkey.folder_add'), { act: 'add-folder', size: 'sm', variant: 'ghost', icon: 'plus' })}</div>` : ''}</div>`).join('');
+  }
+  const bucketOf = (el) => el.closest('[data-bucket]').dataset.bucket;
+  function onLimit(w, e) {
+    const el = e.target.closest?.('[data-role="limit"], [data-role="limit-folder"]');
+    if (!el) return;
+    const name = bucketOf(el);
+    if (el.dataset.role === 'limit') {
+      if (e.type !== 'change' || (el.value === 'some') === limits.has(name)) return;
+      if (el.value === 'some') limits.set(name, ['']); else limits.delete(name);
+      drawLimits(w);
+      return;
+    }
+    const line = el.closest('.s3p-folder');
+    const at = [...line.parentElement.parentElement.querySelectorAll('.s3p-folder')].indexOf(line);
+    limits.get(name)[at] = el.value;
+    line.nextElementSibling.textContent = exactText(el.value);
+    mark(el, e.type === 'change' && isPattern(el.value) ? T('where.folder_wrong') : '');
   }
 
   /** A person's key never does more than the person: said before the key is made, not after it fails. */
@@ -81,10 +109,10 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
       <div data-role="project-field" hidden>${select('project', T('newkey.project'), projects.map((p) => [p.id, p.name]), projects[0]?.id)}</div>
       ${input('name', T('newkey.name'), '', { maxlength: 100, hint: T('newkey.name_hint') })}
       ${field(T('newkey.buckets'), `<tf-multiselect data-role="buckets" aria-label="${escapeAttr(T('newkey.buckets'))}"></tf-multiselect>`)}
-      <div class="field"><label>${esc(T('newkey.what'))}</label>${seg('what', T('newkey.what'), [['r', T('grant.read')], ['w', T('grant.write')]], 'w')}</div>
+      <div class="field"><label>${esc(T('newkey.what'))}</label>${seg('what', T('newkey.what'), [['r', T('grant.read')], ['w', T('grant.write')]], 'w')}<div class="s3p-hint" data-role="what-hint" aria-live="polite"></div></div>
       <div data-role="narrow" hidden></div>
       ${dateField('until', T('newkey.until'), suggestedEnd(), { min: isoDay(Date.now()), hint: T('newkey.until_hint') })}
-      ${disclosure(T('common.more_settings'), `${field(T('newkey.folders'), `<tf-tag-input data-role="folders" placeholder="${escapeAttr(T('newkey.folders_all'))}"></tf-tag-input>`, T('newkey.folders_hint'))}<div class="s3p-hint is-err" data-role="folders-note" hidden>${esc(T('newkey.folders_wrong'))}</div>
+      ${disclosure(T('common.more_settings'), `${field(T('newkey.folders'), '<div class="stack" data-role="limits"></div>')}
         <div data-program>${field(T('newkey.addresses'), `<tf-tag-input data-role="addresses" placeholder="${escapeAttr(T('newkey.addresses_any'))}"></tf-tag-input>`)}</div>
         <div data-program>${setting(toggle('admin', false, T('newkey.admin')), T('newkey.admin'), '')}</div>
         <div data-program>${setting(toggle('create', false, T('newkey.create')), T('newkey.create'), '')}</div>`)}`,
@@ -97,33 +125,51 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
         list.options = names.map((n) => ({ value: n, label: n }));
         list.value = kept;
         list.setAttribute('placeholder', T(kindOf(w) === 'user' ? 'newkey.buckets_all' : 'newkey.buckets_pick'));
+        drawLimits(w);
       };
       offer();
-      if (bucket) list.value = [bucket];
+      if (bucket) { list.value = [bucket]; drawLimits(w); }
       w.role('kind').addEventListener('change', () => { offer(); sync(w); });
       w.role('project').addEventListener('change', () => { offer(); sync(w); });
-      for (const role of ['buckets', 'what', 'folders']) w.role(role).addEventListener('change', () => sync(w));
+      list.addEventListener('change', () => { drawLimits(w); sync(w); });
+      w.role('what').addEventListener('change', () => sync(w));
+      for (const type of ['change', 'input']) w.role('limits').addEventListener(type, (e) => onLimit(w, e));
       sync(w);
     },
     ready(w) {
       const kind = kindOf(w);
       // A key for "every bucket I may use" is a person's; a program and a project name theirs.
       const enough = chosen(w).length > 0 || kind === 'user' || (kind === 'service' && on(w, 'create'));
-      return value(w, 'name').trim() !== '' && enough && w.role('until').valid && !keyPrefixes(chosen(w), folders(w)).wrong.length && (!folders(w).length || chosen(w).length > 0);
+      return value(w, 'name').trim() !== '' && enough && w.role('until').valid && places(w).every(limitFits);
     },
     dirty: (w) => value(w, 'name').trim() !== '',
     on: {
+      'add-folder': (w, b) => {
+        const name = bucketOf(b);
+        limits.get(name).push('');
+        drawLimits(w);
+        const bucketEl = [...w.el.querySelectorAll('[data-bucket]')].find((x) => x.dataset.bucket === name);
+        [...bucketEl.querySelectorAll('.s3p-folder input')].at(-1)?.focus();
+      },
+      'drop-folder': (w, b) => {
+        const name = bucketOf(b);
+        limits.get(name).splice(Number(b.dataset.id), 1);
+        // Without its last folder the bucket is not open whole: it waits for another one.
+        if (!limits.get(name).length) limits.set(name, ['']);
+        drawLimits(w);
+      },
       async make(w) {
         const until = w.role('until').value;
         const kind = kindOf(w);
         const { key, secret } = await ctx.api.slow('KeyCreate', keyRequest({
-          kind, name: value(w, 'name').trim(), projectId: value(w, 'project'), buckets: chosen(w), write: value(w, 'what') === 'w',
-          folders: folders(w), addresses: kind === 'service' ? w.role('addresses').tags : [], admin: on(w, 'admin'), create: on(w, 'create'), expiresAtMs: until ? endOfDay(until) : null,
+          kind, name: value(w, 'name').trim(), projectId: value(w, 'project'), places: places(w), write: value(w, 'what') === 'w',
+          addresses: kind === 'service' ? w.role('addresses').tags : [], admin: on(w, 'admin'), create: on(w, 'create'), expiresAtMs: until ? endOfDay(until) : null,
         }));
-        const places = chosen(w);
+        const names = chosen(w);
+        const writes = value(w, 'what') === 'w';
         w.close();
         ctx.changedKeys?.();
-        openSecret(ctx, { key, secret, store, buckets: places.length ? places : null, all: buckets });
+        openSecret(ctx, { key, secret, store, buckets: names.length ? names : null, writes, all: buckets });
       },
     },
   });
@@ -133,7 +179,7 @@ export async function openNewKey(ctx, { bucket = null } = {}) {
  * "Klucz ... jest gotowy". `rotated` is the sentence about the old key after
  * an exchange: then there is nothing to connect, only a value to replace.
  */
-export function openSecret(ctx, { key, secret, store, buckets = null, all = [], rotated = null, onDone = null }) {
+export function openSecret(ctx, { key, secret, store, buckets = null, writes = true, all = [], rotated = null, onDone = null }) {
   const home = all.find((b) => b.name === buckets?.[0])?.homeNode;
   const address = addressFor(store, home);
   const keep = (e) => { e.preventDefault(); e.returnValue = ''; };
@@ -142,7 +188,7 @@ export function openSecret(ctx, { key, secret, store, buckets = null, all = [], 
   const w = openWindow({
     title: T('secret.title', { name: key.name }), icon: 'key',
     body: `${note(`<b>${esc(T('secret.once'))}</b> ${esc(T('secret.once_more'))}`)}
-      ${copyRow(T('secret.id'), key.accessKeyId)}${copyRow(T('secret.secret'), secret, { role: 'secret' })}${rotated ? text(rotated.text) : ''}
+      ${copyRow(T('secret.id'), key.accessKeyId)}${copyRow(T('secret.secret'), secret, { role: 'secret', copy: T('secret.copy_all') })}${rotated ? text(rotated.text) : ''}
       ${check('kept', T('secret.kept'))}`,
     footer: btn(T('secret.file'), { icon: 'download', act: 'file' }) + spacer + btn(T(rotated ? 'secret.done' : 'ready.program'), { variant: 'primary', act: 'next', main: true }),
     ready: kept,
@@ -161,7 +207,7 @@ export function openSecret(ctx, { key, secret, store, buckets = null, all = [], 
       file: () => downloadText(`${key.name.replace(/[^\p{L}\p{N}._-]+/gu, '-')}.txt`, keyFile({ name: key.name, accessKeyId: key.accessKeyId, secret, url: address?.url, region: address?.region })),
       next(win) {
         win.close();
-        if (!rotated) openConnect(ctx, { key, buckets, all, store });
+        if (!rotated) openConnect(ctx, { key, buckets, writes, all, store });
       },
     },
   });
@@ -193,8 +239,12 @@ function openUnsaved(ctx, { key, rotated, leave }) {
   });
 }
 
-/** "Podłącz program": the values to type into it, and whether it has come through. */
-export function openConnect(ctx, { key, buckets, all, store, later = false }) {
+/**
+ * "Podłącz program": the values to type into it, and what has been seen since.
+ * Two facts are watched and neither is taken for the other: the key was used,
+ * and a new file is in the bucket. Who wrote that file is not known here.
+ */
+export function openConnect(ctx, { key, buckets, writes, all, store, later = false }) {
   const since = Date.now();
   const before = key.lastUsedAtMs == null ? 0 : Number(key.lastUsedAtMs);
   const names = buckets || [];
@@ -203,12 +253,12 @@ export function openConnect(ctx, { key, buckets, all, store, later = false }) {
   let timer = null;
   let seen = null;
 
-  const waiting = () => `<div class="s3p-wait" role="status">${ico('clock')}<div><b>${esc(T('connect.waiting'))}</b> ${esc(T(names.length ? 'connect.waiting_file' : 'connect.waiting_any'))}</div></div>`;
-  const result = (title, what) => `<div class="s3p-wait is-ok" role="status">${ico('check-circle')}<div><b>${esc(title)}</b> ${esc(what)}</div></div>`;
+  const line = (icon, cls, html) => `<div class="s3p-wait${cls}" role="status">${ico(icon)}<div>${html}</div></div>`;
+  const waiting = (first) => line('clock', '', `${first ? `<b>${esc(T('connect.waiting'))}</b> ` : ''}${esc(T(!names.length ? 'connect.waiting_any' : writes ? 'connect.waiting_file' : 'connect.waiting_read'))}`);
 
-  /** The newest file sent since the window opened: the proof the program writes where it should. */
+  /** The newest file sent since the window opened, by whomever. */
   async function newest() {
-    for (const bucket of names.slice(0, BUCKETS_SHOWN)) {
+    for (const bucket of writes ? names.slice(0, BUCKETS_SHOWN) : []) {
       const { objects } = await ctx.api.objects(bucket, { limit: 200 });
       const file = objects.filter((o) => Number(o.modifiedAtMs) >= since).sort((a, b) => Number(b.modifiedAtMs) - Number(a.modifiedAtMs))[0];
       if (file) return { bucket, key: file.key, at: Number(file.modifiedAtMs) };
@@ -218,17 +268,17 @@ export function openConnect(ctx, { key, buckets, all, store, later = false }) {
 
   async function look(w) {
     try {
-      const [keys, file] = await Promise.all([ctx.api.keys(), newest().catch(() => null)]);
+      const [keys, rights, file] = await Promise.all([ctx.api.keys(), ctx.api.keyRights([key.accessKeyId]).catch(() => null), newest().catch(() => null)]);
       if (!w.open) return;
-      const at = keys.find((k) => k.accessKeyId === key.accessKeyId)?.lastUsedAtMs;
-      // Every node knows only the uses it has served, so this page may hear of the file alone: it is then said as what it is.
-      const used = at != null && Number(at) > before;
-      const what = file ? { name: file.key, time: fmtTime(file.at) } : null;
-      const says = file ? (used ? result(T('connect.works'), T('connect.wrote', what)) : result(T('connect.arrived'), T('connect.arrived_text', what)))
-        : used && !seen ? result(T('connect.works'), T('connect.came', { time: fmtTime(Number(at)) })) : '';
-      if (says) patchHtml(w.role('state'), says);
+      const used = Math.max(Number(keys.find((k) => k.accessKeyId === key.accessKeyId)?.lastUsedAtMs ?? 0), rights?.used.get(key.accessKeyId) ?? 0);
+      const came = used > before;
       if (file && !seen) w.footer(closeBtn() + btn(T('connect.see'), { variant: 'primary', act: 'see' }));
       seen = file || seen;
+      patchHtml(w.role('state'), [
+        came ? line('check-circle', ' is-ok', `<b>${esc(T('connect.used', { time: fmtTime(used) }))}</b>`) : '',
+        seen ? line('file', '', `<b>${esc(T('connect.file_new', { bucket: seen.bucket, name: seen.key, time: fmtTime(seen.at) }))}</b> ${esc(T('connect.file_maybe'))}`) : '',
+        seen || (came && !(writes && names.length)) ? '' : waiting(!came),
+      ].join(''));
     } catch {
       // The next look may get through; the values above are right either way.
     }
@@ -242,7 +292,7 @@ export function openConnect(ctx, { key, buckets, all, store, later = false }) {
       ${address ? disclosure(T('connect.more'), vrows(
     vrow(T('connect.region'), mono(address.region)), vrow(T('connect.path_style'), esc(T(store.pathStyle ? 'connect.on' : 'connect.off'))),
     vrow(T('connect.certificate'), btn(T('connect.certificate_get'), { size: 'sm', icon: 'download', act: 'certificate' })), vrow(T('connect.signature'), 'Signature V4'),
-  )) : ''}<div data-role="state">${waiting()}</div>`,
+  )) : ''}<div class="stack" data-role="state">${waiting(true)}</div>`,
     footer: closeBtn(),
     wire(w) { timer = setTimeout(() => look(w), LOOK_MS); },
     onClosed: () => { clearTimeout(timer); ctx.changedKeys?.(); },

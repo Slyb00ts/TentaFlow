@@ -1,20 +1,22 @@
 // ===== File: modules/s3/file-page.js - one file: a look at it, its protection, its versions and what can be done with it =====
 
-import { T, fileIcon, fileName, fmtDay, fmtSize, fmtTime, fmtWhen, folderOf, isPicture, isUnreachable, pathOf } from '/js/modules/s3/format.js';
-import { reasonCode } from '/js/modules/s3/errors.js';
+import { T, fileIcon, fileName, fmtDay, fmtSize, fmtTime, fmtWhen, fmtWhenAmong, folderOf, isPicture, isUnreachable, pathOf } from '/js/modules/s3/format.js';
+import { localError, reasonCode } from '/js/modules/s3/errors.js';
 import { fileButtons, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { readBucket } from '/js/modules/s3/bucket-page.js';
-import { openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
+import { linkToShown, openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
+import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { btn, card, chip, common, copyText, disclosure, esc, ico, item, list, mono, tag, text, textHtml, vrow, vrows } from '/js/modules/s3/ui.js';
+import { btn, card, chip, common, copyText, disclosure, esc, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 
 const OBJECT_TAGS_MAX = 10;
+const GONE = new Set(['no_such_key', 'no_such_version', 'no_such_bucket', 'object_deleted']);
 
 export function filePage(ctx, view) {
   const { bucket: bucketName, key, version } = view;
   const name = fileName(key) || key;
   const folder = folderOf(key);
-  let alive = true;
+  const readings = createReadings();
   let bucket = null;
   let file = null;
   let versions = null;
@@ -27,13 +29,13 @@ export function filePage(ctx, view) {
     const next = {};
     next.bucket = ctx.buckets.get(bucketName) || await readBucket(ctx, bucketName);
     ctx.buckets.set(bucketName, next.bucket);
-    const [file_, versions_] = await Promise.allSettled([ctx.api.head(bucketName, key, version), ctx.api.versions(bucketName, key)]);
+    const [head, all] = await Promise.allSettled([ctx.api.head(bucketName, key, version), ctx.api.versions(bucketName, key)]);
     // Somebody who may not see versions still sees the file.
-    next.versions = versions_.status === 'fulfilled' ? versions_.value : null;
-    if (file_.status === 'fulfilled') return { ...next, file: file_.value };
+    next.versions = all.status === 'fulfilled' ? all.value : null;
+    if (head.status === 'fulfilled') return { ...next, file: head.value };
     const top = next.versions?.versions[0];
-    if (reasonCode(file_.reason) === 'object_deleted' && !version && top?.deleted) return { ...next, file: { entry: top } };
-    throw file_.reason;
+    if (reasonCode(head.reason) === 'object_deleted' && !version && top?.deleted) return { ...next, file: { entry: top } };
+    throw head.reason;
   }
 
   // ---- drawing ----
@@ -52,12 +54,12 @@ export function filePage(ctx, view) {
     const e = entry();
     const b = buttons();
     const when = Number(e.modifiedAtMs);
-    const act = (what, label, o) => (b[what] ? btn(label, { act: what, off: b[what].off, ...o }) : '');
+    const button = (what, label, o) => (b[what] ? btn(label, { act: what, off: b[what].off, ...o }) : '');
     const actions = e.deleted
-      ? act('restore', T('file.restore'), { variant: 'primary', icon: 'restore' }) + act('purge', T('file.purge'), { icon: 'trash' })
+      ? button('restore', T('file.restore'), { variant: 'primary', icon: 'restore' }) + button('purge', T('file.purge'), { icon: 'trash' })
       : isOld()
-        ? act('restore', T('file.restore_version'), { variant: 'primary', icon: 'restore' }) + act('download', T('file.download'), { icon: 'download' }) + act('remove', common('delete'), { icon: 'trash' })
-        : act('download', T('file.download'), { variant: 'primary', icon: 'download' }) + act('link', T('file.link'), { icon: 'link' }) + act('remove', common('delete'), { icon: 'trash' });
+        ? button('restore', T('file.restore_version'), { variant: 'primary', icon: 'restore' }) + button('download', T('file.download'), { icon: 'download' }) + button('remove', T('file.remove_version'), { icon: 'trash' })
+        : button('download', T('file.download'), { variant: 'primary', icon: 'download' }) + button('link', T('file.link'), { icon: 'link' }) + button('remove', common('delete'), { icon: 'trash' });
     ctx.frame({
       crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]),
         ...(isOld() ? [[name, { bucket: bucketName, key }], [T('file.version_from', { time: fmtTime(when) })]] : [[name]])],
@@ -89,11 +91,13 @@ export function filePage(ctx, view) {
 
   function versionsCard() {
     if (!versions) return '';
-    const old = versions.versions.filter((v) => !v.latest && !v.deleted);
+    const kept = versions.versions.filter((v) => !v.deleted);
+    const times = kept.map((v) => Number(v.modifiedAtMs));
+    const old = kept.filter((v) => !v.latest);
     const more = versions.nextCursor ? `<div class="s3p-act">${btn(T('file.more_versions'), { size: 'sm', variant: 'ghost', act: 'more-versions' })}</div>` : '';
     if (!old.length && !more) return '';
     return card('history', T('file.versions'), list(...old.map((v) => item({
-      name: fmtWhen(Number(v.modifiedAtMs)),
+      name: fmtWhenAmong(Number(v.modifiedAtMs), times),
       sub: [fmtSize(v.size), guardText(guardOf(v)) || (v.removedAtMs ? T('file.gone_on', { day: fmtDay(Number(v.removedAtMs)) }) : '')].filter(Boolean).join(', '),
       href: ctx.href({ bucket: bucketName, key, version: v.versionId }),
     }))) + more);
@@ -137,17 +141,19 @@ export function filePage(ctx, view) {
     const of = `${e.versionId}:${e.etag}`;
     if (pictureOf !== of) {
       try {
-        const { links } = await ctx.api.presign(bucketName, key, { versionId: version, origin: location.origin });
+        const { links } = await linkToShown(what(), { origin: location.origin });
         const answer = await fetch(links[0].url, { credentials: 'omit' });
-        if (!answer.ok) throw new Error(`preview ${answer.status}`);
+        // A picture of another file than the one described beside it is worse than none.
+        const etag = answer.headers?.get('ETag')?.replace(/"/g, '');
+        if (!answer.ok || (etag && etag !== e.etag)) throw new Error(`preview ${answer.status}`);
         const blob = await answer.blob();
-        if (!alive) return;
+        if (!readings.open || entry().etag !== e.etag) return;
         dropPicture();
         picture = URL.createObjectURL(blob);
         pictureOf = of;
       } catch {
         // The storage's address may not be open to this browser; everything else on the page works.
-        if (alive && host.isConnected) host.innerHTML = noPreview();
+        if (readings.open && host.isConnected) host.innerHTML = noPreview();
         return;
       }
     }
@@ -166,17 +172,31 @@ export function filePage(ctx, view) {
 
   // ---- doing ----
 
+  const bareFrame = () => ctx.frame({ crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]), [name]], title: esc(name) });
+
   async function load() {
-    const next = await read();
-    if (!alive) return;
-    ({ bucket, file, versions } = next);
-    draw();
+    try {
+      return await readings.read(read, (next) => { ({ bucket, file, versions } = next); draw(); });
+    } catch (err) {
+      if (!file || !GONE.has(reasonCode(err))) throw err;
+      // It was here a moment ago and is not any more: its picture and its buttons would say otherwise.
+      file = null;
+      bareFrame();
+      ctx.failed(err);
+      return true;
+    }
   }
 
-  const what = () => ({ api: ctx.api, bucket, key, name, version: isOld() ? version : null, entry: entry(), file });
+  /** What a window or a link is about: the file as it is on the screen now, whatever the page reads later. */
+  const what = () => ({ api: ctx.api, ctx, bucket, key, name, old: isOld(), ...snapshot({ entry: entry(), file }) });
+  /** Somebody was first: the page shows the state that is there now, under the sentence that says nothing was done. */
+  const metOther = async (err) => {
+    await load();
+    ctx.refused(err);
+  };
   const acts = {
     async download() {
-      const { links } = await ctx.api.presign(bucketName, key, { versionId: isOld() ? version : null, downloadName: name });
+      const { links } = await linkToShown(what(), { downloadName: name });
       const a = document.createElement('a');
       a.href = links[0].url;
       // In a tab of its own: an answer that is no file (a certificate the browser asks about) must not replace this page.
@@ -185,67 +205,86 @@ export function filePage(ctx, view) {
       a.click();
     },
     link: () => openLink(what()),
-    protect: () => openProtection({ ...what(), onSaved: () => load() }),
-    remove: () => (isOld() ? openPurge({ ...what(), versionIds: [version], onDone: () => ctx.go({ bucket: bucketName, key }, { replace: true }), ctx })
-      : openDelete({ ...what(), ctx, onDone: () => ctx.go(home, { replace: true }) })),
-    purge: () => openPurge({ ...what(), versionIds: [], marks: versions?.versions.filter((v) => v.deleted).length, ctx, onDone: () => ctx.go(home, { replace: true }) }),
+    protect: () => openProtection({ ...what(), onSaved: () => act(load) }),
+    remove: () => (isOld() ? openPurge({ ...what(), versionIds: [version], onDone: () => ctx.go({ bucket: bucketName, key }, { replace: true }), onLeft: purgeLeft })
+      : openDelete({ ...what(), onDone: () => ctx.go(home, { replace: true }), onMet: (err) => act(() => metOther(err)) })),
+    purge: () => openPurge({ ...what(), versionIds: [], onDone: () => ctx.go(home, { replace: true }), onLeft: purgeLeft }),
     async restore() {
       const answer = await ctx.api.slow('ObjectRestore', { bucket: bucketName, key, versionId: isOld() ? version : null });
       ctx.said(answer.done ? T('file.restored', { name }) : T('file.restoring', { name }));
       ctx.go(isOld() ? { bucket: bucketName, key } : home, { replace: true });
     },
-    tags: () => openTags({
-      subtitle: name, tags: file.tags, max: OBJECT_TAGS_MAX,
-      async save(tags) {
-        await ctx.api.slow('ObjectTagsSet', { bucket: bucketName, key, versionId: entry().versionId, tags });
-        await load();
-      },
-    }),
+    tags() {
+      const seen = what();
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      let was = seen.file.tags;
+      openTags({
+        subtitle: name, tags: was, max: OBJECT_TAGS_MAX,
+        async save(tags) {
+          const now = await ctx.api.head(bucketName, key, version);
+          // Labels say what is in a file, so those made for one file are never put on another.
+          if (now.entry.versionId !== seen.entry.versionId || now.entry.etag !== seen.entry.etag) { act(load); throw localError('object_changed'); }
+          if (!same(now.tags, was)) { was = now.tags; return was; }
+          await ctx.api.slow('ObjectTagsSet', { bucket: bucketName, key, versionId: seen.entry.versionId, expectedEtag: seen.entry.etag, tags });
+          act(load);
+          return null;
+        },
+      });
+    },
     'copy-address': () => copyText(`s3://${bucketName}/${key}`),
-    async 'more-versions'() {
-      const next = await ctx.api.versions(bucketName, key, versions.nextCursor);
+    'more-versions': () => readings.read(() => ctx.api.versions(bucketName, key, versions.nextCursor), (next) => {
       versions = { versions: [...versions.versions, ...next.versions], nextCursor: next.nextCursor };
       draw();
-    },
+    }),
   };
+  /** Part of a file stays after a deletion for good: what is left is shown, under what was done. */
+  const purgeLeft = (message) => act(async () => {
+    await load();
+    ctx.notice(warning(message));
+  });
+
+  /** One thing at a time, and no reading in the background while a person waits for theirs. */
   let busy = false;
+  async function act(work) {
+    busy = true;
+    try {
+      ctx.notice('');
+      await work();
+    } catch (err) {
+      ctx.refused(err);
+    } finally {
+      busy = false;
+    }
+  }
   const onClick = async (e) => {
     const b = e.target.closest?.('[data-act]');
     if (!b || b.hasAttribute('disabled') || busy || !file || !acts[b.dataset.act]) return;
-    busy = true;
     b.setAttribute('disabled', '');
-    try {
-      ctx.notice('');
-      await acts[b.dataset.act]();
-    } catch (err) {
-      if (alive) ctx.refused(err);
-    } finally {
-      busy = false;
-      b.removeAttribute('disabled');
-    }
+    await act(acts[b.dataset.act]);
+    b.removeAttribute('disabled');
   };
 
   return {
     async start() {
       ctx.root.addEventListener('click', onClick);
-      ctx.frame({ crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]), [name]], title: esc(name) });
+      bareFrame();
       ctx.busy();
       try {
         await load();
       } catch (err) {
-        if (alive) ctx.failed(err);
+        ctx.failed(err);
       }
     },
     async refresh() {
-      if (!file || versions?.versions.length > 100) return;
+      if (!file || busy || versions?.versions.length > 100) return;
       try {
         await load();
       } catch (err) {
-        if (alive) ctx.refused(err);
+        ctx.refused(err);
       }
     },
     stop() {
-      alive = false;
+      readings.stop();
       dropPicture();
       ctx.root.removeEventListener('click', onClick);
     },

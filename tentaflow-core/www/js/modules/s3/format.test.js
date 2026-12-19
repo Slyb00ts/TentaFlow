@@ -67,3 +67,21 @@ test('a bucket name is refused where the server would refuse it', () => {
   for (const ok of ['cmc-dicom', 'a1b', 'x.y.z', 'a'.repeat(63)]) assert.ok(isBucketName(ok), ok);
   for (const bad of ['ab', 'a'.repeat(64), 'Cmc', 'cmc_x', '-ab', 'ab-', 'a..b', '10.0.0.1', 'żab', '']) assert.ok(!isBucketName(bad), bad);
 });
+
+test('B10: a folder is kept as it was typed, and what nobody would see in it is shown', () => {
+  for (const [typed, kept, odd] of [['eksport', 'eksport/', false], ['a/b/', 'a/b/', false], ['/foo/', '/foo/', true], ['a//b', 'a//b/', true], [' foo ', ' foo /', true], ['', '', false]]) {
+    assert.equal(F.folderPath(typed), kept);
+    assert.equal(F.isOddFolder(kept), odd, kept);
+  }
+  assert.equal(F.folderShown('badania/2026/'), 'badania/2026', 'the whole way, not its last part');
+  assert.equal(F.folderShown('/foo/'), '„/foo/”');
+});
+
+test('two versions of one minute are told apart by their seconds, two keys of one name by their ends', () => {
+  const at = (s) => new Date(2025, 4, 3, 9, 31, s).getTime();
+  const all = [at(5), at(40), new Date(2025, 4, 3, 9, 32).getTime()];
+  assert.equal(F.fmtWhenAmong(all[0], all), '3.05.2025, 9:31:05');
+  assert.equal(F.fmtWhenAmong(all[2], all), '3.05.2025, 9:32');
+  assert.equal(F.tailOf('TFAKABCDEFGH'), '…EFGH');
+  assert.deepEqual([...F.twins(['a', 'b', 'a', 'a'])], ['a']);
+});

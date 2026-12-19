@@ -4,7 +4,7 @@
 // (S3-7-KOMUNIKATY.md §4). The page never works a right out from a role: what
 // the answer does not allow is missing, or switched off with the reason.
 
-import { T, fmtDay, fmtList, folderName } from '/js/modules/s3/format.js';
+import { T, fmtDay, fmtList, folderShown } from '/js/modules/s3/format.js';
 
 /** Why somebody has a right or lacks it. */
 export const GROUNDS = [
@@ -66,11 +66,11 @@ export function fileButtons(rights, entry, { old = false, nowMs = Date.now() } =
   return {
     download: !gone && may('read') ? on : null,
     link: !gone && !old && may('read') ? on : null,
-    // A delete marker hides a protected file too, but the server keeps the screen's promise: protection first.
-    remove: !gone && may('delete') ? { off: guard.on ? T('file.locked_first') : '' } : null,
+    // Protection first, also where a delete marker would only hide the file. An older version goes for good, which is a right of its own.
+    remove: !gone && may(old ? 'purge' : 'delete') ? { off: guard.on ? T('file.locked_first') : '' } : null,
     restore: (gone ? entry.deleted.lastVersionId : old) && may('write') ? on : null,
-    purge: gone && may('delete') ? on : null,
-    protect: !gone && may('write') ? on : null,
+    purge: gone && may('purge') ? on : null,
+    protect: !gone && may('protect') ? on : null,
     tags: !gone && may('write') ? on : null,
   };
 }
@@ -83,25 +83,38 @@ function groundText(reason) {
   return T(`ground.${code}`);
 }
 
-/** "czytanie i zapis", "czytanie", "pełne prawa", "nic": what the rights to files add up to in the whole bucket. */
-export function levelText({ read, write, settings }) {
-  if (read?.allowed && write?.allowed) return T(settings?.allowed ? 'level.full' : 'level.write');
-  if (read?.allowed) return T('level.read');
-  return write?.allowed ? T('level.write_only') : T('level.none');
+/** Where one right holds: the whole bucket or some folders, and where it does not. `null` = nowhere. */
+export function scopeOf(right) {
+  if (!anywhere(right)) return null;
+  return { folders: right.allowed ? [] : [...right.folders].sort(), except: [...(right.except || [])].sort() };
+}
+export const sameScope = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const named = (folders) => ({ n: folders.length, list: fmtList(folders.map(folderShown)) });
+/** "folder badania/2026 oprócz robocze", empty for the whole bucket. */
+export const scopeText = (scope) => [scope.folders.length ? T('scope.folders', named(scope.folders)) : '', scope.except.length ? T('scope.except', named(scope.except)) : ''].filter(Boolean).join(' ');
+
+/**
+ * What may be read and what may be written, each with the place it holds in.
+ * One line when both hold in the same place, else two: "czytanie" in a whole
+ * bucket and "zapis" in one folder are not "czytanie i zapis".
+ */
+export function scopeLines({ read, write }) {
+  const r = scopeOf(read);
+  const w = scopeOf(write);
+  const line = (level, scope) => [level, scopeText(scope)].filter(Boolean).join(', ');
+  if (r && w && sameScope(r, w)) return [line(T('level.write'), r)];
+  return [r ? line(T('level.read'), r) : '', w ? line(T(r ? 'action.write' : 'level.write_only'), w) : ''].filter(Boolean);
 }
 
 /** "Teraz: czytanie i zapis, bo należy do grupy Zakład Radiologii." */
 export function nowText(rights) {
   const r = byAction(rights);
-  const main = r.settings?.allowed ? r.settings : r.write?.allowed ? r.write : r.read;
-  const why = groundText(main?.reason);
-  const folders = !r.read?.allowed && r.read?.folders?.length ? ` ${T('access.now_folders', { list: fmtList(r.read.folders.map(folderName)) })}` : '';
-  return T(why ? 'access.now_because' : 'access.now', { level: levelText(r), why }) + folders;
+  const lines = r.settings?.allowed ? [T('level.full')] : scopeLines(r);
+  const main = [r.settings, r.write, r.read].find((x) => x?.allowed);
+  // Rights to some folders only have no one reason; their absence elsewhere is not one.
+  const why = main || !lines.length ? groundText((main || r.read)?.reason) : '';
+  return T(why ? 'access.now_because' : 'access.now', { level: lines.join('; ') || T('level.none'), why });
 }
 
-/** What a reader may do in a bucket of the list: "czytanie", "czytanie, folder gold". */
-export function placeText({ read, write }) {
-  if (read.allowed || write.allowed || !(read.folders || []).length) return levelText({ read, write });
-  const rw = (write.folders || []).length > 0 && read.folders.every((f) => write.folders.includes(f));
-  return T('level.in_folders', { level: T(rw ? 'level.write' : 'level.read'), n: read.folders.length, list: fmtList(read.folders.map(folderName)) });
-}
+/** What a reader may do in a bucket of the list: "czytanie", "czytanie, folder badania/2026". */
+export const placeText = (rights) => scopeLines(rights).join('; ') || T('level.none');

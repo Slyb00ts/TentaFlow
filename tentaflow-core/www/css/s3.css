@@ -81,6 +81,8 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3p-hint:empty { display: none; }
 .s3p-hint.is-warn { color: var(--tf-warning); }
 .s3p-hint.is-err { color: var(--tf-danger); }
+/* A name shown to the letter: a space in it counts. */
+.s3p-exact { white-space: pre-wrap; overflow-wrap: anywhere; }
 .s3p .s3-dz { display: flex; flex-direction: column; gap: 12px; }
 .s3-root tf-disclosure, .s3-window tf-disclosure { display: block; margin-top: 10px; }
 .s3-tech { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--tf-radius-sm); background: var(--tf-bg-2); }
@@ -127,6 +129,9 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3-window .tf-seg-opt { flex: 1; justify-content: center; }
 .s3-window tf-segmented + tf-combobox { display: block; margin-top: 10px; }
 .s3-window .s3p-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3-window .s3p-limit { display: flex; flex-direction: column; gap: 10px; }
+.s3-window .s3p-limit + .s3p-limit { padding-top: 14px; border-top: 1px solid var(--tf-border); }
+.s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3-window .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .s3-window .s3p-wait .icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--tf-text-3); }
@@ -153,5 +158,6 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
   .s3p .tb-vrow > .tb-vr-label, .s3p .tb-vrow > .tb-vr-label + div { grid-column: 1; }
   .s3p .tb-vrow > .tb-vr-action { grid-column: 2; grid-row: 1 / span 2; }
   .s3-window [slot="footer"] { flex-wrap: wrap; }
+  .s3-window .s3p-copy.is-wide { grid-template-columns: minmax(0, 1fr); }
   .s3-window [slot="footer"] > tf-button { flex: 0 1 auto; }
 }

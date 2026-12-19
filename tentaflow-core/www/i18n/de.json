@@ -22436,7 +22436,8 @@
     "state": {
       "ok": "funktioniert",
       "full": "Speicher wird knapp",
-      "off": "Zugriff unterbrochen"
+      "off": "Zugriff unterbrochen",
+      "silent": "Knoten antwortet nicht"
     },
     "size": {
       "used_of": "{used} von {limit}",
@@ -22512,7 +22513,7 @@
       "name_hint": "Kleinbuchstaben, Ziffern und Bindestriche. Der Name lässt sich später nicht ändern.",
       "name_wrong": "3 bis 63 Zeichen: Kleinbuchstaben ohne Umlaute, Ziffern und Bindestriche. Am Anfang und am Ende ein Buchstabe oder eine Ziffer.",
       "who": "Wer Zugriff hat",
-      "who_hint": "Lesen und Schreiben. Programme fügen Sie gleich hinzu.",
+      "who_hint": "Die Gruppe kann Dateien herunterladen, senden, ersetzen und löschen. Programme fügen Sie gleich hinzu.",
       "who_hint_admin": "Gruppen sieht hier nur ein Administrator der Plattform. Zugriff fügen Sie später im Bucket hinzu.",
       "only_me": "vorerst nur ich",
       "node": "Knoten",
@@ -22524,7 +22525,8 @@
       "owner": "Eigentümer",
       "owner_me": "ich",
       "owner_program": "{name} (Programm)",
-      "owned_by": "Eigentümer: {name}"
+      "owned_by": "Eigentümer: {name}",
+      "node_free": "{name}, {size} frei"
     },
     "ready": {
       "title": "Bucket {name} ist fertig",
@@ -22532,8 +22534,8 @@
       "next": "Nächster Schritt",
       "program": "Programm verbinden",
       "program_text": "Zum Beispiel ein PACS oder ein Sicherungsprogramm. Es bekommt einen eigenen Schlüssel.",
-      "files": "Dateien senden",
-      "files_text": "Von diesem Computer, direkt aus dem Browser."
+      "files": "Zu den Dateien",
+      "files_text": "Sie senden sie von diesem Computer direkt aus dem Browser."
     },
     "limit": {
       "room": "Speicherlimit",
@@ -22545,7 +22547,8 @@
       "below": "Das ist weniger, als bereits belegt ist. Der Bucket nimmt sofort keine Dateien mehr an.",
       "wrong": "Geben Sie eine Zahl ein, zum Beispiel 50 oder 0,5.",
       "saved": "Limit geändert.",
-      "untold": "Das Limit sieht nur ein Administrator des Speichers."
+      "untold": "Das Limit sieht nur ein Administrator des Speichers.",
+      "free": "Auf dem Knoten {name} sind noch {size} frei."
     },
     "lock": {
       "title": "Löschverbot",
@@ -22553,11 +22556,10 @@
       "years": "{n} {n|Jahr|Jahre}",
       "days": "{n} {n|Tag|Tage}",
       "new_for": "für {select} ab dem Senden",
-      "new_hint": "Gesendete Dateien behalten das Verbot, auch wenn Sie es später ausschalten.",
+      "new_hint": "Gesendete Dateien behalten das Verbot, auch wenn Sie es später ausschalten. Ist das Verbot einmal an, lassen sich frühere Versionen nicht mehr ausschalten.",
       "line": "Eine neue Datei lässt sich nicht löschen für {select}",
       "governance": "Früher löschen kann eine Person mit vollen Rechten",
       "compliance": "Niemand kann sie früher löschen",
-      "compliance_hint": "COMPLIANCE, nur in einem Archiv ohne personenbezogene Daten",
       "sent_keep": "Bereits gesendete Dateien behalten ihre Frist, auch wenn Sie hier etwas ändern.",
       "off_text": "Neue Dateien lassen sich sofort löschen.",
       "ask_title": "Löschverbot einschalten?",
@@ -22630,13 +22632,12 @@
       "checking": "es wird geprüft, ob es die Datei schon gibt",
       "finishing": "wird abgeschlossen",
       "sent_of": "{sent} von {size} gesendet",
-      "cancel": "Senden abbrechen",
+      "cancel": "Abbrechen",
       "cancel_what": "Senden abbrechen: {name}",
       "forget": "Aus der Liste entfernen",
       "forget_what": "Aus der Liste entfernen: {name}",
       "again": "Weiter senden",
-      "exists": "Eine solche Datei gibt es hier schon. Die alte bleibt als frühere Version erhalten.",
-      "exists_forever": "Eine solche Datei gibt es hier schon. Die alte verschwindet endgültig.",
+      "exists": "Diese Datei gibt es hier schon ({when}, {size}).",
       "replace": "Ersetzen",
       "skip": "Überspringen",
       "replace_all": "Alle ersetzen ({n})",
@@ -22644,7 +22645,13 @@
       "more": "und {n} weitere {n|Datei|Dateien}",
       "done": "{n} {n|Datei|Dateien} gesendet.",
       "done_one": "Datei {name} gesendet.",
-      "no_folders": "{n|Ordner|Ordner} übersprungen: {list}. Ziehen Sie die Dateien darin herüber."
+      "no_folders": "{n|Ordner|Ordner} übersprungen: {list}. Ziehen Sie die Dateien darin herüber.",
+      "exists_by": "Diese Datei gibt es hier schon ({who}, {when}, {size}).",
+      "exists_hidden": "Dieser Name ist schon vergeben, und Sie dürfen nicht sehen, welche Datei das ist. Benennen Sie Ihre Datei um und senden Sie sie noch einmal.",
+      "met": "Sie kam hinzu, während Ihre gesendet wurde.",
+      "old_stays": "Wenn Sie sie ersetzen, bleibt sie als frühere Version erhalten.",
+      "old_goes": "Wenn Sie sie ersetzen, ist sie endgültig weg.",
+      "restarted": "Die schon gesendeten Teile sind nicht mehr im Speicher, deshalb wird von vorn gesendet."
     },
     "file": {
       "download": "Herunterladen",
@@ -22662,7 +22669,8 @@
       "gone_on": "verschwindet am {day}",
       "locked_first": "Ändern Sie zuerst den Schutz der Datei",
       "no_preview": "Diese Datei lässt sich hier nicht anzeigen. Laden Sie sie herunter.",
-      "preview_of": "Vorschau des Bildes {name}"
+      "preview_of": "Vorschau des Bildes {name}",
+      "remove_version": "Diese Version löschen"
     },
     "gone": {
       "title": "Gelöscht {when}",
@@ -22679,7 +22687,9 @@
       "week": "7 Tage",
       "hint": "Wer ihn bekommt, kann die Datei ohne Anmeldung herunterladen. Er gilt bis: {when}.",
       "hint_any": "Wer ihn bekommt, kann die Datei ohne Anmeldung herunterladen.",
-      "copy": "Link kopieren"
+      "copy": "Link kopieren",
+      "pinned": "Der Link führt zu dieser Version der Datei.",
+      "by_name": "Wenn jemand diese Datei ersetzt, führt der Link zur neuen."
     },
     "delete": {
       "title": "Datei löschen?",
@@ -22700,7 +22710,17 @@
       "bypass": "Auch löschen, was das Löschverbot schützt",
       "done": "Datei {name} endgültig gelöscht.",
       "running": "Die Datei {name} wird gelöscht; das endet von selbst.",
-      "with_version": "Sie verschwindet samt ihrer früheren Version. Das lässt sich nicht rückgängig machen."
+      "with_version": "Sie verschwindet samt ihrer früheren Version. Das lässt sich nicht rückgängig machen.",
+      "only_mark": "Von der Datei ist nichts mehr übrig. Nur der Vermerk über die Löschung verschwindet.",
+      "nothing": "Jetzt verschwindet nichts.",
+      "left": "{n} {n|Version ist geblieben, weil sie geschützt ist|Versionen sind geblieben, weil sie geschützt sind}.",
+      "left_until": "{n} {n|Version ist geblieben, weil sie geschützt ist|Versionen sind geblieben, weil sie geschützt sind}, bis {day}.",
+      "left_hold": "{n} {n|Version ist|Versionen sind} wegen einer rechtlichen Sperre geblieben.",
+      "done_part": "{n} {n|Version|Versionen} der Datei {name} {n|ist|sind} endgültig gelöscht.",
+      "done_none": "Von der Datei {name} wurde nichts gelöscht.",
+      "done_version": "Eine Version der Datei {name} ist endgültig gelöscht.",
+      "so_far": "Bisher {n|ist|sind} {n} {n|Version|Versionen} weg.",
+      "unknown": "Es ist nicht bekannt, wie das Löschen der Datei {name} ausging. Prüfen Sie, was von ihr übrig ist."
     },
     "tags": {
       "title": "Etiketten",
@@ -22710,7 +22730,10 @@
       "remove": "Etikett entfernen",
       "hint": "Höchstens {n} {n|Etikett|Etiketten}. Tragen Sie hier keine Patientendaten ein.",
       "no_name": "Ein Etikett hat keinen Namen. Geben Sie einen ein oder entfernen Sie die Zeile.",
-      "twice": "Zwei Etiketten haben denselben Namen."
+      "twice": "Zwei Etiketten haben denselben Namen.",
+      "met": "Jemand hat die Etiketten geändert, während dieses Fenster offen war. Jetzt gibt es:",
+      "met_none": "Es gibt jetzt keine Etiketten.",
+      "met_again": "Wenn Sie noch einmal speichern, ersetzt Ihre Liste die andere."
     },
     "tech": {
       "type": "Typ",
@@ -22728,17 +22751,16 @@
       "add": "Zugriff hinzufügen",
       "add_do": "Hinzufügen",
       "change": "Zugriff ändern",
-      "remove": "Zugriff entziehen",
+      "remove": "Diesen Eintrag entfernen",
       "of_in": "{name} in {bucket}",
       "col_who": "Wer",
       "col_what": "Was erlaubt ist",
       "col_where": "Wo",
       "now": "Jetzt: {level}.",
       "now_because": "Jetzt: {level}; Grund: {why}.",
-      "now_folders": "Dazu die Ordner: {list}.",
       "not_usable": "Kann diesen Speicher jetzt nicht nutzen: Es fehlt das Recht in der Anwendung, oder das Konto ist ausgeschaltet.",
       "mixed": "Jetzt: {what}. Wählen Sie eine der Stufen, um es zu vereinfachen.",
-      "gone_only_remove": "Dieses Konto oder diesen Schlüssel gibt es nicht mehr. Sie können den Zugriff nur noch entziehen.",
+      "gone_only_remove": "Dieses Konto oder diesen Schlüssel gibt es nicht mehr. Sie können diesen Eintrag nur entfernen.",
       "met": "Jemand hat den Zugriff geändert, während dieses Fenster offen war.",
       "met_again": "Ihre Änderung wartet. Speichern Sie noch einmal, dann kommt sie dazu.",
       "added": "Neuer Eintrag: {row}.",
@@ -22746,7 +22768,10 @@
       "now_is": "Geänderter Eintrag: {row}.",
       "added_done": "{name} hat Zugriff.",
       "saved": "Zugriff geändert: {name}.",
-      "removed_done": "Zugriff entzogen: {name}."
+      "removed_done": "Eintrag entfernt: {name}.",
+      "remove_hint": "Auch ohne diesen Eintrag kann die Person noch über eine Gruppe Zugriff haben.",
+      "replaces": "Ersetzt den Eintrag: {row}.",
+      "beside": "Hier gibt es auch einen eigenen Eintrag: {row}."
     },
     "who": {
       "user": "Person",
@@ -22759,7 +22784,6 @@
       "everybody": "Alle, auch ohne Schlüssel",
       "rule": "Zugriffsregel",
       "rule_kind": "in JSON geschrieben",
-      "refused": "Personen und Gruppen sieht hier nur ein Administrator der Plattform.",
       "tab_user": "Person",
       "tab_group": "Gruppe",
       "tab_key": "Programm",
@@ -22768,7 +22792,10 @@
       "pick_key": "Programm wählen",
       "no_user": "Es gibt noch keine Personen.",
       "no_group": "Es gibt noch keine Gruppen.",
-      "no_key": "Noch kein Programm hat einen Schlüssel. Legen Sie ihn unter Schlüssel an."
+      "no_key": "Noch kein Programm hat einen Schlüssel. Legen Sie ihn unter Schlüssel an.",
+      "type_name": "Geben Sie mindestens {n} {n|Zeichen|Zeichen} des Namens oder der Anmeldung ein.",
+      "longer": "Es gibt zu viele Namen, um alle zu zeigen. Geben Sie mehr Zeichen ein.",
+      "not_found": "Nichts passt zu diesem Namen."
     },
     "where": {
       "bucket": "ganzer Bucket",
@@ -22779,7 +22806,9 @@
       "folder_name": "Ordner",
       "folder_example": "zum Beispiel export",
       "folder_wrong": "Ein Ordnername darf die Zeichen *, ? und ${ nicht enthalten.",
-      "admin_only": "Den Zugriff auf einen einzelnen Ordner legt ein Administrator des Speichers fest."
+      "admin_only": "Den Zugriff auf einen einzelnen Ordner legt ein Administrator des Speichers fest.",
+      "exact": "„{name}“",
+      "saved_as": "Gespeichert wird genau das: {name}. Schrägstriche und Leerzeichen gehören auch zum Namen."
     },
     "grant": {
       "read": "Lesen",
@@ -22800,8 +22829,7 @@
       "write_only": "nur Schreiben",
       "listing": "nur die Dateiliste",
       "rule": "eigene Regel",
-      "denied": "verboten: {list}",
-      "in_folders": "{level}, {n|Ordner|Ordner} {list}"
+      "denied": "verboten: {list}"
     },
     "action": {
       "read": "Lesen",
@@ -22832,7 +22860,8 @@
       "count": "{n} {n|Regel|Regeln}",
       "hint": "Regeln im Format S3 Bucket Policy. Eine falsche Regel kann auch Sie vom Bucket aussperren. Ein leeres Feld entfernt alle.",
       "saved": "Regeln gespeichert.",
-      "theirs": "Die von dieser Person gespeicherten Regeln"
+      "theirs": "Die von dieser Person gespeicherten Regeln",
+      "met_again": "Wenn Sie noch einmal speichern, ersetzen Ihre Regeln die anderen. Übernehmen Sie vorher, was bleiben soll."
     },
     "repair": {
       "title": "Zugriff auf {name} reparieren",
@@ -22858,7 +22887,14 @@
       "files_field": "Vollständige Dateien löschen nach",
       "files_hint": "Jede Datei verschwindet so viele Tage nach dem Senden endgültig. Leeres Feld: nie.",
       "files_hint_versions": "Jede Datei wird so viele Tage nach dem Senden gelöscht und lässt sich wie jede frühere Version wiederherstellen. Leeres Feld: nie.",
-      "others_stay": "{n} {n|eigene Regel bleibt|eigene Regeln bleiben} unverändert."
+      "others_stay": "{n} {n|eigene Regel bleibt|eigene Regeln bleiben} unverändert.",
+      "never": "nie",
+      "changed_versions": "Alte Versionen werden gelöscht nach: {after}, vorher: {before}.",
+      "changed_uploads": "Unvollständige Übertragungen werden gelöscht nach: {after}, vorher: {before}.",
+      "changed_files": "Fertige Dateien werden gelöscht nach: {after}, vorher: {before}.",
+      "changed_others": "Die eigenen Regeln zum Aufräumen wurden geändert. Jetzt {n|ist|sind} es {n}.",
+      "met": "Jemand hat das Aufräumen dieses Buckets inzwischen geändert.",
+      "met_again": "Ihre Änderung wartet. Speichern Sie noch einmal, dann kommt sie zu den anderen hinzu."
     },
     "cors": {
       "title": "Zugriff von Webseiten (CORS)",
@@ -22867,7 +22903,10 @@
       "what": "Was diese Seiten dürfen",
       "read": "Dateien herunterladen",
       "write": "Dateien herunterladen, senden und löschen",
-      "many": "Dieser Bucket hat {n} {n|Regel|Regeln}, die ein Programm geschrieben hat. Hier können Sie sie nur ansehen."
+      "many": "Dieser Bucket hat {n} {n|Regel|Regeln}, die ein Programm geschrieben hat. Hier können Sie sie nur ansehen.",
+      "met": "Jemand hat diesen Zugriff geändert, während dieses Fenster offen war. Jetzt gilt:",
+      "met_none": "Keine Seite hat Zugriff.",
+      "met_again": "Wenn Sie noch einmal speichern, ersetzen Ihre Einstellungen die anderen."
     },
     "settings": {
       "advanced": "Erweitert",
@@ -22889,7 +22928,8 @@
       "empty": "Der Bucket ist leer, Sie können ihn also löschen.",
       "not_empty": "Nur ein leerer Bucket lässt sich löschen. In diesem {n|ist|sind} {count} {n|Datei|Dateien}.",
       "only_empty": "Nur ein leerer Bucket lässt sich löschen.",
-      "done": "Bucket {name} gelöscht."
+      "done": "Bucket {name} gelöscht.",
+      "unseen": "Nur ein leerer Bucket kann gelöscht werden. In diesem sind keine Dateien zu sehen, aber alte Versionen davon sind noch da."
     },
     "keys": {
       "search": "Schlüssel suchen",
@@ -22920,13 +22960,10 @@
       "nowhere": "Hat auf keinen Bucket Zugriff",
       "rw_in": "Liest und schreibt in {list}",
       "r_in": "Liest {list}",
-      "rw_and_r": "Liest und schreibt in {rw}, liest {r}",
       "folder_rw": "{n|Ordner|Ordnern} {folders} von {bucket}",
       "folder_r": "{n|Ordner|Ordner} {folders} von {bucket}",
       "many_rw": "Liest und schreibt in {n} {n|Bucket|Buckets}",
       "many_r": "Liest {n} {n|Bucket|Buckets}",
-      "many_both": "Liest und schreibt in {rw} {rw|Bucket|Buckets}, liest {r} {r|Bucket|Buckets}",
-      "only_folders": ", nur {n|Ordner|Ordner} {list}",
       "can": "Was erlaubt ist",
       "used": "Zuletzt benutzt",
       "never": "noch nicht",
@@ -22952,7 +22989,11 @@
       "deleted": "Schlüssel {name} gelöscht.",
       "used_here": "Hier ist nur die Nutzung über den Knoten zu sehen, mit dem diese Seite spricht. Über einen anderen kann der Schlüssel später benutzt worden sein.",
       "delete_elsewhere": "Über einen anderen Knoten kann der Schlüssel später benutzt worden sein.",
-      "delete_never_here": "Über diesen Knoten hat ihn noch niemand benutzt, über einen anderen vielleicht schon."
+      "delete_never_here": "Über diesen Knoten hat ihn noch niemand benutzt, über einen anderen vielleicht schon.",
+      "w_in": "Schreibt in {list}",
+      "many_w": "Schreibt in {n} {n|Bucket|Buckets}",
+      "partly": "Teilweise nur in ausgewählten Ordnern",
+      "delete_twin": "Es gibt noch einen Schlüssel mit diesem Namen. Sie löschen den, dessen Kennung auf {tail} endet."
     },
     "newkey": {
       "title": "Neuer Schlüssel",
@@ -22971,13 +23012,17 @@
       "until": "Gültig bis",
       "until_hint": "Ein leeres Feld bedeutet einen unbefristeten Schlüssel.",
       "folders": "Nur diese Ordner",
-      "folders_all": "alle",
-      "folders_hint": "Bei mehreren Buckets geben Sie Bucket und Ordner ein, zum Beispiel befunde/his.",
-      "folders_wrong": "Der markierte Eintrag nennt keinen der gewählten Buckets oder enthält das Zeichen * oder ?.",
       "addresses": "Nur von diesen Adressen",
       "addresses_any": "von allen, z. B. 10.20.8.3",
       "admin": "Darf die Einstellungen dieser Buckets ändern",
-      "create": "Darf neue Buckets anlegen"
+      "create": "Darf neue Buckets anlegen",
+      "read_hint": "Erlaubt, die Liste der Dateien zu sehen und sie herunterzuladen.",
+      "write_hint": "Erlaubt auch, Dateien zu senden, zu ersetzen und zu löschen.",
+      "some_folders": "Nur ausgewählte Ordner",
+      "folders_none": "Wählen Sie zuerst Buckets.",
+      "folder_in": "Ordner in {bucket}",
+      "folder_add": "Ordner hinzufügen",
+      "folder_remove": "Ordner aus der Liste entfernen"
     },
     "secret": {
       "title": "Schlüssel {name} ist fertig",
@@ -22987,7 +23032,8 @@
       "secret": "Passwort des Schlüssels (Secret key)",
       "kept": "Das Passwort des Schlüssels ist sicher verwahrt",
       "file": "Datei herunterladen",
-      "done": "Fertig"
+      "done": "Fertig",
+      "copy_all": "Ganzes Passwort kopieren"
     },
     "unsaved": {
       "title": "Das Passwort ist nicht gesichert",
@@ -23018,12 +23064,11 @@
       "waiting": "Die Verbindung wird geprüft.",
       "waiting_file": "Senden Sie aus dem Programm eine beliebige Datei, und Sie sehen hier, ob sie ankam.",
       "waiting_any": "Verbinden Sie sich aus dem Programm, und Sie sehen hier, ob es geklappt hat.",
-      "works": "Es funktioniert.",
-      "wrote": "Das Programm hat die Datei {name} um {time} gespeichert.",
-      "came": "Das Programm hat sich um {time} verbunden.",
       "see": "Datei ansehen",
-      "arrived": "Angekommen ist die Datei",
-      "arrived_text": "{name} um {time}. Wenn dieses Programm sie gesendet hat, funktioniert die Verbindung."
+      "used": "Der Schlüssel wurde um {time} benutzt.",
+      "file_new": "Im Bucket {bucket} ist um {time} eine neue Datei {name} erschienen.",
+      "file_maybe": "Es ist nicht bekannt, ob dieses Programm sie gesendet hat.",
+      "waiting_read": "Laden Sie im Programm eine beliebige Datei oder die Liste herunter, dann sehen Sie hier, ob der Schlüssel funktioniert hat."
     },
     "rotate": {
       "title": "Schlüssel austauschen",
@@ -23105,7 +23150,13 @@
       "not_running": "Der Speicher läuft zurzeit nicht auf diesem Knoten.",
       "node_unreachable": "Knoten {name} antwortet nicht. Seine Buckets sind zurzeit nicht erreichbar.",
       "bucket_unreachable": "Dieser Bucket ist zurzeit nicht erreichbar. Versuchen Sie es später noch einmal.",
-      "internal": "Der Server konnte das nicht ausführen. Einzelheiten stehen im Protokoll des Knotens."
+      "internal": "Der Server konnte das nicht ausführen. Einzelheiten stehen im Protokoll des Knotens.",
+      "object_changed": "Jemand hat diese Datei inzwischen ersetzt oder gelöscht, deshalb wurde nichts mit ihr gemacht. Prüfen Sie, was jetzt hier ist.",
+      "plan_changed": "Die Versionen dieser Datei haben sich inzwischen geändert, deshalb wurde nichts gelöscht. Prüfen Sie, was jetzt verschwindet, und bestätigen Sie noch einmal.",
+      "policy_readable": "Die Zugriffsregeln dieses Buckets funktionieren wieder, deshalb wurde nichts entfernt.",
+      "cleanup_changed": "Jemand hat das Aufräumen dieses Buckets inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
+      "tags_changed": "Jemand hat die Etiketten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
+      "cors_changed": "Jemand hat den Zugriff von Webseiten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal."
     },
     "field": {
       "name": "Name",
@@ -23122,6 +23173,10 @@
       "date": "Datum",
       "project": "Projekt",
       "owner": "Eigentümer"
+    },
+    "scope": {
+      "folders": "{n|Ordner|Ordner} {list}",
+      "except": "außer {n|Ordner|Ordnern} {list}"
     }
   }
 }

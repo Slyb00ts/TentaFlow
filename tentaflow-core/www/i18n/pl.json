@@ -22436,7 +22436,8 @@
     "state": {
       "ok": "działa",
       "full": "kończy się miejsce",
-      "off": "dostęp wstrzymany"
+      "off": "dostęp wstrzymany",
+      "silent": "węzeł nie odpowiada"
     },
     "size": {
       "used_of": "{used} z {limit}",
@@ -22512,7 +22513,7 @@
       "name_hint": "Małe litery, cyfry i myślniki. Nazwy nie da się potem zmienić.",
       "name_wrong": "Od 3 do 63 znaków: małe litery bez polskich znaków, cyfry i myślniki. Na początku i na końcu litera albo cyfra.",
       "who": "Kto ma dostęp",
-      "who_hint": "Czytanie i zapis. Programy dodasz za chwilę.",
+      "who_hint": "Grupa może pobierać, wysyłać, podmieniać i usuwać pliki. Programy dodasz za chwilę.",
       "who_hint_admin": "Grupy widzi tu tylko administrator platformy. Dostęp dodasz potem w buckecie.",
       "only_me": "na razie tylko ja",
       "node": "Węzeł",
@@ -22524,7 +22525,8 @@
       "owner": "Właściciel",
       "owner_me": "ja",
       "owner_program": "{name} (program)",
-      "owned_by": "Właściciel: {name}"
+      "owned_by": "Właściciel: {name}",
+      "node_free": "{name}, wolne {size}"
     },
     "ready": {
       "title": "Bucket {name} jest gotowy",
@@ -22532,8 +22534,8 @@
       "next": "Następny krok",
       "program": "Podłącz program",
       "program_text": "Na przykład PACS albo program do kopii. Dostanie własny klucz.",
-      "files": "Wyślij pliki",
-      "files_text": "Z tego komputera, prosto z przeglądarki."
+      "files": "Przejdź do plików",
+      "files_text": "Wyślesz je z tego komputera, prosto z przeglądarki."
     },
     "limit": {
       "room": "Limit miejsca",
@@ -22545,7 +22547,8 @@
       "below": "To mniej, niż jest już zajęte. Bucket od razu przestanie przyjmować pliki.",
       "wrong": "Wpisz liczbę, na przykład 50 albo 0,5.",
       "saved": "Limit zmieniony.",
-      "untold": "Limit widzi tylko administrator magazynu."
+      "untold": "Limit widzi tylko administrator magazynu.",
+      "free": "Na węźle {name} jest jeszcze {size} wolnego miejsca."
     },
     "lock": {
       "title": "Zakaz usuwania",
@@ -22553,11 +22556,10 @@
       "years": "{n} {n|rok|lata|lat}",
       "days": "{n} {n|dzień|dni|dni}",
       "new_for": "przez {select} od wysłania",
-      "new_hint": "Wysłane pliki zachowają zakaz, nawet gdy go potem wyłączysz.",
+      "new_hint": "Wysłane pliki zachowają zakaz, nawet gdy go potem wyłączysz. Po włączeniu zakazu nie wyłączysz już poprzednich wersji.",
       "line": "Nowego pliku nie można usunąć przez {select}",
       "governance": "Wcześniej może usunąć osoba z pełnymi prawami",
       "compliance": "Wcześniej nie usunie nikt",
-      "compliance_hint": "COMPLIANCE, tylko w archiwum bez danych osobowych",
       "sent_keep": "Pliki już wysłane zachowują swój termin, nawet gdy coś tu zmienisz.",
       "off_text": "Nowe pliki można usunąć od razu.",
       "ask_title": "Włączyć zakaz usuwania?",
@@ -22630,13 +22632,12 @@
       "checking": "sprawdzam, czy jest już taki plik",
       "finishing": "kończę zapis",
       "sent_of": "wysłano {sent} z {size}",
-      "cancel": "Anuluj wysyłanie",
-      "cancel_what": "Anuluj wysyłanie: {name}",
+      "cancel": "Przerwij",
+      "cancel_what": "Przerwij wysyłanie: {name}",
       "forget": "Usuń z listy",
       "forget_what": "Usuń z listy: {name}",
       "again": "Wyślij dalej",
-      "exists": "Taki plik już tu jest. Stary zostanie jako poprzednia wersja.",
-      "exists_forever": "Taki plik już tu jest. Stary zniknie na stałe.",
+      "exists": "Taki plik już tu jest ({when}, {size}).",
       "replace": "Podmień",
       "skip": "Pomiń",
       "replace_all": "Podmień wszystkie ({n})",
@@ -22644,7 +22645,13 @@
       "more": "i jeszcze {n} {n|plik|pliki|plików}",
       "done": "Wysłano {n} {n|plik|pliki|plików}.",
       "done_one": "Wysłano plik {name}.",
-      "no_folders": "{n|Folder pominięty|Foldery pominięte|Foldery pominięte}: {list}. Przeciągnij pliki, które są w środku."
+      "no_folders": "{n|Folder pominięty|Foldery pominięte|Foldery pominięte}: {list}. Przeciągnij pliki, które są w środku.",
+      "exists_by": "Taki plik już tu jest ({who}, {when}, {size}).",
+      "exists_hidden": "Ta nazwa jest już zajęta, a nie masz prawa zobaczyć, co to za plik. Zmień nazwę swojego pliku i wyślij go jeszcze raz.",
+      "met": "Pojawił się, gdy Twój był wysyłany.",
+      "old_stays": "Gdy go podmienisz, zostanie jako poprzednia wersja.",
+      "old_goes": "Gdy go podmienisz, zniknie na stałe.",
+      "restarted": "Wysłanych części już nie ma w magazynie, więc wysyłam od początku."
     },
     "file": {
       "download": "Pobierz",
@@ -22662,7 +22669,8 @@
       "gone_on": "zniknie {day}",
       "locked_first": "Najpierw zmień ochronę pliku",
       "no_preview": "Tego pliku nie da się tu obejrzeć. Pobierz go.",
-      "preview_of": "Podgląd obrazu {name}"
+      "preview_of": "Podgląd obrazu {name}",
+      "remove_version": "Usuń tę wersję"
     },
     "gone": {
       "title": "Usunięto {when}",
@@ -22679,7 +22687,9 @@
       "week": "7 dni",
       "hint": "Każdy, kto go dostanie, pobierze plik bez logowania. Działa do: {when}.",
       "hint_any": "Każdy, kto go dostanie, pobierze plik bez logowania.",
-      "copy": "Kopiuj link"
+      "copy": "Kopiuj link",
+      "pinned": "Link prowadzi do tej wersji pliku.",
+      "by_name": "Gdy ktoś podmieni ten plik, link poprowadzi do nowego."
     },
     "delete": {
       "title": "Usunąć plik?",
@@ -22700,7 +22710,17 @@
       "bypass": "Usuń też to, co jest chronione zakazem usuwania",
       "done": "Plik {name} usunięty na stałe.",
       "running": "Usuwanie pliku {name} trwa i skończy się samo.",
-      "with_version": "Zniknie razem z poprzednią wersją. Tego nie da się cofnąć."
+      "with_version": "Zniknie razem z poprzednią wersją. Tego nie da się cofnąć.",
+      "only_mark": "Z pliku nic już nie zostało. Zniknie tylko zapis o jego usunięciu.",
+      "nothing": "Teraz nic nie zniknie.",
+      "left": "{n} {n|wersja została, bo jest chroniona|wersje zostały, bo są chronione|wersji zostało, bo są chronione}.",
+      "left_until": "{n} {n|wersja została, bo jest chroniona|wersje zostały, bo są chronione|wersji zostało, bo są chronione} do {day}.",
+      "left_hold": "{n} {n|wersja została|wersje zostały|wersji zostało}, bo jest blokada prawna.",
+      "done_part": "Z pliku {name} {n|zniknęła na stałe|zniknęły na stałe|zniknęło na stałe} {n} {n|wersja|wersje|wersji}.",
+      "done_none": "Z pliku {name} nic nie zostało usunięte.",
+      "done_version": "Jedna wersja pliku {name} usunięta na stałe.",
+      "so_far": "Do tej pory {n|zniknęła|zniknęły|zniknęło} {n} {n|wersja|wersje|wersji}.",
+      "unknown": "Nie wiadomo, jak skończyło się usuwanie pliku {name}. Sprawdź, co z niego zostało."
     },
     "tags": {
       "title": "Etykiety",
@@ -22710,7 +22730,10 @@
       "remove": "Usuń etykietę",
       "hint": "Najwyżej {n} {n|etykieta|etykiety|etykiet}. Nie wpisuj tu danych pacjentów.",
       "no_name": "Etykieta bez nazwy. Wpisz nazwę albo usuń ten wiersz.",
-      "twice": "Dwie etykiety mają tę samą nazwę."
+      "twice": "Dwie etykiety mają tę samą nazwę.",
+      "met": "Ktoś zmienił etykiety, gdy to okno było otwarte. Teraz są takie:",
+      "met_none": "Nie ma teraz żadnych etykiet.",
+      "met_again": "Gdy zapiszesz jeszcze raz, Twoja lista zastąpi tamtą."
     },
     "tech": {
       "type": "Typ",
@@ -22728,17 +22751,16 @@
       "add": "Dodaj dostęp",
       "add_do": "Dodaj",
       "change": "Zmień dostęp",
-      "remove": "Odbierz dostęp",
+      "remove": "Usuń ten wpis",
       "of_in": "{name} w {bucket}",
       "col_who": "Kto",
       "col_what": "Co może",
       "col_where": "Gdzie",
       "now": "Teraz: {level}.",
       "now_because": "Teraz: {level}, bo {why}.",
-      "now_folders": "Do tego foldery: {list}.",
       "not_usable": "Teraz nie może używać tego magazynu: nie ma prawa w aplikacji albo konto jest wyłączone.",
       "mixed": "Teraz: {what}. Wybierz jeden z poziomów, żeby to uprościć.",
-      "gone_only_remove": "Tego konta albo klucza już nie ma. Możesz tylko odebrać mu dostęp.",
+      "gone_only_remove": "Tego konta albo klucza już nie ma. Możesz tylko usunąć ten wpis.",
       "met": "Ktoś zmienił dostęp, gdy to okno było otwarte.",
       "met_again": "Twoja zmiana czeka. Zapisz jeszcze raz, a dołączy do tamtych.",
       "added": "Nowy wpis: {row}.",
@@ -22746,7 +22768,10 @@
       "now_is": "Zmieniony wpis: {row}.",
       "added_done": "{name} ma dostęp.",
       "saved": "Dostęp zmieniony: {name}.",
-      "removed_done": "Dostęp odebrany: {name}."
+      "removed_done": "Wpis usunięty: {name}.",
+      "remove_hint": "Gdy usuniesz ten wpis, osoba może nadal mieć dostęp przez grupę.",
+      "replaces": "Zastąpi wpis: {row}.",
+      "beside": "Jest tu też osobny wpis: {row}."
     },
     "who": {
       "user": "osoba",
@@ -22759,7 +22784,6 @@
       "everybody": "Każdy, także bez klucza",
       "rule": "Reguła dostępu",
       "rule_kind": "zapisana w JSON",
-      "refused": "Osoby i grupy widzi tu tylko administrator platformy.",
       "tab_user": "Osoba",
       "tab_group": "Grupa",
       "tab_key": "Program",
@@ -22768,7 +22792,10 @@
       "pick_key": "Wybierz program",
       "no_user": "Nie ma jeszcze żadnych osób.",
       "no_group": "Nie ma jeszcze żadnych grup.",
-      "no_key": "Żaden program nie ma jeszcze klucza. Utworzysz go w zakładce Klucze."
+      "no_key": "Żaden program nie ma jeszcze klucza. Utworzysz go w zakładce Klucze.",
+      "type_name": "Wpisz co najmniej {n} {n|znak|znaki|znaków} nazwy albo loginu.",
+      "longer": "Nazw jest za dużo, żeby pokazać wszystkie. Wpisz więcej znaków.",
+      "not_found": "Nic nie pasuje do tej nazwy."
     },
     "where": {
       "bucket": "cały bucket",
@@ -22779,7 +22806,9 @@
       "folder_name": "Folder",
       "folder_example": "na przykład eksport",
       "folder_wrong": "Nazwa folderu nie może mieć znaków *, ? ani ${.",
-      "admin_only": "Dostęp do jednego folderu ustawia administrator magazynu."
+      "admin_only": "Dostęp do jednego folderu ustawia administrator magazynu.",
+      "exact": "„{name}”",
+      "saved_as": "Zapisze się dokładnie tak: {name}. Ukośniki i spacje też są częścią nazwy."
     },
     "grant": {
       "read": "Czytanie",
@@ -22800,8 +22829,7 @@
       "write_only": "tylko zapis",
       "listing": "tylko lista plików",
       "rule": "własna reguła",
-      "denied": "zabronione: {list}",
-      "in_folders": "{level}, {n|folder|foldery|foldery} {list}"
+      "denied": "zabronione: {list}"
     },
     "action": {
       "read": "czytanie",
@@ -22832,7 +22860,8 @@
       "count": "{n} {n|reguła|reguły|reguł}",
       "hint": "Reguły w formacie S3 Bucket Policy. Błędna reguła może odciąć od bucketu także Ciebie. Puste pole usuwa wszystkie.",
       "saved": "Reguły zapisane.",
-      "theirs": "Reguły zapisane przez tę osobę"
+      "theirs": "Reguły zapisane przez tę osobę",
+      "met_again": "Gdy zapiszesz jeszcze raz, Twoje reguły zastąpią tamte. Najpierw przenieś do swoich to, co ma zostać."
     },
     "repair": {
       "title": "Napraw dostęp do {name}",
@@ -22858,7 +22887,14 @@
       "files_field": "Gotowe pliki usuwaj po",
       "files_hint": "Każdy plik zniknie na stałe tyle dni po wysłaniu. Puste pole: nigdy.",
       "files_hint_versions": "Każdy plik zostanie usunięty tyle dni po wysłaniu i będzie można go przywrócić jak każdą poprzednią wersję. Puste pole: nigdy.",
-      "others_stay": "{n} {n|własna reguła zostaje|własne reguły zostają|własnych reguł zostaje} bez zmian."
+      "others_stay": "{n} {n|własna reguła zostaje|własne reguły zostają|własnych reguł zostaje} bez zmian.",
+      "never": "nigdy",
+      "changed_versions": "Termin usuwania starych wersji: {after}, przedtem: {before}.",
+      "changed_uploads": "Termin usuwania niedokończonych wysyłek: {after}, przedtem: {before}.",
+      "changed_files": "Termin usuwania gotowych plików: {after}, przedtem: {before}.",
+      "changed_others": "Zmieniły się własne reguły sprzątania. Teraz {n|jest|są|jest} ich {n}.",
+      "met": "Ktoś zmienił w tym czasie sprzątanie tego bucketu.",
+      "met_again": "Twoja zmiana czeka. Zapisz jeszcze raz, a dołączy do tamtych."
     },
     "cors": {
       "title": "Dostęp ze stron WWW (CORS)",
@@ -22867,7 +22903,10 @@
       "what": "Co mogą te strony",
       "read": "pobierać pliki",
       "write": "pobierać, wysyłać i usuwać pliki",
-      "many": "Ten bucket ma {n} {n|regułę|reguły|reguł} zapisanych przez program. Tutaj możesz je tylko zobaczyć."
+      "many": "Ten bucket ma {n} {n|regułę|reguły|reguł} zapisanych przez program. Tutaj możesz je tylko zobaczyć.",
+      "met": "Ktoś zmienił ten dostęp, gdy to okno było otwarte. Teraz jest tak:",
+      "met_none": "Żadna strona nie ma dostępu.",
+      "met_again": "Gdy zapiszesz jeszcze raz, Twoje ustawienia zastąpią tamte."
     },
     "settings": {
       "advanced": "Zaawansowane",
@@ -22889,7 +22928,8 @@
       "empty": "Bucket jest pusty, więc możesz go usunąć.",
       "not_empty": "Usunąć można tylko pusty bucket. W tym jest {count} {n|plik|pliki|plików}.",
       "only_empty": "Usunąć można tylko pusty bucket.",
-      "done": "Bucket {name} usunięty."
+      "done": "Bucket {name} usunięty.",
+      "unseen": "Usunąć można tylko pusty bucket. W tym nie widać plików, ale zostały po nich stare wersje."
     },
     "keys": {
       "search": "Szukaj klucza",
@@ -22920,13 +22960,10 @@
       "nowhere": "Nie ma dostępu do żadnego bucketu",
       "rw_in": "Czyta i zapisuje w {list}",
       "r_in": "Czyta {list}",
-      "rw_and_r": "Czyta i zapisuje w {rw}, czyta {r}",
       "folder_rw": "{n|folderze|folderach|folderach} {folders} w {bucket}",
       "folder_r": "{n|folder|foldery|foldery} {folders} w {bucket}",
       "many_rw": "Czyta i zapisuje w {n} {n|buckecie|bucketach|bucketach}",
       "many_r": "Czyta {n} {n|bucket|buckety|bucketów}",
-      "many_both": "Czyta i zapisuje w {rw} {rw|buckecie|bucketach|bucketach}, czyta {r} {r|bucket|buckety|bucketów}",
-      "only_folders": ", tylko {n|folder|foldery|foldery} {list}",
       "can": "Co może",
       "used": "Ostatnio użyty",
       "never": "jeszcze nie",
@@ -22952,7 +22989,11 @@
       "deleted": "Klucz {name} usunięty.",
       "used_here": "Widać tu tylko użycie przez węzeł, z którym łączy się ta strona. Przez inny klucz mógł działać później.",
       "delete_elsewhere": "Przez inny węzeł klucz mógł być użyty później.",
-      "delete_never_here": "Przez ten węzeł nikt go jeszcze nie użył, ale przez inny mógł."
+      "delete_never_here": "Przez ten węzeł nikt go jeszcze nie użył, ale przez inny mógł.",
+      "w_in": "Zapisuje w {list}",
+      "many_w": "Zapisuje w {n} {n|buckecie|bucketach|bucketach}",
+      "partly": "Część tylko w wybranych folderach",
+      "delete_twin": "Jest jeszcze inny klucz o tej nazwie. Usuwasz ten, którego identyfikator kończy się na {tail}."
     },
     "newkey": {
       "title": "Nowy klucz",
@@ -22971,13 +23012,17 @@
       "until": "Ważny do",
       "until_hint": "Puste pole to klucz bez terminu.",
       "folders": "Tylko te foldery",
-      "folders_all": "wszystkie",
-      "folders_hint": "Przy kilku bucketach wpisz bucket i folder, na przykład wyniki/his.",
-      "folders_wrong": "Zaznaczony wpis nie mówi, w którym z wybranych bucketów jest folder, albo ma znak * lub ?.",
       "addresses": "Tylko z tych adresów",
       "addresses_any": "z każdego, np. 10.20.8.3",
       "admin": "Może zmieniać ustawienia tych bucketów",
-      "create": "Może tworzyć nowe buckety"
+      "create": "Może tworzyć nowe buckety",
+      "read_hint": "Pozwala zobaczyć listę plików i je pobierać.",
+      "write_hint": "Pozwala też wysyłać, podmieniać i usuwać pliki.",
+      "some_folders": "Tylko wybrane foldery",
+      "folders_none": "Najpierw wybierz buckety.",
+      "folder_in": "Folder w {bucket}",
+      "folder_add": "Dodaj folder",
+      "folder_remove": "Usuń folder z listy"
     },
     "secret": {
       "title": "Klucz {name} jest gotowy",
@@ -22987,7 +23032,8 @@
       "secret": "Hasło klucza (Secret key)",
       "kept": "Hasło klucza jest zapisane w bezpiecznym miejscu",
       "file": "Pobierz plik",
-      "done": "Gotowe"
+      "done": "Gotowe",
+      "copy_all": "Kopiuj całe hasło"
     },
     "unsaved": {
       "title": "Hasło nie jest zapisane",
@@ -23018,12 +23064,11 @@
       "waiting": "Sprawdzam połączenie.",
       "waiting_file": "Wyślij z programu dowolny plik, a tu zobaczysz, czy doszedł.",
       "waiting_any": "Połącz się z programu, a tu zobaczysz, czy się udało.",
-      "works": "Działa.",
-      "wrote": "Program zapisał plik {name} o {time}.",
-      "came": "Program połączył się o {time}.",
       "see": "Zobacz plik",
-      "arrived": "Doszedł plik",
-      "arrived_text": "{name} o {time}. Jeśli wysłał go ten program, połączenie działa."
+      "used": "Klucz został użyty o {time}.",
+      "file_new": "W buckecie {bucket} pojawił się nowy plik {name} o {time}.",
+      "file_maybe": "Nie wiadomo, czy wysłał go ten program.",
+      "waiting_read": "Pobierz w programie dowolny plik albo ich listę, a tu zobaczysz, czy klucz zadziałał."
     },
     "rotate": {
       "title": "Wymień klucz",
@@ -23105,7 +23150,13 @@
       "not_running": "Magazyn nie działa teraz na tym węźle.",
       "node_unreachable": "Węzeł {name} nie odpowiada. Jego buckety są teraz niedostępne.",
       "bucket_unreachable": "Ten bucket jest teraz niedostępny. Spróbuj później.",
-      "internal": "Serwer nie poradził sobie z tym zadaniem. Szczegóły są w logu węzła."
+      "internal": "Serwer nie poradził sobie z tym zadaniem. Szczegóły są w logu węzła.",
+      "object_changed": "Ktoś podmienił albo usunął ten plik w międzyczasie, więc nic z nim nie zrobiono. Sprawdź, co jest tu teraz.",
+      "plan_changed": "Wersje tego pliku zmieniły się w międzyczasie, więc nic nie usunięto. Sprawdź, co zniknie teraz, i potwierdź jeszcze raz.",
+      "policy_readable": "Reguły dostępu do tego bucketu już działają, więc nic nie zostało usunięte.",
+      "cleanup_changed": "Ktoś zmienił w międzyczasie sprzątanie tego bucketu. Sprawdź zmiany i zapisz jeszcze raz.",
+      "tags_changed": "Ktoś zmienił etykiety w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz.",
+      "cors_changed": "Ktoś zmienił dostęp ze stron WWW w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz."
     },
     "field": {
       "name": "nazwa",
@@ -23122,6 +23173,10 @@
       "date": "data",
       "project": "projekt",
       "owner": "właściciel"
+    },
+    "scope": {
+      "folders": "{n|folder|foldery|foldery} {list}",
+      "except": "oprócz {n|folderu|folderów|folderów} {list}"
     }
   }
 }

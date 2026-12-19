@@ -9,6 +9,11 @@
 // (`ObjectPresign` with `origin`). A file is never read into memory: every
 // request gets a slice of it, which the browser streams from the disk. The
 // links live in the request that uses them and nowhere else.
+//
+// Nobody's file is replaced unasked: every request that puts a file in place
+// carries a condition (`guard`), "only a new name" or "only instead of the
+// file the person agreed to replace". The storage checks it at the moment of
+// the write, so a name taken in the meantime comes back as a question.
 
 import { localError, reasonCode } from '/js/modules/s3/errors.js';
 import { planTransfer, partRange, uploadIdOf, storageError, completeXml } from '/js/modules/s3/transfer-plan.js';
@@ -19,7 +24,12 @@ const PARTS_AT_ONCE = 3;
 const LINK_BATCH = 16;
 const LINK_SECS = 3600;
 const TRIES = 4;
+/** How many times a transfer looks at the name again by itself before it says it cannot get through. */
+const ROUNDS = 4;
 const ACTIVE = new Set(['waiting', 'checking', 'sending', 'finishing']);
+
+/** Whether the person may agree to replace what is there: only a file they were shown. */
+export const canReplace = (item) => item.state === 'exists' && !item.there.hidden;
 
 const cancelled = () => Object.assign(new Error('cancelled'), { cancelled: true });
 
@@ -53,14 +63,35 @@ function refusalOf(status, text) {
   return Object.assign(localError('storage_refused', {}, message), { status, storageCode: code });
 }
 
-const EXPIRED = new Set(['ExpiredToken', 'RequestExpired', 'ExpiredRequest', 'RequestTimeTooSkewed']);
+const PASSING = new Set(['ExpiredToken', 'RequestExpired', 'ExpiredRequest', 'RequestTimeTooSkewed', 'ConditionalRequestConflict']);
 /** Whether the same bytes may pass a moment later. */
 const passing = (err) => ['busy', 'storage_unreachable', 'offline', 'node_unreachable', 'bucket_unreachable'].includes(reasonCode(err))
-  || (reasonCode(err) === 'storage_refused' && (err.status >= 500 || EXPIRED.has(err.storageCode)));
+  || (reasonCode(err) === 'storage_refused' && (err.status >= 500 || PASSING.has(err.storageCode)));
+/** The name holds another file than the guard says, or none. */
+const unmet = (err) => err.status === 412 || err.storageCode === 'PreconditionFailed' || err.storageCode === 'NoSuchKey';
+/** The parts sent so far are gone: the bucket's cleanup took them, or the upload has already ended. */
+const partsGone = (err) => err.storageCode === 'NoSuchUpload';
+
+const NEW = { onlyNew: true };
+const bare = (etag) => String(etag || '').replace(/^"|"$/g, '');
+const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function md5(bytes) {
+  // The browser's own digests have no MD5, and only a rare retry needs it.
+  const { MD5 } = await import('/js/vendor/novnc/core/crypto/md5.js');
+  return MD5(bytes);
+}
+/** The ETag the storage gives to this very transfer: of the bytes, or of its parts. */
+async function ownEtag(item) {
+  if (!item.plan.parts) return hex(await md5(new Uint8Array(await item.file.arrayBuffer())));
+  const parts = [...item.etags].sort((a, b) => a[0] - b[0]).map(([, etag]) => bare(etag));
+  if (parts.length !== item.plan.parts || parts.some((p) => !/^[0-9a-f]{32}$/.test(p))) return '';
+  return `${hex(await md5(Uint8Array.from(parts.join('').match(/../g), (h) => parseInt(h, 16))))}-${parts.length}`;
+}
 
 /**
- * The queue. `presign(target, fields)` answers with the links, `head(target)`
- * says whether a file of that name is there (`true`/`false`); `send` and
+ * The queue. `presign(target, fields)` answers with the links. `head(target)`
+ * says what stands under the name: `null` (nothing), `{ versionId, etag, when,
+ * size, by }`, or `{ hidden: true }` for somebody who may not look. `send` and
  * `wait` are replaced in tests. `origin` is the page's own.
  */
 export function createUploads({ presign, head, send = sendBytes, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }), origin = () => location.origin }) {
@@ -113,8 +144,14 @@ export function createUploads({ presign, head, send = sendBytes, wait = (ms) => 
 
   async function sendWhole(item) {
     await again(item, async () => {
-      const [link] = await links(item, 'upload', { contentType: item.contentType });
-      await request(item, link, item.file, (n) => { item.flying.set(0, Math.min(n, item.size)); progress(item); });
+      const [link] = await links(item, 'upload', { contentType: item.contentType, ...item.guard });
+      try {
+        await request(item, link, item.file, (n) => { item.flying.set(0, Math.min(n, item.size)); progress(item); });
+      } catch (err) {
+        // The file may be in place although the answer is not: the next try can then meet itself.
+        if (passing(err)) item.unanswered = true;
+        throw err;
+      }
     });
   }
 
@@ -168,19 +205,19 @@ export function createUploads({ presign, head, send = sendBytes, wait = (ms) => 
     if (failed) throw failed;
     set(item, { state: 'finishing' });
     await again(item, async () => {
-      const [end] = await links(item, 'upload_complete', { uploadId: item.uploadId });
+      const [end] = await links(item, 'upload_complete', { uploadId: item.uploadId, ...item.guard });
       await request(item, end, completeXml(item.etags));
     });
     item.uploadId = null;
   }
 
+  const fromStart = (item) => Object.assign(item, { uploadId: null, etags: new Map(), flying: new Map(), settled: 0, sent: 0, unanswered: false });
+
   /** The parts already there take up the person's room until they are dropped. */
   async function dropParts(item) {
     const { uploadId } = item;
     if (!uploadId) return;
-    item.uploadId = null;
-    item.etags.clear();
-    item.settled = 0;
+    fromStart(item);
     try {
       const [link] = await links(item, 'upload_abort', { uploadId });
       await send({ url: link.url, method: link.method, headers: link.headers });
@@ -189,20 +226,55 @@ export function createUploads({ presign, head, send = sendBytes, wait = (ms) => 
     }
   }
 
+  /**
+   * Looks at the name and settles the guard; `err` is the refusal that sent us
+   * here, none before the first try. Answers `send` when the file may go,
+   * `asked` when the person has to say first, `done` when the file that is
+   * there is this very transfer, which has only lost its answer.
+   */
+  async function look(item, err = null) {
+    const there = await again(item, () => head(item));
+    if (item.abort.signal.aborted) throw cancelled();
+    if (!there) { item.guard = NEW; return 'send'; }
+    if (there.hidden) {
+      // Nobody has said that the name is free, so the storage is asked to see to it.
+      if (!err || !unmet(err)) { item.guard ??= NEW; return 'send'; }
+    } else {
+      if (there.etag === item.guard?.expectedEtag) return 'send';
+      if ((item.unanswered || item.etags.size) && there.etag === await ownEtag(item)) return 'done';
+    }
+    set(item, { state: 'exists', there: { ...there, met: err !== null } });
+    return 'asked';
+  }
+
   async function run(item) {
     item.abort = new AbortController();
     item.flying = new Map();
     try {
-      if (!item.checked) {
+      let step = 'send';
+      if (!item.guard) {
         set(item, { state: 'checking' });
-        if (await head(item)) { set(item, { state: 'exists' }); return; }
-        item.checked = true;
+        step = await look(item);
       }
-      if (item.abort.signal.aborted) throw cancelled();
-      set(item, { state: 'sending', error: null });
-      if (item.plan.parts) await sendParts(item);
-      else await sendWhole(item);
-      set(item, { state: 'done', sent: item.size });
+      for (let round = 1; step === 'send'; round += 1) {
+        if (item.abort.signal.aborted) throw cancelled();
+        set(item, { state: 'sending', error: null });
+        try {
+          if (item.plan.parts) await sendParts(item);
+          else await sendWhole(item);
+          step = 'done';
+        } catch (err) {
+          if (round >= ROUNDS || !(unmet(err) || partsGone(err))) throw err;
+          step = await look(item, err);
+          if (partsGone(err) && step !== 'done') {
+            // Nothing is left to go on from. Once the transfer starts anew by itself, and says so.
+            fromStart(item);
+            if (step === 'send' && item.restarted) throw err;
+            item.restarted = step === 'send';
+          }
+        }
+      }
+      if (step === 'done') set(item, { state: 'done', sent: item.size, uploadId: null });
     } catch (err) {
       if (err.cancelled) return;
       set(item, { state: 'failed', error: err });
@@ -237,17 +309,21 @@ export function createUploads({ presign, head, send = sendBytes, wait = (ms) => 
         items.push({
           ...target, id: seq, file, name: file.name, size: file.size, key: target.prefix + file.name, contentType, plan,
           state: plan ? 'waiting' : 'failed', error: plan ? null : localError('storage_refused', {}, 'the file is larger than 5 TiB'),
-          checked: false, sent: 0, settled: 0, etags: new Map(), flying: new Map(), uploadId: null, abort: new AbortController(),
+          guard: null, there: null, unanswered: false, restarted: false, sent: 0, settled: 0, etags: new Map(), flying: new Map(), uploadId: null, abort: new AbortController(),
         });
       }
       next();
     },
-    /** Sends a failed file on from the part it stopped at, or replaces the file that is there. */
+    /** Sends a failed file on from the part it stopped at, or replaces the file that was shown, and no other. */
     go(item) {
       if (item.state !== 'failed' && item.state !== 'exists') return;
       if (!item.plan) return;
-      if (item.state === 'exists') item.checked = true;
-      set(item, { state: 'waiting', error: null });
+      if (item.state === 'exists') {
+        if (!canReplace(item)) return;
+        item.guard = { expectedEtag: item.there.etag };
+      }
+      item.restarted = false;
+      set(item, { state: 'waiting', error: null, there: null });
       next();
     },
     async cancel(item) {

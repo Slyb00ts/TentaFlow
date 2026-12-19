@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accessRows, changeAccess, changedRows, folderPath, organizationIn } from './access-model.js';
+import { accessRows, changeAccess, changedRows, organizationIn } from './access-model.js';
 
 const B = 'cmc-dicom';
 const ORG = 'org-1';
@@ -27,16 +27,16 @@ test('a folder goes to the policy, reads back as the same row, and leaves no tra
   assert.deepEqual(folderRows(put.policy), [['analitycy', 'eksport/', 'read']]);
   assert.equal(organizationIn(put.policy), ORG);
   const row = accessRows({ ...base, ...put }, B).find((r) => r.kind === 'folder');
-  const wider = changeAccess({ ...base, ...put }, B, { remove: row, put: { subject: analysts, level: 'write', folder: 'raporty/' } }, ORG);
+  const wider = changeAccess({ ...base, ...put }, B, { remove: [row], put: { subject: analysts, level: 'write', folder: 'raporty/' } }, ORG);
   assert.deepEqual(folderRows(wider.policy), [['analitycy', 'raporty/', 'write']]);
   const last = accessRows({ ...base, ...wider }, B).find((r) => r.kind === 'folder');
-  assert.equal(changeAccess({ ...base, ...wider }, B, { remove: last }, ORG).policy, null);
+  assert.equal(changeAccess({ ...base, ...wider }, B, { remove: [last] }, ORG).policy, null);
 });
 
 test('moving somebody from a folder to the whole bucket takes the folder away', () => {
   const put = changeAccess(base, B, { put: { subject: analysts, level: 'read', folder: 'eksport/' } }, ORG);
   const row = accessRows({ ...base, ...put }, B).find((r) => r.kind === 'folder');
-  const whole = changeAccess({ ...base, ...put }, B, { remove: row, put: { subject: analysts, level: 'read', folder: null } }, ORG);
+  const whole = changeAccess({ ...base, ...put }, B, { remove: [row], put: { subject: analysts, level: 'read', folder: null } }, ORG);
   assert.equal(whole.policy, null);
   assert.ok(whole.grants.some((g) => g.subjectId === 'g2' && g.action === 'read'));
 });
@@ -61,7 +61,7 @@ test('taking one person out of a shared statement leaves the others, and their o
   one.Statement[1].Condition.StringLike['s3:prefix'].push('b/*');
   const access = { ...base, policy: JSON.stringify(one) };
   const row = accessRows(access, B).find((r) => r.login === 'analitycy' && r.folder === 'a/');
-  const left = changeAccess(access, B, { remove: row }, ORG);
+  const left = changeAccess(access, B, { remove: [row] }, ORG);
   assert.deepEqual(folderRows(left.policy).sort(), [['analitycy', 'b/', 'read'], ['praktykanci', 'a/', 'read'], ['praktykanci', 'b/', 'read']]);
 });
 
@@ -76,7 +76,21 @@ test('a change that met somebody else\'s is made again on theirs, and theirs is 
   assert.deepEqual(gone.map((d) => [d.before.name, d.after]), [['Ewa Lis', null]]);
 });
 
-test('a folder is the same however it was typed', () => {
-  for (const typed of ['eksport', '/eksport/', ' eksport ', 'eksport/']) assert.equal(folderPath(typed), 'eksport/');
-  assert.equal(folderPath(' / '), '');
+test('taking a row away takes only what it was read from; a ban of its own for the same person and folder stays', () => {
+  const arn = `arn:aws:iam::${ORG}:user/jan`;
+  const jan = { type: 'user', id: 'u5', login: 'jan' };
+  const read = JSON.parse(changeAccess(base, B, { put: { subject: jan, level: 'read', folder: 'badania/' } }, ORG).policy);
+  const noDelete = { Effect: 'Deny', Principal: { AWS: [arn] }, Action: ['s3:DeleteObject'], Resource: [`arn:aws:s3:::${B}/badania/*`] };
+  const noList = { Effect: 'Deny', Principal: { AWS: [arn] }, Action: ['s3:ListBucket'], Resource: [`arn:aws:s3:::${B}`], Condition: { StringLike: { 's3:prefix': ['badania/*'] } } };
+  const ban = { Effect: 'Deny', Principal: { AWS: [arn] }, Action: ['s3:*'], Resource: [`arn:aws:s3:::${B}/badania/*`] };
+  const left = (...more) => {
+    const access = { ...base, policy: JSON.stringify({ ...read, Statement: [...read.Statement, ...more] }) };
+    const rows = accessRows(access, B);
+    const row = rows.find((r) => r.kind === 'folder' && r.level === 'read');
+    const { policy } = changeAccess(access, B, { remove: [row] }, ORG);
+    return { rows: rows.filter((r) => r.kind !== 'owner' && r.kind !== 'grant').map((r) => [r.kind, r.level]), stays: policy ? JSON.parse(policy).Statement : [] };
+  };
+  assert.deepEqual(left(noDelete), { rows: [['rule', 'deny'], ['folder', 'read']], stays: [noDelete] });
+  assert.deepEqual(left(noList), { rows: [['rule', 'deny'], ['folder', 'read']], stays: [noList] });
+  assert.deepEqual(left(ban), { rows: [['folder', 'read'], ['folder', 'deny']], stays: [ban] });
 });

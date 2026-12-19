@@ -74,6 +74,14 @@ export function fmtWhen(ms, nowMs = Date.now()) {
   return dayOf(ms) === dayOf(nowMs) ? T('time.today', vars) : T('time.at', vars);
 }
 
+/** The same for one of several versions: with seconds when another one shares its minute. */
+export function fmtWhenAmong(ms, all) {
+  const minute = (t) => Math.floor(t / 60_000);
+  if (all.filter((t) => minute(t) === minute(ms)).length < 2) return fmtWhen(ms);
+  const time = dateTimeFormat(uiLocale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(ms));
+  return T(dayOf(ms) === dayOf(Date.now()) ? 'time.today' : 'time.at', { day: fmtDay(ms), time });
+}
+
 /** The same moment inside a sentence: "dziś o 9:40", "18.12.2026 o 9:31". */
 export const fmtWhenIn = (ms, nowMs = Date.now()) => T(dayOf(ms) === dayOf(nowMs) ? 'time.today_in' : 'time.at_in', { day: fmtDay(ms), time: fmtTime(ms) });
 
@@ -106,6 +114,11 @@ export function yearsLater(ms, years) {
   return d.getTime();
 }
 
+/** The end of an identifier, to tell apart two keys of one name. */
+export const tailOf = (id) => `…${String(id).slice(-4)}`;
+/** The names that more than one of them has. */
+export const twins = (names) => new Set(names.filter((n, i) => names.indexOf(n) !== i));
+
 /** "a, b i c" in the reader's language. */
 export const fmtList = (names) => new Intl.ListFormat(uiLocale(), { type: 'conjunction' }).format(names);
 
@@ -120,6 +133,18 @@ export const folderName = (prefix) => {
   const path = String(prefix).replace(/\/$/, '');
   return path.slice(path.lastIndexOf('/') + 1) || '/';
 };
+
+/**
+ * A folder as it is kept: `badania/2026/`. Only the `/` it ends with is added;
+ * a `/` in front, two of them in a row or a space at an end name another folder.
+ */
+export const folderPath = (typed) => { const s = String(typed ?? ''); return !s || s.endsWith('/') ? s : `${s}/`; };
+
+/** Whether a folder has a part nobody would see in a plain text. */
+export const isOddFolder = (folder) => folder.split('/').slice(0, -1).some((part) => part === '' || part !== part.trim());
+
+/** "badania/2026", the whole way; a name with an unseen part stands in quotes exactly as it is kept. */
+export const folderShown = (folder) => (isOddFolder(folder) ? T('where.exact', { name: folder }) : folder.replace(/\/$/, ''));
 
 /** Every folder on the way to `prefix`: `[{ name, prefix }]`. */
 export function pathOf(prefix) {
