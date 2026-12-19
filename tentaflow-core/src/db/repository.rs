@@ -16621,7 +16621,9 @@ pub fn create_default_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Re
 // =============================================================================
 
 /// Dodaje node do listy revoked. `revoked_at` is the fleet-wide revocation
-/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward.
+/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward,
+/// compared as times, and a stored one that is no such time gives way to it
+/// (audit R6).
 pub fn add_revoked_node(
     pool: &DbPool,
     node_id: &str,
@@ -16633,7 +16635,9 @@ pub fn add_revoked_node(
         "INSERT INTO revoked_nodes (node_id, revoked_by, revoked_at) VALUES (?1, ?2, ?3) \
          ON CONFLICT(node_id) DO UPDATE SET \
              revoked_by = excluded.revoked_by, \
-             revoked_at = MAX(revoked_at, excluded.revoked_at)",
+             revoked_at = CASE WHEN datetime(revoked_at) IS NULL \
+                 OR datetime(excluded.revoked_at) > datetime(revoked_at) \
+                 THEN excluded.revoked_at ELSE revoked_at END",
         rusqlite::params![node_id, revoked_by, revoked_at],
     )?;
     Ok(())
