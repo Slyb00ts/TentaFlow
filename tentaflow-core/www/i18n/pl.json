@@ -22455,6 +22455,7 @@
     },
     "common": {
       "loading": "Wczytuję…",
+      "working": "To jeszcze trwa…",
       "retry": "Spróbuj ponownie",
       "change": "Zmień",
       "change_what": "Zmień: {what}",

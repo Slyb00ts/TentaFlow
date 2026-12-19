@@ -117,6 +117,7 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3p .s3p-set .stack:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
 .s3-window .stack { display: flex; flex-direction: column; gap: 16px; }
 .s3-window [hidden] { display: none !important; }
+.s3-window [data-role="busy"] { padding: 0 4px; }
 .s3-window .stack > [data-role]:empty { display: none; }
 .s3-window [data-role="met"] .tb-window-error { margin-top: 0; }
 .s3-window [data-role="place-field"] { display: flex; flex-direction: column; gap: 14px; }

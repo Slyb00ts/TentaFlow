@@ -132,6 +132,8 @@ export const retyped = (w, name) => {
 // ---- windows ----
 
 let openerAct;
+/** After this long a window says that its change is still on the way. */
+const SLOW_MS = 2000;
 const focusable = (el) => el?.querySelector?.('button:not([disabled]), input:not([disabled]), a[href]') || el;
 
 /**
@@ -151,6 +153,7 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
   el.className = 'tb-window s3-window';
   for (const [k, v] of Object.entries({ title, subtitle, icon, buttons: 'close', modal: '', draggable: '', width: String(width), 'min-width': '320', 'initial-x': 'center', 'initial-y': 'center' })) if (v !== '' || k === 'modal' || k === 'draggable') el.setAttribute(k, v);
   el.innerHTML = `<div slot="body" class="stack"><div data-role="met"></div><div class="stack" data-role="content">${body}</div>
+    <div class="s3p-loading" role="status" data-role="busy" hidden><tf-spinner></tf-spinner><span>${esc(T('common.working'))}</span></div>
     <div class="tb-window-error" role="alert" data-role="error" hidden>${ico('alert')}<div data-role="error-text"></div></div>
     <div class="tb-window-error" role="alert" data-role="discard" hidden>${ico('alert')}<div>${esc(T('common.discard'))}</div></div></div>
     <div slot="footer" data-role="footer">${footer}</div>`;
@@ -184,6 +187,7 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
       for (const b of buttons) b.setAttribute('disabled', '');
       w.error(null);
       w.role('discard').hidden = true;
+      const slow = setTimeout(() => { if (!gone) w.role('busy').hidden = false; }, SLOW_MS);
       try {
         return await work(w);
       } catch (err) {
@@ -191,7 +195,9 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
         return undefined;
       } finally {
         busy = false;
+        clearTimeout(slow);
         if (!gone) {
+          w.role('busy').hidden = true;
           for (const b of buttons) if (b.isConnected) b.removeAttribute('disabled');
           w.sync();
         }

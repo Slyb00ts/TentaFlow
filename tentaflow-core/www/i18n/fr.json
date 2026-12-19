@@ -22455,6 +22455,7 @@
     },
     "common": {
       "loading": "Chargement…",
+      "working": "C’est encore en cours…",
       "retry": "Réessayer",
       "change": "Modifier",
       "change_what": "Modifier : {what}",
