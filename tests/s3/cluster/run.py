@@ -22,8 +22,11 @@ stage proves, against real processes and real connections:
               short download that looks complete
   names       two nodes making one bucket name at the same moment, and while
               they cannot see each other
+  name-given-back  a name one host refuses is free on the others at once
   stalled     a client that reads none of its downloads holds up nobody else
               and loses them within two minutes
+  crowd       several clients together, each within its own limit, do not
+              take the line between two nodes away from another client
   unpaired    a node that was never paired, and believes it is a host, gets
               nothing
   mesh-removal  a host removed from the mesh in the middle of work loses the
@@ -671,11 +674,42 @@ def names(cl):
     return f"{both} of 10 raced names made once; after a split the earlier bucket keeps the name, the other's data waits on c ({audit[0]})"
 
 
+def name_given_back(cl):
+    """Two hosts keep a new name for one that asks, the last one refuses it
+    (review S3-8-1-2 I3): the next one to ask gets it at once, not after the
+    minute a name is kept for a node that does not answer any more."""
+    first, second, last = sorted(cl.nodes, key=lambda n: n.node_id)
+    table, columns, rows = last.rows("s3_buckets", "instance_id = ? AND bucket = 'on-b'", cl.inst)
+    # A bucket only the last node to be asked knows of.
+    theirs = dict(zip(columns, rows[0])) | {
+        "bucket": "given-back", "bucket_id": "known-to-one-node", "home_node": "0" * 64}
+    last.stop()
+    last.put_rows((table, columns, [tuple(theirs[c] for c in columns)]))
+    last.start()
+    wait_for(f"{last.name} runs", lambda: cl.status(last)["running"], 120)
+    reaches = lambda: cl.client(first).call("GET", f"/on-{last.name}")[0] == 200  # noqa: E731
+    wait_for(f"{first.name} reaches {last.name}", reaches, 90)
+    text = refused(lambda: cl.bucket_on(first, "given-back", first))
+    check("taken" in text, f"a name the last node knows: {text}")
+    last.stop()
+    last.execute("DELETE FROM s3_buckets WHERE bucket_id = ?", "known-to-one-node")
+    began = time.time()
+    r = cl.bucket_on(second, "given-back", second)
+    took = time.time() - began
+    check(r["home_node"] == second.node_id, f"made on {r}")
+    check(took < 30, f"the name was free after {took:.1f} s")
+    last.start()
+    wait_for(f"{last.name} runs", lambda: cl.status(last)["running"], 120)
+    cl.everywhere("given-back", second)
+    wait_for(f"{first.name} reaches {last.name}", reaches, 90)
+    return f"refused by one of three hosts, the name was another node's {took:.1f} s later"
+
+
 def stalled(cl):
     """One client asks for 64 downloads through `a` and reads none (audit
-    S3-8-1 B5): everybody else's requests go on, its own further ones wait,
-    and within two minutes its places are free again. An upload that brings
-    nothing more is given up as well."""
+    S3-8-1 B5): everybody else's requests go on, its own further downloads
+    wait, and within two minutes its places are free again. An upload that
+    brings nothing more is given up as well."""
     a, b, _ = cl.nodes
     s3 = cl.client(a, source="127.0.0.21")
     other = cl.client(a, source="127.0.0.22")
@@ -693,11 +727,14 @@ def stalled(cl):
         check(status == 206 and len(body) == 65536, f"another client: {status} {body[:200]}")
         slowest = max(slowest, time.time() - t)
     check(slowest < 5, f"another client waited {slowest:.1f} s")
+    status, _, body = s3.call("GET", "/on-b/parts")
+    check(status == 503 and b"SlowDown" in body, f"one download too many: {status} {body[:200]}")
+    # A short answer needs no place.
     status, _, body = s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})
-    check(status == 503 and b"SlowDown" in body, f"one request too many: {status} {body[:200]}")
+    check(status == 206 and len(body) == 10, f"a short answer of the same client: {status} {body[:200]}")
 
     def free():
-        return s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})[0] == 206
+        return s3.call("GET", "/on-b/parts")[0] == 200
     wait_for("the stalled downloads are dropped", free, 90, every=2)
     freed = time.time() - began
     check(freed > 50, f"dropped after {freed:.0f} s, before the minute was over")
@@ -723,8 +760,45 @@ def stalled(cl):
         gave_up = type(e).__name__
     upload.close()
     check(visible(cl, b, "/on-b/half-stalled") == 404, "a stalled upload is visible")
-    return (f"64 unread downloads: another client waited {slowest:.2f} s at most, the 65th request got "
+    return (f"64 unread downloads: another client waited {slowest:.2f} s at most, the 65th download got "
             f"SlowDown, the first place was free after {freed:.0f} s and all within 125 s; a stalled upload ended with {gave_up}")
+
+
+def crowd(cl):
+    """Six clients ask `a` for 64 downloads each and read none (audit
+    S3-8-1-3 A1): more than the line to `b` carries. Another client, with a
+    key of its own (one key may have 256 requests at once on a node), still
+    gets its answers, whole, and nobody's signature is needed to be told no."""
+    a, b, _ = cl.nodes
+    key = cl.service_key("another", create_buckets=False)
+    # The bucket's home answers about its grants.
+    wait_for("b knows the other key", lambda: b.query(
+        "SELECT 1 FROM s3_access_keys WHERE access_key_id = ?", key[0]), 30)
+    a.s3("AclSetRequest", {"instance_id": cl.inst, "bucket": "on-b", "grant": {
+        "subject_type": "key", "subject_id": key[0], "action": "read", "effect": "allow"}})
+    other = S3(a, *key, source="127.0.0.22")
+    wait_for("the other key may read",
+             lambda: other.call("HEAD", "/on-b/parts")[0] == 200, 30)
+    held = []
+    for i in range(6):
+        s3 = cl.client(a, source=f"127.0.0.{31 + i}")
+        held += [s3.open("GET", "/on-b/big") for _ in range(64)]
+    slowest = 0
+    for _ in range(5):
+        t = time.time()
+        status, _, body = other.call("GET", "/on-b/parts", timeout=60)
+        check(status == 200 and len(body) == 18 * MB, f"another client: {status}, {len(body)} bytes")
+        status, _, _ = other.call("HEAD", "/on-b/parts", timeout=60)
+        check(status == 200, f"HEAD of another client: {status}")
+        slowest = max(slowest, time.time() - t)
+    check(slowest < 10, f"another client waited {slowest:.1f} s")
+    claimed = S3(a, "claimed", "nothing", source="127.0.0.23")
+    t = time.time()
+    status, _, body = claimed.call("GET", "/on-b/big", timeout=60)
+    check(status == 403 and time.time() - t < 10, f"a key nobody has: {status} after {time.time() - t:.1f} s")
+    for c in held:
+        c.close()
+    return f"384 unread downloads of 6 clients: another client's 18 MB took {slowest:.2f} s at most"
 
 
 # What makes a node believe it is paired with others.
@@ -822,10 +896,11 @@ def mesh_removal(cl):
     old, _ = cl.service_key("to-rotate", create_buckets=False)
     rotated = a.s3("KeyRotateRequest", {"instance_id": cl.inst, "access_key_id": old, "overlap_secs": 0,
                                         "revoke_sessions": True})["key"]["access_key_id"]
-    a.s3("StsRotateRequest", {"instance_id": cl.inst})
     for k in (made, rotated):
         wait_for("b has the new secret", lambda k=k: cl.secrets_of(b, k) == 1, 30)
-    wait_for("b has the new STS key", lambda: cl.key_ids(b) == cl.key_ids(a) != keys, 30)
+    # Sent by itself at once, not with the next exchange within a minute.
+    a.s3("StsRotateRequest", {"instance_id": cl.inst})
+    wait_for("b has the new STS key", lambda: cl.key_ids(b) == cl.key_ids(a) != keys, 10)
     time.sleep(65)
     check(cl.key_ids(c) == keys, f"c got instance keys: {cl.key_ids(c) - keys}")
     for k in (made, rotated):
@@ -857,7 +932,7 @@ def removal(cl):
 
 
 SCENARIOS = [joining, placement, forwarding, rights_on_home, console, broken_client, entry_killed,
-             home_killed, names, stalled, unpaired, mesh_removal, removal]
+             home_killed, names, name_given_back, stalled, crowd, unpaired, mesh_removal, removal]
 # They make the instance, its buckets and the objects the others use.
 NEEDED = (joining, placement, forwarding)
 

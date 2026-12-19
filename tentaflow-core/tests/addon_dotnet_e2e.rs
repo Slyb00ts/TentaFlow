@@ -110,20 +110,35 @@ fn boot_dotnet_instance(
     (store, instance)
 }
 
-/// Wywoluje tentaflow_on_request z JSON-em narzedzia (ten sam ABI co Rust:
-/// (in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32).
+/// Calls `tentaflow_on_request` with a CBOR `ToolRequest`, the ABI of every
+/// addon: (in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32. The reply is
+/// one CBOR `Value`, returned as JSON for the assertions.
 fn call_on_request(
     store: &mut wasmtime::Store<AddonState>,
     instance: &wasmtime::Instance,
     tool_name: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
-    let request_json = serde_json::json!({
-        "tool": tool_name,
-        "params": params,
-        "user_id": 1,
-    });
-    let request_bytes = serde_json::to_vec(&request_json).unwrap();
+    use tentaflow_sdk_spec::protocol::value_json::{json_to_value, value_to_json};
+    use tentaflow_sdk_spec::{CborMap, ToolRequest, Value};
+    let Value::Map(entries) = json_to_value(&params).expect("params encode") else {
+        panic!("tool params are a JSON object");
+    };
+    let request_bytes = minicbor::to_vec(ToolRequest {
+        tool: tool_name.to_owned(),
+        params: CborMap(
+            entries
+                .into_iter()
+                .map(|(key, value)| match key {
+                    Value::Text(key) => (key, value),
+                    other => panic!("non-text key {other:?}"),
+                })
+                .collect(),
+        ),
+        user_id: "1".to_owned(),
+        idempotency_key: None,
+    })
+    .expect("request encodes");
 
     let alloc_fn = instance
         .get_typed_func::<i32, i32>(&mut *store, "alloc")
@@ -170,8 +185,8 @@ fn call_on_request(
     );
     assert!(out_len > 0, "pusta odpowiedz z addonu");
     let result_bytes = &mem_data[out_ptr as usize..out_ptr as usize + out_len as usize];
-    let response: serde_json::Value =
-        serde_json::from_slice(result_bytes).expect("odpowiedz nie jest JSON");
+    let reply: Value = minicbor::decode(result_bytes).expect("the reply is not a CBOR value");
+    let response = value_to_json(&reply).expect("the reply has no JSON form");
 
     // Zwolnij pamiec guest przez dealloc (kontrakt hosta).
     let dealloc_fn = instance
@@ -307,7 +322,8 @@ fn boot_named_instance(
     (store, instance)
 }
 
-/// Wywoluje tentaflow_on_panel_open(panel_id, epoch) - ABI: (ptr, len, i64) -> i32.
+/// Calls `tentaflow_on_panel_open` in the one shape Core uses: (panel_ptr,
+/// panel_len, epoch, ctx_ptr, ctx_len) -> i32, with no browser context (len 0).
 fn call_on_panel_open(
     store: &mut wasmtime::Store<AddonState>,
     instance: &wasmtime::Instance,
@@ -325,10 +341,10 @@ fn call_on_panel_open(
     memory.data_mut(&mut *store)[ptr as usize..ptr as usize + bytes.len()].copy_from_slice(bytes);
 
     let on_panel_open = instance
-        .get_typed_func::<(i32, i32, i64), i32>(&mut *store, "tentaflow_on_panel_open")
+        .get_typed_func::<(i32, i32, i64, i32, i32), i32>(&mut *store, "tentaflow_on_panel_open")
         .expect("tentaflow_on_panel_open");
     on_panel_open
-        .call(&mut *store, (ptr, bytes.len() as i32, epoch))
+        .call(&mut *store, (ptr, bytes.len() as i32, epoch, 0, 0))
         .expect("on_panel_open trap")
 }
 
@@ -404,7 +420,7 @@ fn stamp_ui_call(
             intent,
             kind,
             lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
-            action_id: None,
+            supersede_key: None,
             ticket: LaneTicket::new(),
             org_id: tentaflow_core::services::org::DEFAULT_ORG_ID.into(),
         });
@@ -439,7 +455,9 @@ fn translator_capture_payloads() {
         CONN,
         "capture-user",
         false,
-        Arc::new(Some("org-default".into()).into()),
+        Arc::new(tentaflow_core::services::rbac::SessionOrgContext::fixed(
+            "org-default",
+        )),
     );
     let epoch = registry
         .open_panel(CONN, "translator", "main")
@@ -589,8 +607,8 @@ fn dotnet_addon_permission_denied_without_storage() {
         "test_storage",
         serde_json::json!({"key": "k", "value": "v"}),
     );
-    // storage_set zwraca ABI_ERR_PERMISSION → SDK rzuca → AddonBase zwraca
-    // JSON-owy error envelope.
+    // storage_set returns ABI_ERR_PERMISSION, the SDK throws and AddonBase
+    // replies with its error envelope.
     assert_eq!(
         response["ok"], false,
         "test_storage bez uprawnienia storage powinno zwrocic ok=false: {:?}",

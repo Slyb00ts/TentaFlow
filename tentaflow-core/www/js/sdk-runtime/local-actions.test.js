@@ -167,6 +167,101 @@ test('confirm runs `then` only after a yes; a no stops the sequence', async () =
   }
 });
 
+test('a Client handler anywhere in a run gets the values of the click under its token', async () => {
+  const h = makeHost();
+  let answer;
+  let token = 1;
+  const dispatched = [];
+  h.confirm = () => new Promise((resolve) => { answer = resolve; });
+  h.clientToken = () => token;
+  h.captureIncludeState = () => [['__ui.tab', h.store.read(P('__ui', 'tab'))]];
+  h.dispatchClient = (handler, detail, state, at) => dispatched.push({ state, at });
+  const go = { kind: 'client', handler: 'go', params: {}, include_state: [P('__ui', 'tab')] };
+  const confirmed = (then) => local({ kind: 'confirm', title: 'Go?', message: '', then });
+  try {
+    const clicks = [
+      confirmed(go),
+      confirmed(local({ kind: 'debounce', ms: 1, then: go })),
+      local({ kind: 'sequence', steps: [confirmed(local({ kind: 'noop' })), go] }),
+    ];
+    for (const click of clicks) {
+      token = 1;
+      h.store.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'a' });
+      const run = h.exec.run(click);
+      h.store.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'b' });
+      token = 2;
+      answer(true);
+      await run;
+    }
+    const atClick = { state: [['__ui.tab', 'a']], at: 1 };
+    assert.deepEqual(dispatched, [atClick, atClick, atClick], 'taken at the click, under the token of the click');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a failure handler of an action runs with the token and the Client values of the run that sent it', async () => {
+  const h = makeHost();
+  let token = 1;
+  const dispatched = [];
+  h.clientToken = () => token;
+  h.captureIncludeState = () => [['__ui.tab', h.store.read(P('__ui', 'tab'))]];
+  h.dispatchClient = (handler, detail, state, at) => dispatched.push({ state, at });
+  try {
+    h.store.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'a' });
+    const undo = { kind: 'client', handler: 'undo', params: {}, include_state: [P('__ui', 'tab')] };
+    await h.exec.run({
+      kind: 'backend', action_id: 'save', params: {},
+      on_failure: { kind: 'custom', action: local({ kind: 'sequence', steps: [undo] }) },
+    });
+    h.store.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'b' });
+    token = 2;
+    h.sent[0].opts.onOutcome({ failed: true, hardLimit: false });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(dispatched, [{ state: [['__ui.tab', 'a']], at: 1 }]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a flush sends a nested Debounce chain at once: Debounce(Debounce(Backend)) leaves now, once', async () => {
+  const h = makeHost();
+  try {
+    const save = { kind: 'backend', action_id: 'save', params: {} };
+    const nested = local({ kind: 'debounce', ms: 5000, then: local({ kind: 'debounce', ms: 5000, then: save }) });
+    h.exec.run(nested);
+    h.exec.flush(new Set([save]));
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.sent[0].opts.debounced, true);
+    h.exec.flush();
+    assert.equal(h.sent.length, 1, 'nothing left waiting');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a failure run of a debounced action reads live state for its Backend handlers', async () => {
+  const h = makeHost();
+  h.captureIncludeState = (handler) => handler.include_state.map((p) => [p.map((k) => k.value).join('.'), h.store.read(p)]);
+  try {
+    h.store.applyLocal(P('__ui', 'x'), { kind: 'set', value: 'old' });
+    const retry = { kind: 'backend', action_id: 'retry', params: {}, include_state: [P('__ui', 'x')] };
+    const save = {
+      kind: 'backend', action_id: 'save', params: {}, include_state: [P('__ui', 'x')],
+      on_failure: { kind: 'custom', action: local({ kind: 'sequence', steps: [
+        local({ kind: 'set_state', path: P('__ui', 'x'), value: 'new' }), retry,
+      ] }) },
+    };
+    await h.exec.run(local({ kind: 'debounce', ms: 1, then: save }));
+    h.sent[0].opts.onOutcome({ failed: true, hardLimit: false });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(h.sent[1].handler, retry);
+    assert.equal(h.sent[1].opts.includeState?.has(retry) ?? false, false, 'no value of the trigger: the host reads x = new');
+  } finally {
+    h.dispose();
+  }
+});
+
 test('validate runs on_invalid and halts the sequence; valid input continues', async () => {
   const h = makeHost();
   try {

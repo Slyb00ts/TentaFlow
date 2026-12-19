@@ -43,7 +43,7 @@ use rusqlite::OptionalExtension;
 use super::core_registry::{descriptor_for_kind, CoreSyncDescriptor, CoreSyncResourceKind as Kind};
 use super::core_materializer::{
     field_string, operation_changes_nothing, optional_present_i64, optional_present_string,
-    sql_error, table_columns, ColumnInfo,
+    sql_error, store_error, table_columns, ColumnInfo,
 };
 use super::ledger::{ActionType, FieldValue, LedgerResult, SyncLedgerError, SyncOperation};
 
@@ -471,7 +471,7 @@ fn request_of_decision(
     let instance_id = field_string(operation, "instance_id")?;
     let org_id = field_string(operation, "org_id")?;
     crate::tentavm::access::load(tx, &instance_id, &org_id, &request_id)
-        .map_err(|e| SyncLedgerError::Runtime(format!("tentavm access projection: {e}")))?
+        .map_err(|e| store_error("tentavm access projection", e))?
         .map(|(request, _)| request)
         .ok_or_else(|| {
             SyncLedgerError::DeferredOrdering(format!(
@@ -520,7 +520,7 @@ fn reproject(
     request: &crate::tentavm::access::StoredRequest,
 ) -> LedgerResult<()> {
     let decisions = crate::tentavm::access::decisions_of(tx, &request.id)
-        .map_err(|e| SyncLedgerError::Runtime(format!("tentavm access projection: {e}")))?;
+        .map_err(|e| store_error("tentavm access projection", e))?;
     let local = local_node_id_of(tx)?;
     crate::tentavm::access::project_grants(
         tx,
@@ -529,7 +529,7 @@ fn reproject(
         &crate::tentavm::now_for_registry(),
         &local,
     )
-    .map_err(|e| SyncLedgerError::Runtime(format!("tentavm access projection: {e}")))?;
+    .map_err(|e| store_error("tentavm access projection", e))?;
     Ok(())
 }
 

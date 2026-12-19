@@ -506,7 +506,10 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
     ];
     let id = |name: &str| people.iter().find(|p| p.0 == name).unwrap().1.clone();
     l.bucket(B, &owner, true).await;
-    repo::s3_bucket_set_archive(&l.state.db, &l.inst, B, true, Some(&owner), None).unwrap();
+    let bucket_id = l.row(B).bucket_id;
+    let node = app::local_node_id();
+    repo::s3_bucket_set_archive(&l.state.db, &l.inst, &bucket_id, true, Some(&owner), &node)
+        .unwrap();
     let group = repository::create_group(&l.state.db, "lekarze", "").unwrap();
     for name in ["in a group that reads", "in the group, denied himself"] {
         repository::add_user_to_group(&l.state.db, &group, &id(name)).unwrap();

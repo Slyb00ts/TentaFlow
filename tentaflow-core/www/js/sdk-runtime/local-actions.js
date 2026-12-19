@@ -35,6 +35,12 @@
 //                                  Debounce was triggered (sent instead of
 //                                  the values at send time)
 //   captureIncludeState(handler)   the handler's `include_state` values now
+//   dispatchClient(handler, detail, state, token)
+//                                  a Handler::Client event for the panel's
+//                                  client module, with its `include_state`
+//                                  values taken when the event happened;
+//                                  `token` is clientToken() at the run's start
+//   clientToken()                  which client module the panel runs now
 //   showSlot(id, target?) / hideSlot(id, target?) / isSlotShown(id)
 //                                  target: a queued command's binding
 //                                  `{ el }` (default: the slot looked up now)
@@ -58,6 +64,9 @@
 //     ops and bound edits, whatever the policy); `toast` then shows the
 //     failure and `custom` runs its LocalAction. `validation_failed` is not a
 //     failure here: the addon answers it with field errors of its own.
+//   - A Handler::Client takes its `include_state` values at once, before it
+//     waits anywhere (the module's init, its queue, a Debounce trigger), and
+//     consumes no intent: the module decides what reaches the server.
 //   - A list operation's `value` BindRef is read from `opts.scope` (the
 //     render store of the component or palette entry that fired it, so
 //     `__item` names its element), otherwise from the panel store.
@@ -93,7 +102,7 @@ const FIRED = Symbol('fired');
 const SUPERSEDED = Symbol('superseded');
 const FLUSHED = Symbol('flushed');
 
-const HANDLER_KINDS = new Set(['local', 'backend', 'both']);
+const HANDLER_KINDS = new Set(['local', 'backend', 'both', 'client']);
 
 function isThenable(v) {
   return v != null && typeof v.then === 'function';
@@ -404,17 +413,19 @@ function debouncedCtx(ctx) {
   return { ...ctx, debounced: true };
 }
 
-// Backend/Both handlers under a Debounce's `then` that name `include_state`.
-// Their values are taken at the trigger: a debounced send (fired, flushed or
-// held across a reconnect) carries the `__ui` the user typed against, not
-// what the panel shows by the time it leaves (another tab, another note).
+// Backend/Both/Client handlers under `node` that name `include_state`. Under a
+// Debounce's `then` their values are taken at the trigger: a debounced send
+// (fired, flushed or held across a reconnect) carries the `__ui` the user
+// typed against, not what the panel shows by the time it leaves (another
+// tab, another note). A Client handler's values are taken when the run
+// starts, wherever it stands in the run (SPEC §3.2).
 function includeStateHandlers(node, out = [], depth = 0) {
   if (!node || typeof node !== 'object' || depth > MAX_DEPTH * 4) return out;
   if (Array.isArray(node)) {
     for (const item of node) includeStateHandlers(item, out, depth + 1);
     return out;
   }
-  if ((node.kind === 'backend' || node.kind === 'both')
+  if ((node.kind === 'backend' || node.kind === 'both' || node.kind === 'client')
     && Array.isArray(node.include_state) && node.include_state.length > 0) {
     out.push(node);
   }
@@ -422,6 +433,33 @@ function includeStateHandlers(node, out = [], depth = 0) {
     if (value && typeof value === 'object') includeStateHandlers(value, out, depth + 1);
   }
   return out;
+}
+
+// Whether `node` is, or holds, one of the handler nodes in `targets`.
+function reaches(node, targets, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > MAX_DEPTH * 4) return false;
+  if (targets.has(node)) return true;
+  return Object.values(node).some((value) => value && typeof value === 'object' && reaches(value, targets, depth + 1));
+}
+
+// The waiting Debounce no other waiting one leads to; in a cycle, the first.
+function outermost(entries) {
+  return entries.find((entry) => !entries.some((other) => other !== entry
+    && reaches(other.node.then, new Set([entry.node])))) ?? entries[0];
+}
+
+function clientHandlers(node) {
+  return includeStateHandlers(node).filter((handler) => handler.kind === 'client');
+}
+
+// `ctx` with the `include_state` values of `handlers` taken now; values
+// taken earlier in the run stay.
+function withCapturedState(ctx, handlers, host) {
+  const fresh = handlers.filter((handler) => !ctx.includeState?.has(handler));
+  if (fresh.length === 0) return ctx;
+  const includeState = new Map(ctx.includeState ?? []);
+  for (const handler of fresh) includeState.set(handler, host.captureIncludeState(handler));
+  return { ...ctx, includeState };
 }
 
 export class LocalActionExecutor {
@@ -437,7 +475,10 @@ export class LocalActionExecutor {
   /// LocalAction (an inline `local_action` field). `detail` is the event
   /// detail merged into backend params; `opts.target` is the element that
   /// fired it (its slot becomes the action's touch), `opts.boundEdits` the
-  /// bound-control edits tagged on the DOM event. Resolves when every step,
+  /// bound-control edits tagged on the DOM event, `opts.clientToken` and
+  /// `opts.includeState` the client module and the Client handlers' values of
+  /// the run a result handler belongs to (default: the current ones).
+  /// Resolves when every step,
   /// including dialogs and debounce waits, is done; backend sends do not wait
   /// for their ack.
   ///
@@ -455,9 +496,17 @@ export class LocalActionExecutor {
       boundEdits: opts.boundEdits ?? [],
       scope: opts.scope ?? null,
       timing,
+      // The client module this run belongs to: a client event that waited
+      // (a dialog, a debounce) never reaches the module of a later shell.
+      clientToken: opts.clientToken !== undefined ? opts.clientToken : this._host.clientToken?.() ?? null,
+      includeState: opts.includeState ?? null,
     };
+    // Before the first wait (a dialog, a debounce, a Sequence step that
+    // waits): every Client handler the run can reach, its result handlers
+    // included, carries the values of this moment.
+    const started = withCapturedState(ctx, clientHandlers(handler), this._host);
     try {
-      await this._runHandler(handler, ctx, 0);
+      await this._runHandler(handler, started, 0);
     } catch (e) {
       console.error('[local-actions] handler failed:', e && e.message);
     } finally {
@@ -538,8 +587,10 @@ export class LocalActionExecutor {
   /// Fires every waiting Debounce now, as a `flush_debounce` step does. The
   /// host calls it before the panel goes away (teardown, page hide): a
   /// cancelled debounce would drop the user's last keystrokes.
-  flush() {
-    if (!this._disposed) this._flushDebounces();
+  /// With `handlers` (a Set of handler nodes) only the Debounces whose `then`
+  /// reaches one of them fire.
+  flush(handlers = null) {
+    if (!this._disposed) this._flushDebounces(handlers);
   }
 
   /// Cancels pending debounces; later calls do nothing. A host that must not
@@ -569,6 +620,11 @@ export class LocalActionExecutor {
     }
     if (!HANDLER_KINDS.has(h.kind)) return this._runAction(h, ctx, depth);
     if (h.kind === 'local') return this._runAction(h.action, ctx, depth);
+    if (h.kind === 'client') {
+      const state = ctx.includeState?.get(h) ?? this._host.captureIncludeState(h);
+      this._host.dispatchClient(h, ctx.detail, state, ctx.clientToken);
+      return undefined;
+    }
     this._send(h, ctx);
     return undefined;
   }
@@ -579,21 +635,28 @@ export class LocalActionExecutor {
       boundEdits: ctx.boundEdits,
       debounced: ctx.debounced === true,
       includeState: ctx.includeState ?? null,
-      onOutcome: (outcome) => this._onOutcome(h, outcome),
+      onOutcome: (outcome) => this._onOutcome(h, outcome, ctx),
     });
   }
 
-  _onOutcome(h, outcome) {
+  // `source` is the ctx of the run that sent the action: a failure handler
+  // belongs to that panel state (client module, Client handler values), not
+  // to the shell shown when the outcome arrives.
+  _onOutcome(h, outcome, source) {
+    // Only the Client handlers' values travel: a Backend/Both handler of the
+    // failure run reads the state as it is then, like any run.
+    const clientValues = [...(source.includeState ?? [])].filter(([handler]) => handler.kind === 'client');
+    const origin = { clientToken: source.clientToken, includeState: new Map(clientValues) };
     if (this._disposed || !outcome || !outcome.failed) return;
     const policy = h.on_failure ?? { kind: h.kind === 'both' ? 'revert_optimistic' : 'toast' };
     if (outcome.hardLimit) {
       // The hard-limit notice names the cause; a generic one would repeat it.
       this._host.failureToast(outcome);
-      if (policy.kind === 'custom' && policy.action) this.run(policy.action, null);
+      if (policy.kind === 'custom' && policy.action) this.run(policy.action, null, origin);
       return;
     }
     if (policy.kind === 'toast') this._host.failureToast(outcome);
-    else if (policy.kind === 'custom' && policy.action) this.run(policy.action, null);
+    else if (policy.kind === 'custom' && policy.action) this.run(policy.action, null, origin);
   }
 
   _runAction(a, ctx, depth) {
@@ -632,11 +695,9 @@ export class LocalActionExecutor {
         return afterStep(this._runAction(a.on_invalid, ctx, depth + 1), () => HALT);
       }
       case 'debounce': {
-        const captured = includeStateHandlers(a.then);
-        const trigger = captured.length === 0 ? ctx : {
-          ...ctx,
-          includeState: new Map(captured.map((handler) => [handler, h.captureIncludeState(handler)])),
-        };
+        // Values an outer wait (a Confirm) took at the click stay; the rest
+        // are taken at the trigger.
+        const trigger = withCapturedState(ctx, includeStateHandlers(a.then), h);
         return this._wait(trigger, () => this._debounce(a, trigger, depth))
           .then((outcome) => {
             // A flush already ran `then` in its own step.
@@ -744,6 +805,10 @@ export class LocalActionExecutor {
     if (pending) {
       clearTimeout(pending.timer);
       pending.resolve(SUPERSEDED);
+      // Re-armed, it moves to the end: the map's order is arming order, and
+      // a flush runs the most recently armed of two outer Debounces leading
+      // to one inner Debounce last, so the inner one leaves with that edit.
+      this._debounces.delete(node);
     }
     const ms = Math.min(MAX_DEBOUNCE_MS, Math.max(0, Number(node.ms) || 0));
     return new Promise((resolve) => {
@@ -769,10 +834,24 @@ export class LocalActionExecutor {
   // old title shows in the new note. The map is emptied first so a `then`
   // that triggers its Debounce again starts a fresh wait. A `then` that
   // itself waits returns a Promise; the flush does not wait for it.
-  _flushDebounces() {
-    const pending = [...this._debounces.values()];
-    this._debounces.clear();
-    for (const entry of pending) {
+  //
+  // A `then` holding another Debounce starts it, so the outermost waiting
+  // Debounce goes first: it re-arms the inner one with its newer edit
+  // (superseding the older edit waiting there), and the inner one then
+  // leaves once, with that newest edit. Flushing the inner one first would
+  // send the older edit and leave the newer one waiting for a timer that a
+  // panel being left never sees. Debounces a flushed `then` starts are
+  // flushed too, until nothing matching waits. A node runs once per call:
+  // one its own `then` starts again keeps its fresh wait.
+  _flushDebounces(handlers = null) {
+    const flushed = new Set();
+    for (;;) {
+      const pending = [...this._debounces.values()].filter((entry) => !flushed.has(entry.node)
+        && (!handlers || reaches(entry.node.then, handlers)));
+      if (pending.length === 0) return;
+      const entry = outermost(pending);
+      flushed.add(entry.node);
+      this._debounces.delete(entry.node);
       clearTimeout(entry.timer);
       try {
         const r = this._runHandler(entry.node.then, debouncedCtx(entry.ctx), entry.depth + 1);
@@ -842,11 +921,12 @@ export class LocalActionExecutor {
 }
 
 // K14 kind of a top-level run: local actions and the optimistic part of a
-// Both handler are timed; a plain backend send is timed by its ack instead.
+// Both handler are timed; a plain backend send is timed by its ack, a client
+// event by its module segment instead.
 function timingKind(h) {
   if (h.kind === 'local') return h.action && typeof h.action.kind === 'string' ? h.action.kind : 'local';
   if (h.kind === 'both') return 'both';
-  if (h.kind === 'backend') return null;
+  if (h.kind === 'backend' || h.kind === 'client') return null;
   return typeof h.kind === 'string' ? h.kind : null;
 }
 

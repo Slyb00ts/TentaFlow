@@ -1707,6 +1707,125 @@ Liczby: zestaw JS (collab, editor, sdk-runtime, addon-app, components) 488/488; 
 ziarnami 1, 5 i 9 po 800 przebiegów przechodzi; `npm test` 890/891 (jedyny błąd to znany test
 TentaNas `format.test.js`). Bez zmian w Rust, w plikach W2 i w codecu WASM.
 
+## Dwudziesta czwarta runda przeglądu (1-9)
+
+Wszystkie punkty odtworzone. Punkty 3-8 miały jedną przyczynę: okna, dialogi i okno aktualizacji
+dzieliły warstwy, ale klawisze, powrót fokusu i kolejność rysowania liczył każdy rodzaj nakładki
+po swojemu. Zamiast kolejnych poprawek `components/overlay-stack.js` jest teraz jedynym modelem:
+
+- **Jeden odbiornik klawiszy** (`overlay-stack.js:174`): Escape i Tab trafiają tylko do nakładki na
+  wierzchu (`_overlayKey`). Okna i dialogi nie rejestrują już własnych `keydown`.
+- **Jeden powrót fokusu** dla dialogów, okien modalnych i okna aktualizacji (`openOverlay`,
+  `closeOverlay`, `detachOverlay`, `settleLeaving`, `overlay-stack.js:225-286`): logika list
+  powrotu przeniesiona bez zmian z `tf-modal.js`; `tf-window` nie ma już własnego `_returnFocus`.
+  Fokus po nakładce wraca przez `focusReturnOf` (przeniesione z `tf-menu.js` razem z
+  `deepActiveElement`, bez kopii). Po otwarciu fokus idzie do nakładki na wierzchu (`focusTop`).
+- **Kolejność rysowania = kolejność klawiszy** (`paintOrder`, `overlay-stack.js:123-150`): drzewo
+  zagnieżdżenia liczone raz (rodzic = najbliższa pokazana nakładka w drzewie złożonym), rodzeństwo
+  sortowane jak w przeglądarce: warstwa, a przy równej warstwie kolejność w stronie. Podniesienie
+  nakładki podnosi też nakładki, które ją zawierają (`raiseOverlay`, `overlay-stack.js:96`).
+
+Każdy test regresji wywraca się na kodzie sprzed rundy (pliki podmieniane na wersję z HEAD); po
+rundzie nie ma znaczników mutacji ani plików `.mutbak`. Bez buildu release-fast.
+
+- **1. Zmiana sesji w trakcie „Poczekaj na zapis” wylogowywała nowego użytkownika.**
+  `endSession()` opróżniał magazyn, co rozstrzygało `waitSaved()` przed mikrozadaniem `closed`.
+  Teraz zmiana sesji od razu rozstrzyga decyzję jako anulowanie (`decide(false)`,
+  `logout-guard.js:124-127`), wynik przyjmowany jest tylko dla sesji, w której zadano pytanie
+  (`current()`, `logout-guard.js:110-116`), a wynik zapisu jest sprawdzany przed przyjęciem
+  (`logout-guard.js:146`). Test `doc-panel.test.js`: „a session change while the save is awaited
+  cancels the logout” (magazyn słucha zmiany sesji przed dialogiem, jak na stronie).
+- **2. Tytuł notatki nad ekranem logowania po świadomym wylogowaniu.** Nasłuch zmiany sesji
+  zostaje do zdarzenia `closed` (`logout-guard.js:128`), więc `clearSession()` z `app.js` usuwa okno
+  od razu, przed `renderLogin()`. Test `doc-panel.test.js`: „the logout's own session change takes
+  the dialog away before the login screen shows”.
+- **3. Fokus po dialogu folderu na `body`.** Powrót fokusu dialogów przechodzi przez
+  `focusReturnOf` (`overlay-stack.js:277`), ten sam mechanizm co paleta: ukryty przycisk „więcej”
+  oddaje fokus wierszowi. Test `tf-menu.test.js`: „a dialog opened from a tree row menu returns
+  focus to the row” (prawdziwe drzewo SDK, arkusz z `controls.css`, Shift+F10, Enter, Escape).
+- **4. Jeden Escape zamykał dwa okna.** Jeden odbiornik klawiszy (wyżej), a obsłużony Escape okna
+  jest oznaczany `preventDefault` (`tf-window.js:427`). Test `overlay-stack.test.js`: „one Escape
+  closes only the window raised by a click”.
+- **5. Zamykane okno zabierało fokus nowszemu dialogowi.** Okno oddaje fokus przez wspólny stos w
+  chwili przyjęcia zamknięcia (`closeOverlay`, `tf-window.js:576`), nie po animacji; usunięcie po
+  240 ms niczego już nie przenosi. Test `overlay-stack.test.js`: „a window fading out leaves focus
+  with a dialog opened meanwhile” (zegar `setTimeout` z `mock.timers`).
+- **6. Sufit 9997 rozdzielał rysowanie od klawiszy.** `paintOrder` porządkuje jak przeglądarka
+  (warstwa, potem kolejność w stronie), więc przy równej warstwie `topOverlay()` wskazuje ten, który
+  jest narysowany wyżej. Test `overlay-stack.test.js`: „dialogs at the layer ceiling take keys in
+  the order they paint”.
+- **7. Zagnieżdżenie.** Dialog otwarty wewnątrz A podnosi A (A nad B), bierze fokus i klawisze;
+  rodzic otwarty po dziecku oddaje fokus dziecku (`focusTop`); drzewo liczone raz zamiast
+  rekurencji odwiedzającej te same nakładki wykładniczo. Testy `overlay-stack.test.js`: „a dialog
+  opened inside another rises with it, takes focus and the keys” i „deeply nested dialogs are
+  ordered in one pass” (40 poziomów; limit 20 s to tylko zabezpieczenie przed zawieszeniem, stary
+  kod się w nim nie mieści).
+- **8. Menu nad wymaganą aktualizacją.** Okno aktualizacji jest nakładką na wspólnym stosie
+  (`asOverlay`, `update-overlay.js:97-117`, warstwa 9998 ponad sufitem): po pokazaniu bierze fokus
+  (przycisk „Odśwież”), Escape i Tab, a menu w top layer zamyka się istniejącą regułą `focusin`
+  tf-menu (fokus wyszedł poza menu). Ukrycie oddaje fokus. Nowy test
+  `modules/update-overlay.test.js`.
+- **9. Edytor zmiennych Flow Buildera.** `variables.js:158` używa `showModalWindow` (własne tło
+  okna, każde wyjście bez zapisu daje `null`); okno historii wersji w `flows-builder.js:1912` to
+  `TfWindow.open({ modal: true })`, zamykane po przywróceniu przez `win.close(true)`. Ręczne tła
+  usunięte. Nowy test `modules/flows-builder/variables.test.js`. Ten sam wzorzec (ręczne
+  `.tf-window-backdrop`) jest jeszcze w ok. 25 miejscach innych modułów (m.in. `agents.js`,
+  `users.js`, `mesh.js`, `services.js`, `legal/index.js`); poza zakresem W7, niezmienione.
+
+Zmiany w istniejących testach: `tf-menu.test.js` (runda 19 #6) czeka na mikrozadanie po
+`win.remove()`, bo okno oddaje fokus tak jak dialog; importy `deepActiveElement` w
+`tf-menu.test.js` i `tf-kanban.test.js` wskazują `overlay-stack.js`.
+
+Liczby: zestaw JS (collab, editor, sdk-runtime, actions, addon-app, components, update-overlay,
+flows-builder) 542/542; wyrocznia z ziarnami 1, 5 i 9 po 800 przebiegów przechodzi; pełny zestaw
+971 testów, 970 zielonych (jedyny błąd to znany test TentaNas `format.test.js`). Bez zmian w Rust,
+w plikach W2 i w codecu WASM.
+
+## Dwudziesta piąta runda przeglądu (1-4)
+
+Każdy test regresji wywraca się bez swojej poprawki: dowód przez ręczne cofnięcie własnego fragmentu
+JS w kopii pliku (kopia w katalogu roboczym sesji, potem przywrócenie), bez żadnej operacji Git na
+drzewie. Bez buildu release-fast.
+
+- **1. Paleta poleceń nad wymaganą aktualizacją i powrót fokusu pod nią.** Paleta pyta stos nakładek:
+  Mod+K nic nie robi, gdy jest nakładka blokująca (`topBlocker()`, `tf-command-palette.js:226`),
+  zamiast selektorów `tf-window[modal], dialog[open]` i `modalOpen()`. Paleta zamyka się, gdy fokus
+  ją opuszcza (nasłuch `focusin` w fazie przechwytywania, `tf-command-palette.js:177`, `:211`), więc
+  okno aktualizacji, które bierze fokus, kończy ją, zamiast zostawić ją narysowaną nad sobą. Powrót
+  fokusu przechodzi przez `reachable` (`tf-command-palette.js:205`); element pod nakładką blokującą
+  nie dostaje fokusu, dostaje go ta nakładka. `aboveThePanel` w `addon-app.js:1697` też pyta
+  `topBlocker()`, więc modalne okno blokuje skróty panelu również przy fokusie na stronie.
+  `modalOpen()` usunięte z `tf-modal.js`; `shownOverlay` sprawdza też `isConnected`
+  (`overlay-stack.js:121`), żeby odłączona nakładka nie blokowała. Testy `update-overlay.test.js`:
+  „the palette neither opens over a required update nor outlives one”, „the palette closed under a
+  dialog that just opened leaves focus to the dialog”; `addon-app.test.js`: „a modal window keeps
+  the panel shortcuts, also with focus on the page”.
+- **2. Własny powrót fokusu okna formularza.** Usunięty nasłuch `closed`, który po wygaszeniu
+  ustawiał fokus na kotwicy. Kotwica jest teraz pierwsza na liście powrotu stosu: nowa właściwość
+  `opener` okna (`tf-window.js:84`, `:118`), ustawiana przez `form-window.js:133`. Przy okazji
+  `form-window.js` używa `deepActiveElement` ze stosu zamiast własnej kopii. Testy
+  `lib/actions/form-window.test.js`: „a form window gives focus to its anchor, not to a control
+  focused elsewhere”, „a form window fading out leaves focus with a dialog opened meanwhile”
+  (zegar `setTimeout` sterowany przez `mock.timers`).
+- **3. Tab z menu w dialogu i Escape szuflady palety bloków.** Odtworzone oba. Sprawdzenie „otwarte
+  menu trzyma fokus” jest w jednym odbiorniku klawiszy stosu (`menuHoldsFocus`,
+  `overlay-stack.js:177`, `:188`), więc dotyczy dialogów i okien jednakowo; z `tf-window.js` zniknęło
+  osobne sprawdzenie `tf-menu[open]`. Bez tego dialog z ostatniej pozycji menu przenosił fokus na
+  swoją pierwszą kontrolkę, a menu bez fokusu zostawało otwarte. Szuflada w `flows-builder.js:590`
+  pyta `topOverlay()` zamiast `tf-modal[open]`. Testy `overlay-stack.test.js`: „Tab from a popup menu
+  in a dialog closes the menu, the dialog leaves the key alone”; `flows-builder/bpmn.test.js`: „the
+  open palette drawer leaves Escape to a modal window above it” (prawdziwy `mount` edytora BPMN;
+  `offsetParent` przycisku szuflady podstawiony, bo happy-dom nie liczy układu).
+- **4. Zasady.** (a) Okno aktualizacji jest teraz `tf-modal` (`update-overlay.js:38-91`) zamiast
+  ręcznego okna; `tf-modal` dostał atrybut `system` (warstwa 9998, nad sufitem 9997 pozostałych
+  nakładek, pod toastami i nakładką połączenia, `tf-modal.js:38`, `:257`) oraz obsługę `autofocus`
+  (`tf-modal.js:223`), więc fokus trafia na „Odśwież”. Style w `css/update-overlay.css` opisują już
+  tylko zawartość. Test `update-overlay.test.js`: „a modal window opened after a required update
+  stays under the prompt”. (b) `holdsAcrossShadows` usunięte z `tf-menu.js`; menu używa `within`
+  ze stosu (`overlay-stack.js:50`). (c) Eksporty stosu bez użycia na zewnątrz zdjęte
+  (`LAYER_CEILING`, `shownOverlay`); `topOverlay` (szuflada), `topBlocker` (paleta, panel
+  dodatku) i `reachable` (paleta) mają teraz użytkowników poza stosem, więc zostają.
+
 ## Odstępstwa
 
 1. **`PanelClose.open_intent` w codec wasm.** Codec już przyjmuje czwarty argument

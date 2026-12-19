@@ -26,6 +26,12 @@ pub fn composite_resource_id(parts: &[&str]) -> String {
     out
 }
 
+/// Id of a membership in an organization, spelled the way local grants and
+/// removals write it.
+pub fn org_membership_resource_id(org_id: &str, user_id: &str) -> String {
+    format!("{org_id}:{user_id}")
+}
+
 /// resource_id zasobu ACL, scope'owany przez org_id (i addon_id). Bez org_id
 /// dwie organizacje z tym samym addon_id/resource_type/resource_id zmapowalyby
 /// sie na ten sam klucz ledgera i nadpisywaly swoje wpisy.

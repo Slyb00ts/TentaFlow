@@ -62,19 +62,18 @@ pub fn collab_open_v1(
         Ok(decl) => decl,
         Err(code) => return code,
     };
-    // Only a browser action or panel open of a live call names the screen a
-    // handle belongs to: never a tick, an event, a job or a stream.
-    let stamp = state
-        .call_provenance
-        .ui
-        .clone()
-        .filter(|s| matches!(s.kind, UiCallKind::Action | UiCallKind::PanelOpen))
-        .filter(|s| !s.ticket.is_superseded());
-    // The panel epoch is checked again where the handle registers, against
-    // the mirror of the connection's committed panels (`collab::open`).
+    let stamp = state.call_provenance.ui.as_ref().filter(|s| !s.ticket.is_superseded());
     let (Some(user_id), false, Some(stamp)) = (state.user_id.clone(), state.is_system_call, stamp)
     else {
         return refuse(state, "collab.open", &input.doc_id, &CollabError::NotUiCall);
+    };
+    // Only on_panel_open may open a handle before its shell commits.
+    let accept_opening = match stamp.kind {
+        UiCallKind::PanelOpen => true,
+        UiCallKind::Action | UiCallKind::ServerCall => false,
+        UiCallKind::AuthReplay | UiCallKind::StreamCompletion | UiCallKind::Background => {
+            return refuse(state, "collab.open", &input.doc_id, &CollabError::NotUiCall);
+        }
     };
     let create_row = match input.create_row.map(create_row_of).transpose() {
         Ok(v) => v,
@@ -91,9 +90,7 @@ pub fn collab_open_v1(
             panel_id: stamp.panel_id.clone(),
             epoch: stamp.panel_epoch,
         },
-        // `on_panel_open` may open a handle before its shell is committed;
-        // an action needs the shell.
-        accept_opening: stamp.kind == UiCallKind::PanelOpen,
+        accept_opening,
         access: input.access,
         create_row,
     };

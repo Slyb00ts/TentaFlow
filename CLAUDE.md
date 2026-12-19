@@ -40,7 +40,7 @@ przy zmianie treści. Nie należy obserwować całego katalogu wyników Cargo;
 kopiowane binarki zachowują mtime, gdy ich zawartość się nie zmieniła.
 
 Git przechowuje główny `Cargo.lock`, ale nie wyniki wasm-bindgen
-`www/js/{protocol/wasm_glue*,voxel/voxel_glue*,quantum/quantum_glue*}` ani
+`www/js/{protocol/wasm_glue*,voxel/voxel_glue*,quantum/quantum_glue*,sdk-runtime/ui_validate_glue*}` ani
 `www/js/generated/`. Są generowane lokalnie przez build; walidator workspace
 sprawdza indeks Git i odrzuca ich ponowne dodanie, również przez `git add -f`.
 
@@ -392,7 +392,7 @@ The only active sync path is `sync/ledger` + `sync/runtime`; wire is binary CBOR
 nodes receive which resources. Startup runs `ensure_default_core_sync_policies` +
 `ensure_trusted_nodes_in_sync_identity` so Flow Builder, shared settings, identity and RBAC
 reach the outbox without hand-seeding policies.
-Ledger pending work is indexed, not scanned: `FjallStore` keeps an in-memory FIFO index of unacknowledged outbox rows and unapplied inbox rows (rebuilt on open and after a partition reset), because applied/acked rows are never pruned and a scan would grow with every op ever written. Every write path updates it under the same lock as the read-modify-write. A core write, an ACK and a repair request wake the push scheduler (`wake_push_scheduler`, 150 ms debounce) instead of waiting for the 5 s tick; the permission backfill runs single-flight off the scheduler task. An addon instance replicated disabled still gets its aliases materialized (`materialize_installed_instance`), since an alias has one owner and the enable path runs on one node only.
+Ledger pending work is indexed, not scanned: `FjallStore` keeps an in-memory index of unacknowledged outbox rows and unapplied inbox rows (per-author chains in `node_seq` order, merged by HLC, with the inbox writes of an addon store that does not answer held apart per (org, addon) and tried with one write per maintenance tick; rebuilt on open and after a partition reset), because applied/acked rows are never pruned and a scan would grow with every op ever written. Every write path updates it under the same lock as the read-modify-write. A core write, an ACK and a repair request wake the push scheduler (`wake_push_scheduler`, 150 ms debounce) instead of waiting for the 5 s tick; the permission backfill runs single-flight off the scheduler task. An addon instance replicated disabled still gets its aliases materialized (`materialize_installed_instance`), since an alias has one owner and the enable path runs on one node only.
 Model aliases (`core.model_alias`) are keyed by NAME, never by the local `id`; every write goes through
 `repository` capture helpers, and the receiver refreshes the router cache after apply. An addon-owned alias
 (`model_alias_owners.owner_type = 'addon'`) is node-local: not captured, never overwritten or deleted by a
@@ -405,6 +405,20 @@ SQLite authorizer, also from triggers.
 Every write to identity or RBAC (IAM dispatch, sync materializer, baseline import, SSO) must refresh the
 `PermissionChecker` AFTER the write lock is released (`refresh_all` reads on its own connection); refreshes
 are serialized and sync refreshes once per drain. Without it a new admin is refused until the 5-minute reload.
+A core, KV or file operation that fails on this node's own state (lock, disk, memory -
+`SyncLedgerError::StoreBusy` / `StoreFailing`) is never a conflict: its `InboxStore` (one core
+table, a file store, an addon database) is held out of the drain window and tried with one
+operation per maintenance tick; keep the `rusqlite::Error` in the chain, or the failure cannot be
+told from a refused row. Every replicated kind whose rows can be removed or revoked belongs in
+`is_lww_tracked`, under the version id its local writes stamp (`version_resource_id`); a revocation
+never waits for its row. Every local write is
+stamped by `stamp_local_write`, above the stored version and under this node's own id. A reseed is no
+write: it states a row at the version stored for it, and a baseline import takes the donor's versions over
+with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. An account gets
+its first membership once, when it is created or first activated, through a captured write - never from
+a seed that runs on every start. A change that is not scoped to an organization (account, node
+assignment) bumps the sync epoch of every organization. An open connection reads its organization only
+through `SessionOrgContext`, never from a copy of its own.
 
 ## Mesh
 

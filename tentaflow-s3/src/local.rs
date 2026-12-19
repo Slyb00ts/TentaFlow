@@ -34,6 +34,12 @@ pub struct Expected {
     pub versions: Option<VersionSet>,
 }
 
+/// Marks a request the node makes itself. It is served on this node, for the
+/// bucket with this id whatever the name means by then; `None` = this node
+/// had no such bucket when the request was made.
+#[derive(Debug, Clone)]
+pub(crate) struct Own(pub(crate) Option<String>);
+
 /// An answer, whatever its status.
 #[derive(Debug)]
 pub struct Answer {
@@ -69,7 +75,7 @@ impl Answer {
     }
 }
 
-/// One key's requests.
+/// One key's requests about one bucket.
 pub struct LocalClient {
     pub service: S3Service,
     pub engine: Arc<Engine>,
@@ -78,6 +84,9 @@ pub struct LocalClient {
     pub region: String,
     /// `User-Agent` in the access log.
     pub agent: &'static str,
+    /// Name and id of the bucket, when this node keeps it. Nothing done here
+    /// reaches another one made under that name since.
+    pub bucket: Option<(String, String)>,
 }
 
 impl LocalClient {
@@ -114,6 +123,9 @@ impl LocalClient {
         let mut request = head
             .body(s3s::Body::from(Bytes::from(body)))
             .map_err(|e| internal(&e))?;
+        let bucket = self.bucket.as_ref().filter(|(name, _)| name == req.bucket);
+        let own = Own(bucket.map(|(_, id)| id.clone()));
+        request.extensions_mut().insert(own);
         if let Some(expected) = expected {
             request.extensions_mut().insert(expected);
         }
@@ -136,6 +148,14 @@ impl LocalClient {
         })
     }
 
+    /// Runs work in the engine on the client's bucket and on no other one.
+    pub async fn bound<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        match &self.bucket {
+            Some((name, id)) => authz::on_bucket(name, id, work).await,
+            None => work.await,
+        }
+    }
+
     fn connection() -> ConnInfo {
         ConnInfo {
             ip: None,
@@ -154,7 +174,8 @@ impl LocalClient {
             session_policy: None,
             conn: Self::connection(),
         };
-        match authz::authorize_access(&self.engine, &caller, q).await {
+        let asked = authz::authorize_access(&self.engine, &caller, q);
+        match self.bound(asked).await {
             Ok(()) => Ok(true),
             Err(Error::AccessDenied(_)) => Ok(false),
             Err(e) => Err(e),

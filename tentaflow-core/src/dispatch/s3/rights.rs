@@ -133,6 +133,7 @@ impl<'a> Asked<'a> {
             bucket: Some(&self.bucket.bucket),
             key,
             list_prefix: list,
+            away: false,
             facts: Facts {
                 prefix: list.filter(|p| !p.is_empty()).map(str::to_string),
                 version_id: version.then(|| ANY.to_string()),
@@ -393,6 +394,7 @@ impl Who {
                 expires_at: None,
                 last_used_at: None,
                 updated_at: 0,
+                status_version: String::new(),
             },
         )
     }
@@ -446,6 +448,7 @@ pub(super) fn of_bucket(
         .map_err(db_err)?
         .filter(|b| b.org_id == org)
         .ok_or_else(|| refuse("no_such_bucket", []))?;
+    let row = the_one_meant(row)?;
     let (who, subject_name, usable) = match subject_type {
         "key" => {
             let key = key_of_instance(ctx, instance_id, subject_id)?;
@@ -469,9 +472,9 @@ pub(super) fn of_bucket(
             (Who::person(&run, instance_id, org, user)?, name, usable)
         }
     };
-    let rights = block_on(async {
+    let rights = async {
         let a = Asked::new(ctx, &run, instance_id, &row, &who).await?;
-        Ok::<_, ProtocolError>(vec![
+        Ok(vec![
             a.read().await?,
             a.write().await?,
             a.right("delete", &["DeleteObject"]).await?,
@@ -490,13 +493,49 @@ pub(super) fn of_bucket(
             a.right("remove_legal_hold", &["RemoveObjectLegalHold"])
                 .await?,
         ])
-    })??;
+    };
+    let rights = about(&row, rights)?.ok_or_else(|| refuse("no_such_bucket", []))?;
     Ok(S3Payload::BucketRightsResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
         subject_name: subject_name.unwrap_or_default(),
         usable,
         rights,
+    })
+}
+
+/// What is found out about the bucket `row` names, and no other one; `None`
+/// when it is gone by now.
+fn about<T>(
+    row: &repo::DbS3Bucket,
+    questions: impl std::future::Future<Output = Result<T, ProtocolError>>,
+) -> Result<Option<T>, ProtocolError> {
+    let asked = authz::on_bucket(&row.bucket, &row.bucket_id, questions);
+    match block_on(asked)? {
+        Ok(told) => Ok(Some(told)),
+        Err(e)
+            if e.reason
+                .as_ref()
+                .is_some_and(|r| r.code == "no_such_bucket") =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// What a person or key may do with the files of a bucket; `None` when it is
+/// gone by now.
+fn read_and_write(
+    ctx: &HandlerContext,
+    run: &app::Running,
+    instance_id: &str,
+    row: &repo::DbS3Bucket,
+    who: &Who,
+) -> Result<Option<(S3Right, S3Right)>, ProtocolError> {
+    about(row, async {
+        let a = Asked::new(ctx, run, instance_id, row, who).await?;
+        Ok((a.read().await?, a.write().await?))
     })
 }
 
@@ -607,10 +646,9 @@ pub(super) fn shared_buckets(
         let who = Who::person(run, instance_id, org_of(ctx)?, me)?;
         let mut out = Vec::new();
         for row in &rows {
-            let (read, write) = block_on(async {
-                let a = Asked::new(ctx, run, instance_id, row, &who).await?;
-                Ok::<_, ProtocolError>((a.read().await?, a.write().await?))
-            })??;
+            let Some((read, write)) = read_and_write(ctx, run, instance_id, row, &who)? else {
+                continue;
+            };
             let mine = row.owner_subject() == format!("user:{me}");
             if mine || anywhere(&read) || anywhere(&write) {
                 let kept = kept_here(instance_id, row)?;
@@ -694,10 +732,9 @@ pub(super) fn of_keys(
             let who = Who::key(run, key)?;
             let mut buckets = Vec::new();
             for row in &rows {
-                let (read, write) = block_on(async {
-                    let a = Asked::new(ctx, run, instance_id, row, &who).await?;
-                    Ok::<_, ProtocolError>((a.read().await?, a.write().await?))
-                })??;
+                let Some((read, write)) = read_and_write(ctx, run, instance_id, row, &who)? else {
+                    continue;
+                };
                 if anywhere(&read) || anywhere(&write) {
                     buckets.push(S3KeyBucketRights {
                         bucket: row.bucket.clone(),

@@ -827,8 +827,10 @@ i drobne uwagi. Ta runda nie dodaje migracji.
    - Po uwadze Astry wyszukanie właściciela w `stop_addon` jest rozbite na dwie instrukcje.
      Tymczasowy strażnik `service_tasks` żyje do końca instrukcji, więc jeden łańcuch blokował
      `instances` pod `service_tasks`.
-   - Materializacja w `materialize_reconciled` nie bierze bramki: biegnie po
-     `unregister_addon_runtime`, który bramkę już przeszedł.
+   - Materializacja w `materialize_reconciled` bierze bramkę aktywacji
+     (`materialize_derived_state`), tak samo jak materializacja wyłączonej instancji i ponowna
+     rejestracja po awarii bazy. Wcześniej jej nie brała; poprawione w przeglądzie
+     niezależnym (punkt 2), opis w sekcji "Przegląd niezależny (1-8)".
    - Brak testu: deterministyczny test wymagałby wstrzymania aktywacji w środku. Test oparty
      na czasie dawałby fałszywie zielony wynik.
 5. Zwrot liczonego wykonawcy (nie serwisu) przechodzi przez jedno miejsce, `return_worker`.
@@ -1344,3 +1346,1005 @@ Obie mutacje wykonano razem i cofnięto przez odwrócenie własnych podmian teks
 w aktualnych plikach. Ponowny odczyt potwierdził przywrócenie obu warunków.
 Po cofnięciu obu mutacji ponownie przeszło 149 testów, bez błędów i pominięć
 w wybranym zestawie. `git diff --check` dla zmienionych plików przeszedł.
+
+## Przegląd niezależny (1-8)
+
+Przegląd nie znalazł błędu na głównej ścieżce, tylko przypadki brzegowe. Każdy punkt (oprócz 6
+i 8) ma jeden test regresji bez zależności od czasu. Ta runda nie dodaje migracji bazy core.
+Ścieżki plików są względem `tentaflow-core/src/`.
+
+1. Zapis Notes innej organizacji blokował całą replikację Notes z węzła.
+   - Było: węzeł B dostawał zapis organizacji, której nikt na B nie używał. Baza tej
+     organizacji była pusta, zapis dostawał `SchemaPending`, a kolejka autora
+     `(addon, węzeł)` stawała. Nic na B nie migrowało tej organizacji, więc stała na zawsze,
+     razem z zapisami `org-default` tego autora.
+   - Zmiana: `sync/runtime.rs:3064` `apply_addon_sql_write`. Gdy zapis dostaje
+     `SchemaPending`, synchronizacja prosi menedżera o przygotowanie magazynu SQL tej
+     organizacji (nowa metoda `AddonSyncReconciler::prepare_org_storage`,
+     `sync/runtime.rs:61`) i próbuje zapisu jeszcze raz. Menedżer robi to w
+     `addon/mod.rs:2181` `prepare_org_for_sync`: pod bramką aktywacji, z manifestu, który
+     wiersz instancji wskazuje teraz, przez `prepare_org_sql_storage`. Wywołanie przy
+     drenażu: `sync/runtime.rs:3310`.
+   - Dlaczego tak, a nie klucz `(autor, organizacja)`: zmiana klucza nie naprawia błędu,
+     bo zapis tej organizacji i tak czekałby na schemat, którego nikt nie utworzy.
+     Przygotowanie jest potrzebne w obu wariantach, a z nim reguła z CLAUDE.md (kolejność
+     `node_seq` per autor, `schema_pending` wstrzymuje późniejsze zapisy autora) zostaje bez
+     zmian. `SchemaPending` znaczy teraz tylko schemat nowszy niż pakiet na tym węźle.
+     Przygotowanie biegnie dopiero po `SchemaPending`, więc zwykły zapis nie płaci za odczyt
+     rejestru migracji.
+   - Test: `sync::runtime::tests::a_write_of_an_organization_new_here_gets_its_schema`.
+     Autor wysyła zapis `org-b`, potem `org-default`; oba mają się zastosować.
+   - Dowód: mutacja `M1` (drenaż woła bezpośrednio `apply_replicated_write`) dała
+     `left: 0`, `right: 2` zastosowanych.
+
+2. Rekoncyliacja z mesh uruchamiała migracje bez bramki aktywacji.
+   - Było: `register_reconciled` i `materialize_installed_instance` materializowały stan
+     (z migracjami `org-default`) tylko pod blokadą przełączenia i blokadą operacji.
+     Równoległa aktywacja tej samej organizacji (np. zapis pokoi collab przy zamknięciu
+     panelu w trakcie zamiany) uruchamiała te same migracje. Drugi `ALTER` dawał
+     `duplicate column name`, UPSERT nadpisywał `success` wartością `failed`, a każda
+     kolejna aktywacja powtarzała `ALTER` i padała.
+   - Zmiana, jeden mechanizm: obie ścieżki idą przez `materialize_derived_state`
+     (`addon/mod.rs:2670`), który trzyma bramkę aktywacji tak jak `update_instance`.
+     Dodatkowo `addon/migrations.rs:338`: UPSERT nie nadpisuje zapisanego `success`
+     porażką, a `addon/migrations.rs:366`: przebieg, który przegrał wyścig z udaną migracją
+     o tym samym hashu, kończy się jako pominięty (`SkippedIdempotent`), a nie błędem.
+     Transakcja przegranego przebiegu i tak została wycofana.
+   - Testy: `addon::tests::a_reconcile_runs_its_migrations_under_the_activation_gate`
+     (hak `migrations::hooks::set_after_prior_read` sprawdza w trakcie migracji, że bramka
+     jest zajęta, dla wiersza włączonego i wyłączonego) oraz
+     `addon::migrations::tests::a_racing_duplicate_keeps_the_migration_success` (hak
+     uruchamia pełną migrację między odczytem rekordu a `ALTER` drugiego przebiegu).
+   - Dowód: mutacja `M2a` (bramka nie jest brana) dała „a migration ran outside the
+     activation gate”. `M2b` (bez wczesnego zakończenia) i `M2c` (UPSERT bez warunku) dały
+     „the duplicate is no failure: Operation”.
+
+3. `Failed` po chwilowym błędzie bazy nie dało się zdjąć bez restartu.
+   - Było: aktualizacja z udanym COMMIT, a potem przekroczenie czasu puli w
+     `admit_for_registration`, zostawiała `Failed` tylko w pamięci. Ponowna aktualizacja tej
+     samej wersji i treści odpowiadała „ok” i nic nie robiła. Wyłączenie i włączenie
+     zachowywało `Failed`. Panele dostawały `AddonUnloaded` aż do restartu.
+   - Zmiana: `addon/mod.rs:3246` skrót „ta sama wersja, ta sama treść” nie pomija instancji
+     w `Failed`, więc ponowna aktualizacja robi pełną zamianę. `addon/mod.rs:1834`
+     `retry_outage_failure`: włączenie rejestruje runtime ponownie, gdy `Failed` nie jest
+     zapisane przeciw pakietowi (brak `runtime_failed` i `wire_rev_refused` w statusie węzła),
+     czyli gdy przyczyną była awaria bazy. Dzieje się to w `write_enabled` pod blokadą
+     operacji, ale poza bramką `enabled_gate`, którą rejestracja bierze sama. Błąd pakietu
+     nadal zostaje `Failed` po włączeniu (test
+     `a_restart_restores_runtime_failed_and_a_wire_rev_refusal_wins` przechodzi bez zmian).
+     Rejestracja przy starcie (`:4449-4463` w przeglądzie) zostawia `Failed` bez zapisu przy
+     awarii, więc obie ścieżki wyjścia obejmują też ten przypadek.
+   - Test: `addon::tests::a_runtime_an_outage_left_failed_comes_back_on_enable_and_on_update`.
+     `Failed` powstaje przez prawdziwe `finish_swap` z błędem `AddonStoreUnavailable`.
+   - Dowód: `M3a` (bez ponownej rejestracji przy włączeniu) dała „an enable after the
+     outage, left: Some(Failed)”. `M3b` (stary skrót) dała „a repeated update after the
+     outage, left: Some(Failed)”.
+
+4. Ukrycie addonu nie zamykało otwartych paneli i uchwytów collab.
+   - Było: zapis widoczności nie miał żadnego skutku dla otwartych paneli. Akcje nie
+     sprawdzają widoczności, więc użytkownik, który już nie widzi addonu, pracował dalej.
+   - Zmiana: `addon/ui_session.rs:1983` `SessionRegistry::unload_hidden_panels`. Dla każdego
+     połączenia z otwartym panelem addonu sprawdza `session_sees_addon` (poza blokadą
+     sesji). Gdy sesja już nie widzi addonu, zamyka jej panele (`close_addon_panels`, z nimi
+     uchwyty collab przez `panel_gone`) i wysyła `unload_closed_panel`. Wywołania: lokalny
+     zapis w handlerze `api/dashboard/handlers_addon_permissions.rs:306` oraz zreplikowana
+     zmiana macierzy przez `refresh_addon_permissions` (`addon/mod.rs:1627`). Wyścig z
+     `PanelOpen` jest zamknięty: otwarcie sprawdza `may_open_addon` ponownie po rejestracji
+     epoki, a przebieg zamykający idzie po zatwierdzeniu zapisu.
+   - Test: `api::dashboard::handlers_addon_permissions::tests::hiding_an_addon_ends_the_panels_of_sessions_that_no_longer_see_it`
+     (prawdziwy handler; sesja zwykła dostaje `PanelError{AddonUnloaded}` i traci panel,
+     sesja administratora zachowuje swój).
+   - Dowód: `M4` (handler bez wywołania) dała „the hidden session kept its panel”.
+
+5. Powtórzone włączenie na jednym węźle resetowało panele na pozostałych.
+   - Było: `set_addon_enabled` zapisywał i replikował flagę także bez zmiany. Każdy inny
+     węzeł robił pełną zamianę runtime: `PanelReset`, zamknięcie uchwytów collab `Expired`,
+     koniec pętli serwisowych.
+   - Zmiana: `db/repository.rs:19085` niezmieniona flaga nie jest zapisywana ani
+     przechwytywana (`write_enabled` nadal ustawia znacznik collab). `addon/mod.rs:1368`
+     `ReconciledRow` (pakiet, wersja, tekst manifestu, `bundle_hash` z katalogu) zapamiętany
+     po udanej rekoncyliacji (`:2588`). Rekoncyliacja włączonego addonu WASM pomija zamianę,
+     gdy runtime jest gotowy, a wiersz jest ten sam (`:2578`). Wszystko inne, co zdejmuje
+     runtime, usuwa wpis w `unregister_addon_runtime` (`:3119`), więc po aktualizacji,
+     rebindzie, odinstalowaniu, `Failed` czy `Disabled` zamiana odbywa się jak dotąd.
+   - Test: `addon::tests::a_repeated_enable_neither_replicates_nor_swaps` (brak nowego
+     przechwycenia `core.addon_instance`, potem druga rekoncyliacja bez komunikatu do panelu,
+     panel otwarty, ta sama generacja).
+   - Dowód: `M5a` (zapis niezmienionej flagi) dała „an unchanged flag was replicated,
+     left: 1”. `M5b` (bez pominięcia) dała „the panel heard of a swap”.
+
+6. Bez zmian (przyjęte i opisane wcześniej: migracja 227 przypisuje stary wspólny stan do
+   `org-default`).
+
+7. Krótkie okno przy włączeniu odrzucało `PanelOpen`.
+   - Było: `write_enabled` zapisywało flagę, a dopiero potem zdejmowało `Disabled`. `PanelOpen`
+     w tym oknie przechodził sprawdzenie flagi i był odrzucany przez stary stan.
+   - Zmiana: `addon/mod.rs:1789`. Włączenie zdejmuje `Disabled` przed zapisem flagi, a przy
+     nieudanym zapisie przywraca je. `PanelOpen`, który przeczyta starą flagę, jest odrzucany
+     przez nią, jak przed włączeniem. Wyłączenie zachowuje dotychczasową kolejność (zapis,
+     potem `Disabled`, potem zamknięcie paneli), więc rundy 8-11 nie są naruszone:
+     przełączenia nadal idą pod `toggle_gate`, blokadą operacji i `enabled_gate`, a start
+     przypięty czyta flagę pod blokadą operacji. `Failed` i `Removed` zostają nietknięte.
+   - Test: `addon::tests::an_enable_never_shows_the_new_flag_beside_disabled` (hak
+     `test_hooks::set_after_enabled_write` tuż po zapisie flagi sprawdza, że flaga mówi
+     „włączony”, a stan nie jest `Disabled`).
+   - Dowód: `M7` (zdjęcie stanu po zapisie, jak przedtem) dała „the flag says enabled while
+     the runtime is still Disabled, left: Some(Disabled)”.
+
+8. Komentarze po polsku.
+   - `addon/storage_sql.rs` doc i komentarz `AddonDbPool::get` przepisane po angielsku.
+   - `addon/mod.rs` doc `apply_enabled` przepisany po angielsku i zgodnie z kodem: flagę
+     zapisuje wywołujący, wyłączenie zatrzymuje instancje i kończy generację, włączenie
+     startuje serwis w `org-default` i w organizacjach z `addon_service_orgs`.
+
+### Weryfikacja
+
+- Mutacje sprawdzono skryptem, który pod blokadą kolejki podmienia dokładny tekst, uruchamia
+  testy, cofa każdą podmianę odwrotną zamianą i porównuje SHA-256 plików z wartością sprzed
+  mutacji (przy niezgodności zatrzymuje się, trzymając blokadę). Dwie partie:
+  `M1 M2a M2b M3a M4 M5a M7` (7 z 7 testów czerwonych na oczekiwanych asercjach) oraz
+  `M2c M3b M5b` (3 z 3 czerwonych). Przed mutacjami przebieg czysty dał 7 z 7. Po obu
+  partiach SHA zgodne, `git diff --stat` taki sam jak przed mutacjami, w drzewie nie ma
+  śladów mutacji.
+- W trakcie pracy inny agent na około 80 s schował całe drzewo (`git stash`) i je
+  przywrócił. Wszystkie zmienione pliki tej rundy przejrzano potem przez `git diff`: każda
+  zmiana jest obecna raz, nic nie zginęło ani się nie podwoiło. Testy uruchomiono ponownie
+  po przywróceniu.
+- Zestaw docelowy (`addon::`, `collab::`, `dispatch::ui_channel`, `dispatch::ui_lanes`,
+  `api::dashboard::handlers_addon_lifecycle`, `api::dashboard::handlers_addon_permissions`,
+  `sync::runtime`, `db::migrations`) przez kolejkę z `-j 4`: 867 testów przeszło, 0 błędów,
+  1 pominięty (oznaczony `#[ignore]`). `check -p tentaflow --all-targets -j 4` przeszedł bez
+  ostrzeżeń w plikach tej rundy. `git diff --check` czysty, w zmianach nie ma znaku U+2014.
+
+## Przegląd weryfikacyjny (1-6)
+
+1. Ukrycie przez `admin_only`, zmiana członkostwa i zdalny wiersz instancji nie zamykały
+   otwartych paneli.
+   - Jeden mechanizm: odświeżenie `PermissionChecker` kończy panele, których sesja już nie
+     widzi. `refresh_addon` robi to dla jednego addona, `refresh_all` dla wszystkich.
+     Każdy zapis, który może ukryć addon (widoczność, `admin_only`, konta, role,
+     członkostwo w grupach, lokalnie i z synchronizacji), już musi odświeżyć checker
+     (CLAUDE.md), więc dociera do paneli tą samą drogą. Okresowe odświeżenie co 5 minut
+     domyka wszystko, co by ją ominęło.
+   - Checker zna rejestr sesji przez `attach_ui_sessions`, ustawiane w `build_app_state` i
+     w `AppState::for_test`. Panele zamyka po zwolnieniu własnej blokady i połączenia, bo
+     sprawdzenie widoczności bierze własne połączenie do odczytu.
+   - `addon_visibility_set` i `addon_admin_only_set` wołają `refresh_checker`. Wcześniejsze
+     bezpośrednie wywołanie `unload_hidden_panels` z obsługi widoczności i z
+     `refresh_addon_permissions` zniknęło.
+   - Synchronizacja: operacja `core.addon_instance` po rekoncyliacji odświeża też checker
+     tego addona, także gdy rekoncyliacja pominęła wymianę runtime.
+   - Konta, role i grupy z IAM idą przez `RefreshOnDrop`, z SSO, z synchronizacji i z importu
+     bazowego przez `refresh_global_identity`; wszystkie kończą się na `refresh_all`.
+   - Poza zakresem: flaga administratora sesji UI jest ustalana przy połączeniu, jak w
+     `PanelOpen`. Odebranie roli administratora działa od następnego logowania.
+   - Testy: `api::dashboard::handlers_addon_permissions::tests::hiding_an_addon_ends_the_panels_of_sessions_that_no_longer_see_it`
+     (widoczność i `admin_only`, sesja administratora zachowuje panele),
+     `dispatch::handlers::iam_permission_refresh_tests::leaving_the_group_that_sees_an_addon_ends_its_panels`
+     (`ReqSetUserGroups` bez grupy),
+     `sync::runtime::tests::a_replicated_admin_only_ends_the_panels_it_hides` (rekoncyliacja,
+     która nic nie zmienia, i wiersz z `admin_only = 1`).
+
+2. Awaria bazy przy przygotowaniu organizacji parkowała zapis jako `schema_pending`.
+   - `prepare_org_storage` zwraca `OrgStorageError`: `Outage`, gdy baza nie odpowiedziała
+     (odczyt manifestu lub pakietu przez `is_store_unavailable`, przygotowanie przez
+     `is_store_outage`), albo `Refused` (instancja usunięta, migracja odrzucona).
+   - Przy `Outage` zapis zostaje niezastosowany: nie jest parkowany, nie zużywa budżetu
+     odroczeń i nie staje się konfliktem. Kolejne zapisy tego autora czekają tylko do końca
+     danego przebiegu, więc kolejność autora zostaje zachowana. Następny drenaż zaczyna od
+     niego.
+   - Flaga `store_outage_retry` sprawia, że drenaż konserwacyjny (co takt planera, na puli
+     blokującej) ponawia zapis także wtedy, gdy nic nowego nie przychodzi.
+   - `Refused` parkuje jak dotąd; reguła Sync bez zmian.
+   - Wyłączono też ciche zamienianie błędów na zero w `is_addon_visible_to_user`. Błąd
+     odczytu reguł widoczności dawał dotąd „widoczny dla wszystkich”, teraz trafia do
+     wołającego. `PanelOpen` i wysyłki w tle pozostają zamknięte przy błędzie.
+   - Testy: `sync::runtime::tests::a_store_outage_while_preparing_an_organization_parks_nothing`
+     (dwa zapisy jednego autora, organizacja nowa i domyślna; podczas awarii żaden nie jest
+     zastosowany, zaparkowany, odroczony ani skonfliktowany; po awarii drenaż konserwacyjny
+     stosuje oba), `addon::tests::a_read_the_pool_refused_is_an_outage_of_the_org_preparation`
+     (zajęte jedyne połączenie do odczytu daje `Outage`, brak instancji daje `Refused`).
+
+3. `retry_outage_failure` rejestrował runtime bez stanu pochodnego wersji.
+   - Przed `register_admitted` woła `materialize_derived_state` (pod bramką aktywacji), dla
+     instancji WASM, jak `register_reconciled`. Aplikacje natywne nie mają tej ścieżki
+     aktualizacji.
+   - Test: `addon::tests::a_runtime_an_outage_left_failed_comes_back_on_enable_and_on_update`
+     usuwa wiersz `addon_resource_limits` (część stanu pochodnego) przed włączeniem i
+     sprawdza, że ponowna rejestracja go odtworzyła.
+
+4. Przygotowanie organizacji w drenażu z pętli zdarzeń mesh zostaje bez zmian.
+   - Drenaż wywołany przez `SyncPush` już teraz robi na tej pętli cięższą pracę tego samego
+     rodzaju: rekoncyliację instancji z migracjami SQL i ładowaniem modułu WASM. Samo
+     przeniesienie przygotowania organizacji nie zmieniłoby profilu pętli. Przeniesienie całego
+     drenażu na pulę blokującą zmienia kolejność potwierdzeń (ACK) i jest osobną zmianą.
+   - Ponowienia po awarii (punkt 2) idą już przez drenaż konserwacyjny na puli blokującej.
+
+5. `unload_hidden_panels` traktował błąd odczytu jak „nie widzi”.
+   - Sprawdzenie idzie przez `is_addon_visible_to_user` z wynikiem `Result`. Przy błędzie
+     panel zostaje, błąd trafia do logu, a decyzję podejmuje następne odświeżenie albo
+     następny `PanelOpen`. Sesje administratora są pomijane bez zapytania.
+   - `session_sees_addon` dla `PanelOpen` i akcji bez zmian (błąd zamyka dostęp).
+   - Test: `addon::ui_session::tests::a_failed_visibility_lookup_keeps_the_panel` (baza bez
+     połączeń do odczytu, panel zostaje, nic nie wysłano).
+
+6. Reguły.
+   - Komunikat w `addon/migrations.rs` po angielsku.
+   - Opis `materialize_reconciled` w sekcji "Poprawki po siódmym przeglądzie" poprawiony:
+     bierze bramkę aktywacji.
+
+### Weryfikacja
+
+- Przebieg czysty nowych i zmienionych testów (10 testów, razem z testami rundy poprzedniej,
+  które dotykają tych ścieżek): 10 z 10.
+- Mutacje tym samym skryptem co poprzednio. Partia `R1a R1c R1d R2a R2c R3 R5`: 7 z 7 testów
+  czerwonych na oczekiwanych asercjach („the hidden session kept its panel of
+  admin-only-addon”, „the panel outlived the membership”, „the panel outlived admin_only”,
+  zapis zaparkowany podczas awarii, brak `Outage` przy zajętym połączeniu, „the retry
+  registered without the derived state”, „the outage ended the panel”). Partia `R1b R2b`:
+  3 z 3 czerwonych (panel grupy, panel `admin_only` z synchronizacji, brak ponowienia po
+  awarii).
+- Przebieg pierwszej partii przerwał limit czasu zadania w tle w trakcie przywracania:
+  `R5`, `R3` i `R2c` skrypt cofnął, `R2a`, `R1d`, `R1c` i `R1a` zostały w drzewie. Cofnięto
+  je ręcznie dokładną odwrotną zamianą; każdy oryginalny fragment występuje teraz dokładnie
+  raz, a w `git diff` nie ma śladu żadnej mutacji. Druga partia przeszła ze zgodnym SHA.
+  Zestaw docelowy (niżej) przebiegł po przywróceniu.
+- Zestaw docelowy (`addon::`, `collab::`, `dispatch::ui_channel`, `dispatch::ui_lanes`,
+  `api::dashboard::handlers_addon_lifecycle`, `api::dashboard::handlers_addon_permissions`,
+  `sync::runtime`, `db::migrations`, `dispatch::handlers::iam_permission_refresh_tests`)
+  przez kolejkę z `-j 4`: 872 przeszły, 1 pominięty, 1 błąd:
+  `addon::storage_sql::tests::test_concurrent_open_and_writes_never_report_locked`
+  („open: Operation” w jednym z 8 wątków otwierających tę samą bazę addona). Ta runda nie
+  zmienia `open_addon_db`, a w `storage_sql.rs` są tylko komentarze z poprzedniej rundy.
+  Moduł `addon::storage_sql::` uruchomiony osobno trzy razy: 7 z 7 za każdym razem. To
+  niestabilność pod obciążeniem całego przebiegu, do osobnego zbadania.
+- `check -p tentaflow --all-targets -j 4` przeszedł bez ostrzeżeń w plikach tej rundy.
+  `git diff --check` czysty, w zmianach nie ma znaku U+2014. Kopia `stash@{0}` nadal
+  istnieje i nie była ruszana; nie używano `git stash`, `checkout` ani `reset`.
+
+## Test równoległego otwarcia bazy
+
+- Błąd `test_concurrent_open_and_writes_never_report_locked` („open: Operation”) to prawdziwy
+  błąd produkcyjny, nie artefakt testu.
+- Ścieżka: `open_addon_db` → `bootstrap_addon_db` → `.map_err(|_| AbiError::Operation)`.
+  Kilka równoczesnych pierwszych otwarć tej samej bazy addona mijało rejestr (pula jeszcze
+  nie istniała) i każde przełączało nowy plik na WAL. SQLite odpowiada wtedy od razu
+  „database is locked” (`SQLITE_BUSY`), mimo `busy_timeout`.
+- Dowód: tymczasowa sonda (16 wątków za barierą, `bootstrap_addon_db` na tym samym pliku):
+  - świeże pliki: 150 rund, 2 błędy „database is locked”;
+  - pliki już w trybie WAL: 150 rund, 0 błędów;
+  - samo `PRAGMA journal_mode=WAL` na świeżym pliku przy `busy_timeout`: 33 błędy na
+    150 rund.
+  Wcześniejszy przebieg samego `bootstrap_addon_db`: 9 błędów w 300 rundach. Sondę usunięto.
+- Przyczyną nie są zmienne środowiskowe ani zamrożenie magazynu. Wszystkie testy zmieniające
+  `HOME`/`TENTAFLOW_HOME` biorą `test_home_lock`, a `set_addon_storage_frozen` woła tylko
+  `services/storage_admin.rs`, spoza uruchamianego zestawu.
+- Skutek w produkcji: pierwsze wywołanie addona w organizacji może zawieść, gdy równolegle
+  otwiera ją inna ścieżka (host function innego użytkownika, zapis z synchronizacji,
+  collab, pliki). Te ścieżki nie przechodzą przez bramkę aktywacji. Do tego każde
+  równoległe otwarcie budowało własną pulę tego samego pliku. Rejestr zachowywał jedną z
+  nich, a pozostałe miały osobne pamięci podręczne deklaracji (`local_tables`,
+  `collab_tables`, `file_stores`).
+- Poprawka: `open_addon_db` bierze blokadę danej pary (organizacja, addon) (`open_lock`) i
+  pod nią jeszcze raz sprawdza rejestr. Przygotowanie pliku i budowa puli biegną raz, a
+  pozostali wołający dostają tę samą pulę. Gotowa pula nadal wychodzi z rejestru bez
+  blokady.
+- Wąskie okno, które zostaje: podgląd statystyk SQL w panelu admina
+  (`addon_sql_stats`) otwiera plik tylko do odczytu, ale tylko gdy plik już istnieje, i
+  sprawdza WAL przed skanem. Nieudane pierwsze otwarcie niczego nie rejestruje, więc
+  następne wywołanie próbuje od nowa.
+- Test: `addon::storage_sql::tests::concurrent_first_opens_share_one_pool`. 64 rundy po 16
+  wątków za barierą otwierają nową bazę: każde otwarcie musi się udać i wszystkie dostają
+  tę samą pulę.
+- Dowód mutacji `S1` (blokada otwarcia zdjęta), trzy osobne przebiegi: za każdym razem test
+  czerwony („one database got several pools”), plik przywrócony ze zgodnym SHA. Brak
+  blokady wykrywa wspólna pula. Sam błąd „database is locked” jest rzadszy i pokazała go
+  sonda.
+- Istniejący `test_concurrent_open_and_writes_never_report_locked` zostaje bez zmian: z
+  poprawką nie może już zawieść na otwarciu.
+- Po poprawce `addon::` i `collab::` przez kolejkę z `-j 4`: 706 przeszło, 0 błędów,
+  1 pominięty, bez ostrzeżeń w `storage_sql.rs`.
+
+## Przegląd końcowy Astry
+
+Każde z dziewięciu ustaleń sprawdziłem najpierw w kodzie. Wszystkie okazały się prawdziwe i
+żadnego nie odrzucam. Przy pisaniu testu do punktu 4 wyszedł jeszcze jeden błąd tej samej
+klasy, opisany niżej jako 4a.
+
+1. **Kolejność autora psuta przez migrację w trakcie drenażu** (`sync/runtime.rs`). Zapis
+   nowej organizacji uruchamiał migrację w środku przebiegu, a `addon_schema_changed`
+   od razu otwierał oczekujące zapisy addona. Wcześniejszy zapis innego autora nie był na
+   liście tego przebiegu, więc jego późniejszy zapis, już wylistowany, przechodził pierwszy.
+   Poprawka: gdy drenaż trzyma `drain_lock`, ponowne otwarcie trafia do `deferred_reopen` i
+   wykonuje się dopiero na początku następnej rundy, pod tą samą blokadą
+   (`reopen_schema_writes`, `reopen_deferred_schema_writes`). Bez trwającego drenażu
+   działa jak dotąd, od razu. Test:
+   `a_migration_inside_a_drain_keeps_the_order_of_another_author`. Dwóch autorów i dwie
+   organizacje, a lista przebiegu jest sprawdzana w teście. Globalny runtime nie jest
+   runtime'em testu, więc zgłoszenie zmiany schematu, które w produkcji robi
+   `lifecycle::prepare_org_sql_storage`, w teście przekazuje mały adapter. Wszystko inne
+   robi prawdziwy `AddonManager`.
+2. **Restart blokował zapisy nowej organizacji na zawsze**. Drenaż startowy biegnie przed
+   podpięciem reconcilera (`bootstrap.rs`: drenaż w linii 286, reconciler w 534). Teraz
+   `set_addon_reconciler` otwiera ponownie wszystkie zapisy czekające na schemat i budzi
+   scheduler. Test: rozszerzony `a_write_of_an_organization_new_here_gets_its_schema`:
+   drenaż bez reconcilera, potem podpięcie i `apply_owed_writes` daje 2.
+3. **Nieudana ponowna aktualizacja czyściła `Failed`** (`addon/mod.rs::update_instance`).
+   Stan sprzed `begin_swap` jest zapamiętany (`was_failed`). Runtime, który był `Failed`,
+   nie ma stanu do przywrócenia, więc wiersz na starej wersji nie liczy się już jako
+   rollback. Test: `a_failed_retry_of_an_update_keeps_the_runtime_failed`.
+4. **Przejściowe `SQLITE_BUSY` przy przygotowaniu parkowało zapis**. Nowy helper
+   `storage_sql::sqlite_abi_error` zamienia BUSY/LOCKED na `AbiError::Timeout`, czyli
+   awarię magazynu. Używają go zapisy deklaracji (`set_local_tables`,
+   `set_collab_tables`, `set_file_stores`) i `bootstrap_addon_db`. Migracja
+   (`run_migration_sql`) zaznacza krok, który czekał na blokadę. Taka migracja nie jest
+   zapisywana jako `failed` i zwraca `Timeout`. Testy:
+   `a_migration_the_database_kept_busy_is_not_a_failure` (migracje) oraz faza 2 testu
+   `a_store_outage_while_preparing_an_organization_parks_nothing` (prawdziwy manager,
+   blokada złapana w trakcie przygotowania organizacji).
+   - **4a, znalezione przy teście:** ta sama blokada trafiona przez sam zapis
+     (`apply_replicated_write`) dawała `Internal("database is locked")`. Drenaż zapisywał
+     wtedy konflikt terminalny, a gdy konfliktu nie dało się zapisać (ta sama baza), kończył
+     się błędem dla wszystkich autorów. Teraz `map_sqlite_error` zamienia BUSY/LOCKED na
+     `StorageSqlError::Timeout` (ABI bez zmian, `Timeout`). `apply_addon_sql_write` traktuje
+     `Timeout` jak awarię magazynu: nic nie jest zapisywane, autor czeka do końca
+     przebiegu, a drenaż konserwacyjny ponawia. Test: faza 1 tego samego testu.
+5. **Spóźniony wynik widoczności zamykał nowo otwarty panel** (`ui_session.rs`).
+   `unload_hidden_panels` robi zrzut (addon, panel, epoka) przed odczytem, a zamyka przez
+   `close_panel_epoch` tylko pasujące epoki. Zamknięcie i `PanelError{AddonUnloaded}`
+   idą pod jedną blokadą połączenia, więc po ponownym otwarciu nie dochodzi już żaden
+   komunikat końcowy. Test: `a_panel_reopened_after_the_visibility_lookup_stays_open`, z
+   haczykiem testowym między odczytem a zamknięciem.
+6. **Drenaż powtarzany bez końca na wątku mesh**. `apply_owed_writes` sam próbuje wziąć
+   `drain_lock`. Gdy drenaż trwa, wraca z 0 bez `drain_again` i zostawia żądanie ponowienia
+   na następny tick. Trwający drenaż obsłuży ponownie otwarte zapisy, a awaria spotkana
+   jeszcze raz znów ustawi flagę. Test: rozszerzony
+   `a_drain_running_absorbs_a_concurrent_request`.
+   - **Znane ograniczenie:** drenaż nadal biegnie na `spawn_blocking` konserwacji mesh, a
+     obsługa `SyncPush` czeka na niego synchronicznie razem z ACK. Przeniesienie go do
+     osobnej puli z zachowaniem kolejności ACK nie jest małą ani bezpieczną zmianą, więc
+     zostaje poza W2.
+7. **Mapa blokad otwarcia rosła przez cały proces** (`storage_sql.rs`). Zamiast mapy jest
+   stała tablica 64 pasów, wybieranych hashem klucza. Identyfikatory są walidowane
+   (`addon_db_path`) przed wzięciem blokady. Osobnego testu nie ma: serializację nadal
+   sprawdza `concurrent_first_opens_share_one_pool`, a mutacja `S1` (blokada pasa nie
+   wzięta) daje czerwony test.
+8. **Otwarcie czekające na blokadę mogło odtworzyć pulę w trakcie przenoszenia**.
+   `open_addon_db` sprawdza zamrożenie jeszcze raz pod blokadą pasa. Całe otwarcie, od tego
+   sprawdzenia do publikacji puli, biegnie pod tą blokadą. `set_addon_storage_frozen`
+   bierze wszystkie pasy na czas ustawienia flagi i czyszczenia rejestru. Okno między
+   przygotowaniem pliku a publikacją puli też jest więc zamknięte. Testu brak: zamrożenie
+   jest globalne dla procesu, a test zamrażający magazyn psułby równolegle biegnące testy
+   addonów.
+9. **Test ze `StubReconciler`** usunięty razem ze stubem. Oba testy działają teraz na
+   prawdziwym `AddonManager`:
+   - test awarii, opisany w punkcie 4;
+   - `a_replicated_admin_only_ends_the_panels_it_hides`: zainstalowany pakiet, jeden
+     reconcile przed operacją, globalny rejestr sesji (to w nim zamyka panele swap) i pola
+     operacji skopiowane z wiersza odbiorcy plus `admin_only`. Test wymaga
+     `PanelError{AddonUnloaded}` i odrzuca `PanelReset`, więc dowodzi pominięcia swapu.
+     Mutacja `M5b` (pominięcie wyłączone) daje czerwony test.
+
+### Weryfikacja
+
+- Dowód mutacji, dwie partie z blokadą i przywróceniem z kontrolą SHA:
+  - partia 1 (`A1`, `A2`, `A3`, `A5`, `A6`, `M5b`, `S1`, `A4b`): każdy z 7 testów, którego
+    dotyczyła mutacja, był czerwony na oczekiwanej asercji. Test `admin_only` przeszedł
+    przy `M5b`, bo bez pakietu w katalogu reconcile kończył się przed decyzją o swapie.
+    Poprawiłem test (pakiet w katalogu) i powtórzyłem.
+  - partia 2 (`M5b`, `A4`, `A7`): 3 z 3 czerwone. `A4`: `Err(Operation)` zamiast
+    `Timeout`. `M5b`: „the reconcile swapped a current runtime”. `A7`: faza 1 kończy
+    drenaż błędem.
+  - po obu partiach w drzewie nie ma śladów mutacji.
+- Nowe i zmienione testy przy czystym kodzie: 9 przeszło. Do tego `storage_sql_exec::` i
+  powiązane: 28 przeszło.
+- Obszary docelowe przez kolejkę z `-j 4` (`addon::`, `collab::`, `dispatch::ui_channel`,
+  `dispatch::ui_lanes`, `api::dashboard::handlers_addon_lifecycle`,
+  `api::dashboard::handlers_addon_permissions`, cały `sync::`, `db::migrations`,
+  `dispatch::handlers::iam_permission_refresh_tests`): 1198 przeszło, 0 błędów,
+  1 pominięty. Zestaw jest szerszy niż w poprzedniej rundzie, bo obejmuje cały `sync::`.
+- `./scripts/build.sh check -p tentaflow --all-targets -j 4`: przeszło, bez ostrzeżeń w
+  zmienionych plikach. `git diff --check` czysty, brak długiej pauzy.
+
+### Uzupełnienie po weryfikacji Astry (A-E)
+
+Astra potwierdziła poprawki 2, 3, 5, 7 i 9. Punkty 1, 4, 4a, 6 i 8 uznała za częściowe.
+Sprawdziłem wszystkie pięć uwag w kodzie: każda jest prawdziwa i każdą poprawiłem.
+
+- **A. Zgubione żądanie drenażu** (`sync/runtime.rs`). Pusty przebieg konserwacji trzymał
+  `drain_lock`, a równoległy `SyncPush` ustawiał `drain_again`, przegrywał `try_lock` i
+  wracał. Konserwacja kończyła się przez `return Ok(0)`, a późniejsze ticki ignorowały
+  samo `drain_again`. Teraz `apply_owed_writes` liczy `drain_again` jako zaległość i po
+  zwolnieniu blokady zawsze sprawdza żądanie, które przyszło w międzyczasie.
+  `reopen_schema_writes` po zwolnieniu blokady budzi scheduler, gdy takie żądanie czeka.
+  Ta ścieżka sama drenażu nie uruchamia, bo woła ją migracja albo start. Test: rozszerzony
+  `a_drain_running_absorbs_a_concurrent_request`, w którym samo pozostawione żądanie daje
+  1 zastosowany zapis.
+- **B. Kolejność autora między partiami** (`sync/ledger/fjall_store.rs`). Ponownie
+  otwarty zapis trafiał na koniec kolejki FIFO, więc partia z limitem brała późniejsze
+  zapisy jego autora bez niego. Teraz indeks pamięta pozycję zaparkowanego wpisu
+  (`parked_at`) i wpis wraca dokładnie na nią (`FifoSet::insert_at`). Po restarcie
+  `PendingIndex::scan` układa nierozliczone wpisy, w tym zaparkowane, w kolejności zapisu
+  autorów (HLC, autor, `node_seq`), a nie w kolejności kluczy (hash). Test:
+  `a_reopened_write_keeps_its_place_before_its_authors_later_writes`. Partia ma limit 2,
+  test sprawdza kolejność w tym samym procesie i po ponownym otwarciu ledgera. Ma osiem
+  zapisów, żeby kolejność kluczy prawie nigdy nie dała przypadkiem właściwej pary.
+- **C. Bez końca ponawiany wolny SQL** (`addon/storage_sql_exec.rs`). Nowy wariant
+  `StorageSqlError::Unavailable` obejmuje BUSY/LOCKED i pulę, która nie wydała połączenia.
+  Addon widzi ten sam kod ABI (`Timeout`, `kind` = "timeout"). Replikowany zapis traktuje
+  jako awarię magazynu tylko `Unavailable`. Przekroczony budżet wykonania (`Timeout` od
+  watchdoga) kończy się konfliktem jak każdy inny nieudany zapis. Uzasadnienie: zapis,
+  który tu zawsze przekracza budżet, przekroczy go przy każdej próbie i zablokowałby
+  autora na zawsze. Operator rozstrzyga go w tabeli konfliktów. Test:
+  `a_write_past_its_execution_budget_is_a_conflict_not_an_outage`. Budżet testu to
+  50 ms, ustawiany w `storage_sql_exec::query_budget`, a zapytanie jest nieskończonym
+  rekurencyjnym CTE, więc wynik nie zależy od czasu.
+- **D. Stara ścieżka po przeniesieniu magazynu** (`addon/storage_sql.rs`). Przed blokadą
+  `open_addon_db` tylko waliduje identyfikatory (`addon_data_dir_path`, bez tworzenia
+  katalogu). `addon_db_path`, które tworzy katalog, biegnie dopiero pod blokadą pasa, po
+  ponownym sprawdzeniu zamrożenia. Testu brak z tego samego powodu co w punkcie 8:
+  zamrożenie jest globalne dla procesu.
+- **E. Niepełna klasyfikacja** (`addon/migrations.rs`, `addon/mod.rs`). Odczyt historii
+  migracji używa `optional()` z mapowaniem błędu: rekord, którego nie dało się odczytać,
+  nie jest już migracją nigdy niezastosowaną i migracja nie biegnie drugi raz.
+  `is_store_outage` rozpoznaje też surowy `rusqlite::Error` z BUSY/LOCKED, czyli to, co
+  zwraca weryfikacja schematu (`verify_collab_store_schema`, `verify_file_store_schema`).
+  Testy: `an_unreadable_migration_record_runs_nothing` oraz jedna asercja w
+  `a_read_the_pool_refused_is_an_outage_of_the_org_preparation`. BUSY w odczycie schematu
+  w trybie WAL nie da się deterministycznie wywołać, dlatego sprawdzana jest klasyfikacja.
+
+**Weryfikacja.**
+- Nowe i zmienione testy oraz `sync::ledger::`: 58 przeszło.
+- Mutacje (`MA`, `MB`, `MB2`, `MC`, `ME`, `ME2`, `A7`): każda daje czerwony test na
+  właściwej asercji. Po drodze były dwie pomyłki:
+  - pierwsza wersja `MA` nie odtwarzała starego zachowania (warunek nadal zawierał
+    `drain_again`), więc test przeszedł. Poprawiona mutacja: czerwony;
+  - `MB2` przy trzech zapisach przeszło przypadkiem kolejności kluczy. Test dostał osiem
+    zapisów i `MB2` jest czerwone na asercji po restarcie.
+- Incydent z narzędziem. Pierwsza wersja `MB2` miała pustą zamianę, której skrypt nie
+  umiał cofnąć, więc zatrzymał się z założoną blokadą. W tym samym oknie zmieniłem plik
+  testu i cofnąłem tę zmianę dokładnie przed przywróceniem. `MA` i `MB2` przywróciłem
+  ręcznie. Każdy wzorzec z listy mutacji sprawdziłem w drzewie: oryginał występuje raz,
+  mutant zero razy (poza mutacjami usuwającymi, których tekst jest częścią oryginału).
+  Skrypt używa teraz odwracalnej zamiany.
+- Obszary ze wspólną ścieżką (indeks ledgera, błędy magazynu SQL), czyli `sync::`,
+  `collab::` i `addon::`, przez kolejkę z `-j 4`: 1139 przeszło, 0 błędów, 1 pominięty.
+- `check -p tentaflow --all-targets -j 4`: pierwszy przebieg zatrzymał się na
+  `addon/host_functions/web_research.rs` (`ReadSearchResults` bez pola `question`). To nie
+  mój plik: w trakcie przebiegu koordynator zrobił fast-forward `origin/main` na prośbę
+  właściciela (`5bb71a67e`), to nie był inny agent.
+  Powtórka przeszła, bez ostrzeżeń w zmienionych plikach. `git diff --check` czysty, brak
+  długiej pauzy.
+
+### Runda 3 Astry (1-4)
+
+Astra (statycznie) uznała A, D i E za naprawione, B i C za częściowe. Nie znalazła nowego
+skanu historii na operację. Wszystkie cztery punkty sprawdziłem w kodzie, wszystkie są
+prawdziwe i naprawione.
+
+- **1. Kolejność po restarcie nadal według HLC** (`sync/ledger/fjall_store.rs`). Zapis SQL
+  addonu ma HLC z zegara ściennego chwili przechwycenia i `logical = 0`. Po cofnięciu zegara
+  późniejszy `node_seq` tego samego autora ma mniejszy HLC, więc sortowanie "najpierw HLC"
+  po restarcie dawało go do wcześniejszej partii. Teraz `PendingIndex::scan` buduje kolejkę
+  funkcją `author_chain_order`: każdy autor to osobny ciąg w kolejności `node_seq`, a ciągi
+  są przeplatane według HLC (i autora) bieżącej głowy ciągu. HLC rozstrzyga tylko między
+  autorami i nigdy nie przestawia zapisów jednego autora. Test: rozszerzony
+  `unapplied_inbox_index_follows_every_state_change`. Cztery zapisy jednego autora mają HLC
+  malejący o 1 s przy rosnącym `node_seq`. Po ponownym otwarciu ledgera kolejka ma dokładnie
+  kolejność `node_seq`, a `list_unapplied_inbox(2)` zwraca dwa pierwsze. Asercje nie sortują
+  wyniku.
+- **2. Utracony postęp drenażu** (`sync/runtime.rs`). Przebieg, w którym wpisy zostały tylko
+  zaparkowane albo zakończone konfliktem, kończył drenaż bez `progressed`, choć zwolnił
+  miejsce w ograniczonej liście. Niezależny zapis za limitem czekał na następne zdarzenie.
+  Teraz `classify_inbox_failure` zwraca, czy wpis opuścił aktywną kolejkę (konflikt: tak,
+  odroczenie kolejności: nie), a `park_schema_pending` zawsze zwraca `true` (zaparkowany albo
+  konflikt po przepełnieniu). Każde miejsce wywołania dopisuje to do `progressed`, również
+  odmowa zapisu do tabeli lokalnej. Pętla nadal się kończy: wpis odroczony albo wstrzymany
+  przez awarię magazynu zostaje w kolejce i nie liczy się jako postęp. Test:
+  `a_pass_that_only_parks_lets_the_drain_reach_the_next_write`. Dwa zapisy jednego autora
+  czekają na schemat, trzeci zapis innego addonu stoi za nimi, limit 2. Jeden
+  `apply_unapplied_inbox(2)` musi zastosować trzeci zapis.
+- **3. Bez końca ponawiana partia collab** (`collab/room.rs`, `collab/mod.rs`). Partia, której
+  zapis przekroczył budżet wykonania (`StorageSqlError::Timeout`), wracała na początek kolejki
+  przy każdej próbie i blokowała wszystkie późniejsze edycje pokoju. Teraz pokój liczy kolejne
+  przekroczenia budżetu (`batch_timeouts`). Po `MAX_BATCH_TIMEOUT_RETRIES` = 3 ponowieniach
+  (4 próby, co 1 s) partia jest traktowana jak odrzucona na stałe, czyli istniejącą ścieżką
+  odmowy: log na poziomie `error`, partia i późniejsze zmiany jej autorów odrzucone, dokument
+  zrzucony, generacja przebudowy podniesiona, każdy uczestnik dostaje `Reset` i pokój ładuje
+  się ze stanu w magazynie. Zmiany innych autorów czekają na sprawdzenie na przebudowanym
+  dokumencie, jak przy każdej odmowie. Licznik zeruje się, gdy partia opuszcza początek
+  kolejki (zapis udany albo odrzucony), więc następna partia liczy od zera.
+  `Unavailable` (BUSY, LOCKED, pula) dalej jest ponawiane bez limitu i nie zmienia licznika.
+  Decyzję o ponowieniu podejmuje teraz tylko `finish_batch` (`Effects::retry`), a
+  `persist_queue` z niej korzysta, więc nie ma dwóch rozbieżnych warunków. Test:
+  `a_batch_past_the_execution_budget_is_not_retried_forever`. Sześć prób z `Unavailable` jest
+  ponawianych, trzy z `Timeout` też, czwarta kończy się `Reset` i pustą kolejką.
+  Uwaga poza zakresem rundy: `CollabError::Write(Internal)` i `Store` też są ponawiane bez
+  limitu. Jeśli taki błąd jest powtarzalny (np. pełny dysk), blokuje pokój tak samo. Nie
+  zmieniałem tego bez decyzji, bo `Internal` obejmuje też błędy przejściowe.
+- **4. Indeks outboxu po restarcie w kolejności kluczy** (`sync/ledger/fjall_store.rs`).
+  Błąd istniał wcześniej. Mieścił się w tym samym kodzie przebudowy, więc go naprawiłem. Dla
+  niepotwierdzonych wpisów outboxu `scan` czyta operację z keyspace `operations` i układa wpisy
+  tą samą funkcją `author_chain_order` (łańcuch węzła w kolejności `node_seq`). Wpisy, których
+  operacji już nie ma, idą za nimi w kolejności kluczy. Potwierdzone wpisy nie wchodzą do
+  kolejki, jak wcześniej. Test: zmieniony `pending_outbox_is_served_oldest_first_and_survives_reopen`.
+  Klucz podpisu jest stały, więc identyfikatory operacji są te same w każdym przebiegu. Test
+  sprawdza warunek wstępny (kolejność kluczy różni się od kolejności łańcucha) i po ponownym
+  otwarciu porównuje listę bez sortowania z kolejnością łańcucha. Koszt: jeden odczyt operacji
+  na niepotwierdzony wpis, tylko przy otwarciu i po zbiorczym resecie, nie na operację.
+
+**Weryfikacja.**
+- Testy zawężone (nowe, zmienione i sąsiednie ze ścieżek schematu i budżetu): 10 przeszło.
+- Mutacje `R3A` (scan inboxu sortuje jednego autora po HLC), `R3B` (parkowanie nie liczy się
+  jako postęp), `R3C` (Timeout ponawiany bez limitu), `R3D` (outbox w kolejności kluczy): każda
+  daje czerwony test na właściwej asercji. Skrypt przywrócił pliki i sprawdził SHA, a każdy
+  wzorzec występuje w drzewie raz, mutant zero razy. Nieaktualną mutację `MB2` (jej wzorzec
+  zniknął razem z `inbox_write_order`) usunąłem ze skryptu. Po poprawce zerowania licznika
+  w punkcie 3 `R3C` uruchomiłem ponownie: nadal czerwone.
+- Obszary ze wspólną ścieżką (`sync::`, `collab::`, `addon::`) przez kolejkę z `-j 4`:
+  1141 przeszło, 0 błędów, 1 pominięty.
+- `check -p tentaflow --all-targets -j 4`: przeszło, bez ostrzeżeń w zmienionych plikach.
+  `git diff --check` czysty, brak długiej pauzy. Nie używałem `git stash`, `checkout`,
+  `reset` ani `restore`; `stash@{0}` jest na miejscu.
+
+### Runda 4 Astry (1-4)
+
+Astra (statycznie) uznała punkt 2 z rundy 3 za naprawiony i nie znalazła utraty
+potwierdzonych edycji collab. Zostały cztery uwagi P2. Wszystkie są prawdziwe i naprawione.
+Przy każdej sprawdziłem też najbliższych sąsiadów.
+
+- **1. Jedna reguła kolejki w procesie i po restarcie** (`sync/ledger/fjall_store.rs`).
+  W procesie kolejka inboxu była FIFO według przyjścia (z `parked_at` dla zaparkowanych), a po
+  restarcie układał ją HLC głów autorów. A1, A2, B1 z wcześniejszym HLC B przy limicie 2 dawały
+  różne partie. Teraz jest jedna struktura `ChainQueue`: przebiegi autorów w kolejności
+  `node_seq`, przeplatane według HLC (i autora) bieżącej głowy. Kolejność zależy tylko od tego,
+  co czeka, a nie od chwili wstawienia, więc proces i restart listują te same partie.
+  Zaparkowany i ponownie otwarty zapis wraca na swoje miejsce w łańcuchu z samej definicji, więc
+  `parked_at`, `FifoSet` i `author_chain_order` zniknęły. Skutek uboczny, świadomy: wpis
+  ponownie otwarty po `ordering_exhausted` albo dostarczony ponownie po konflikcie wraca na
+  miejsce w łańcuchu, a nie na koniec. Tak było już po każdym restarcie.
+  Sąsiad: outbox miał ten sam rozjazd (FIFO w procesie, łańcuch po restarcie; ponownie
+  zakolejkowana operacja szła na koniec). Też używa `ChainQueue`. Miejsce w łańcuchu jest
+  czytane z operacji tylko przy wejściu wpisu do kolejki celu. Wiersz bez operacji
+  (skompaktowanej) stoi przed wszystkimi łańcuchami, więc push od razu go listuje i usuwa.
+  Testy: `unapplied_inbox_index_follows_every_state_change` (po ponownym otwarciu
+  `ordering_exhausted` i po ponownym dostarczeniu: ta sama lista w procesie i po restarcie) oraz
+  `pending_outbox_is_served_oldest_first_and_survives_reopen` (ponownie zakolejkowana operacja na
+  miejscu w łańcuchu, ta sama lista przed i po restarcie, bez sortowania).
+- **2. Granica ponawianej partii collab** (`collab/room.rs`). Ponowienie brało całą kolejkę, więc
+  niezależna edycja innego autora dodana po trzecim przekroczeniu budżetu trafiała do partii i
+  ginęła z nią po swojej pierwszej próbie. Teraz `finish_batch` przy ponowieniu zapisuje liczbę
+  aktualizacji partii (`retrying`), a `take_batch` bierze następnym razem dokładnie je. Późniejsze
+  aktualizacje mają własne próby. Gdy partia przekroczy limit, odrzucenie obejmuje ją i późniejsze
+  zmiany jej autorów; zmiany innych autorów idą do ponownego sprawdzenia na przebudowanym
+  dokumencie, jak przy każdej odmowie. Granica obowiązuje dla każdego ponowienia (także
+  `Unavailable`), bo ponawiana partia jest ponawiana taka, jaka była. Test: rozszerzony
+  `a_batch_past_the_execution_budget_is_not_retried_forever`. Edycja autora `b` po trzecim
+  przekroczeniu nie wchodzi do czwartej próby i przeżywa odrzucenie partii `a`.
+- **3. Deterministyczne błędy rusqlite jako `Internal`** (`addon/storage_sql_exec.rs`).
+  `map_sqlite_error` mapuje teraz `InvalidParameterCount`, `InvalidParameterName`,
+  `ToSqlConversionFailure` i `NulError` na `InvalidParams`, a `MultipleStatement` i
+  `ExecuteReturnedResults` na `SqlSyntax`. Ten sam wywołany drugi raz błąd się powtórzy, więc collab
+  go nie ponawia (`is_retryable` = false) i partia idzie ścieżką odmowy. Sąsiad: zapis
+  replikowany używa tej samej funkcji przez `map_replicated_sqlite_error`. Wcześniej taki błąd też
+  kończył się konfliktem (jako `Internal`), więc zachowanie się nie zmienia, zmienia się tylko
+  rodzaj. Znane ograniczenie, zgodnie z uwagą: `CollabError::Store` (błędy odczytu przez
+  `db_error`) nadal jest ponawiany; `persist` zwraca `Write`, więc zapis partii go nie dotyczy.
+  Test: `a_parent_row_with_the_wrong_parameters_is_not_retried` (szkic z `create_row` o złej
+  liczbie parametrów, błąd nie jest ponawialny).
+- **4. Push sortował po partycji przed limitem bajtów** (`sync/runtime.rs`). Sortowanie po
+  partycji usunięte. `pending` zachowuje kolejność łańcucha z outboxu, więc limit bajtów zawsze
+  wysyła prefiks łańcucha autora. Sąsiedzi: to jedyne cięcie po bajtach; ogon snapshotu jest
+  sortowany po (autor, `node_seq`) i ucinany liczbą, czyli też prefiksem łańcucha. Test:
+  `a_push_cut_by_bytes_keeps_the_authors_chain`. Dwie operacje po 5 MiB jednego autora, flow
+  (partycja `.../flows`) przed agentem (partycja `.../agents`, sortuje się wcześniej). Pierwszy
+  push niesie tylko flow.
+
+**Weryfikacja.** Wszystko przez kolejkę z `-j 4`.
+
+- Wąski zestaw (`sync::ledger::`, test pushu ciętego bajtami, limit bajtów pushu, testy collab
+  z tej rundy i poprzedniej, `orphan`): 62 przeszły, 0 nie przeszło.
+- Mutacje odwracalne, uruchomione razem i każda czerwona na właściwej asercji: R4A (inbox i
+  outbox w kolejności przybycia zamiast łańcucha autora), R4B (ponowienie bierze całą kolejkę),
+  R4C (`InvalidParameterCount` znów jako `Internal`), R4D (sortowanie pushu po partycji przed
+  limitem bajtów). Po przywróceniu każdy wzorzec występuje raz w wersji oryginalnej i zero razy
+  w zmutowanej.
+- Obszar `sync:: collab:: addon::`: 1143 przeszły, 0 nie przeszło, 1 pominięty.
+- `check -p tentaflow --all-targets`: kompiluje się, żadne ostrzeżenie nie wskazuje na pliki
+  zmienione w tej rundzie.
+- `git diff --check` czysty, brak pauzy em w zmienionych liniach.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.
+
+### Runda 5 Astry (1-7)
+
+Wszystkie siedem punktów poprawione. Punkt 7 istniał przed W2 (pętla przyjmowania w
+`store_incoming_operations` jest w commitach z grudnia), ale poprawka to jeden warunek, więc
+nie zostawiam go jako znanego ograniczenia.
+
+1. **`ChainQueue::oldest` przechodził po wszystkich autorach.** Kolejka trzyma teraz
+   uporządkowany indeks głów `BTreeSet<(HLC, autor)>`, aktualizowany przy każdym `insert` i
+   `remove`. `oldest` bierze głowy z tego indeksu w kolejności, a autora, którego głowę już
+   wziął, porównuje przez mały kopiec z jego następnym wpisem. Wstawienie i usunięcie kosztują
+   O(log n), wybór `limit` wpisów O(limit log n), niezależnie od liczby autorów. Kolejność
+   jest ta sama co w rundzie 4: sprawdziłem to tymczasowym testem różnicowym (300 losowych
+   serii wstawień i usunięć, pięciu autorów, powtarzające się HLC, porównanie ze starym
+   algorytmem dla limitów 0, 1, 2, 5, 100), który po przejściu usunąłem zgodnie z zasadą 10.
+2. **Kompakcja nie przestawiała osieroconych wpisów outboxa.** `compact()` bierze teraz
+   blokadę `pending` przed zatwierdzeniem usunięcia i przestawia każdy oczekujący wpis
+   usuniętej operacji na miejsce sieroty (pierwsze, jak po restarcie). Blokada obejmuje
+   zatwierdzenie i przestawienie, więc równoległe `put_in_outbox` albo odczyta operację przed
+   usunięciem (i zostanie przestawione), albo już jej nie znajdzie (i od razu trafi na miejsce
+   sieroty). Sąsiedzi: `compact_operation` usuwa wpisy outboxa razem z operacją, a
+   `reset_partitions_with_prefix` przebudowuje indeks, więc tam problemu nie ma. Test:
+   `pending_outbox_is_served_oldest_first_and_survives_reopen` dostał operację autora w innej
+   partycji, skompaktowaną z oczekującym wpisem. Z `limit 1` proces i restart zwracają tę
+   samą sierotę.
+3. **Sprzątanie nieaktualnych wpisów mogło usunąć wpis dodany ponownie.** `list_pending_outbox`
+   i `list_unapplied_inbox` czytają każdy kandydujący wiersz jeszcze raz pod blokadą `pending`
+   i usuwają go z indeksu tylko wtedy, gdy nadal jest nieaktualny. Każdy zapis trzyma tę
+   blokadę przez cały cykl odczyt-zmiana-zapis, więc wiersz odczytany pod nią jest bieżący.
+   Bez testu: to wyścig między dwoma wejściami w blokadę w jednej funkcji, bez punktu
+   zaczepienia, który dałoby się sprawdzić bez zależności od czasu.
+4. **Miejsce w łańcuchu liczone po zapisie wiersza outboxa.** Nowe `PendingIndex::outbox_place`
+   liczy miejsce przed zapisem (pod tą samą blokadą). Błąd odczytu przerywa zapis, zamiast
+   zostawić trwały wiersz poza indeksem. `track_outbox` nie robi już I/O i nie zwraca błędu.
+   Dotyczy `put_in_outbox`, `modify_outbox_entry` i `scan`. Test:
+   `an_outbox_row_whose_place_cannot_be_read_is_not_written` (uszkodzony wiersz operacji:
+   zapis zwraca błąd i wiersza outboxa nie ma).
+5. **Po udanym ponowieniu edycja z kolejki zostawała przy zamknięciu.** `persist_queue`
+   zapisuje teraz w pętli: po udanej ponowionej partii (`Batch::left_queued`) od razu zapisuje
+   to, co czekało za nią. Zwracane `stored` znowu znaczy „zapisano wszystko z kolejki”. Dotyczy
+   to wszystkich wywołujących naraz: `retire` (zamknięcie i `stop_instance`),
+   `finish_rebuild`, `write_locked`, `mark_version` i `restore_version`. Pętla robi najwyżej
+   dwa obroty, bo druga partia bierze całą resztę kolejki. Test:
+   `an_edit_queued_behind_a_retried_batch_is_stored_when_the_room_goes`. Pierwszy zapis się nie
+   udaje, druga edycja czeka za nim, a `release` musi zapisać obie.
+6. **Brakująca kolumna w lokalnym zapisie była błędem wewnętrznym.** `map_sqlite_error`
+   klasyfikuje jako `SqlSyntax` także „has no column named”, „no such function”, „ambiguous
+   column name”, „values were supplied”, „values for” i „wrong number of arguments”. To błędy
+   instrukcji niepasującej do schematu, za każdym razem takie same. Ścieżka replikowana nadal
+   najpierw daje `SchemaPending` dla brakującej tabeli lub kolumny. Test z rundy 4 (teraz
+   `a_parent_row_statement_that_cannot_run_is_not_retried`) sprawdza oba przypadki: złą
+   liczbę parametrów i brakującą kolumnę.
+7. **Uzupełnienie pozycji zastąpionej znacznikiem cofało oczekiwaną pozycję partii.** W
+   `store_incoming_operations` przyjęcie przesuwa `expected` i skrót tylko wtedy, gdy
+   `node_seq >= expected`. Pełna treść dla pozycji poniżej granicy jest przyjęta bez ruszania
+   granicy. Zapisana granica i tak nie cofała się (`frontier_to_persist`). Jedyna pętla
+   przyjmowania obsługuje push, pull i odpowiedzi naprawcze. Test:
+   `redacted_upgrade_does_not_regress_node_frontier` wysyła w jednym pushu uzupełnienie
+   pozycji 1 i nową operację 3. Operacja 3 musi się zmaterializować, a granica przesunąć na
+   3 ze skrótem tej operacji.
+
+**Weryfikacja.**
+
+- Wąski zestaw z testem różnicowym: 56 przeszło, a jeden test collab nie przeszedł z powodu
+  błędu w samym teście. Zakładał dwie nieudane próby, a edycja w kolejce za ponawianą partią
+  nie wywołuje własnego zapisu. Poprawiony test przechodzi.
+- Mutacje odwracalne, uruchomione razem, każda czerwona na właściwej asercji:
+  - R5B: kompakcja bez przestawienia, „the orphan kept its old place”;
+  - R5D: błąd miejsca ignorowany, zapis się udaje;
+  - R5E: jedna partia na wywołanie, „something stayed unwritten”;
+  - R5F: brakująca kolumna znowu `internal`;
+  - R5G: przesunięcie granicy bezwarunkowe, „the op after the upgrade was taken for a gap”.
+
+  Po przywróceniu każdy wzorzec występuje raz w wersji oryginalnej i zero razy w zmutowanej.
+- Obszar `sync:: collab:: addon::`: 1145 przeszło, 0 nie przeszło, 1 pominięty.
+- `check -p tentaflow --all-targets`: kompiluje się. Żadne ostrzeżenie nie wskazuje na pliki
+  zmienione w tej rundzie (jedyne ostrzeżenie w `runtime.rs`, zbędne `mut` w linii 14414, jest
+  starsze niż W2).
+- `git diff --check` czysty, brak pauzy em w zmienionych liniach, test różnicowy usunięty.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.
+
+### Runda 6 Astry (a-c)
+
+Oba blokujące punkty i punkt opcjonalny są poprawione.
+
+- **(a) Zbędny zapis obok ponowienia.** Nowe `Effects::merge_write` łączy skutki kolejnego zapisu
+  tej samej kolejki i kasuje prośby o zapis z wcześniejszego, bo tylko ostatni zapis wie, co w
+  kolejce zostało. Używa go pętla w `persist_queue` oraz sąsiad z tym samym błędem:
+  `write_locked`, które zapisuje kolejkę przy każdej próbie.
+- **(b1) Klasyfikacja po kodzie SQLite, nie po treści.** `map_sqlite_error` rozpoznaje kod wyniku:
+  - `SQLITE_ERROR` to błąd instrukcji (`SqlSyntax`), bez ponawiania; lista komunikatów z rundy 5
+    i starsze dopasowania tekstu są usunięte;
+  - przerwanie przez watchdog to `Timeout`, a `BUSY` i `LOCKED` to `Unavailable`;
+  - pełny dysk, błąd wejścia-wyjścia, brak dostępu do pliku, baza tylko do odczytu i brak pamięci
+    to teraz też `Unavailable`. Wcześniej były `Internal`, więc po wprowadzeniu limitu z (b2)
+    chwilowo pełny dysk kasowałby edycje po czterech próbach. Skutek uboczny: replikowany zapis
+    przy takiej awarii jest ponawiany, zamiast kończyć się konfliktem, a addon dostaje kod
+    `timeout` zamiast `internal`.
+
+  Na ścieżce replikowanej sprawdzenie brakującej tabeli lub kolumny nadal jest pierwsze i czyta
+  samą treść błędu. Wcześniej czytało też tekst zapytania, który rusqlite dokleja do komunikatu.
+- **(b2) Limit ponowień.** `Internal` i `Timeout` mają w pokoju wspólny licznik
+  (`MAX_BATCH_FAILURE_RETRIES` = 3 ponowienia). Po przekroczeniu partia jest odrzucana, a karty
+  dostają `Reset`. `Unavailable`, `Busy` i `Store` są nadal ponawiane bez limitu.
+- **(c) `INSERT` bez listy kolumn na replice ze starszym schematem.** Więcej wartości niż kolumn
+  daje `SchemaPending`. Mniej wartości niż kolumn (zapis ze starszego schematu) zostaje błędem
+  końcowym: żadna migracja tego nie dopasuje, a czekanie zatrzymałoby na stałe zapisy autora.
+
+**Weryfikacja.**
+
+- Wąski zestaw `collab:: addon::storage_sql`: 93 przeszły, 0 nie przeszło.
+- Pięć mutacji uruchomionych razem (R6A-R6E: flagi, reguła `SQLITE_ERROR`, limit dla `Internal`,
+  kierunek porównania w (c), pełny dysk), pięć testów czerwonych, pliki przywrócone. Test instrukcji
+  `create_row` zatrzymał się na przypadku brakującej kolumny, przed `ON CONFLICT`; oba przypadki
+  przechodzą przez tę samą regułę.
+- Obszar `sync:: collab:: addon:: storage_proxy`: 1147 przeszło, 0 nie przeszło, 1 pominięty.
+- `check -p tentaflow --all-targets` kompiluje się, bez ostrzeżeń w plikach zmienionych w tej rundzie.
+- `git diff --check` czysty. Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0}
+  jest na miejscu.
+
+### Runda 7 Astry
+
+**1. Martwa baza addona wstrzymuje tylko siebie.** Najpierw test: baza tylko do odczytu z 9
+oczekującymi zapisami, limit listy 4, za nimi operacja rdzenia, zapis innego addona i zapis innej
+organizacji tego samego addona. Na kodzie z rundy 6 nie wszedł żaden z tych trzech (0 z 3).
+
+- Kolejka oczekujących wpisów ma teraz osobne miejsce dla każdej niedziałającej bazy (para
+  organizacja i addon). Pierwszy nieudany zapis przenosi tam wszystkie czekające zapisy tej bazy,
+  a nowe dla niej trafiają od razu tam. Nie zajmują więc okna listy.
+- Tylko takt konserwacji sprawdza takie bazy: jeden, najstarszy zapis na bazę. Gdy baza
+  odpowie, cała jej kolejka wraca na swoje miejsca i jest nanoszona w kolejności autora.
+- Zapisy nigdy nie są porzucane. Wstrzymanie żyje tylko w pamięci, po restarcie baza jest po
+  prostu próbowana od nowa. Log pojawia się raz przy wstrzymaniu i raz przy powrocie.
+- Wstrzymanie przegląda oczekujące wpisy raz, na początku awarii. Wybór kolejnych wpisów nie
+  zagląda do wstrzymanych.
+
+Sąsiedzi tego samego błędu, też poprawieni:
+
+- Konflikt, którego baza nie przyjęła, kończył błędem całe nanoszenie, razem z rdzeniem. Teraz
+  wstrzymuje tylko tę bazę. Dotyczy to też konfliktu po wyczerpaniu prób kolejności: jest
+  zapisywany przed zamknięciem wpisu, a nie po nim.
+- Baza, której nie dało się otworzyć (brak dostępu do pliku, pełny dysk, trwające przenoszenie danych),
+  dawała ten sam skutek. Teraz to awaria bazy.
+- Pełny dysk podczas przygotowania organizacji albo migracji był uznawany za winę paczki, a zapis
+  czekał na zmianę schematu, która nie przyjdzie. Teraz to awaria bazy, jak zajęta blokada.
+- Operacja, której nie da się odczytać jako zapisu, kończyła każde nanoszenie. Teraz jest
+  konfliktem.
+
+**2. Wycofany punkt (c) z rundy 6.** Reguła dla `INSERT` bez listy kolumn i jej test są usunięte.
+Taki zapis na niezgodnym schemacie znowu kończy się konfliktem.
+
+**3. Spójność.**
+
+- Komunikat o brakującej tabeli lub kolumnie liczy się tylko przy kodzie `SQLITE_ERROR`. Tekst z
+  `RAISE(ABORT, ...)` w wyzwalaczu addona jest naruszeniem ograniczenia.
+- Awaria dysku ma własny błąd `StoreFailure` i daje addonowi kod 5 lokalnie i przez proxy.
+  Blokada, czekanie na połączenie i przekroczony czas dają 4 na obu ścieżkach; proxy zwracało
+  dla nich 5. Ponawianie w synchronizacji i we współedycji traktuje oba rodzaje awarii tak samo.
+- `CLAUDE.md`: zmienione jedno zdanie o indeksie oczekujących wpisów.
+
+**Znane ograniczenia.**
+
+- Wyczerpany licznik `AUTOINCREMENT` zgłasza `SQLITE_FULL`, więc ta jedna baza zostaje wstrzymana
+  i jest to w logu.
+- Autorzy addonów muszą podawać nazwy kolumn w `INSERT`.
+- Starsze niż W2: operacje rdzenia, KV i plików addona nie rozróżniają awarii bazy rdzenia ani
+  dysku od złych danych. Zajęta baza rdzenia lub pełny dysk kończy taką operację konfliktem.
+  Poprawka wymaga klasyfikacji błędów w całym materializatorze, więc jej tu nie ma.
+- Starsze niż W2: przez proxy odmowa zapisu do tabeli współedycji, tabeli plików i mieszanego
+  zapisu daje kod 5, a lokalnie 1.
+
+**Weryfikacja.**
+
+- Nowy test `a_dead_addon_store_holds_up_only_its_own_writes`: baza tylko do odczytu, baza nie do
+  otwarcia, baza nieprzyjmująca konfliktów i nieczytelna operacja naraz, a za nimi trzy zapisy,
+  które mają wejść. Po naprawie zapisy wstrzymanych baz wchodzą w kolejności.
+- Osiem mutacji w czterech przebiegach, każda czerwona, pliki przywrócone (zgodne SHA): brak
+  wstrzymania, konflikt kończący nanoszenie, sprawdzanie baz poza taktem, błąd nieczytelnej
+  operacji, komunikat bez sprawdzenia kodu, kod 4 dla dysku, proxy bez `timeout`, pełny dysk jako
+  wina paczki. Po mutacjach zmieniłem już tylko zapis jednego warunku i formatowanie.
+- Bez własnego testu: wpis odroczony, którego baza przestała odpowiadać w tym samym przebiegu,
+  i konflikt po wyczerpaniu prób kolejności, którego baza nie przyjęła.
+- Obszar `sync:: collab:: addon:: storage_proxy`: 1148 przeszło, 0 nie przeszło, 1 pominięty.
+- `check -p tentaflow --all-targets` kompiluje się; jedyne ostrzeżenie w zmienionych plikach to
+  starsze zbędne `mut` w teście w `runtime.rs`.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.
+
+### Runda 8 Astry
+
+Wszystkie cztery P1 były prawdziwe.
+
+**1. Wstrzymana baza, gdy nanoszenie trwa bez przerwy.** Takt konserwacji, który zastał trwające
+nanoszenie, nie zostawiał po sobie nic, więc naprawiona baza mogła czekać bez końca.
+
+- Takt zostawia teraz prośbę. Najbliższy przebieg listy (także w trwającym nanoszeniu) próbuje po
+  jednym zapisie na wstrzymaną bazę. Prośba jest czytana przy każdym przebiegu, a nie tylko między
+  rundami, bo przy stałym napływie jedna runda też może trwać długo.
+- Sama prośba nie wydłuża nanoszenia. Ponowna nieudana próba wstrzymanej już bazy też przestała
+  liczyć się jako postęp: baza zablokowana na 5 s i takt co 5 s trzymałyby nanoszenie w kółko.
+- Jeśli nanoszenie skończy się przed odczytaniem prośby, zostaje ona dla następnego. Takt, który
+  dostanie blokadę, próbuje wstrzymane bazy sam.
+
+**2. Czekające wpisy zasłaniały resztę.** Wpis, który musi poczekać (brak wiersza, manifest pliku
+bez fragmentów), jest na czas nanoszenia odkładany na bok, więc lista sięga dalej.
+
+- Wraca do listy, gdy coś zostało naniesione w tej samej bazie addona (operacje rdzenia, KV i plików
+  to osobna grupa), oraz zawsze na końcu nanoszenia, także po błędzie.
+- Odłożone wpisy nie są przeglądane przy budowaniu listy. Operacje rdzenia i innych addonów nie
+  powodują ponawiania odłożonych.
+- Pętla się kończy: każdy kolejny przebieg albo usuwa wpis z kolejki, albo wstrzymuje bazę, albo
+  odkłada wpis.
+- Zasada o zapisie czekającym na schemat bez zmian: opiera się na indeksie księgi, nie na oknie.
+
+**3. Migracja wykonana dwa razy.** Baza addona ma tabelę `__tentaflow_migrations` (nazwa i skrót),
+zapisywaną w tej samej transakcji co SQL migracji.
+
+- Ten sam skrót i brak wpisu w rdzeniu: wpis rdzenia jest naprawiany, SQL nie rusza. Taka migracja
+  liczy się jako zastosowana, żeby zapisy czekające na schemat ruszyły. Inny skrót: błąd niezgodności.
+- Transakcja bierze blokadę zapisu od razu, więc równoległy przebieg widzi znacznik. Osobna ścieżka
+  odczytu cudzego sukcesu stała się zbędna i jest usunięta.
+- Bazy sprzed tej zmiany nie mają znacznika i wpis rdzenia nadal wystarcza.
+- Skopiowana lub przeniesiona baza niesie znaczniki ze sobą. Wycofana instalacja (wpisy rdzenia
+  usunięte, plik bazy zostaje) daje się teraz powtórzyć. Zwykłe odinstalowanie kasuje katalog danych
+  razem ze znacznikami.
+
+**4. Migracja a tabele Core.** Migracja addona działała bez żadnych ograniczeń.
+
+- SQL migracji ma teraz strażnika SQLite. Odmawia zapisu, tworzenia, zmiany i usuwania tabel
+  `__tentaflow_*`, ich indeksów i wyzwalaczy (także tymczasowych), `BEGIN`/`COMMIT`/`ROLLBACK`,
+  `ATTACH`/`DETACH` oraz `PRAGMA writable_schema` i `query_only`. Strażnik jest zdejmowany zaraz po
+  SQL, przed zapisem znacznika, także po błędzie.
+- Strażnik nie widzi nowej nazwy przy `RENAME` ani treści wyzwalacza, dlatego schemat jest dodatkowo
+  porównywany przed i po: nowy obiekt wspominający tabelę Core cofa całą migrację.
+- `DROP TRIGGER` jest dozwolony: Core nie ma własnych wyzwalaczy, a addon może tak usunąć stary.
+- `record_sync_conflict` sprawdza, że wiersz naprawdę jest. Ten sam błąd miały dwa sąsiednie miejsca:
+  znacznik naniesionej operacji (zapis uznany za już naniesiony) i przechwycenie lokalnego zapisu
+  (zapis zostawał, ale nigdy się nie replikował). Wszystkie trzy zgłaszają awarię bazy.
+- W zwykłym SQL addona `CREATE TRIGGER` nie przejdzie, bo: zapis musi zaczynać się od `INSERT`,
+  `UPDATE`, `DELETE` albo `REPLACE`, odczyt musi być tylko do odczytu, a SQLite wykonuje wyłącznie
+  pierwszą instrukcję tekstu. Jest na to test.
+
+**Znane ograniczenia.**
+
+- Po odłożeniu ostatniego zapisu wstrzymanej bazy na schemat baza zostaje wstrzymana z pustą kolejką.
+  Następny zapis dla niej czeka więc do najbliższego taktu.
+- Gdy baza nie przyjmuje konfliktu po wyczerpaniu prób kolejności, logi awarii i powrotu powtarzają
+  się przy kolejnych próbach.
+- Gdy w jednej bazie czeka bardzo dużo wpisów, a za nimi jest bardzo dużo zapisów do tej samej bazy,
+  czekające są ponawiane po każdym przebiegu, który coś do niej naniósł. Odkładanie ich do końca
+  byłoby tańsze, ale mogłoby nanieść nowszy zapis autora przed starszym.
+- Plik bazy usunięty ręcznie lub przywrócony ze starszej kopii, przy zachowanych wpisach rdzenia:
+  migracje nadal są pomijane. Bez znacznika nie da się tego odróżnić od bazy sprzed tej zmiany.
+- Bazy, w których migracja wykonała się dwa razy przed tą zmianą, nie naprawią się same.
+- Stary wyzwalacz gubiący konflikty nie gubi już danych, ale ta baza zostaje wstrzymana, dopóki nowa
+  wersja addona go nie usunie.
+
+**Weryfikacja.**
+
+- Siedem nowych testów: takt podczas trwającego nanoszenia, czekające wpisy przy limicie 4 (braki
+  wierszy i manifesty plików naraz), znacznik migracji, 16 zakazanych migracji, wszystkie migracje
+  wbudowanych addonów, gubione wiersze Core i `CREATE TRIGGER` w zwykłym SQL.
+- Jedenaście mutacji w czterech przebiegach, każda czerwona, pliki przywrócone (zgodne SHA).
+- Bez własnego testu: że ponowna nieudana próba wstrzymanej bazy nie wydłuża nanoszenia, oraz koszt
+  nanoszenia przy bardzo dużej kolejce. Oba wynikają tylko z czytania kodu.
+- Obszar `sync:: collab:: addon:: storage_proxy`: 1155 przeszło, 0 nie przeszło, 1 pominięty.
+- `check -p tentaflow --all-targets` kompiluje się.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.
+
+### Runda 9 Astry
+
+Oba P1 były prawdziwe. Pierwszy był skutkiem odkładania z rundy 8.
+
+**1. Nowszy zapis autora nanoszony przed starszym.** Zapis A1 czekał na wiersz, wiersz przyszedł od B,
+a następny zapis A do tego wiersza wszedł w tym samym przebiegu. A1 wracał dopiero potem i wygrywał.
+
+- Nowa zasada: gdy w tym przebiegu coś już naniesiono w danej bazie, zapis autora czeka na następny
+  przebieg, jeśli wcześniejszy zapis tego autora do tego samego wiersza jeszcze czeka. Obejmuje to
+  zapisy odłożone, zatrzymane w tym samym przebiegu i pominięte przez tę zasadę. Dotyczy tak samo
+  braku wiersza i braku rodzica (klucz obcy).
+- Pominięcie jest możliwe tylko po postępie, więc nie zatrzyma nanoszenia i nie zużywa limitu prób.
+- Klucz to baza, autor, tabela i wiersz. `resource_id` nie wskazuje wiersza w żadnym zapisie SQL:
+  przy `INSERT` to `last_insert_rowid`, przy `UPDATE` i `DELETE` skrót treści i parametrów. Wiersz
+  jest więc czytany z treści zapisu i klucza głównego, tym samym kodem co w retencji.
+- Gdy treść nie wskazuje jednego wiersza, kluczem jest cała tabela. Tak jest przy braku pełnego
+  klucza w warunku, kilku wierszach, `INSERT ... SELECT`, nieznanej tabeli, `UPDATE` zmieniającym
+  klucz główny i upsercie po innym kluczu niż główny. Wpływ dwóch ostatnich na retencję poprawia
+  runda 10.
+- Wartości klucza są porównywane luźno (`7`, `7.0` i `'7'`, wielkość liter), bo SQLite może uznać je
+  za ten sam wiersz. Pomyłka w tę stronę tylko opóźnia zapis.
+
+Wiersze rdzenia (kodu nie zmieniałem):
+
+- Rodzaje ze znacznikiem „ostatni zapis wygrywa” oraz KV są bezpieczne: starszy zapis, który wróci
+  później, jest odrzucany.
+- Ta sama odwrotność jest możliwa dla `GroupMember`, `OrgMembership`, `UserIdentityKey`
+  i `NodeUserAssignment`. Przykład: dodanie do grupy czeka na użytkownika, usunięcie z grupy
+  przechodzi bez skutku, a potem dodanie wchodzi i zostaje. To dotyczy uprawnień, więc warto
+  zająć się tym osobno.
+
+**2. Prośba o próbę wstrzymanych baz.** Prośba i blokada „jedna konserwacja naraz” są teraz w jednej
+metodzie `begin_maintenance`: najpierw prośba, potem blokada. Takt, który zastał trwającą
+konserwację, zostawia więc prośbę zawsze.
+
+- Blokada zwalnia się sama także po panice. Wcześniej panika zatrzymałaby konserwację do restartu.
+- Inne miejsca z wczesnym powrotem: uzupełnianie po zmianie uprawnień nic nie gubi, bo każdy takt
+  porównuje epokę od nowa. Otwieranie zapisów po zmianie schematu i zwykłe nanoszenie zostawiają
+  swoją prośbę już wcześniej.
+
+**3. Drobne.**
+
+- Znacznik naniesionej operacji jest sprawdzany zawsze, także gdy wstawienie się udało (stary
+  wyzwalacz `AFTER INSERT` może go skasować). Dwa sąsiednie wstawienia już sprawdzały zawsze; test
+  obejmuje teraz wszystkie trzy w obu wariantach wyzwalacza.
+- Strażnika migracji zdejmuje obiekt przy wyjściu z bloku, także po panice.
+
+**Znane ograniczenia.**
+
+- Bez postępu w przebiegu nowszy zapis nadal idzie przed czekającym. `DELETE` lub ponowny `INSERT`
+  tego samego autora do wiersza, którego tu jeszcze nie ma, wejdzie więc przed jego starszym
+  `UPDATE`. Tak było przed rundą 8. Wstrzymanie takiego `INSERT` ukryłoby odtworzony wiersz na czas
+  wszystkich prób.
+- Wiersz utworzony w trakcie nanoszenia przez lokalny zapis na tym węźle nie liczy się jako postęp.
+- Klucz nie obejmuje innych wierszy, które zapis zmienia przy okazji: przez wyzwalacz, kaskadę albo
+  `REPLACE` usuwający wiersz o tym samym innym kluczu unikalnym.
+- Starszy zapis, który wyczerpał próby i został ręcznie przyjęty jako konflikt, wchodzi po nowszych.
+- Gdy kluczem jest cała tabela, każdy kolejny zapis tego autora do niej kosztuje jeden przebieg.
+- Blokada uzupełniania po zmianie uprawnień nadal nie zwalnia się po panice (stan sprzed tych zmian).
+
+**Weryfikacja.**
+
+- Dwa nowe testy: kolejność zapisów do jednego wiersza (pięć przypadków, sprawdzana wartość końcowa:
+  odłożony A1, jedno okno, zapis bez wskazanego wiersza jako wcześniejszy i jako późniejszy, dziecko
+  czekające na rodzica) oraz upsert po innym kluczu. Trzy testy rozszerzone: takt podczas trwającej
+  konserwacji, gubione wiersze Core, treści bez pewnego klucza.
+- Dziesięć mutacji w pięciu przebiegach, każda czerwona, pliki przywrócone (zgodne SHA).
+- Bez własnej mutacji: przypadek dziecka i rodzica (idzie tą samą bramką). Bez testu: zdjęcie
+  strażnika i blokady konserwacji po panice, oraz samo wywołanie z `mesh/pipeline.rs`, bo wymaga
+  globalnego środowiska synchronizacji.
+- Obszar `sync:: collab:: addon:: storage_proxy mesh::pipeline`: 1158 przeszło, 0 nie przeszło,
+  1 pominięty.
+- `check -p tentaflow --all-targets` kompiluje się.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.
+
+### Runda 10 Astry
+
+Oba P1 były prawdziwe i oba były skutkiem rundy 9. P2 też był prawdziwy, ale starszy.
+
+**1. Zapis do innego wiersza wyprzedzał pominięty.** A2 zmieniało slug wiersza X i czekało na następny
+przebieg, a A3 wstawiało Y ze starym slugiem. `INSERT OR IGNORE` był ignorowany i uznany za naniesiony.
+
+- Po pominięciu zapisu wszystkie późniejsze zapisy tego autora do tej samej bazy też czekają na
+  następny przebieg.
+- Pominięcie nadal wymaga postępu w tej bazie w tym przebiegu, więc nanoszenie się kończy.
+- Próba wstrzymanej bazy: bez zmian. Pominięcie wymaga, żeby baza w tym przebiegu już odpowiedziała.
+- Odkładanie na schemat: bez zmian. Pominięty zapis trafi do tej samej kontroli w następnym przebiegu.
+- Licznik prób: bez zmian, pominięte zapisy nie są próbą.
+- Wpisywanie pominiętych zapisów do `waiting_rows` było już zbędne i jest usunięte. W tym przebiegu
+  zatrzymuje wszystko nowy zbiór, a w następnym pominięty zapis stoi na liście przed późniejszymi.
+
+**2. Indeks retencji nie widział upsertu.** Spóźniony `DELETE` X kasował nowszy wiersz X.
+
+- Indeks znów zapisuje wiersz, który zapis nazywa. Osobna cecha mówi, że zapis może zmienić też inny
+  wiersz: upsert po innym kluczu albo `UPDATE` zmieniający klucz główny.
+- Zapis z tą cechą niczego nie zastępuje i nic nie zastępuje jego. Liczy się też jako zapis
+  do całej tabeli, więc kompaktowanie go nie przeskakuje.
+- Spóźniony starszy zapis do nazwanego wiersza nie jest nanoszony, jeśli późniejszy zapis tego
+  autora nazywa ten wiersz. Dotyczy to też zapisów z tą cechą.
+- Wariant „cała tabela” został tylko w zasadzie kolejności nanoszenia.
+
+**3. Kolumna o nazwie `rowid`.** Tabela bez klucza głównego, która deklaruje kolumnę `rowid`, `oid`
+lub `_rowid_`, nie ma znanego klucza wiersza i liczy się jako cała tabela.
+
+**Znane ograniczenia.**
+
+- Spóźniony starszy zapis jest porównywany tylko z wierszem, który późniejszy zapis nazywa. Wiersz
+  zmieniony upsertem po innym kluczu, ale nienazwany, nie jest chroniony. Tak samo było wcześniej.
+- Operacje zgłoszone do kompaktowania przed tą zmianą zostają w kolejce. Dotyczy to `UPDATE`
+  zmieniającego klucz główny.
+
+**Weryfikacja.**
+
+- Dokładna sekwencja ze slugiem i upsert jako późniejszy zapis: dwa nowe przypadki w teście kolejności.
+- Dwa nowe testy: spóźniony `DELETE` po upsercie i po `UPDATE` z kluczem w `SET` oraz kompaktowanie
+  wokół takich zapisów, razem z kolumną `rowid`.
+- Siedem mutacji w czterech przebiegach, każda czerwona, pliki przywrócone (zgodne SHA). Jedna z nich
+  to kod z rundy 9 i pada właśnie na przypadku ze slugiem.
+- Przy jednej mutacji narzędzie nie umiało przywrócić pliku, więc przywróciłem go ręcznie. SHA się
+  zgadza, a wszystkie końcowe przebiegi są późniejsze.
+- Bez własnego testu: próba wstrzymanej bazy, odkładanie na schemat i licznik prób przy pominiętych
+  zapisach. To wynika z czytania kodu, a dotychczasowe testy tych ścieżek przechodzą.
+- Obszar `sync:: collab:: addon:: storage_proxy mesh::pipeline`: 1160 przeszło, 0 nie przeszło,
+  1 pominięty.
+- `check -p tentaflow --all-targets` kompiluje się.
+- Nie użyłem `git stash`, `checkout`, `reset` ani `restore`; stash@{0} jest na miejscu.

@@ -1233,20 +1233,20 @@ mod tests {
             ensure_first_keys(&n.db, n.settings_cipher(), S3_INSTANCE).unwrap();
             s3_keys(n).len()
         };
+        // Hosts that began at one time are ordered by their ids, which are
+        // random here.
+        let later_host = |n: &MeshSecurity, host: &str| {
+            let since = "UPDATE addon_config SET value = '{\"host_since\": 5}' \
+                         WHERE key LIKE '%' || ?1";
+            n.db.write().unwrap().execute(since, [host]).unwrap();
+        };
         s3_hosts(&joiner, &[&origin_id, &here]);
+        later_host(&joiner, &here);
         assert_eq!(keys(&joiner), 0, "the first host makes them");
         s3_hosts(&origin, &[&here]);
         assert_eq!(keys(&origin), 0, "nobody waits for them yet");
         s3_hosts(&origin, &[&joiner_id]);
-        origin
-            .db
-            .write()
-            .unwrap()
-            .execute(
-                "UPDATE addon_config SET value = '{\"host_since\": 5}' WHERE key LIKE '%' || ?1",
-                [&joiner_id],
-            )
-            .unwrap();
+        later_host(&origin, &joiner_id);
         assert_eq!(keys(&origin), KINDS.len());
         let payload = build_for_peer(&origin, &joiner_id).unwrap().expect("payload");
         ingest(&joiner, &origin_id, payload, now_ms()).unwrap();

@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3KeyScope;
 use tentaflow_s3::forward::{
-    is_create_bucket, is_delete_bucket, path_bucket, ForwardRequest, Forwarded, Placement,
+    is_create_bucket, is_delete_bucket, path_bucket, ForwardRequest, Forwarded, HomeNote, Placement,
 };
 use tentaflow_s3::platform::OutboxEntry;
 use tentaflow_s3::store::lock::BucketConfig;
@@ -140,12 +140,15 @@ struct SecurityView {
     revoked: Option<Arc<HashMap<String, i64>>>,
 }
 
+/// The node that keeps a bucket and the bucket's id, when it is known here.
+type Kept = (String, Option<String>);
+
 /// Where the buckets of other nodes are and who the instance's hosts are.
 struct ClusterView {
     generation: u64,
     loaded: Instant,
-    /// Home node of every bucket not kept here.
-    elsewhere: HashMap<String, String>,
+    /// Home node and id of every bucket not kept here, by name.
+    elsewhere: HashMap<String, (String, String)>,
     /// The hosts, this node included when it is one.
     hosts: BTreeSet<String>,
 }
@@ -189,7 +192,7 @@ pub struct CorePlatform {
     security_view: Mutex<Option<SecurityView>>,
     cluster_view: Mutex<Option<Arc<ClusterView>>>,
     /// Buckets made on another node through this one: the node and when.
-    made_there: Mutex<HashMap<String, (String, Instant)>>,
+    made_there: Mutex<HashMap<String, (Kept, Instant)>>,
     space: Mutex<HashMap<String, (u64, Instant)>>,
 }
 
@@ -402,15 +405,15 @@ impl CorePlatform {
 
     /// The node a bucket was just made on through this one, until its
     /// registration is here.
-    fn made_there(&self, bucket: &str) -> anyhow::Result<Option<String>> {
-        let node = {
+    fn made_there(&self, bucket: &str) -> anyhow::Result<Option<Kept>> {
+        let kept = {
             let mut made = self.made_there.lock();
             if made.is_empty() {
                 return Ok(None);
             }
             made.retain(|_, (_, at)| at.elapsed() < MADE_THERE);
             match made.get(bucket) {
-                Some((node, _)) => node.clone(),
+                Some((kept, _)) => kept.clone(),
                 None => return Ok(None),
             }
         };
@@ -419,8 +422,8 @@ impl CorePlatform {
         // registration may have arrived since the view was read.
         let known = blocking(|| repo::s3_bucket_get(&self.db, &self.instance_id, bucket))?;
         Ok(match known {
-            None => Some(node),
-            Some(b) => (b.home_node != self.node_id).then_some(b.home_node),
+            None => Some(kept),
+            Some(b) => (b.home_node != self.node_id).then_some((b.home_node, Some(b.bucket_id))),
         })
     }
 
@@ -505,10 +508,14 @@ impl CorePlatform {
     /// node down does not stop new buckets; if two buckets of one name come
     /// of it, the earlier registration keeps the name
     /// (`repository::s3::s3_bucket_apply_tx`).
-    async fn claim_name(&self, record: &BucketRecord) -> tentaflow_s3::Result<()> {
+    ///
+    /// Returns the hosts that keep the name for this bucket now; when one
+    /// refuses, the others are told at once that they need not.
+    async fn claim_name(&self, record: &BucketRecord) -> tentaflow_s3::Result<Vec<String>> {
+        let mut given = Vec::new();
         let view = self.cluster_view().map_err(internal)?;
         if view.hosts.iter().all(|h| *h == self.node_id) {
-            return Ok(());
+            return Ok(given);
         }
         for node in &view.hosts {
             let answer = if *node == self.node_id {
@@ -516,26 +523,49 @@ impl CorePlatform {
             } else {
                 cluster::claim_name(&self.instance_id, node, &record.name, &record.bucket_id).await
             };
-            match answer {
-                Ok(NameAnswer::Yours) => {}
-                Ok(NameAnswer::Busy) => {
-                    return Err(tentaflow_s3::Error::OperationAborted(
-                        "Another node is creating a bucket of this name. Please try again.".into(),
-                    ))
+            let refused = match answer {
+                Ok(NameAnswer::Yours) => {
+                    given.push(node.clone());
+                    continue;
                 }
-                Ok(NameAnswer::Taken { owner }) if owner == record.owner_id => {
-                    return Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou)
+                Err(e) => {
+                    tracing::warn!(
+                        instance = %self.instance_id, peer = %node, bucket = %record.name,
+                        "s3: the node was not asked for the bucket name: {e:#}"
+                    );
+                    continue;
                 }
-                Ok(NameAnswer::Taken { .. }) => {
-                    return Err(tentaflow_s3::Error::BucketAlreadyExists)
-                }
-                Err(e) => tracing::warn!(
-                    instance = %self.instance_id, peer = %node, bucket = %record.name,
-                    "s3: the node was not asked for the bucket name: {e:#}"
+                Ok(NameAnswer::Busy) => tentaflow_s3::Error::OperationAborted(
+                    "Another node is creating a bucket of this name. Please try again.".into(),
                 ),
-            }
+                Ok(NameAnswer::Taken { owner }) if owner == record.owner_id => {
+                    tentaflow_s3::Error::BucketAlreadyOwnedByYou
+                }
+                Ok(NameAnswer::Taken { .. }) => tentaflow_s3::Error::BucketAlreadyExists,
+            };
+            self.release_name(&given, record).await;
+            return Err(refused);
         }
-        Ok(())
+        Ok(given)
+    }
+
+    /// Gives back the name the hosts `given` keep for a bucket that is not
+    /// registered after all (review S3-8-1-2 I3). Only a host that does not
+    /// answer now keeps it until its time limit.
+    async fn release_name(&self, given: &[String], record: &BucketRecord) {
+        let (id, bucket) = (self.instance_id.as_str(), record.name.as_str());
+        let each = given.iter().map(|node| async move {
+            if *node == self.node_id {
+                cluster::forget_claim(id, bucket, &record.bucket_id);
+            } else if let Err(e) = cluster::release_name(id, node, bucket, &record.bucket_id).await
+            {
+                tracing::warn!(
+                    instance = %id, peer = %node, %bucket,
+                    "s3: the bucket name was not given back: {e:#}"
+                );
+            }
+        });
+        futures::future::join_all(each).await;
     }
 
     /// The entry for the main audit log: resource and details.
@@ -1384,16 +1414,18 @@ impl Platform for CorePlatform {
         {
             return Err(tentaflow_s3::Error::BucketAlreadyExists);
         }
-        self.claim_name(&record).await?;
         let row = self.new_row(&record)?;
+        let given = self.claim_name(&record).await?;
         let actor = (row.owner_kind == "user").then_some(row.owner_id.as_str());
-        match blocking(|| repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id)))
-            .map_err(internal)?
-        {
-            repo::BucketInsert::Created => Ok(()),
-            repo::BucketInsert::OwnedByYou => Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou),
-            repo::BucketInsert::Taken => Err(tentaflow_s3::Error::BucketAlreadyExists),
-        }
+        let insert = || repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id));
+        let refused = match blocking(insert).map_err(internal) {
+            Ok(repo::BucketInsert::Created) => return Ok(()),
+            Ok(repo::BucketInsert::OwnedByYou) => tentaflow_s3::Error::BucketAlreadyOwnedByYou,
+            Ok(repo::BucketInsert::Taken) => tentaflow_s3::Error::BucketAlreadyExists,
+            Err(e) => e,
+        };
+        self.release_name(&given, &record).await;
+        Err(refused)
     }
 
     /// Registers a bucket of this node's volume again (owner decision
@@ -1495,15 +1527,18 @@ impl Platform for CorePlatform {
 
     async fn placement(&self, bucket: &str) -> tentaflow_s3::Result<Placement> {
         let view = self.cluster_view().map_err(internal)?;
-        let home = match view.elsewhere.get(bucket) {
-            Some(home) => home.clone(),
+        let (home, bucket_id) = match view.elsewhere.get(bucket) {
+            Some((home, id)) => (home.clone(), Some(id.clone())),
             None => match self.made_there(bucket).map_err(internal)? {
-                Some(node) => node,
+                Some(kept) => kept,
                 None => return Ok(Placement::Here),
             },
         };
         Ok(if view.hosts.contains(&home) {
-            Placement::Node(home)
+            Placement::Node {
+                node: home,
+                bucket_id,
+            }
         } else {
             Placement::Unavailable(format!(
                 "The bucket is kept on node {home}, which is no host of this instance now."
@@ -1524,7 +1559,10 @@ impl Platform for CorePlatform {
             .into_iter()
             .max_by(|(a, free_a), (b, free_b)| free_a.cmp(free_b).then_with(|| b.cmp(a)));
         Ok(match most {
-            Some((node, _)) if node != self.node_id => Placement::Node(node),
+            Some((node, _)) if node != self.node_id => Placement::Node {
+                node,
+                bucket_id: None,
+            },
             _ => Placement::Here,
         })
     }
@@ -1543,9 +1581,13 @@ impl Platform for CorePlatform {
         if let (Some(bucket), Forwarded::Response(r)) = (changed, &done) {
             if r.status().is_success() {
                 if made {
+                    let id = r
+                        .extensions()
+                        .get::<HomeNote>()
+                        .and_then(|n| n.made.clone());
                     self.made_there
                         .lock()
-                        .insert(bucket.clone(), (node.to_string(), Instant::now()));
+                        .insert(bucket.clone(), ((node.to_string(), id), Instant::now()));
                 }
                 self.settled(&bucket, made).await;
             }
@@ -1724,7 +1766,7 @@ impl Platform for CorePlatform {
 
     async fn bucket_updated(
         &self,
-        bucket: &str,
+        bucket: &BucketRecord,
         config: &BucketConfig,
         principal: Option<&Principal>,
     ) -> tentaflow_s3::Result<()> {
@@ -1733,14 +1775,16 @@ impl Platform for CorePlatform {
             repo::s3_bucket_update_settings(
                 &self.db,
                 &self.instance_id,
-                bucket,
+                &bucket.bucket_id,
                 &settings,
                 principal_user(principal),
-                Some(&self.node_id),
+                &self.node_id,
             )
         })
-        .map_err(internal)?;
-        Ok(())
+        .map_err(internal)?
+        // Deleted, or moved to another node, while the change ran.
+        .map(|_| ())
+        .ok_or(tentaflow_s3::Error::NoSuchBucket)
     }
 }
 
@@ -1986,11 +2030,7 @@ mod tests {
 
         // A key disabled while its cache entry is warm stops at once.
         assert!(check(&alice, "GetObject", Some("x"), None).await);
-        let mut off = repo::s3_key_get(&db, &alice.access_key_id)
-            .unwrap()
-            .unwrap();
-        off.status = "inactive".into();
-        repo::s3_key_update(&db, &off, "s3.key.disable", "", None, None).unwrap();
+        repo::s3_key_set_status(&db, &alice.access_key_id, false, true, None, None).unwrap();
         assert!(!check(&alice, "GetObject", Some("x"), None).await);
 
         // A project key needs the project's buckets in its scope and ends

@@ -97,14 +97,22 @@ pub(super) fn require_files(ctx: &HandlerContext, instance_id: &str) -> Result<(
     require(ctx, instance_id, "s3.read")
 }
 
-fn person(ctx: &HandlerContext, instance_id: &str) -> Result<Person, ProtocolError> {
+/// The caller as a client of the bucket. Without one here, the service
+/// answers as for any bucket it does not have.
+fn person(ctx: &HandlerContext, instance_id: &str, bucket: &str) -> Result<Person, ProtocolError> {
     require_files(ctx, instance_id)?;
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .map(the_one_meant)
+        .transpose()?
+        .filter(|b| b.home_node == app::local_node_id());
     Person::open(
         &ctx.state.db,
         &cipher(ctx)?,
         instance_id,
         org_of(ctx)?,
         user_id(ctx)?,
+        row.map(|b| (b.bucket, b.bucket_id)),
     )
     .map_err(db_err)?
     .ok_or_else(|| not_running(instance_id))
@@ -198,12 +206,7 @@ struct Rights<'a> {
 
 impl<'a> Rights<'a> {
     async fn new(person: &'a Person, bucket: &'a str) -> Result<Self, ProtocolError> {
-        let settings = person
-            .client
-            .engine
-            .bucket_settings(bucket)
-            .await
-            .map_err(engine_err)?;
+        let settings = person.settings(bucket).await.map_err(engine_err)?;
         Ok(Self {
             person,
             bucket,
@@ -389,12 +392,7 @@ async fn entries(
         .iter()
         .map(|l| (l.key.clone(), l.version_id.clone()))
         .collect();
-    let states = person
-        .client
-        .engine
-        .version_states(bucket, asked)
-        .await
-        .map_err(engine_err)?;
+    let states = person.states(bucket, asked).await.map_err(engine_err)?;
     let mut rights = Rights::new(person, bucket).await?;
     let mut names = Names::new(ctx, instance_id);
     let mut out = Vec::with_capacity(lines.len());
@@ -464,7 +462,7 @@ pub(super) fn list(
         "latest" => true,
         _ => return Err(invalid("view")),
     };
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let (folders, lines, next_cursor) = block_on(async {
         if with_deleted {
             latest_page(&person, bucket, prefix, cursor, limit).await
@@ -627,7 +625,7 @@ pub(super) fn versions(
     limit: u32,
 ) -> Result<S3Payload, ProtocolError> {
     let limit = limit.clamp(1, MAX_KEYS as u32) as usize;
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let (versions, next_cursor) = block_on(async {
         let (lines, next) = version_page(&person, bucket, key, cursor, limit).await?;
         let mut found = entries(ctx, instance_id, &person, bucket, lines).await?;
@@ -689,7 +687,7 @@ pub(super) fn head(
     key: &str,
     version_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let object = block_on(detail(ctx, instance_id, &person, bucket, key, version_id))??;
     Ok(S3Payload::ObjectHeadResponse {
         instance_id: instance_id.to_string(),
@@ -706,7 +704,7 @@ async fn state_of(
     version_id: Option<&str>,
 ) -> Result<Option<VersionState>, ProtocolError> {
     let asked = vec![(key.to_string(), version_id.map(str::to_string))];
-    let mut found = match person.client.engine.version_states(bucket, asked).await {
+    let mut found = match person.states(bucket, asked).await {
         Err(tentaflow_s3::Error::NoSuchBucket) => return Err(refuse("no_such_bucket", [])),
         other => other.map_err(engine_err)?,
     };
@@ -972,7 +970,7 @@ pub(super) fn presign(
         headers.push(("if-match".into(), format!("\"{etag}\"")));
     }
 
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     block_on(async {
         if operation == "download" {
             // Also says when there is nothing to download.
@@ -1214,7 +1212,7 @@ pub(super) fn delete(
     keys.sort();
     keys.dedup();
     let seen = expected_files(&keys, expected)?;
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     // Who may delete none of the files is told nothing about the bucket. Of
     // the others the service answers for each file.
     let may = block_on(async {
@@ -1229,7 +1227,7 @@ pub(super) fn delete(
     if !may {
         return Err(error_of(no_delete()));
     }
-    let settings = block_on(person.client.engine.bucket_settings(bucket))?.map_err(engine_err)?;
+    let settings = block_on(person.settings(bucket))?.map_err(engine_err)?;
     let Some((_, settings)) = settings else {
         return Err(refuse("no_such_bucket", []));
     };
@@ -1322,7 +1320,7 @@ pub(super) fn restore(
     key: &str,
     version_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let (b, k, v) = (
         bucket.to_string(),
         key.to_string(),
@@ -1410,7 +1408,7 @@ async fn make_current(
             [("operation", "PutObject".to_string())],
         ));
     }
-    let settings = person.client.engine.bucket_settings(bucket).await;
+    let settings = person.settings(bucket).await;
     // Without versions the copy would replace what is there for good.
     match settings.map_err(engine_err)? {
         None => return Err(refuse("no_such_bucket", [])),
@@ -1543,7 +1541,7 @@ impl Purge {
             .into_iter()
             .map(|v| (key.to_string(), Some(v)))
             .collect();
-        let found = person.client.engine.version_states(bucket, asked).await;
+        let found = person.states(bucket, asked).await;
         let mut found: Vec<_> = found.map_err(engine_err)?.into_iter().flatten().collect();
         found.sort_by_key(|s| s.seq);
         Ok(found)
@@ -1553,7 +1551,7 @@ impl Purge {
     /// is not a part of it: it is asked about when they go.
     async fn plan(&self) -> Result<String, ProtocolError> {
         use sha2::{Digest, Sha256};
-        let settings = self.person.client.engine.bucket_settings(&self.bucket);
+        let settings = self.person.settings(&self.bucket);
         let Some((bucket_id, _)) = settings.await.map_err(engine_err)? else {
             return Err(refuse("no_such_bucket", []));
         };
@@ -1585,7 +1583,7 @@ impl Purge {
     /// then never comes back into view.
     async fn may_hide(&self) -> Result<bool, ProtocolError> {
         let (person, bucket) = (&self.person, self.bucket.as_str());
-        let settings = person.client.engine.bucket_settings(bucket).await;
+        let settings = person.settings(bucket).await;
         let versions = settings
             .map_err(engine_err)?
             .is_some_and(|(_, c)| c.versioning == Versioning::Enabled);
@@ -1824,7 +1822,7 @@ pub(super) fn purge(
     if version_ids.len() > MAX_KEYS {
         return Err(refuse("too_many", [("limit", MAX_KEYS.to_string())]));
     }
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let no = |e| refusal(ctx, instance_id, bucket, Some(key), "purge", e);
     let checked = block_on(async {
         // Nothing is told about a file to somebody who may not delete it.
@@ -1968,7 +1966,7 @@ pub(super) fn purge_status(
     key: &str,
     work: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     block_on(may_purge(&person, bucket, key, None))??;
     let file = (instance_id, bucket, key);
     let works = WORKS.lock();
@@ -2056,7 +2054,7 @@ pub(super) fn retention_set(
         (None, Some(_)) => return Err(invalid("mode")),
         (Some(_), None) => return Err(invalid("until_ms")),
     };
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let operation = "PutObjectRetention";
     let weaker = std::cell::Cell::new(false);
     let changed = block_on(async {
@@ -2157,7 +2155,7 @@ pub(super) fn retention_set(
 
 /// The bucket does not keep files from deletion, when that is so.
 async fn lock_off(person: &Person, bucket: &str) -> Result<Option<ErrorReason>, ProtocolError> {
-    let settings = person.client.engine.bucket_settings(bucket).await;
+    let settings = person.settings(bucket).await;
     Ok(settings
         .map_err(engine_err)?
         .filter(|(_, c)| !c.object_lock)
@@ -2186,7 +2184,7 @@ pub(super) fn legal_hold_set(
     on: bool,
     confirm: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let operation = if on {
         "PutObjectLegalHold"
     } else {
@@ -2281,7 +2279,7 @@ pub(super) fn tags_set(
             })
         }
     };
-    let person = person(ctx, instance_id)?;
+    let person = person(ctx, instance_id, bucket)?;
     let call = Unsigned {
         method,
         bucket,

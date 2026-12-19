@@ -185,7 +185,9 @@ async fn each_part_of_the_settings_is_saved_by_itself() {
         why(l.save(&owner, B, lock(true, compliance(), Some(B)))),
         "archive_only"
     );
-    repo::s3_bucket_set_archive(&l.state.db, &l.inst, B, true, Some(&owner), None).unwrap();
+    let id = l.row(B).bucket_id;
+    let node = app::local_node_id();
+    repo::s3_bucket_set_archive(&l.state.db, &l.inst, &id, true, Some(&owner), &node).unwrap();
     for typed in [None, Some("wynik")] {
         assert_eq!(
             why(l.save(&owner, B, lock(true, compliance(), typed))),

@@ -125,7 +125,9 @@ impl UiConnection {
             connection_id,
             "smoke-user",
             false,
-            Arc::new(Some("org-default".into()).into()),
+            Arc::new(tentaflow_core::services::rbac::SessionOrgContext::fixed(
+                "org-default",
+            )),
         );
         Self {
             connection_id,
@@ -146,7 +148,7 @@ impl UiConnection {
             intent: self.intent,
             kind,
             lane: ActionLane::Serial,
-            action_id: None,
+            supersede_key: None,
             ticket: LaneTicket::new(),
             org_id: tentaflow_core::services::org::DEFAULT_ORG_ID.into(),
         });

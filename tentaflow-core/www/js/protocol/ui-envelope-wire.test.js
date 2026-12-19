@@ -61,6 +61,19 @@ test('the body variant reaches the generic decoder as bytes under value', { skip
   assert.deepEqual([...decoded.value], [...envelope]);
 });
 
+test('a fragment reports the lane of every action it declares, an id like __proto__ included', { skip }, () => {
+  // The golden `heading_with_handler` fragment with its action renamed from "do-it"; Core keeps any id.
+  const vectors = readFileSync(new URL('../../../../tentaflow-sdk-dotnet/TentaFlow.Sdk.Tests/golden/vectors.txt', import.meta.url), 'utf8');
+  const fragment = vectors.split('\n').find((line) => line.startsWith('heading_with_handler ')).split(' ')[1]
+    .replace('65646f2d6974', '695f5f70726f746f5f5f');
+  const str = (text) => Buffer.from(text).toString('hex').replace(/^/, (text.length | 0x60).toString(16));
+  // SlotContent [0x0110, {0: addon, 1: panel, 2: epoch, 3: slot, 4: fragment}] in the fixture's envelope.
+  const payload = `82190110a500${str('a')}01${str('p')}020703${str('s')}04${fragment}`;
+  const head = SUPERSEDED_ACK_ENVELOPE_HEX.slice(0, SUPERSEDED_ACK_ENVELOPE_HEX.indexOf('0a82190131') + 2);
+  const { payload: decoded } = wasm.decodeUiEnvelope(bytesOf(`${head}${payload}0b1829`));
+  assert.deepEqual([...decoded.actionLanes], [['__proto__', 'serial']]);
+});
+
 // Removes top-level entries with the given small integer keys from a definite CBOR map
 // whose keys are all < 24 and whose values this file can skip.
 function stripKeys(bytes, drop) {

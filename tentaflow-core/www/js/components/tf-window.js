@@ -27,7 +27,12 @@
 //       window for as long as it is in the document: the page underneath is
 //       shown but out of reach, and the backdrop leaves with the window
 //       however it closes. Tab and Shift+Tab stay inside a modal window;
-//       it takes focus when it opens and gives it back when it goes.
+//       it takes focus when it opens and gives it back once its close is
+//       accepted, through the overlay stack (overlay-stack.js).
+//
+//       Property `opener` - the element a modal window gives focus back to,
+//       set before it is added to the page when it is not the focused one
+//       (a button a click did not focus, as Safari leaves it).
 //
 //       The `sheet` attribute - on a phone (<= 640px) the window docks to the
 //       bottom edge as a bottom sheet instead of floating in the middle. Pure
@@ -50,7 +55,7 @@ import { adoptControlsInto, injectSpriteIntoShadow } from './shared-styles.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { I18n } from '/js/i18n.js';
 import { escapeHtml } from '/js/utils.js';
-import { raiseOverlay, dropOverlay, topOverlay } from './overlay-stack.js';
+import { raiseOverlay, dropOverlay, openOverlay, closeOverlay, detachOverlay, openedOverlays } from './overlay-stack.js';
 
 // The lowest layer of a window on the overlay stack.
 const WINDOW_LAYER = 1001;
@@ -76,6 +81,7 @@ class TfWindow extends HTMLElement {
     this._footerEl = null;
     this._resizeHandle = null;
     this._backdrop = null;
+    this.opener = null;
 
     this._drag = null;
     this._resize = null;
@@ -96,7 +102,6 @@ class TfWindow extends HTMLElement {
     this._onViewportResize = this._onViewportResize.bind(this);
     this._onWinResize = this._onWinResize.bind(this);
     this._onOpenAnimEnd = this._onOpenAnimEnd.bind(this);
-    this._onKeyDown = this._onKeyDown.bind(this);
   }
 
   connectedCallback() {
@@ -104,18 +109,14 @@ class TfWindow extends HTMLElement {
       this._backdrop = document.createElement('div');
       this._backdrop.className = 'tf-window-backdrop';
       this.before(this._backdrop);
-      // The opener may sit inside a shadow root (a row button of tf-table).
-      let opener = document.activeElement;
-      while (opener?.shadowRoot?.activeElement) opener = opener.shadowRoot.activeElement;
-      this._returnFocus = opener;
-      // Only while it is still on top: a dialog opened after it in the same
-      // task already took focus above it.
-      requestAnimationFrame(() => { if (this.isConnected && topOverlay() === this) this._focusInto(); });
     }
     if (!this._win) this._build();
     this._applyAttrs();
     this._positionInitial();
-    raiseOverlay(this);
+    // A modal window takes focus and gives it back through the overlay stack,
+    // like a dialog; one moved to another parent keeps its entry.
+    if (this.hasAttribute('modal') && !openedOverlays().includes(this)) openOverlay(this, this.opener);
+    else raiseOverlay(this);
     // animacja otwarcia
     this._win.classList.add('tf-window-opening');
     this._win.addEventListener('animationend', this._onOpenAnimEnd);
@@ -129,9 +130,6 @@ class TfWindow extends HTMLElement {
     }
     window.addEventListener('resize', this._onViewportResize);
     window.addEventListener('orientationchange', this._onViewportResize);
-    // ESC closes the top-most window (re-uses the close-request cancelable
-    // event so consumers can intercept and prompt e.g. for unsaved changes).
-    document.addEventListener('keydown', this._onKeyDown);
   }
 
   disconnectedCallback() {
@@ -139,17 +137,15 @@ class TfWindow extends HTMLElement {
     // once; only one that stays out of the document has closed.
     queueMicrotask(() => { if (!this.isConnected) this.dispatchEvent(new CustomEvent('closed')); });
     dropOverlay(this);
+    detachOverlay(this);
     if (this._backdrop) {
       this._backdrop.remove();
       this._backdrop = null;
-      if (this._returnFocus?.isConnected) this._returnFocus.focus?.();
-      this._returnFocus = null;
     }
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
     window.removeEventListener('resize', this._onViewportResize);
     window.removeEventListener('orientationchange', this._onViewportResize);
-    document.removeEventListener('keydown', this._onKeyDown);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -420,19 +416,17 @@ class TfWindow extends HTMLElement {
     this._recenterIfNeeded();
   }
 
-  _onKeyDown(e) {
-    if (e.key !== 'Escape' && !(e.key === 'Tab' && this.hasAttribute('modal'))) return;
+  // Escape and Tab while this window is on top (overlay-stack.js). Escape
+  // closes it through the cancelable close-request, so consumers can
+  // intercept and prompt e.g. for unsaved changes.
+  _overlayKey(e) {
+    if (e.key === 'Tab' && !this.hasAttribute('modal')) return;
     // An Escape a menu or field inside already took is not for the window.
     if (e.key === 'Escape' && e.defaultPrevented) return;
     if (this._closing || !this._win) return;
     if (this._win.classList.contains('minimized')) return;
-    // Only the overlay on top reacts, so one key never closes a window and
-    // the dialog under it.
-    if (topOverlay() !== this) return;
-    const menu = [...document.querySelectorAll('tf-menu[open]')]
-      .find((item) => this.contains(item.anchor) && item.contains(document.activeElement));
-    if (menu) return;
     if (e.key === 'Tab') { this._trapTab(e); return; }
+    e.preventDefault();
     this.close();
   }
 
@@ -445,6 +439,7 @@ class TfWindow extends HTMLElement {
     this._win.style.zIndex = String(z);
   }
   _blocksPage() { return this.hasAttribute('modal'); }
+  _closed() { return !this.isConnected || !!this._closing; }
 
   // Focus into the body, unless it is already inside.
   _focusInto() {
@@ -578,6 +573,9 @@ class TfWindow extends HTMLElement {
     }
     this._closing = true;
     this.inert = true;
+    // Focus goes back now, not after the animation: an overlay opened while
+    // this one fades keeps it.
+    closeOverlay(this);
     this.dispatchEvent(new CustomEvent('closing'));
     Sfx.play('window-close');
     this._win.classList.add('tf-window-closing');

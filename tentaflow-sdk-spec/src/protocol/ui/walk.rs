@@ -1350,6 +1350,14 @@ pub fn validate_tree(root: &Component, scope: TreeScope) -> Result<TreeReport, T
 /// collection reference resolves to a declaration. `i18n` is not checked:
 /// Core fills it and overwrites what an addon sent.
 pub fn validate_shell(shell: &PanelShell) -> Result<TreeReport, TreeError> {
+    let report = validate_shell_tree(shell)?;
+    check_client_declarations(shell, &report)?;
+    Ok(report)
+}
+
+/// Core inspects the guest tree before the host supplies the recipient's
+/// module. Callers must still check_client_declarations before delivery.
+pub fn validate_shell_tree(shell: &PanelShell) -> Result<TreeReport, TreeError> {
     let shell_err = |s: &str| TreeError::Shell(s.to_owned());
     if let Some(ui) = &shell.ui {
         ui.validate().map_err(shell_err)?;
@@ -1424,7 +1432,6 @@ pub fn validate_shell(shell: &PanelShell) -> Result<TreeReport, TreeError> {
         return Err(e);
     }
     let report = v.report;
-    check_client_declarations(shell, &report)?;
 
     if let Some(missing) = report
         .template_refs

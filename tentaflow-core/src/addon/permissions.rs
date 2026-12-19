@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -309,6 +309,11 @@ pub struct PermissionChecker {
     /// the guard is never held across an `.await`. Lock order: this guard
     /// before the DB connection.
     refresh_lock: parking_lot::Mutex<()>,
+    /// The UI sessions a refresh ends hidden panels on. Every write that can
+    /// hide an addon from a user (visibility, `admin_only`, membership, role)
+    /// refreshes this checker, so this is the one place such a write reaches
+    /// the open panels. Unset (no dashboard served) means nothing to end.
+    ui_sessions: OnceLock<Weak<super::ui_session::SessionRegistry>>,
 }
 
 /// Klucz cache defaults - poziom (addon, permission), bez user_id.
@@ -403,6 +408,22 @@ impl PermissionChecker {
             cache_lookups: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             refresh_lock: parking_lot::Mutex::new(()),
+            ui_sessions: OnceLock::new(),
+        }
+    }
+
+    /// Binds the UI sessions this checker's refreshes end hidden panels on.
+    /// A node serves one registry; a second bind keeps the first.
+    pub fn attach_ui_sessions(&self, registry: &Arc<super::ui_session::SessionRegistry>) {
+        let _ = self.ui_sessions.set(Arc::downgrade(registry));
+    }
+
+    /// Ends the panels a refreshed matrix no longer lets their session see,
+    /// after the refresh dropped its own connection and lock: the visibility
+    /// lookups take a read connection of their own.
+    fn unload_hidden_panels(&self, addon: Option<&str>) {
+        if let Some(registry) = self.ui_sessions.get().and_then(Weak::upgrade) {
+            registry.unload_hidden_panels(&self.db, addon);
         }
     }
 
@@ -493,15 +514,21 @@ impl PermissionChecker {
         })
     }
 
-    /// Zaladuj WSZYSTKIE uprawnienia z DB do cache.
-    /// Wywolywane przy starcie i co 5 minut w tle.
+    /// Reloads the whole cache (at start, every 5 minutes and after every
+    /// identity or RBAC write), then ends the open panels it hides.
     pub fn refresh_all(&self) {
+        if self.reload_all() {
+            self.unload_hidden_panels(None);
+        }
+    }
+
+    fn reload_all(&self) -> bool {
         let _serialized = self.refresh_lock.lock();
         let conn = match self.db.read() {
             Ok(c) => c,
             Err(e) => {
                 warn!("refresh_all: nie mozna zablokowac DB: {}", e);
-                return;
+                return false;
             }
         };
 
@@ -527,17 +554,24 @@ impl PermissionChecker {
         // counter a per-addon refresh does.
         self.generation.fetch_add(1, Ordering::Release);
         debug!("Cache uprawnien odswiezony (refresh_all)");
+        true
     }
 
-    /// Odswierz uprawnienia jednego addonu.
-    /// Wywolywane natychmiast po zmianie z UI.
+    /// Reloads one addon's entries after an edit of its matrix, visibility or
+    /// instance row, then ends the open panels of it that the edit hid.
     pub fn refresh_addon(&self, addon_id: &str) {
+        if self.reload_addon(addon_id) {
+            self.unload_hidden_panels(Some(addon_id));
+        }
+    }
+
+    fn reload_addon(&self, addon_id: &str) -> bool {
         let _serialized = self.refresh_lock.lock();
         let conn = match self.db.read() {
             Ok(c) => c,
             Err(e) => {
                 warn!("refresh_addon: nie mozna zablokowac DB: {}", e);
-                return;
+                return false;
             }
         };
 
@@ -564,6 +598,7 @@ impl PermissionChecker {
 
         self.generation.fetch_add(1, Ordering::Release);
         debug!("Cache uprawnien odswiezony dla addonu '{}'", addon_id);
+        true
     }
 
     /// Uruchom background task odswiezajacy cache co 5 minut.

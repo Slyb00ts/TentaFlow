@@ -849,6 +849,82 @@ pub fn encode_ui_action(
     encode_ui_payload_inner(&payload)
 }
 
+/// Encode ServerCall (§5.1) into MessageBody::UiChannelCbor frame. `args`
+/// are the module's encoded arguments, passed through untouched;
+/// `idempotency_key` (16 bytes, only for a mutating function) and
+/// `user_gesture` are set by the page host, never by the module.
+#[wasm_bindgen(js_name = encodeUiServerCall)]
+pub fn encode_ui_server_call(
+    addon_id: String,
+    panel_id: String,
+    panel_epoch: u64,
+    name: String,
+    args: Vec<u8>,
+    idempotency_key: Option<Vec<u8>>,
+    user_gesture: bool,
+) -> Result<Vec<u8>, JsError> {
+    use tentaflow_sdk_spec::protocol::ids::IdempotencyKey;
+    use tentaflow_sdk_spec::protocol::ui::action::ServerCall;
+    use tentaflow_sdk_spec::UiPayload;
+
+    let idempotency_key = match idempotency_key {
+        Some(key) => Some(IdempotencyKey::from_bytes(
+            key.try_into()
+                .map_err(|_| JsError::new("idempotency key must be 16 bytes"))?,
+        )),
+        None => None,
+    };
+    encode_ui_payload_inner(&UiPayload::ServerCall(ServerCall {
+        addon_id,
+        panel_id,
+        panel_epoch,
+        name,
+        args,
+        idempotency_key,
+        user_gesture,
+    }))
+}
+
+/// A `Handler` a client module hands `run_local`, projected like the
+/// handlers of a shell. The client validator checked the bytes first.
+#[wasm_bindgen(js_name = decodeUiHandler)]
+pub fn decode_ui_handler(cbor_bytes: &[u8]) -> Result<JsValue, JsError> {
+    let h: tentaflow_sdk_spec::protocol::ui::handler::Handler =
+        minicbor::decode(cbor_bytes).map_err(|e| JsError::new(&format!("Handler: {e}")))?;
+    handler_to_js(&h).map_err(|e| JsError::new(&e))
+}
+
+/// `Array<PatchOp>` of a client module's `state_write`, in the shape of a
+/// StatePatch's ops. The client validator checked the bytes first.
+#[wasm_bindgen(js_name = decodeUiPatchOps)]
+pub fn decode_ui_patch_ops(cbor_bytes: &[u8]) -> Result<JsValue, JsError> {
+    let ops: Vec<tentaflow_sdk_spec::protocol::ui::patch::PatchOp> =
+        minicbor::decode(cbor_bytes).map_err(|e| JsError::new(&format!("PatchOp: {e}")))?;
+    patch_ops_to_js(&ops)
+}
+
+/// `ClientCollectionQuery` of a client module's `collection_query`, read
+/// strictly: `{collection, limit, query}` with `query` in the List query
+/// shape the collection store reads.
+#[wasm_bindgen(js_name = decodeClientCollectionQuery)]
+pub fn decode_client_collection_query(cbor_bytes: &[u8]) -> Result<JsValue, JsError> {
+    use tentaflow_sdk_spec::protocol::ui::client_module::{decode_exact, ClientCollectionQuery};
+    let q: ClientCollectionQuery =
+        decode_exact(cbor_bytes).map_err(|e| JsError::new(&format!("collection query: {e}")))?;
+    let query = tentaflow_sdk_spec::protocol::ui::typed_field::encode_to_value(&q.query)
+        .map_err(|e| JsError::new(&format!("collection query: {e}")))?;
+    let projected = with_plans(|plans| {
+        let ty = plans.wire("Inline<CollectionQuery>")?;
+        project(&query, &ty, plans)
+    })
+    .map_err(|e| JsError::new(&e))?;
+    let obj = js_sys::Object::new();
+    set(&obj, "collection", q.collection.into());
+    set(&obj, "limit", q.limit.into());
+    set(&obj, "query", projected);
+    Ok(obj.into())
+}
+
 /// Convert Vec<StateEntry> directly to JS array (no CBOR round-trip).
 fn state_entries_to_js(
     entries: &[tentaflow_sdk_spec::protocol::ui::slot::StateEntry],
@@ -1093,7 +1169,7 @@ fn atomic_batch_check(batch: &tentaflow_sdk_spec::Batch) -> Result<(), String> {
     use tentaflow_sdk_spec::protocol::ui::walk::{walk_component, walk_shell};
     use tentaflow_sdk_spec::UiPayload;
     for member in &batch.members {
-        let mut required = RequiredFields(None);
+        let mut required = TreeScan::default();
         match &member.body {
             UiPayload::PanelShell(shell) => {
                 walk_shell(shell, &mut required).map_err(|e| e.to_string())?;
@@ -1104,23 +1180,51 @@ fn atomic_batch_check(batch: &tentaflow_sdk_spec::Batch) -> Result<(), String> {
             }
             _ => continue,
         }
-        if let Some(missing) = required.0 {
+        if let Some(missing) = required.missing {
             return Err(missing);
         }
     }
     Ok(())
 }
 
-/// The first component found without a field its schema requires.
-struct RequiredFields(Option<String>);
+/// One walk of a tree, for what the page needs from it: the first component
+/// without a field its schema requires (`missing`) and, when `lanes` is set,
+/// a `Map` of action id -> lane name for every backend action the tree
+/// declares (a Map, since an id such as `__proto__` is a valid key), the
+/// declaration read last deciding, as Core keeps them per panel
+/// (`declared_actions`): the page waits for an action's ack by the lane Core
+/// runs it on, not by the lane of the button that sent it. One visitor keeps
+/// the walker monomorphized once (codec size budget).
+#[derive(Default)]
+struct TreeScan {
+    missing: Option<String>,
+    lanes: Option<js_sys::Map>,
+}
 
-impl tentaflow_sdk_spec::protocol::ui::walk::TreeVisitor for RequiredFields {
+impl TreeScan {
+    fn lanes() -> Self {
+        Self {
+            missing: None,
+            lanes: Some(js_sys::Map::new()),
+        }
+    }
+
+    fn lane(&self, action_id: &str, lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane) {
+        if let Some(lanes) = &self.lanes {
+            if !action_id.is_empty() {
+                lanes.set(&JsValue::from_str(action_id), &interned(lane.as_str()));
+            }
+        }
+    }
+}
+
+impl tentaflow_sdk_spec::protocol::ui::walk::TreeVisitor for TreeScan {
     fn component(
         &mut self,
         c: &tentaflow_sdk_spec::protocol::ui::component::Component,
         _ctx: &tentaflow_sdk_spec::protocol::ui::walk::WalkContext,
     ) {
-        if self.0.is_some() {
+        if self.missing.is_some() {
             return;
         }
         let Some(meta) = tentaflow_sdk_spec::protocol::ui::schema::ALL_COMPONENTS
@@ -1134,8 +1238,37 @@ impl tentaflow_sdk_spec::protocol::ui::walk::TreeVisitor for RequiredFields {
             .iter()
             .find(|f| f.required && !c.fields.0.iter().any(|(k, _)| *k == f.key))
         {
-            self.0 = Some(format!("{} {:?} without {}", meta.name, c.id, f.name));
+            self.missing = Some(format!("{} {:?} without {}", meta.name, c.id, f.name));
         }
+    }
+
+    fn handler(
+        &mut self,
+        h: &tentaflow_sdk_spec::protocol::ui::handler::Handler,
+        _site: &tentaflow_sdk_spec::protocol::ui::walk::Site<'_>,
+        _nested: bool,
+        _ctx: &tentaflow_sdk_spec::protocol::ui::walk::WalkContext,
+    ) {
+        use tentaflow_sdk_spec::protocol::ui::handler::Handler;
+        if let Handler::Backend {
+            action_id, lane, ..
+        }
+        | Handler::Both {
+            action_id, lane, ..
+        } = h
+        {
+            self.lane(action_id, *lane);
+        }
+    }
+
+    fn declared_action(
+        &mut self,
+        id: &str,
+        lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane,
+        _site: &tentaflow_sdk_spec::protocol::ui::walk::Site<'_>,
+        _ctx: &tentaflow_sdk_spec::protocol::ui::walk::WalkContext,
+    ) {
+        self.lane(id, lane);
     }
 }
 
@@ -1160,6 +1293,17 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
         }
         UiPayload::PanelShell(s) => {
             CLIENT_SCAN.with(|scan| *scan.borrow_mut() = Some(ClientScan::default()));
+            {
+                use tentaflow_sdk_spec::protocol::ui::walk::walk_shell;
+                let mut scan = TreeScan::lanes();
+                // A shell that fails the walk is refused by the renderer anyway.
+                let _ = walk_shell(&s, &mut scan);
+                set(
+                    &obj,
+                    "actionLanes",
+                    scan.lanes.map_or(JsValue::NULL, JsValue::from),
+                );
+            }
             set(&obj, "addonId", s.addon_id.as_str().into());
             set(&obj, "panelId", s.panel_id.as_str().into());
             set(&obj, "panelEpoch", s.panel_epoch.into());
@@ -1234,6 +1378,16 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             set(&obj, "reason", r.reason.into());
         }
         UiPayload::SlotContent(sc) => {
+            {
+                use tentaflow_sdk_spec::protocol::ui::walk::walk_component;
+                let mut scan = TreeScan::lanes();
+                let _ = walk_component(&sc.fragment, false, &mut scan);
+                set(
+                    &obj,
+                    "actionLanes",
+                    scan.lanes.map_or(JsValue::NULL, JsValue::from),
+                );
+            }
             set(&obj, "addonId", sc.addon_id.into());
             set(&obj, "panelId", sc.panel_id.into());
             set(&obj, "panelEpoch", sc.panel_epoch.into());

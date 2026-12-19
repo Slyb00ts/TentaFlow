@@ -337,8 +337,10 @@ pub struct LocalBundle {
 pub(crate) fn local_packages() -> &'static [LocalBundle] {
     static PACKAGES: OnceLock<Vec<LocalBundle>> = OnceLock::new();
     PACKAGES.get_or_init(|| {
-        BUNDLED_ADDONS
-            .iter()
+        let packages = BUNDLED_ADDONS.iter();
+        #[cfg(test)]
+        let packages = packages.chain(std::iter::once(server_fixture()));
+        packages
             .filter_map(|addon| {
                 LocalBundle::new(addon, packages_root().with_file_name("addon-derived")).ok()
             })
@@ -672,13 +674,54 @@ fn server_fixture() -> &'static BundledAddon {
         manifest_toml: "[addon]\nid='server'\nname='Server'\nversion='1.0.0'",
         wasm_bytes: WASM.get_or_init(|| {
             let wat = r#"(module
-                (func (export "tf_srv__save") (param i32 i32 i32 i32 i32) (result i32) i32.const 0)
-                (func (export "tf_auth__save") (param i32 i32) (result i32) i32.const 0))"#;
+                (import "wasi_snapshot_preview1" "poll_oneoff" (func $poll (param i32 i32 i32 i32) (result i32)))
+                (import "tentaflow" "storage_get" (func $read (param i32 i32 i32 i32 i32) (result i32)))
+                (import "tentaflow" "call_context_v1" (func $context (param i32 i32 i32) (result i32)))
+                (memory (export "memory") 1)
+                (global $busy (mut i32) (i32.const 0))
+                ;; Audited reads let SQLite interleave revocation at exact guest boundaries.
+                (data (i32.const 128) "allocsave")
+                (func $read_key (param $ptr i32) (param $len i32)
+                    (drop (call $read (local.get $ptr) (local.get $len) (i32.const 256) (i32.const 128) (i32.const 400))))
+                (func (export "alloc") (param i32) (result i32)
+                    (if (global.get $busy) (then unreachable))
+                    (global.set $busy (i32.const 1))
+                    (call $read_key (i32.const 128) (i32.const 5))
+                    i32.const 4096)
+                (func (export "dealloc") (param i32 i32)
+                    (if (i32.eq (i32.load8_u (i32.const 4100)) (i32.const 4)) (then unreachable))
+                    (global.set $busy (i32.const 0)))
+                (func (export "tf_srv__save") (param $args i32) (param i32) (param $out i32)
+                    (param $cap i32) (param $len i32) (result i32)
+                    (if (i32.ne (local.get $cap) (i32.const 128)) (then unreachable))
+                    (if (i32.eq (i32.load8_u (local.get $args)) (i32.const 2)) (then (return (i32.const 3))))
+                    (if (i32.eq (i32.load8_u (local.get $args)) (i32.const 3)) (then unreachable))
+                    (if (i32.eqz (i32.load8_u (local.get $args)))
+                        (then (call $read_key (i32.const 133) (i32.const 4))))
+                    (i32.store (local.get $out) (i32.const 0x010000a2))
+                    (if (call $context (i32.add (local.get $out) (i32.const 4)) (i32.const 124) (local.get $len))
+                        (then unreachable))
+                    (i32.store (local.get $len) (i32.add (i32.load (local.get $len)) (i32.const 4)))
+                    (if (i32.eq (i32.load8_u (local.get $args)) (i32.const 5))
+                        (then
+                            (i64.store (i32.const 1024) (i64.const 0))
+                            (i64.store (i32.const 1032) (i64.const 0))
+                            (i32.store (i32.const 1040) (i32.const 1))
+                            (i64.store (i32.const 1056) (i64.const 0))
+                            (i32.store16 (i32.const 1064) (i32.const 0))
+                            (i64.store (i32.const 1048) (i64.const 2200000000))
+                            (return (call $poll (i32.const 1024) (i32.const 1152) (i32.const 1) (i32.const 1200)))))
+                    i32.const 0)
+                (func (export "tf_auth__save") (param $args i32) (param i32) (result i32)
+                    (if (call $context (i32.const 1024) (i32.const 128) (i32.const 512)) (then unreachable))
+                    (if (i32.ne (i32.load8_u (i32.add (i32.const 1023) (i32.load (i32.const 512)))) (i32.const 2))
+                        (then unreachable))
+                    (i32.load8_u (local.get $args))))"#;
             check::stamp(&wat::parse_str(wat).unwrap()).unwrap()
         }),
         client_wasm_bytes: &[],
         client_fns_cbor: &[],
-        server_fns_cbor: b"\xa5\x00\x64save\x01\x00\x02\x01\x03\x01\x04\xf5",
+        server_fns_cbor: b"\xa5\x00\x64save\x01\x00\x02\x01\x03\x18\x80\x04\xf5",
         skill_md: "",
         description_md: "",
         blocks_json: "",

@@ -10665,29 +10665,15 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         } => {
             let hash = crate::crypto::hash_password(password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
-            let user_id = repository::create_user_account(db, username, &hash, display_name, email)
-                .map_err(db_err)?;
-            repository::set_user_role(db, &user_id, role).map_err(iam_err)?;
-            for gid in group_ids {
-                let _ = repository::add_user_to_group(db, gid, &user_id);
-            }
-            // Bez wiersza org_memberships sesja binary-WS rozwiazuje sie do
-            // org_context=None i wszystkie sciezki filtrowane po org (ML Studio,
-            // kamery, compliance) odrzucaja requesty tego usera. Rola org mapuje
-            // sie z roli konta. Idempotentne przez PK (org_id, user_id).
-            let org_role = match role.as_str() {
-                "admin" => "role-org-admin",
-                "power_user" => "role-org-operator",
-                _ => "role-org-viewer",
+            let account = repository::NewUserAccount {
+                username,
+                password_hash: &hash,
+                display_name,
+                email,
+                role,
             };
-            crate::services::org::repo::add_membership(
-                db,
-                crate::services::org::DEFAULT_ORG_ID,
-                &user_id,
-                org_role,
-                "system",
-            )
-            .map_err(|e| iam_err(anyhow::anyhow!("org membership: {}", e)))?;
+            let user_id = repository::create_user_account_with_rights(db, &account, group_ids)
+                .map_err(iam_err)?;
             P::ResCreateUser { user_id }
         }
         P::ReqUpdateUser {
@@ -10697,9 +10683,11 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             is_active,
             role,
         } => {
+            // The role first: it is checked, and an activation derives the first
+            // membership of the account from it.
+            repository::set_user_role(db, user_id, role).map_err(iam_err)?;
             repository::update_user_account(db, user_id, display_name, email, *is_active)
                 .map_err(db_err)?;
-            repository::set_user_role(db, user_id, role).map_err(iam_err)?;
             P::ResOk
         }
         P::ReqDeleteUser { user_id } => {
@@ -13840,5 +13828,126 @@ mod iam_permission_refresh_tests {
             checker.check(ADDON, &member, "llm", None),
             PermissionResult::Granted
         );
+    }
+
+    /// Regression (W11): the account was written first, so a role or group the
+    /// request got wrong left it behind half made.
+    #[test]
+    fn an_account_is_created_with_its_rights_or_not_at_all() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        let group = repository::create_group(db, "writers", "").expect("group");
+        for (name, role, groups) in [
+            ("w11-role", "supervisor", vec![group.clone()]),
+            ("w11-group", "user", vec![group.clone(), "gone".to_string()]),
+        ] {
+            let req = MessageBody::IamBody(IamPayload::ReqCreateUser {
+                username: name.to_string(),
+                password: "correct horse battery".to_string(),
+                display_name: name.to_string(),
+                email: String::new(),
+                role: role.to_string(),
+                group_ids: groups,
+            });
+            assert!(iam_dispatch(&req, &ctx).is_err(), "{name}");
+            let account = repository::get_user_account_by_username(db, name).expect("read");
+            assert!(account.is_none(), "{name} was left behind");
+        }
+        let id = create_user(&ctx, "w11-ok", "power_user", std::slice::from_ref(&group));
+        let account = repository::get_user_account_by_id(db, &id)
+            .expect("read")
+            .expect("account");
+        assert_eq!(
+            (account.role.as_str(), account.is_admin),
+            ("power_user", false)
+        );
+        let groups = repository::get_user_groups(db, &id).expect("groups");
+        assert_eq!(groups.len(), 1);
+        let org_role = |id: &str| {
+            let org = crate::services::rbac::resolve_org_context(db, id, None);
+            org.expect("membership").role_id
+        };
+        assert_eq!(org_role(&id), "role-org-operator");
+
+        // An account activated with a new role joins with the rights of that one.
+        let id = repository::create_user_account(db, "w11-late", "hash", "", "").expect("account");
+        repository::update_user_account(db, &id, "", "", false).expect("deactivate");
+        let req = MessageBody::IamBody(IamPayload::ReqUpdateUser {
+            user_id: id.clone(),
+            display_name: String::new(),
+            email: String::new(),
+            is_active: true,
+            role: "power_user".to_string(),
+        });
+        iam_dispatch(&req, &ctx).expect("activate");
+        assert_eq!(org_role(&id), "role-org-operator");
+    }
+
+    /// Regression (verification review, 1): leaving the only group an addon
+    /// is visible to left the panels the user already had open, with their
+    /// collab handles, until they closed them. The identity write refreshes
+    /// the checker, and the refresh ends them.
+    #[test]
+    fn leaving_the_group_that_sees_an_addon_ends_its_panels() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        db.write()
+            .expect("db lock")
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, package_id, is_enabled) \
+                 VALUES (?1, ?1, '1.0.0', ?1, 1)",
+                rusqlite::params![ADDON],
+            )
+            .expect("seed addon row");
+        let group = repository::create_group(db, "readers", "").expect("group");
+        repository::set_addon_visibility(db, ADDON, &group, true, None).expect("visibility");
+        let member = create_user(&ctx, "leaving-member", "user", &[group]);
+        let registry = &ctx.state.ui_sessions;
+        let outbox = registry.register(
+            7,
+            &member,
+            false,
+            crate::addon::ui_session::SessionRegistry::test_org(),
+        );
+        registry.open_panel(7, ADDON, "main").expect("panel");
+        while outbox.pop_encoded().is_some() {}
+
+        let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
+            user_id: member,
+            group_ids: Vec::new(),
+        });
+        iam_dispatch(&req, &ctx).expect("set groups");
+        let ended = std::iter::from_fn(|| outbox.pop_encoded())
+            .map(|b| {
+                minicbor::decode::<tentaflow_sdk_spec::Envelope<tentaflow_sdk_spec::UiPayload>>(&b)
+                    .unwrap()
+                    .payload
+            })
+            .any(|p| matches!(p, tentaflow_sdk_spec::UiPayload::PanelError(e)
+                if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded));
+        assert!(ended, "the panel outlived the membership");
+        assert!(!registry.get(7).unwrap().lock().has_open_panel_for_addon(ADDON));
     }
 }

@@ -263,6 +263,10 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
 
     // --- UI API ---
     linker
+        .func_wrap("tentaflow", "call_context_v1", ui::call_context_v1)
+        .map_err(|e| anyhow::anyhow!("register call_context_v1: {e}"))?;
+
+    linker
         .func_wrap("tentaflow", "ui_render_cbor", ui::ui_render_cbor)
         .map_err(|e| anyhow::anyhow!("Rejestracja ui_render_cbor: {e}"))?;
 

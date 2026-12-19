@@ -423,6 +423,8 @@ pub struct Running {
     /// Serves the requests other nodes pass on, as the listeners do theirs.
     service: S3Service,
     guests: cluster::Guests,
+    /// Places for the uploads other nodes pass on to this instance.
+    uploads: Arc<tokio::sync::Semaphore>,
     pub platform: Arc<platform::CorePlatform>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
@@ -604,6 +606,10 @@ pub fn resume(db: &DbPool, instance_id: &str, actor: &str) -> Result<bool> {
 /// How long a stop waits for the listeners to drain their connections
 /// (`ServerOptions::shutdown_grace` plus slack) before cutting them.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+/// How long a stop waits after that for work that does not end with its
+/// request (a bucket being removed, an upload being put together) to finish
+/// or give up. Until it has, the volume is not given to another engine.
+const WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Running>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -973,6 +979,7 @@ fn start_locked(
         engine,
         service,
         guests: cluster::Guests::default(),
+        uploads: Arc::new(tokio::sync::Semaphore::new(cluster::UPLOADS)),
         platform,
         log,
         endpoint,
@@ -1043,6 +1050,12 @@ fn stop_locked(instance_id: &str) {
         t.abort();
     }
     run.engine.close();
+    if !run.engine.wait_idle(WORK_WAIT) {
+        tracing::error!(
+            "s3 instance {instance_id}: work on the volume still runs; the volume is free \
+             once it ends"
+        );
+    }
     run.log.close();
     tracing::info!("s3 instance {instance_id}: stopped");
 }
@@ -1124,5 +1137,67 @@ mod tests {
             "nothing written to the path"
         );
         assert!(running(instance).is_none());
+    }
+
+    /// Reviews S3-8-1 R-8 and S3-8-1-2 B5: a stop, also the one inside a
+    /// change of the port, waits for the requests of other nodes and for the
+    /// work on the volume that outlives its request, and takes none
+    /// meanwhile; only then another engine gets the volume.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_waits_for_guests_and_for_work_on_the_volume() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let dir = tempfile::tempdir().unwrap();
+        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        let instance = "s3-0000eeee";
+        let started = |bind: &str| {
+            let settings = S3NodeSettings {
+                volume_path: dir.path().join("volume").display().to_string(),
+                bind: bind.into(),
+                plain_bind: None,
+                region: "us-east-1".into(),
+                tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
+                tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
+                public_url: None,
+                durability: "relaxed".into(),
+                access_log_retention_days: 30,
+                access_log_archive_days: 365,
+            };
+            repository::upsert_addon_config_value(
+                &db,
+                instance,
+                &settings_key(&local_node_id()),
+                &serde_json::to_string(&settings).unwrap(),
+                false,
+                None,
+            )
+            .unwrap();
+            let (db, data) = (db.clone(), dir.path().join("data"));
+            tokio::task::spawn_blocking(move || start(&db, instance, &data).unwrap())
+        };
+        let moment = std::time::Duration::from_millis(400);
+        assert!(started("127.0.0.2:0").await.unwrap());
+        let first = running(instance).unwrap();
+
+        // Both are under way when the port changes.
+        let visiting = guest(instance).unwrap();
+        let work = first.engine.work().unwrap();
+        let moved = started("127.0.0.3:0");
+        tokio::time::sleep(moment).await;
+        assert!(guest(instance).is_none() && !moved.is_finished());
+        assert!(first.engine.work().is_ok(), "stopped under a guest");
+        drop(visiting);
+        tokio::time::sleep(moment).await;
+        assert!(!moved.is_finished(), "another engine got the volume");
+        assert!(first.engine.work().is_err());
+        drop(work);
+        assert!(moved.await.unwrap());
+        let second = running(instance).unwrap();
+        assert_ne!(first.endpoint, second.endpoint);
+        tokio::task::spawn_blocking(move || stop(instance))
+            .await
+            .unwrap();
+        assert!(second.engine.work().is_err() && guest(instance).is_none());
     }
 }

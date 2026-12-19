@@ -1,4 +1,4 @@
-// ============ File: oauth_cleanup.rs - periodic purge of expired OAuth pending states ============
+// ============ File: oauth_cleanup.rs - hourly cleanup of OAuth states and addon mutation replies ============
 //
 // oauth_pending_states stores short-lived CSRF `state` + PKCE verifier rows with
 // a TTL (default 600s set by insert_oauth_state). Stale rows accumulate if the
@@ -36,6 +36,9 @@ pub fn start_oauth_cleanup_task(pool: DbPool) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(CLEANUP_INTERVAL).await;
+            if let Err(e) = super::server_call::prune(&pool, chrono::Utc::now().timestamp_millis()) {
+                tracing::warn!(error = %e, "addon mutation cleanup failed");
+            }
             match cleanup_expired_oauth_states(&pool) {
                 Ok(n) if n > 0 => {
                     tracing::debug!("oauth cleanup: removed {} expired pending state(s)", n);
