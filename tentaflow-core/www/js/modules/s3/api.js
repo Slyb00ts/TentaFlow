@@ -62,10 +62,10 @@ export function createApi(instanceId) {
       const { buckets, away = [] } = await ask('BucketList');
       return { buckets: memory.list(buckets).filter((b) => !isJournal(b)), away };
     },
-    /** The same, with the rights, for anybody else. Who administers a bucket is told its limit and the room it takes. */
+    /** The same, with the rights, for anybody else. Who administers a bucket is told its limit, project and the room it takes. */
     async shared() {
       const answer = await ask('SharedBucketList');
-      return { ...answer, buckets: answer.buckets.filter((b) => !isJournal(b)).map(({ admin, ...b }) => ({ ...b, ...(admin ? { quota: admin.quota, projectId: admin.projectId, ...admin.used } : {}) })) };
+      return { ...answer, buckets: answer.buckets.filter((b) => !isJournal(b)).map(({ admin, ...b }) => ({ ...b, ...admin })) };
     },
     /** The buckets I may use, whichever of the two lists answers me. */
     async buckets(admin) { return (await (admin ? this.bucketList() : this.shared())).buckets; },
@@ -118,21 +118,17 @@ export function createApi(instanceId) {
 }
 
 /**
- * People and groups to choose from: `{ users: [{ id, login, name }], groups:
- * [{ id, login, name, members }], org }`. The directory answers only an
- * administrator of the platform; for anybody else `refused` is true and the
- * lists are empty. `org` is the organization folder rules are written for:
- * known only when the platform has exactly one.
+ * The names of people and groups, `{ users: [{ id, name }], groups: [{ id,
+ * name, members }] }`, for the answers that carry only their ids: keys, and
+ * the access list of a bucket whose rules do not read. The directory answers
+ * an administrator of the platform; for anybody else the lists are empty.
  */
 export async function readDirectory() {
   const ask = (kind) => ApiBinary.action(kind).catch(() => null);
-  const [users, groups, orgs] = await Promise.all([ask('iamListUsersRequest'), ask('iamListGroupsRequest'), ask('iamListOrganizationsRequest')]);
-  const byName = (a, b) => a.name.localeCompare(b.name);
+  const [users, groups] = await Promise.all([ask('iamListUsersRequest'), ask('iamListGroupsRequest')]);
   return {
-    refused: !users || !groups,
-    users: (users?.users || []).filter((u) => u.isActive).map((u) => ({ type: 'user', id: u.id, login: u.username, name: u.displayName?.trim() || u.username })).sort(byName),
-    groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, login: g.name, name: g.name, members: Number(g.memberCount) })).sort(byName),
-    org: orgs?.orgs?.length === 1 ? orgs.orgs[0].orgId : null,
+    users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username })),
+    groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: g.name, members: Number(g.memberCount) })),
   };
 }
 

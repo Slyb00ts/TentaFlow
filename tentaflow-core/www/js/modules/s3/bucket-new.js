@@ -3,17 +3,18 @@
 import { T, fmtSize, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
 import { KINDS, isBucketName, kindText, nodeOf } from '/js/modules/s3/bucket-model.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
-import { btn, cancelBtn, closeBtn, disclosure, hint, input, mark, openWindow, select, setting, text, toggle } from '/js/modules/s3/ui.js';
+import { btn, cancelBtn, closeBtn, disclosure, field, hint, input, mark, openWindow, select, setting, text, toggle } from '/js/modules/s3/ui.js';
+import { whoBox } from '/js/modules/s3/who-box.js';
 import { escapeAttr } from '/js/utils.js';
 import '/js/components/tf-choice-card.js';
 
 export const LOCK_YEARS = [1, 5, 20];
 export const yearsText = (n) => T('lock.years', { n });
 
-/** Opens "Nowy bucket" with what it can offer: kinds of data, groups, nodes, projects and programs. */
+/** Opens "Nowy bucket" with what it can offer: kinds of data, nodes, projects and programs. */
 export async function openNewBucket(ctx, { onMade }) {
-  const [{ templates }, store, directory, projects, keys] = await Promise.all([
-    ctx.api.ask('SpaceTemplateList'), ctx.store(), ctx.directory(), ctx.projects(), ctx.api.keys().catch(() => []),
+  const [{ templates }, store, projects, keys] = await Promise.all([
+    ctx.api.ask('SpaceTemplateList'), ctx.store(), ctx.projects(), ctx.api.keys().catch(() => []),
   ]).catch((err) => { ctx.refused(err); return [{ templates: null }]; });
   if (!templates) return;
   const kinds = KINDS.filter((k) => templates.some((t) => t.id === k));
@@ -23,6 +24,7 @@ export async function openNewBucket(ctx, { onMade }) {
   const programs = keys.filter((k) => k.kind === 'service' && k.status === 'active');
   let limitTouched = false;
   let unit = 'TiB';
+  let group = null;
   const kind = kinds[0];
   const limitOf = (w) => parseSize(w.role('limit').value, unit);
 
@@ -39,7 +41,7 @@ export async function openNewBucket(ctx, { onMade }) {
     body: `${select('kind', T('bucket.kind'), kinds.map((k) => [k, kindText(k)]), kind)}
       ${input('name', T('bucket.name'), '', { hint: T('bucket.name_hint'), maxlength: 63 })}
       <div class="form-grid-2">${input('limit', T('limit.room'), '', { suffix: 'TiB', hint: T('limit.room_hint') })}
-        ${select('group', T('bucket.who'), [['', T('bucket.only_me')], ...directory.groups.map((g) => [g.id, g.name])], '', { hint: T(directory.refused ? 'bucket.who_hint_admin' : 'bucket.who_hint') })}</div>
+        ${field(T('bucket.who'), `<tf-combobox data-role="group" clearable aria-label="${escapeAttr(T('bucket.who'))}" placeholder="${escapeAttr(T('bucket.only_me'))}"></tf-combobox><div class="s3p-hint" data-role="group-line" aria-live="polite"></div>`)}</div>
       ${disclosure(T('common.more_settings'), `${nodes.length > 1 ? select('node', T('bucket.node'), [['', T('bucket.node_any')], ...nodes.map((n) => [n.id, nodeText(n)])], '', { hint: T('bucket.node_hint') }) : ''}
         ${setting(toggle('lock', false, T('lock.new_title')), T('lock.new_title'), `<div class="s3p-line" data-role="lock-line" hidden>${T('lock.new_for', { select: select('years', '', LOCK_YEARS.map((n) => [String(n), yearsText(n)]), '1', { aria: T('lock.how_long') }) })}</div>${hint(T('lock.new_hint'))}`)}
         <div class="form-grid-2">${select('project', T('bucket.project'), [['', T('bucket.no_project')], ...projects.map((p) => [p.id, p.name])], '')}
@@ -47,20 +49,24 @@ export async function openNewBucket(ctx, { onMade }) {
     footer: cancelBtn() + btn(T('bucket.create'), { variant: 'primary', act: 'create', main: true }),
     wire(w) {
       showLimit(w);
+      const line = (message) => { w.role('group-line').textContent = message; };
+      group = whoBox(w.role('group'), { api: ctx.api, say: line, onPick(picked) { if (picked) line(T('bucket.who_hint')); w.sync(); } });
+      group.start('group');
       w.role('kind').addEventListener('change', () => { if (!limitTouched) showLimit(w); });
       w.role('limit').addEventListener('input', () => { limitTouched = true; });
       w.role('lock').addEventListener('change', (e) => { w.role('lock-line').hidden = !e.detail.checked; });
       w.el.addEventListener('change', () => check(w));
     },
-    ready: (w) => isBucketName(w.role('name').value.trim()) && !Number.isNaN(limitOf(w)),
+    ready: (w) => isBucketName(w.role('name').value.trim()) && !Number.isNaN(limitOf(w)) && !group?.undecided,
     dirty: (w) => w.role('name').value.trim() !== '',
+    onClosed: () => group.stop(),
     on: {
       async create(w) {
         const value = (role) => w.role(role)?.value || null;
         const name = w.role('name').value.trim();
         const template = value('kind');
         await ctx.api.slow('SpaceCreate', { spec: {
-          template, name, projectId: value('project'), quotaBytes: limitOf(w) ?? 0, groupId: value('group'), ownerAccessKeyId: value('owner'), nodeId: value('node'),
+          template, name, projectId: value('project'), quotaBytes: limitOf(w) ?? 0, groupId: group.picked?.id ?? null, ownerAccessKeyId: value('owner'), nodeId: value('node'),
           objectLock: w.role('lock').hasAttribute('checked'),
           defaultRetention: w.role('lock').hasAttribute('checked') ? { mode: 'GOVERNANCE', days: null, years: Number(value('years')) } : null,
         } });

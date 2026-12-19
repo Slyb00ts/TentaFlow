@@ -96,17 +96,9 @@ function folderLevel(effect, actions) {
 }
 
 /** `{ type, name }` of `arn:aws:iam::<org>:user/<login>`. */
-export function principalOf(arn) {
-  const m = /^arn:aws:iam::([^:]*):(user|group|key)\/(.+)$/.exec(String(arn));
-  return m ? { org: m[1], type: m[2], name: m[3] } : { org: '', type: 'other', name: String(arn) };
-}
-
-export const arnOf = (org, subject) => `arn:aws:iam::${org}:${subject.type}/${subject.login}`;
-
-/** The organization the policy's own principals name, when they agree. */
-export function organizationIn(text) {
-  const orgs = new Set(parsePolicy(text).statements.flatMap(principalsOf).map((a) => principalOf(a).org).filter(Boolean));
-  return orgs.size === 1 ? [...orgs][0] : null;
+function principalOf(arn) {
+  const m = /^arn:aws:iam::[^:]*:(user|group|key)\/(.+)$/.exec(String(arn));
+  return m ? { type: m[1], name: m[2] } : { type: 'other', name: String(arn) };
 }
 
 const statementsFor = (bucket, arn, folder, level) => {
@@ -198,7 +190,7 @@ export const rowsAt = (rows, subject, folder) => rows.filter((r) => (folder ? r.
  * read last, so a change that met somebody else's is simply made again on
  * the new state.
  */
-export function changeAccess(access, bucket, { remove = [], put = null }, org) {
+export function changeAccess(access, bucket, { remove = [], put = null }) {
   let grants = access.grants || [];
   const { doc, statements } = parsePolicy(access.policy);
   let next = statements;
@@ -213,7 +205,7 @@ export function changeAccess(access, bucket, { remove = [], put = null }, org) {
     else if (row.kind === 'grant') dropGrants(row.type, row.subjectId);
   }
   if (put?.folder) {
-    const arn = put.subject.arn || arnOf(org, put.subject);
+    const { arn } = put.subject;
     dropFolder({ arn, folder: put.folder, effect: put.level === 'deny' ? 'Deny' : 'Allow' });
     next = [...next, ...statementsFor(bucket, arn, put.folder, put.level)];
   } else if (put) {

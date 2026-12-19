@@ -51,21 +51,19 @@ export function settingsSection(ctx, view, first, page) {
   function draw() {
     const { info } = bucket;
     const { used, limit, share } = roomOf(info);
-    // Only the store's administrator is told the limit and the project; for anybody else they are not "none".
-    const told = info.quota !== undefined;
-    const room = !told ? T('common.unknown') : !limit ? [roomText(info), T('limit.none')].filter(Boolean).join(', ') : used == null ? fmtSize(limit) : roomText(info);
+    const room = !limit ? [roomText(info), T('limit.none')].filter(Boolean).join(', ') : used == null ? fmtSize(limit) : roomText(info);
     const statements = extra.access?.policy ? [].concat(JSON.parse(extra.access.policy).Statement).length : 0;
     const none = esc(T('common.none'));
     const open = ctx.body.querySelector('[data-role="advanced"]')?.hasAttribute('open');
     const rows = [
-      vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: told ? '' : T('limit.untold'), action: bucket.admin ? change('limit', T('limit.room')) : '' }),
+      vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { action: bucket.admin ? change('limit', T('limit.room')) : '' }),
       vrow(T('cleanup.title'), esc(cleanupText(config.cleanup)), { hint: cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
       vrow(T('bucket.node'), esc(nodeOf(info.homeNode, bucket.store).name || T('common.unknown'))),
     ];
     const advanced = [
       extra.access ? vrow(T('bucket.owner'), esc(extra.access.ownerName || T('who.gone'))) : '',
-      told ? vrow(T('bucket.project'), esc(info.projectId ? bucket.projects.find((p) => p.id === info.projectId)?.name || info.projectId : T('bucket.no_project')), { action: bucket.admin ? change('project', T('bucket.project')) : '' }) : '',
+      vrow(T('bucket.project'), esc(info.projectId ? bucket.projects.find((p) => p.id === info.projectId)?.name || info.projectId : T('bucket.no_project')), { action: bucket.admin ? change('project', T('bucket.project')) : '' }),
       extra.access ? vrow(T('policy.title'), esc(statements ? T('policy.count', { n: statements }) : T('common.none')), { action: btn(T('common.open'), { size: 'sm', act: 'policy', aria: T('policy.title') }) }) : '',
       extra.security ? vrow(T('settings.encryption'), esc(T(extra.security.encryption === 'none' ? 'common.off' : 'common.on'))) : '',
       vrow(T('cors.title'), config.cors.length ? esc(fmtList([...new Set(config.cors.flatMap((r) => r.origins))])) : none, { action: change('cors', T('cors.title')) }),
@@ -81,14 +79,14 @@ export function settingsSection(ctx, view, first, page) {
 
   /** What stands in the way is known only when the bucket's node has said it; otherwise the server says when asked. */
   function removeRow() {
-    const number = (v) => (v == null ? null : Number(v));
-    const n = number(bucket.info.objects);
-    if (n) {
-      // Counted are all versions; a person sees only the files, and the rest by other names.
-      const seen = number(bucket.info.used?.objects) ?? n;
-      return dzRow(esc(seen ? T('remove.not_empty', { n: seen, count: fmtNumber(seen) }) : T('remove.unseen')), btn(T('remove.title'), { size: 'sm', off: T('remove.only_empty') }));
+    const { used, objects } = bucket.info;
+    const all = used ? Number(used.objects) : null;
+    if (all) {
+      // An old version is in the way like a file is, and a person does not see it on the list.
+      const n = Number(objects);
+      return dzRow(esc(n ? T('remove.not_empty', { n, count: fmtNumber(n) }) : T('remove.unseen')), btn(T('remove.title'), { size: 'sm', off: T('remove.only_empty') }));
     }
-    return dzRow(esc(T(n === 0 ? 'remove.empty' : 'remove.only_empty')), btn(T('remove.title'), { size: 'sm', variant: 'danger', act: 'remove' }));
+    return dzRow(esc(T(all === 0 ? 'remove.empty' : 'remove.only_empty')), btn(T('remove.title'), { size: 'sm', variant: 'danger', act: 'remove' }));
   }
 
   async function load() {

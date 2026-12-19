@@ -109,7 +109,7 @@ test('every bucket of a new key says where the key gets in, and a folder is kept
 
 test('a bucket on a node that does not answer is named, not shown as working', () => {
   const store = { addresses: [{ nodeId: 'n1', name: 'vm-s3-1', running: true }, { nodeId: 'n2', name: 'vm-s3-2', running: false }], hosts: [] };
-  const b = (name, homeNode, bytes, limit) => ({ name, homeNode, bytes, quota: { bytes: limit }, unreadable: name === 'b3' });
+  const b = (name, homeNode, bytes, limit) => ({ name, homeNode, used: { bytes }, quota: { bytes: limit }, unreadable: name === 'b3' });
   assert.deepEqual([b('b1', 'n1', 10, 100), b('b2', 'n2', 10, 100), b('b3', 'n1', 10, 100), b('b4', 'n1', 95, 100), b('b5', 'n1', null, 100)].map((x) => B.stateOf(x, store)), ['ok', 'silent', 'off', 'full', 'ok']);
   assert.equal(B.stateOf(b('b1', 'n1', 10, 100), store, [{ nodeId: 'n1', name: 'vm-s3-1' }]), 'silent', 'a node that did not answer the list');
   assert.deepEqual(B.silentNodes([b('b2', 'n2'), b('b6', 'n2'), b('b1', 'n1')], store), [{ name: 'vm-s3-2', buckets: 2 }]);

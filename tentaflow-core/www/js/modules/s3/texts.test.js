@@ -37,7 +37,7 @@ test('every text the screens ask for is there, and none is left that they do not
   // Names put together from a value: each with every value it can have.
   const built = {
     kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'off'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
-    who: ['user', 'group', 'key', 'other', ...['user', 'group', 'key'].flatMap((t) => [`tab_${t}`, `pick_${t}`, `no_${t}`])],
+    who: ['user', 'group', 'key', 'other', ...['user', 'group', 'key'].flatMap((t) => [`tab_${t}`, `pick_${t}`]), 'type_user', 'type_group'],
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
     ground: [...GROUNDS, 'acl_group', 'acl_deny_group'], error: [...REASONS, ...LOCAL_REASONS, 'role_read', 'role_write', 'role_admin', 'role_keys'],

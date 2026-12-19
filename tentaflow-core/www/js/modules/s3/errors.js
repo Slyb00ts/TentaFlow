@@ -19,7 +19,7 @@ export const REASONS = [
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
-export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'file_gone', 'unreachable_name', 'organization_unknown'];
+export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'file_gone', 'unreachable_name'];
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */

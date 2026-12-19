@@ -5,7 +5,7 @@
 
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { button, choose, click, closeScreen, createStore, go, openRow, openScreen, opened, page, person, quiet, refresh, right, role, said, send, toasts, top, type } from './_fake-store.js';
+import { button, choose, click, closeScreen, createStore, find, go, openRow, openScreen, opened, page, person, quiet, refresh, right, role, said, send, toasts, top, type } from './_fake-store.js';
 
 const KEY = 'raporty/wynik.txt';
 const ARN = (login, kind = 'user') => `arn:aws:iam::org-1:${kind}/${login}`;
@@ -276,9 +276,7 @@ test('B10: access is given to the very folder that was typed, and the window sho
   const b = store.bucket('b');
   await openScreen({ bucket: 'b', section: 'access' });
   await click('add');
-  const box = role('subject');
-  box.querySelector('input').value = 'Jan Nowak';
-  box.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'u5', label: 'Jan Nowak' } }));
+  await find('subject', 'now', 'Jan Nowak');
   await choose('place', 'folder');
   await type('folder', '/foo/');
   const words = said();
@@ -457,13 +455,7 @@ test('an owner who may not read the directory finds a person by name and gives t
   await openScreen({ bucket: 'b', section: 'access' });
   await click('add');
   assert.match(said(), /Wpisz co najmniej 2 znaki/);
-  await type('subject', 'no');
-  await quiet(10);
-  const box = role('subject');
-  assert.deepEqual(box.options.map((o) => [o.label, o.description]), [['Jan Nowak', 'jan']]);
-  box.querySelector('input').value = 'Jan Nowak';
-  box.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'u5', label: 'Jan Nowak' } }));
-  await quiet();
+  assert.deepEqual(await find('subject', 'no', 'Jan Nowak'), [['Jan Nowak', 'jan']]);
   await click('save');
   assert.deepEqual(b.access.grants, [{ subjectType: 'user', subjectId: 'u5', action: 'read', effect: 'allow' }]);
 });
@@ -474,10 +466,52 @@ test('an entry that is already there is said to be replaced before the button is
   await openScreen({ bucket: 'b', section: 'access' });
   await click('add');
   await choose('type', 'group');
-  role('subject').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'g1', label: 'radiologia' } }));
-  await quiet();
+  await find('subject', 'radio', 'radiologia');
   assert.match(said(), /Zastąpi wpis: Radiologia: czytanie, cały bucket/);
   assert.match(button('save').textContent, /Zmień dostęp/);
+});
+
+test('a new bucket is for the group that was found by name, and a name nobody chose stops it', async () => {
+  store = createStore({ groups: [{ id: 'g1', name: 'Zakład Radiologii', memberCount: 34 }] });
+  await openScreen({});
+  await click('new-bucket');
+  await type('name', 'cmc-dicom');
+  await type('group', 'radio');
+  await quiet();
+  assert.ok(button('create').hasAttribute('disabled'), 'typed, and not chosen');
+  assert.match(said(), /Wybierz grupę/);
+  assert.deepEqual(await find('group', 'radio', 'Zakład Radiologii'), [['Zakład Radiologii', 'grupa, 34 osoby']]);
+  await click('create');
+  assert.equal(store.asked('s3SpaceCreateRequest')[0].spec.groupId, 'g1');
+});
+
+test('who wrote a file stands beside it, and a file of before that was kept says nothing', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old', { by: null });
+  store.put('b', KEY, 'middle', { by: 'Jan Nowak' });
+  store.put('b', KEY, 'now');
+  await openScreen({ bucket: 'b', key: KEY });
+  assert.match(page(), /3 B, dziś, [\d:]+, Ewa Lis/);
+  assert.match(page(), /6 B, Jan Nowak/);
+  assert.match(page(), /3 B(?!,)/, 'and no name is made up');
+});
+
+test('old versions count toward the room, and a bucket that holds only them is not called empty', async () => {
+  store = createStore();
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', section: 'settings' });
+  assert.match(page(), /20 z 1000 B/);
+  assert.match(page(), /nie widać plików, ale zostały po nich stare wersje/);
+});
+
+test('an owner who does not administer the store sees the limit and the room of the bucket', async () => {
+  store = createStore({ admin: false, directory: false });
+  store.bucket('b');
+  store.put('b', KEY, 'one');
+  await openScreen({ bucket: 'b', section: 'settings' });
+  assert.match(page(), /10 z 1000 B/);
 });
 
 test('the bucket of the journal is not a place for files, and two keys of one name differ on the list', async () => {

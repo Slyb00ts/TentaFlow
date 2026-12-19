@@ -6,24 +6,19 @@
 // saved on top of it: nobody's work is lost (S3-7-KOMUNIKATY.md, `access_changed`).
 
 import { T, fmtList, folderPath, folderShown, isOddFolder, tailOf, twins } from '/js/modules/s3/format.js';
-import { brokenRules, errorText, localError, reasonCode } from '/js/modules/s3/errors.js';
-import { accessRows, changeAccess, changedRows, isPattern, organizationIn, rowsAt } from '/js/modules/s3/access-model.js';
+import { brokenRules, reasonCode } from '/js/modules/s3/errors.js';
+import { accessRows, changeAccess, changedRows, isPattern, rowsAt } from '/js/modules/s3/access-model.js';
 import { nowText } from '/js/modules/s3/rights.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { GO, btn, cancelBtn, chip, closeBtn, common, disclosure, emptyState, esc, fillTable, finds, goCell, hint, ico, input, loading, mark, metBox, openWindow, radios, seg, spacer, table, text } from '/js/modules/s3/ui.js';
+import { whoBox } from '/js/modules/s3/who-box.js';
 import { escapeAttr } from '/js/utils.js';
-import '/js/components/tf-combobox.js';
 
 const TYPES = ['user', 'group', 'key'];
 
 /** The programs of the store: their keys stand for them on the access list. */
 export const programsOf = (keys) => keys.filter((k) => k.kind === 'service' && k.status === 'active')
   .map((k) => ({ type: 'key', id: k.accessKeyId, login: k.accessKeyId, name: k.name })).sort((a, b) => a.name.localeCompare(b.name));
-
-/** People and groups as the server finds them for an owner of a bucket, in the shape of the directory's. */
-const subjectsOf = (found) => found.map((n) => ({ type: n.subjectType, id: n.subjectId, login: n.login, name: n.name, members: n.members, arn: n.arn }));
-const FIND_FROM = 2;
-const FIND_AFTER_MS = 250;
 
 const whoText = (r) => {
   if (r.kind === 'rule') return r.who.includes('*') ? T('who.everybody') : T('who.rule');
@@ -52,7 +47,7 @@ export function accessSection(ctx, view, first, page) {
   const readings = createReadings();
   let bucket = first;
   let access = null;
-  let people = { user: [], group: [], key: [], org: null, refused: true };
+  let programs = [];
   let rows = [];
   let query = '';
   let at = 1;
@@ -82,8 +77,8 @@ export function accessSection(ctx, view, first, page) {
     }), at);
   };
 
-  const load = () => readings.read(() => Promise.all([ctx.api.access(name), ctx.directory(), ctx.api.keys().catch(() => [])]), ([next, directory, keys]) => {
-    people = { user: directory.users, group: directory.groups, key: programsOf(keys), org: directory.org, refused: directory.refused };
+  const load = () => readings.read(() => Promise.all([ctx.api.access(name), ctx.api.keys().catch(() => [])]), ([next, keys]) => {
+    programs = programsOf(keys);
     access = next;
     rows = accessRows(next, name);
     draw();
@@ -98,12 +93,8 @@ export function accessSection(ctx, view, first, page) {
    * holds their list from then on, and the next press saves on top of it.
    */
   async function save(w, held, change) {
-    const asked = change(held.rows);
-    const needsOrg = asked.put?.folder && !asked.put.subject.arn;
-    const org = needsOrg ? organizationIn(held.access.policy) || people.org : null;
-    if (needsOrg && !org) throw localError('organization_unknown');
     try {
-      await ctx.api.slow('BucketAccessSet', { bucket: name, revision: held.access.revision, ...changeAccess(held.access, name, asked, org) });
+      await ctx.api.slow('BucketAccessSet', { bucket: name, revision: held.access.revision, ...changeAccess(held.access, name, change(held.rows)) });
       return true;
     } catch (err) {
       if (reasonCode(err) !== 'access_changed') throw err;
@@ -157,53 +148,12 @@ export function accessSection(ctx, view, first, page) {
 
   function openAdd() {
     const held = hold(access);
-    const types = ['user', 'group', ...(people.key.length || bucket.admin ? ['key'] : [])];
-    const doubled = twins(people.key.map((k) => k.name));
-    const found = createReadings();
+    const types = ['user', 'group', ...(programs.length || bucket.admin ? ['key'] : [])];
     const looked = createReadings();
     let type = types[0];
-    let picked = null;
-    let offered = [];
-    let timer = null;
-    // Who may not read the directory asks for a name; who may has the list at hand.
-    const asks = () => people.refused && type !== 'key';
-    const taken = (w, all = held.rows) => (picked ? rowsAt(all, picked, folderOf(w, type)) : []);
-    const about = (s) => (s.type === 'group' ? T('who.group_of', { n: Number(s.members) }) : s.type === 'key' ? (doubled.has(s.name) ? tailOf(s.id) : '') : s.login !== s.name ? s.login : '');
-    const offer = (w, list) => { offered = list; w.role('subject').options = list.map((s) => ({ value: s.id, label: s.name, description: about(s) })); };
+    let who = null;
+    const taken = (w, all = held.rows) => (who.picked ? rowsAt(all, who.picked, folderOf(w, type)) : []);
     const line = (w, message) => { w.role('now').textContent = message; };
-
-    const fill = (w) => {
-      picked = null;
-      clearTimeout(timer);
-      const box = w.role('subject');
-      box.value = '';
-      box.setAttribute('aria-label', T(`who.pick_${type}`));
-      box.setAttribute('placeholder', T(`who.pick_${type}`));
-      box.toggleAttribute('min-chars', false);
-      if (asks()) box.setAttribute('min-chars', String(FIND_FROM));
-      offer(w, asks() ? [] : people[type]);
-      line(w, asks() ? T('who.type_name', { n: FIND_FROM }) : people[type].length ? '' : T(`who.no_${type}`));
-      syncFields(w, type);
-      showTaken(w);
-    };
-    /** Looks for what was typed; only the answer to the last thing typed is offered. */
-    const look = (w, typed) => {
-      clearTimeout(timer);
-      if (typed.length < FIND_FROM) { offer(w, []); line(w, T('who.type_name', { n: FIND_FROM })); return; }
-      timer = setTimeout(async () => {
-        const of = type;
-        try {
-          await found.read(() => ctx.api.findSubjects(typed), ({ subjects, more }) => {
-            if (!w.open || picked || of !== type) return;
-            const fits = subjectsOf(subjects).filter((s) => s.type === type);
-            offer(w, fits);
-            line(w, fits.length ? '' : T(more ? 'who.longer' : 'who.not_found'));
-          });
-        } catch (err) {
-          if (w.open) line(w, errorText(err));
-        }
-      }, FIND_AFTER_MS);
-    };
     /** One person has one entry for one place: which one goes is said, and the button no longer says "add". */
     const showTaken = (w) => {
       const there = taken(w);
@@ -215,17 +165,16 @@ export function accessSection(ctx, view, first, page) {
       }
       w.sync();
     };
-    const say = async (w) => {
+    /** What the one just chosen may do already. */
+    const say = async (w, subject) => {
       line(w, '');
-      if (!picked) return;
-      const who = picked;
-      if (who.type === 'group') {
-        const has = held.rows.filter((r) => r.type === 'group' && r.subjectId === who.id);
+      if (subject.type === 'group') {
+        const has = held.rows.filter((r) => r.type === 'group' && r.subjectId === subject.id);
         if (has.length) line(w, T('access.now', { level: has.map((r) => (r.folder ? `${levelWords(r)} (${whereText(r)})` : levelWords(r))).join(', ') }));
         return;
       }
       // A help beside the choice, not a condition of it.
-      await looked.read(() => ctx.api.rights(name, who.type, who.id), (now) => { if (w.open && picked === who) line(w, now.usable ? nowText(now.rights) : T('access.not_usable')); }).catch(() => {});
+      await looked.read(() => ctx.api.rights(name, subject.type, subject.id), (now) => { if (w.open && who.picked === subject) line(w, now.usable ? nowText(now.rights) : T('access.not_usable')); }).catch(() => {});
     };
     openWindow({
       title: T('access.add'), subtitle: name, icon: 'users',
@@ -234,25 +183,23 @@ export function accessSection(ctx, view, first, page) {
       footer: cancelBtn() + btn(T('access.add_do'), { variant: 'primary', act: 'save', main: true }),
       wire(w) {
         const box = w.role('subject');
-        w.role('type').addEventListener('change', (e) => { e.stopPropagation(); type = e.detail.value; fill(w); });
-        box.addEventListener('change', (e) => {
-          picked = offered.find((s) => s.id === e.detail?.value) || null;
+        const start = () => {
+          for (const at of ['aria-label', 'placeholder']) box.setAttribute(at, T(`who.pick_${type}`));
+          who.start(type);
+          syncFields(w, type);
           showTaken(w);
-          say(w);
-        });
-        box.addEventListener('input', () => {
-          // Typing after a choice means the choice is no longer what the field says.
-          if (picked && box.value !== picked.name) { picked = null; line(w, ''); showTaken(w); }
-          if (!picked && asks()) look(w, box.value.trim());
-        });
-        fill(w);
+        };
+        who = whoBox(box, { api: ctx.api, programs, say: (message) => line(w, message), onPick(subject) { if (subject) say(w, subject); showTaken(w); } });
+        w.role('type').addEventListener('change', (e) => { e.stopPropagation(); type = e.detail.value; start(); });
+        start();
         wirePlace(w, () => type, () => showTaken(w));
       },
-      ready: (w) => Boolean(picked) && folderFits(w, type),
-      dirty: () => Boolean(picked),
-      onClosed: () => clearTimeout(timer),
+      ready: (w) => Boolean(who?.picked) && folderFits(w, type),
+      dirty: () => Boolean(who.picked),
+      onClosed: () => who.stop(),
       on: {
         async save(w) {
+          const { picked } = who;
           const put = { subject: picked, level: w.role('level').value, folder: folderOf(w, type) };
           if (await save(w, held, (all) => ({ remove: taken(w, all), put }))) await saved(w, T('access.added_done', { name: picked.name }));
           else showTaken(w);
@@ -265,7 +212,7 @@ export function accessSection(ctx, view, first, page) {
     const held = hold(access);
     const row = held.rows.find((r) => r.id === id);
     const { type } = row;
-    const subject = { type, id: row.subjectId, login: row.login || '', arn: row.arn || '', name: row.name };
+    const subject = { type, id: row.subjectId, login: row.login, arn: row.arn, name: row.name };
     const was = { level: row.level, folder: row.folder };
     const level = ['read', 'write', 'full', 'deny'].includes(row.level) ? row.level : '';
     const asked = (w) => ({ level: w.role('level').value, folder: folderOf(w, type) });
@@ -285,8 +232,8 @@ export function accessSection(ctx, view, first, page) {
       footer: (locked ? '' : btn(T('access.remove'), { variant: 'ghost', act: 'remove' })) + spacer + cancelBtn(locked ? common('close') : undefined) + (fixed || locked ? '' : btn(common('save'), { variant: 'primary', act: 'save', main: true })),
       wire(w) {
         syncFields(w, type);
-        // The whole bucket is written for somebody by their identity, a folder by their login.
-        if ((row.kind === 'folder' && !row.subjectId) || (row.kind === 'grant' && !subject.login && !subject.arn)) w.role('place').setAttribute('disabled', '');
+        // The whole bucket is written for somebody by their identity, a folder by their name in the policy.
+        if (!row.subjectId || !subject.arn) w.role('place').setAttribute('disabled', '');
         wirePlace(w, () => type, () => {
           const others = beside(w);
           w.role('takes').textContent = others.length ? T(moved(w) ? 'access.replaces' : 'access.beside', { row: others.map(rowText).join('; ') }) : '';

@@ -22514,7 +22514,6 @@
       "name_wrong": "De 3 a 63 caracteres: minúsculas sin acentos, cifras y guiones. Empieza y termina con una letra o una cifra.",
       "who": "Quién tiene acceso",
       "who_hint": "El grupo puede descargar, enviar, sustituir y eliminar archivos. Los programas los añades enseguida.",
-      "who_hint_admin": "Aquí solo un administrador de la plataforma ve los grupos. Puedes añadir accesos después en el bucket.",
       "only_me": "de momento solo yo",
       "node": "Nodo",
       "node_any": "elegir por mí",
@@ -22547,7 +22546,6 @@
       "below": "Es menos de lo que ya está en uso. El bucket dejará de aceptar archivos enseguida.",
       "wrong": "Escribe un número, por ejemplo 50 o 0,5.",
       "saved": "Límite cambiado.",
-      "untold": "Solo un administrador del almacén ve el límite.",
       "free": "En el nodo {name} quedan {size} libres."
     },
     "lock": {
@@ -22792,10 +22790,9 @@
       "pick_user": "Elige una persona",
       "pick_group": "Elige un grupo",
       "pick_key": "Elige un programa",
-      "no_user": "Todavía no hay personas.",
-      "no_group": "Todavía no hay grupos.",
       "no_key": "Ningún programa tiene clave todavía. Créala en la pestaña Claves.",
-      "type_name": "Escribe al menos {n} {n|carácter|caracteres} del nombre o del usuario.",
+      "type_user": "Escribe al menos {n} {n|carácter|caracteres} del nombre o del usuario.",
+      "type_group": "Escribe al menos {n} {n|carácter|caracteres} del nombre del grupo.",
       "longer": "Hay demasiados nombres para mostrarlos todos. Escribe más caracteres.",
       "not_found": "Nada coincide con este nombre."
     },
@@ -23100,7 +23097,6 @@
       "storage_refused": "El almacén no ha aceptado este archivo.",
       "file_gone": "Este archivo ya no se puede leer en el ordenador: ha cambiado o ha desaparecido. Elígelo de nuevo.",
       "unreachable_name": "Un navegador no puede descargar un archivo con ese nombre. Un programa sí, por ejemplo rclone.",
-      "organization_unknown": "No se sabe para qué organización guardar el acceso a la carpeta. Escríbelo en las reglas de acceso (JSON) o da acceso a todo el bucket.",
       "role": "No tienes permiso para esto en el Almacén de datos. Lo concede un administrador.",
       "role_read": "No tienes permiso de lectura en el Almacén de datos. Lo concede un administrador.",
       "role_write": "No tienes permiso de escritura en el Almacén de datos. Lo concede un administrador.",

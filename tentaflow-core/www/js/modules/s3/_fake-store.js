@@ -53,7 +53,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
   };
   const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
-  const infoOf = (b) => ({ name: b.name, homeNode: NODE, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10, objects: b.files.size }, objects: b.files.size, unreadable: b.broken });
+  const infoOf = (b) => ({ name: b.name, homeNode: NODE, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
@@ -78,13 +78,16 @@ export function createStore({ admin = true, directory = true, users = [], groups
     projectStudioProjectsListRequest: () => ({ projects: [] }),
     iamListUsersRequest: () => { if (!directory) throw refuse('role'); return { users: users.map((u) => ({ id: u.userId, ...u })) }; },
     iamListGroupsRequest: () => { if (!directory) throw refuse('role'); return { groups }; },
-    iamListOrganizationsRequest: () => ({ orgs: [{ orgId: ORG }] }),
     s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts: [{ nodeId: NODE, name: 'vm-s3-1', online: true, freeBytes: 5 * 1024 ** 3 }] }; },
     s3InstanceOverviewRequest: () => ({ addresses: [{ nodeId: NODE, name: 'vm-s3-1', url: 'https://s3.example:9000', running: true, region: 'us-east-1' }], pathStyle: true }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
-    s3SpaceTemplateListRequest: () => ({ templates: [] }),
+    s3SpaceTemplateListRequest: () => ({ templates: [{ id: 'other', quotaBytes: null }] }),
+    s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },
     s3BucketListRequest: () => ({ buckets: admin ? [...buckets.values()].map(infoOf) : [], away: [] }),
-    s3SharedBucketListRequest: () => ({ buckets: [...buckets.values()].map((b) => ({ ...infoOf(b), read: b.rights.read, write: b.rights.write, admin: null })), away: [], incomplete: false }),
+    s3SharedBucketListRequest: () => ({ buckets: [...buckets.values()].map((b) => {
+      const { quota, used, projectId, bytes, objects, ...shown } = infoOf(b);
+      return { ...shown, read: b.rights.read, write: b.rights.write, admin: b.rights.settings.allowed ? { quota, used, projectId } : null };
+    }), away: [], incomplete: false }),
     s3BucketRightsRequest: ({ bucket }) => { const b = readable(bucketOf(bucket)); return { usable: true, rights: Object.entries(b.rights).map(([action, r]) => ({ action, ...r })) }; },
     s3BucketConfigGetRequest: ({ bucket }) => ({ config: revised(bucketOf(bucket)) }),
     s3BucketSecurityGetRequest: () => ({ security: { encryption: 'none', policyIsPublic: false, effectivePublicAccessBlock: {} } }),
@@ -371,6 +374,18 @@ export async function type(name, text) {
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
   await quiet(2);
+}
+/** Looks for `text` in a field that finds people and groups and takes the one called `label`; answers what was offered. */
+export async function find(name, text, label) {
+  const box = role(name);
+  await type(name, text);
+  await quiet();
+  const offered = box.options.map((o) => [o.label, o.description]);
+  const at = box.options.findIndex((o) => o.label === label);
+  if (at < 0) throw new Error(`"${label}" is not offered in: ${JSON.stringify(offered)}`);
+  box.querySelectorAll('[role="option"]')[at].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  await quiet();
+  return offered;
 }
 /** Picks files to send, `{ name: content }`. */
 export async function send(files) {

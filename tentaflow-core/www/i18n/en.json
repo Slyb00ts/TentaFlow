@@ -22514,7 +22514,6 @@
       "name_wrong": "From 3 to 63 characters: lowercase letters, digits and hyphens. It starts and ends with a letter or a digit.",
       "who": "Who has access",
       "who_hint": "The group can download, send, replace and delete files. You will add programs in a moment.",
-      "who_hint_admin": "Only a platform administrator sees groups here. You can add access later in the bucket.",
       "only_me": "only me for now",
       "node": "Node",
       "node_any": "choose for me",
@@ -22547,7 +22546,6 @@
       "below": "This is less than is already used. The bucket will stop taking files at once.",
       "wrong": "Type a number, for example 50 or 0.5.",
       "saved": "Limit changed.",
-      "untold": "Only an administrator of the storage sees the limit.",
       "free": "Node {name} still has {size} of free space."
     },
     "lock": {
@@ -22792,10 +22790,9 @@
       "pick_user": "Choose a person",
       "pick_group": "Choose a group",
       "pick_key": "Choose a program",
-      "no_user": "There are no people yet.",
-      "no_group": "There are no groups yet.",
       "no_key": "No program has a key yet. Make one on the Keys tab.",
-      "type_name": "Type at least {n} {n|character|characters} of the name or login.",
+      "type_user": "Type at least {n} {n|character|characters} of the name or login.",
+      "type_group": "Type at least {n} {n|character|characters} of the group's name.",
       "longer": "There are too many names to show them all. Type more characters.",
       "not_found": "Nothing matches this name."
     },
@@ -23100,7 +23097,6 @@
       "storage_refused": "The storage did not take this file.",
       "file_gone": "This file can no longer be read from the computer: it changed or is gone. Pick it again.",
       "unreachable_name": "A browser cannot download a file with such a name. A program can, for example rclone.",
-      "organization_unknown": "It is not known for which organization to write the access to a folder. Write it in the access rules (JSON), or give access to the whole bucket.",
       "role": "You have no right to do this in Data storage. An administrator grants it.",
       "role_read": "You have no right to read in Data storage. An administrator grants it.",
       "role_write": "You have no right to write in Data storage. An administrator grants it.",

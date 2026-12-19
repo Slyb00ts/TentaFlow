@@ -22514,7 +22514,6 @@
       "name_wrong": "Od 3 do 63 znaków: małe litery bez polskich znaków, cyfry i myślniki. Na początku i na końcu litera albo cyfra.",
       "who": "Kto ma dostęp",
       "who_hint": "Grupa może pobierać, wysyłać, podmieniać i usuwać pliki. Programy dodasz za chwilę.",
-      "who_hint_admin": "Grupy widzi tu tylko administrator platformy. Dostęp dodasz potem w buckecie.",
       "only_me": "na razie tylko ja",
       "node": "Węzeł",
       "node_any": "wybierz za mnie",
@@ -22547,7 +22546,6 @@
       "below": "To mniej, niż jest już zajęte. Bucket od razu przestanie przyjmować pliki.",
       "wrong": "Wpisz liczbę, na przykład 50 albo 0,5.",
       "saved": "Limit zmieniony.",
-      "untold": "Limit widzi tylko administrator magazynu.",
       "free": "Na węźle {name} jest jeszcze {size} wolnego miejsca."
     },
     "lock": {
@@ -22792,10 +22790,9 @@
       "pick_user": "Wybierz osobę",
       "pick_group": "Wybierz grupę",
       "pick_key": "Wybierz program",
-      "no_user": "Nie ma jeszcze żadnych osób.",
-      "no_group": "Nie ma jeszcze żadnych grup.",
       "no_key": "Żaden program nie ma jeszcze klucza. Utworzysz go w zakładce Klucze.",
-      "type_name": "Wpisz co najmniej {n} {n|znak|znaki|znaków} nazwy albo loginu.",
+      "type_user": "Wpisz co najmniej {n} {n|znak|znaki|znaków} nazwy albo loginu.",
+      "type_group": "Wpisz co najmniej {n} {n|znak|znaki|znaków} nazwy grupy.",
       "longer": "Nazw jest za dużo, żeby pokazać wszystkie. Wpisz więcej znaków.",
       "not_found": "Nic nie pasuje do tej nazwy."
     },
@@ -23100,7 +23097,6 @@
       "storage_refused": "Magazyn nie przyjął tego pliku.",
       "file_gone": "Nie da się już odczytać tego pliku z komputera: zmienił się albo zniknął. Wybierz go jeszcze raz.",
       "unreachable_name": "Przeglądarka nie potrafi pobrać pliku o takiej nazwie. Pobierze go program, na przykład rclone.",
-      "organization_unknown": "Nie wiadomo, dla której organizacji zapisać dostęp do folderu. Zapisz go w regułach dostępu (JSON) albo daj dostęp do całego bucketu.",
       "role": "Nie masz do tego prawa w Magazynie danych. Nada je administrator.",
       "role_read": "Nie masz prawa do czytania w Magazynie danych. Nada je administrator.",
       "role_write": "Nie masz prawa do zapisu w Magazynie danych. Nada je administrator.",

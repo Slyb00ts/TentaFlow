@@ -64,7 +64,7 @@ export function filePage(ctx, view) {
       crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]),
         ...(isOld() ? [[name, { bucket: bucketName, key }], [T('file.version_from', { time: fmtTime(when) })]] : [[name]])],
       title: `${esc(name)}${e.deleted ? ` ${chip('neutral', T('file.deleted'))}` : isOld() ? ` ${chip('neutral', T('file.old_version'))}` : ''}`,
-      sub: esc(e.deleted ? fmtSize(e.size) : `${fmtSize(e.size)}, ${fmtWhen(when)}`),
+      sub: esc((e.deleted ? [fmtSize(e.size)] : [fmtSize(e.size), fmtWhen(when), e.byName]).filter(Boolean).join(', ')),
       actions,
     });
   }
@@ -98,7 +98,7 @@ export function filePage(ctx, view) {
     if (!old.length && !more) return '';
     return card('history', T('file.versions'), list(...old.map((v) => item({
       name: fmtWhenAmong(Number(v.modifiedAtMs), times),
-      sub: [fmtSize(v.size), guardText(guardOf(v)) || (v.removedAtMs ? T('file.gone_on', { day: fmtDay(Number(v.removedAtMs)) }) : '')].filter(Boolean).join(', '),
+      sub: [fmtSize(v.size), v.byName, guardText(guardOf(v)) || (v.removedAtMs ? T('file.gone_on', { day: fmtDay(Number(v.removedAtMs)) }) : '')].filter(Boolean).join(', '),
       href: ctx.href({ bucket: bucketName, key, version: v.versionId }),
     }))) + more);
   }

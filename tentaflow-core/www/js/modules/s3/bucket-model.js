@@ -13,9 +13,9 @@ export const kindText = (kind) => (KINDS.includes(kind) ? T(`kind.${kind}`) : ''
 
 const bytes = (v) => (v == null ? null : Number(v));
 
-/** `{ used, limit, share }`; `used` is `null` while the node that holds the bucket has not said. */
+/** `{ used, limit, share }`: `used` is what counts toward the limit, old versions too; `null` while the node of the bucket has not said. */
 export function roomOf(info) {
-  const used = bytes(info.bytes);
+  const used = bytes(info.used?.bytes);
   const limit = bytes(info.quota?.bytes);
   return { used, limit, share: used != null && limit ? used / limit : null };
 }

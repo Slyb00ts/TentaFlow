@@ -22514,7 +22514,6 @@
       "name_wrong": "3 bis 63 Zeichen: Kleinbuchstaben ohne Umlaute, Ziffern und Bindestriche. Am Anfang und am Ende ein Buchstabe oder eine Ziffer.",
       "who": "Wer Zugriff hat",
       "who_hint": "Die Gruppe kann Dateien herunterladen, senden, ersetzen und löschen. Programme fügen Sie gleich hinzu.",
-      "who_hint_admin": "Gruppen sieht hier nur ein Administrator der Plattform. Zugriff fügen Sie später im Bucket hinzu.",
       "only_me": "vorerst nur ich",
       "node": "Knoten",
       "node_any": "automatisch wählen",
@@ -22547,7 +22546,6 @@
       "below": "Das ist weniger, als bereits belegt ist. Der Bucket nimmt sofort keine Dateien mehr an.",
       "wrong": "Geben Sie eine Zahl ein, zum Beispiel 50 oder 0,5.",
       "saved": "Limit geändert.",
-      "untold": "Das Limit sieht nur ein Administrator des Speichers.",
       "free": "Auf dem Knoten {name} sind noch {size} frei."
     },
     "lock": {
@@ -22792,10 +22790,9 @@
       "pick_user": "Person wählen",
       "pick_group": "Gruppe wählen",
       "pick_key": "Programm wählen",
-      "no_user": "Es gibt noch keine Personen.",
-      "no_group": "Es gibt noch keine Gruppen.",
       "no_key": "Noch kein Programm hat einen Schlüssel. Legen Sie ihn unter Schlüssel an.",
-      "type_name": "Geben Sie mindestens {n} {n|Zeichen|Zeichen} des Namens oder der Anmeldung ein.",
+      "type_user": "Geben Sie mindestens {n} {n|Zeichen|Zeichen} des Namens oder der Anmeldung ein.",
+      "type_group": "Geben Sie mindestens {n} {n|Zeichen|Zeichen} des Gruppennamens ein.",
       "longer": "Es gibt zu viele Namen, um alle zu zeigen. Geben Sie mehr Zeichen ein.",
       "not_found": "Nichts passt zu diesem Namen."
     },
@@ -23100,7 +23097,6 @@
       "storage_refused": "Der Speicher hat diese Datei nicht angenommen.",
       "file_gone": "Diese Datei lässt sich nicht mehr vom Computer lesen: Sie wurde geändert oder ist weg. Wählen Sie sie noch einmal aus.",
       "unreachable_name": "Ein Browser kann eine Datei mit diesem Namen nicht herunterladen. Ein Programm kann es, zum Beispiel rclone.",
-      "organization_unknown": "Es ist nicht bekannt, für welche Organisation der Zugriff auf den Ordner gelten soll. Schreiben Sie ihn in die Zugriffsregeln (JSON) oder geben Sie Zugriff auf den ganzen Bucket.",
       "role": "Ihnen fehlt dafür das Recht im Datenspeicher. Ein Administrator erteilt es.",
       "role_read": "Ihnen fehlt das Leserecht im Datenspeicher. Ein Administrator erteilt es.",
       "role_write": "Ihnen fehlt das Schreibrecht im Datenspeicher. Ein Administrator erteilt es.",
