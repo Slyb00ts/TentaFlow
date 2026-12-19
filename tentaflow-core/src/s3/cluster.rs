@@ -305,17 +305,24 @@ impl Sender {
         Ok(())
     }
 
-    /// Passes a body on to its end.
+    /// Passes a body on to its end, or until the other end wants no more of it.
+    /// That has to be asked for beside the write: a write that waits for room
+    /// is not told when the connection as a whole had none at that moment
+    /// (noq 1.2), and would wait, with all it holds, until the connection ends.
     async fn body(&mut self, body: &mut Body) -> std::result::Result<(), Broken> {
+        let unwanted = self.stream.stopped();
+        tokio::pin!(unwanted);
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(|e| Broken::Source(e.to_string()))?;
             // HTTP trailers carry nothing of S3: checksums sent after the
             // data are part of the (aws-chunked) body.
             if let Ok(data) = frame.into_data() {
-                self.stream
-                    .write_chunk(data)
-                    .await
-                    .map_err(|e| Broken::Peer(e.to_string()))?;
+                let sent = tokio::select! {
+                    biased;
+                    sent = self.stream.write_chunk(data) => sent.map_err(|e| e.to_string()),
+                    _ = &mut unwanted => Err("it wants no more of the body".into()),
+                };
+                sent.map_err(Broken::Peer)?;
             }
         }
         self.finish();
@@ -1543,13 +1550,19 @@ mod tests {
     /// head of its answer, so does everybody after them, and short answers
     /// arrive whole, also when they are many: more than the room the long ones
     /// leave, so the home has to hear of what was given back. The places are
-    /// never more than the connection holds.
+    /// never more than the connection holds, and the home ends every answer
+    /// that was cut: one it kept would hold its stream until the connection
+    /// ends.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn answers_nobody_reads_never_keep_the_head_of_another_back() {
         let (_nodes, from, to) = pair().await;
+        let at_home = Arc::new(());
+        let running = at_home.clone();
         tokio::spawn(async move {
             while let Ok((send, recv)) = to.accept_bi().await {
+                let running = running.clone();
                 tokio::spawn(async move {
+                    let _running = running;
                     let (mut send, mut heads) = (Sender::new(send), Heads::new(recv));
                     let Ok(Ask::Request(head)) = heads.next::<Ask>().await else {
                         panic!("not a request");
@@ -1622,6 +1635,13 @@ mod tests {
             assert!(answers.last().unwrap().is_some());
             assert!(asked.elapsed() < 4000 * MS, "{:?}", asked.elapsed());
         }
+        // One of `at_home` is ours, one the accept loop's.
+        let still = || Arc::strong_count(&at_home) - 2;
+        let asked = Instant::now();
+        while still() > ANSWERS.per_line && asked.elapsed() < 5000 * MS {
+            tokio::time::sleep(50 * MS).await;
+        }
+        assert_eq!(still(), ANSWERS.per_line, "answers the home goes on with");
         let mut cut = 0;
         for answer in answers.into_iter().flatten() {
             cut += usize::from(!matches!(answer.into_body().frame().await, Some(Ok(_))));
