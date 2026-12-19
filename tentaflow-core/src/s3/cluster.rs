@@ -1238,6 +1238,90 @@ mod tests {
 
     const INSTANCE: &str = "s3-0000dddd";
 
+    /// Review S3-8-1 R-8: a request of another node takes the instance and its
+    /// place among the guests in one step. The test stops it between the two, by
+    /// holding the counter, and stops the instance then: the stop may not take
+    /// the instance away, or it would close the engine under a request it did
+    /// not count.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_cannot_pass_a_guest_that_is_not_counted_yet() {
+        use super::super::{guest, running, stop_locked, LIFECYCLE, RUNNING};
+        const INSTANCE: &str = "s3-0000ffff";
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db = Arc::new(crate::db::Db::from_connection(conn));
+        let dir = tempfile::tempdir().unwrap();
+        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        let settings = settings_in(dir.path(), "127.0.0.4:0");
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            &super::super::settings_key(&super::super::local_node_id()),
+            &serde_json::to_string(&settings).unwrap(),
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(super::super::start(&db, INSTANCE, &dir.path().join("data")).unwrap());
+
+        let run = running(INSTANCE).unwrap();
+        let moment = Duration::from_millis(400);
+        let (came, entering) = std::sync::mpsc::channel();
+        let counter = run.guests.count.borrow();
+        let entry = std::thread::spawn(move || {
+            came.send(()).unwrap();
+            guest(INSTANCE)
+        });
+        entering.recv().unwrap();
+        // It has the instance once it holds the list of them and waits there.
+        for _ in 0..10 {
+            if RUNNING.try_lock_for(moment).is_none() {
+                break;
+            }
+        }
+        let (came, stopping) = std::sync::mpsc::channel();
+        let stop = std::thread::spawn(move || {
+            let _one = LIFECYCLE.lock();
+            came.send(()).unwrap();
+            stop_locked(INSTANCE)
+        });
+        stopping.recv().unwrap();
+        std::thread::sleep(moment);
+        let taken = *run.shutdown.borrow();
+        drop(counter);
+        let visiting = entry.join().unwrap();
+        assert!(
+            !taken,
+            "the stop took the instance from a guest it had not counted"
+        );
+        let visiting = visiting.expect("the guest was first");
+        std::thread::sleep(moment);
+        assert!(!stop.is_finished(), "the stop did not wait for the guest");
+        assert!(
+            run.engine.work().is_ok(),
+            "the engine was closed under the guest"
+        );
+        drop(visiting);
+        tokio::task::spawn_blocking(move || stop.join().unwrap())
+            .await
+            .unwrap();
+        assert!(run.engine.work().is_err() && guest(INSTANCE).is_none());
+    }
+
+    fn settings_in(dir: &std::path::Path, bind: &str) -> tentaflow_protocol::s3::S3NodeSettings {
+        tentaflow_protocol::s3::S3NodeSettings {
+            volume_path: dir.join("volume").display().to_string(),
+            bind: bind.into(),
+            plain_bind: None,
+            region: "us-east-1".into(),
+            tls_cert_path: Some(dir.join("cert.pem").display().to_string()),
+            tls_key_path: Some(dir.join("key.pem").display().to_string()),
+            durability: "relaxed".into(),
+            access_log_retention_days: 30,
+            access_log_archive_days: 365,
+        }
+    }
+
     async fn endpoint(secret_key: iroh::SecretKey) -> IrohEndpoint {
         IrohEndpoint::bind(IrohConfig {
             secret_key,
@@ -1273,19 +1357,9 @@ mod tests {
         let security = Arc::new(MeshSecurity::new(db.clone(), cipher).unwrap());
         let dir = tempfile::tempdir().unwrap();
         crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
-        let settings = tentaflow_protocol::s3::S3NodeSettings {
-            volume_path: dir.path().join("volume").display().to_string(),
-            // Other tests give instances the IPv4 loopback, and two
-            // instances may not name one address.
-            bind: "[::1]:0".into(),
-            plain_bind: None,
-            region: "us-east-1".into(),
-            tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
-            tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
-            durability: "relaxed".into(),
-            access_log_retention_days: 30,
-            access_log_archive_days: 365,
-        };
+        // Other tests give instances the IPv4 loopback, and two instances may
+        // not name one address.
+        let settings = settings_in(dir.path(), "[::1]:0");
         repository::upsert_addon_config_value(
             &db,
             INSTANCE,
