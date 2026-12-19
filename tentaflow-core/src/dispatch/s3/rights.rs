@@ -464,6 +464,11 @@ pub(super) fn of_bucket(
                 "me" => user_id(ctx)?,
                 _ => subject_id,
             };
+            // Of a person outside the bucket's organization not even that
+            // the account exists is told (audit N7).
+            if user != user_id(ctx)? && !in_organization(ctx, &row.org_id, "user", user)? {
+                return Err(refuse("no_such_user", []));
+            }
             let usable = repository::get_user_account_by_id(&ctx.state.db, user)
                 .map_err(db_err)?
                 .ok_or_else(|| refuse("no_such_user", []))?

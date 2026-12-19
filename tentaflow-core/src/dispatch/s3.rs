@@ -1162,6 +1162,28 @@ fn check_grant(grant: &S3AclGrant) -> Result<(), ProtocolError> {
     Ok(())
 }
 
+/// Whether a right may name this person or group: a member of the bucket's
+/// organization, or a group with members in it (audit N7). Of anybody else
+/// nothing is told, not even whether the id is somebody's.
+fn in_organization(
+    ctx: &HandlerContext,
+    org_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<bool, ProtocolError> {
+    let db = &ctx.state.db;
+    Ok(match subject_type {
+        "user" => crate::services::org::repo::get_user_role_in_org(db, subject_id, org_id)
+            .map_err(|e| db_err(anyhow::anyhow!("{e}")))?
+            .is_some(),
+        "group" => repository::list_org_groups(db, org_id)
+            .map_err(db_err)?
+            .iter()
+            .any(|g| g.id == subject_id),
+        _ => true,
+    })
+}
+
 fn acl_set(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -1171,6 +1193,12 @@ fn acl_set(
     let row = require_bucket_admin(ctx, instance_id, bucket)?;
     check_grant(grant)?;
     let (stype, sid) = acl_subject(ctx, instance_id, &grant.subject_type, &grant.subject_id)?;
+    if !in_organization(ctx, &row.org_id, stype, &sid)? {
+        return Err(ProtocolError::bad_request(
+            "no such user or group in the bucket's organization",
+        )
+        .because("invalid", [("field", "subject_id")]));
+    }
     repository::resource_permissions::set_with_action(
         &ctx.state.db,
         repo::S3_BUCKET_ACL_TYPE,
@@ -4613,6 +4641,15 @@ mod tests {
         );
     }
 
+    /// A member of the callers' organization (`ctx`), without permissions.
+    fn member(state: &Arc<AppState>, name: &str) -> String {
+        let id = repository::create_user_account(&state.db, name, "$test$hash", name, "")
+            .expect("test user");
+        let role = "role-org-viewer";
+        crate::services::org::repo::add_membership(&state.db, "org-1", &id, role, &id).unwrap();
+        id
+    }
+
     pub(super) fn new_user(
         state: &Arc<AppState>,
         inst: &str,
@@ -4816,6 +4853,7 @@ mod tests {
         .unwrap();
         let c = ctx(&state, &admin, false);
         let block = Some(S3PublicAccessBlock::default());
+        let jan = member(&state, "jan");
         // Past the gate: the instance does not run here, the next check.
         assert_eq!(
             bucket_public_access_block_set(&c, &inst, "ours", block)
@@ -4825,7 +4863,7 @@ mod tests {
         );
         let grant = S3AclGrant {
             subject_type: "user".into(),
-            subject_id: "u-x".into(),
+            subject_id: jan,
             action: "read".into(),
             effect: "allow".into(),
         };
@@ -5327,6 +5365,7 @@ mod tests {
     fn an_acl_admin_administers_the_bucket_acl_in_the_console() {
         let (state, inst, _admin) = instance();
         let bob = new_user(&state, &inst, "s3-bob", &["s3.keys"]);
+        let jan = member(&state, "jan");
         let mut row = bucket_row(&inst, "data", "org-1");
         row.owner_id = "u-owner".into();
         repo::s3_bucket_insert(&state.db, &row, None, None).unwrap();
@@ -5338,7 +5377,7 @@ mod tests {
         };
         let c = ctx(&state, &bob, false);
         assert_eq!(
-            acl_set(&c, &inst, "data", &grant("u-x", "allow"))
+            acl_set(&c, &inst, "data", &grant(&jan, "allow"))
                 .unwrap_err()
                 .code,
             ProtocolErrorCode::PolicyDenied
@@ -5353,7 +5392,7 @@ mod tests {
             "allow",
         )
         .unwrap();
-        acl_set(&c, &inst, "data", &grant("u-x", "allow")).unwrap();
+        acl_set(&c, &inst, "data", &grant(&jan, "allow")).unwrap();
     }
 
     /// Audit S3-6-3 N23: a key that names another organization (a row

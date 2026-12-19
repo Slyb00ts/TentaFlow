@@ -809,7 +809,7 @@ pub(super) fn access_set(
         };
         if !before.rows.contains(&new) {
             check_grant(g).map_err(|_| invalid_at("grant", i))?;
-            if !subject_exists(ctx, &new)? {
+            if !in_organization(ctx, &row.org_id, &new.subject_type, &new.subject_id)? {
                 return Err(invalid_at("subject", i));
             }
         }
@@ -871,20 +871,5 @@ pub(super) fn access_set(
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
         access,
-    })
-}
-
-/// A right is given only to somebody who is there (a key was looked up when
-/// its identity was).
-fn subject_exists(ctx: &HandlerContext, r: &repo::AclRow) -> Result<bool, ProtocolError> {
-    let db = &ctx.state.db;
-    Ok(match r.subject_type.as_str() {
-        "user" => repository::get_user_account_by_id(db, &r.subject_id)
-            .map_err(db_err)?
-            .is_some(),
-        "group" => repository::get_group_by_id(db, &r.subject_id)
-            .map_err(db_err)?
-            .is_some(),
-        _ => true,
     })
 }

@@ -790,3 +790,71 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
         .unwrap()
         .is_some());
 }
+
+/// Audit N7: rights name people and groups of the bucket's organization
+/// only. Of an account of another organization nothing is told, not even
+/// that it exists: the answers are those for an id nobody has. Neither an
+/// entry nor a whole access list takes one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_another_organization_nothing_is_told_or_granted() {
+    let l = Live::start("others");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    l.bucket(B, &owner, false).await;
+    let admin = l.admin.clone();
+    let member = l.user("member", &["s3.read"]);
+    let db = &l.state.db;
+    let outsider =
+        repository::create_user_account(db, "outsider", "$test$hash", "Outsider", "").unwrap();
+    let theirs = repository::create_group(db, "obcy", "").unwrap();
+    repository::add_user_to_group(db, &theirs, &outsider).unwrap();
+    let ours = repository::create_group(db, "nasi", "").unwrap();
+    repository::add_user_to_group(db, &ours, &member).unwrap();
+
+    let rights = |id: &str| {
+        let asked = S3Payload::BucketRightsRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            subject_type: "user".into(),
+            subject_id: id.into(),
+        };
+        l.ask(&admin, asked)
+            .map_err(|e| (e.code, e.message, e.reason.map(|r| r.code)))
+    };
+    assert!(rights(&member).is_ok());
+    let nobody = rights("u-404").unwrap_err();
+    assert_eq!(nobody.2.as_deref(), Some("no_such_user"));
+    assert_eq!(rights(&outsider).unwrap_err(), nobody);
+
+    let grant = |kind: &str, id: &str| S3AclGrant {
+        subject_type: kind.into(),
+        subject_id: id.into(),
+        action: "read".into(),
+        effect: "allow".into(),
+    };
+    let acl = |kind: &str, id: &str| {
+        let asked = S3Payload::AclSetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            grant: grant(kind, id),
+        };
+        l.ask(&admin, asked)
+            .map_err(|e| (e.code, e.message, e.reason.map(|r| r.code)))
+    };
+    let unknown = acl("user", "u-404").unwrap_err();
+    assert_eq!(unknown.2.as_deref(), Some("invalid"));
+    for (kind, id) in [("user", outsider.as_str()), ("group", theirs.as_str())] {
+        assert_eq!(acl(kind, id).unwrap_err(), unknown, "{kind}");
+    }
+    acl("user", &member).unwrap();
+    acl("group", &ours).unwrap();
+
+    for (kind, id) in [("user", outsider.as_str()), ("group", theirs.as_str())] {
+        let mut access = l.access(&admin);
+        access.grants.push(grant(kind, id));
+        assert_eq!(why(l.save_access(&admin, &access)), "invalid", "{kind}");
+    }
+    let rows = repo::s3_acl_rows(&l.state.db, &l.inst, &l.row(B).bucket_id).unwrap();
+    assert!(rows
+        .iter()
+        .all(|r| r.subject_id != outsider && r.subject_id != theirs));
+}
