@@ -951,6 +951,37 @@ fn multi_org_donor_snapshot_is_rejected() {
 }
 
 #[test]
+fn the_default_organization_keeps_its_sync_policies_when_the_donor_has_another() {
+    let donor = new_pool();
+    let joiner = new_pool();
+    seed_org(&donor, "org-donor", "donor");
+    seed_org(&joiner, DEFAULT_ORG_ID, "default");
+    // What every start seeds: an organization without core policies of its own
+    // replicates by these.
+    let seeded = db::repository::ensure_default_core_sync_policies(&joiner).unwrap();
+    assert!(seeded > 0);
+
+    let snap = donor_snapshot(&donor, 1);
+    import(&joiner, &snap, "donor-node").unwrap();
+
+    let conn = joiner.read().unwrap();
+    let kept: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sync_policies WHERE org_id = ?1 AND addon_id = ?2",
+            params![
+                DEFAULT_ORG_ID,
+                crate::sync::core_registry::CORE_SYNC_ADDON_ID
+            ],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        kept as usize, seeded,
+        "the joiner replicates the donor's organization without waiting for its next start"
+    );
+}
+
+#[test]
 fn import_brings_donor_sync_nodes_keeps_local_node() {
     let donor = new_pool();
     let joiner = new_pool();
