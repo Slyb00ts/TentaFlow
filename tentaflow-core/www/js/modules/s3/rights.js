@@ -119,7 +119,8 @@ export function nowText(rights) {
   const runs = r.settings?.allowed === true;
   const all = runs && everywhere(r.read) && everywhere(r.write);
   const said = (level, reason) => { const why = groundText(reason); return T(why ? 'access.now_because' : 'access.now', { level, why }); };
-  if (all) return said(T('level.full'), r.settings.reason);
+  // The files are the greater part of it: without that reason the full rights would end.
+  if (all) return said(T('level.full'), r.write.reason);
   if (runs && !files.length) return said(T('level.settings_only'), r.settings.reason);
   const main = [r.write, r.read].find((x) => x?.allowed);
   // Rights to some folders only have no one reason; their absence elsewhere is not one.

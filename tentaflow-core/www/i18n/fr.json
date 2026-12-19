@@ -22758,7 +22758,7 @@
       "col_what": "Ce qui est permis",
       "col_where": "Où",
       "now": "Actuellement : {level}.",
-      "now_because": "Actuellement : {level}, car {why}.",
+      "now_because": "Actuellement : {level}. Motif : {why}.",
       "now_settings": "Peut aussi modifier les paramètres du bucket et les accès.",
       "not_usable": "Ne peut pas utiliser ce stockage pour l’instant : pas de droit dans l’application, ou compte désactivé.",
       "mixed": "Actuellement : {what}. Choisissez un des niveaux pour simplifier.",

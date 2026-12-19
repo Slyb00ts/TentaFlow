@@ -22758,7 +22758,7 @@
       "col_what": "What they can do",
       "col_where": "Where",
       "now": "Now: {level}.",
-      "now_because": "Now: {level}, because {why}.",
+      "now_because": "Now: {level}. Reason: {why}.",
       "now_settings": "Can also change the settings of the bucket and who has access.",
       "not_usable": "Cannot use this storage now: there is no right in the application, or the account is off.",
       "mixed": "Now: {what}. Choose one of the levels to make it simple.",

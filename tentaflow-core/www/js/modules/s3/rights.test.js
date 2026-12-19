@@ -65,7 +65,7 @@ test('who administers the store is not said to have the files too', () => {
   const mine = { reason: { code: 'acl', params: { via: 'own' } } };
   assert.equal(R.nowText([right('read', false), right('write', false), runs]), 'Teraz: zmiana ustawień i dostępu, bez plików, bo administruje magazynem danych.');
   assert.equal(R.nowText([right('read', true, mine), right('write', false), runs]), 'Teraz: czytanie, bo ma taki wpis na liście dostępu. Może też zmieniać ustawienia bucketu i dostęp.');
-  assert.equal(R.nowText([right('read', true, mine), right('write', true, mine), right('settings', true, mine)]), 'Teraz: pełne prawa, bo ma taki wpis na liście dostępu.');
+  assert.equal(R.nowText([right('read', true, mine), right('write', true, mine), runs]), 'Teraz: pełne prawa, bo ma taki wpis na liście dostępu.');
   assert.match(R.nowText([right('read', true, { ...mine, except: ['tajne/'] }), right('write', true, mine), runs]), /^Teraz: czytanie, oprócz folderu tajne; zapis, bo/);
 });
 
