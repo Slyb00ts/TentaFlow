@@ -433,6 +433,7 @@ fn hosts(ctx: &HandlerContext, instance_id: &str) -> Result<Vec<S3HostInfo>, Pro
             node_id,
             since_ms,
             free_bytes: None,
+            volume_encryption: None,
         })
         .collect())
 }
@@ -2645,15 +2646,70 @@ fn removed_instance_keys_purge_stop(
 fn host_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
     let mut hosts = hosts(ctx, instance_id)?;
+    // Another host asks only what this node alone can tell: its own volume.
+    if !ctx.origin.is_local() {
+        hosts.retain(|h| h.local);
+    }
     let online = hosts.iter().filter(|h| h.online);
     let free = free_space(instance_id, online.map(|h| h.node_id.clone()).collect())?;
+    let disks = disk_encryption(ctx, instance_id, &hosts)?;
     for h in &mut hosts {
         h.free_bytes = free.get(&h.node_id).copied();
+        h.volume_encryption = disks.get(&h.node_id).cloned();
     }
     Ok(S3Payload::HostListResponse {
         instance_id: instance_id.to_string(),
         hosts,
     })
+}
+
+/// How long a host is waited for to say whether its volume is encrypted.
+const DISK_ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the volume of each host that answers is encrypted: this node
+/// looks at its own, and asks the others the same question (console 04b:
+/// patient data goes to an encrypted volume). A host that does not answer
+/// in time is left out, never guessed.
+fn disk_encryption(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    hosts: &[S3HostInfo],
+) -> Result<BTreeMap<String, String>, ProtocolError> {
+    let mut out = BTreeMap::new();
+    if let Some(run) = app::running(instance_id) {
+        let volume = app::volume_crypt::detect(run.engine.volume().root());
+        out.insert(app::local_node_id(), volume.state.as_str().to_string());
+    }
+    let others: Vec<String> = hosts
+        .iter()
+        .filter(|h| h.online && !h.local)
+        .map(|h| h.node_id.clone())
+        .collect();
+    if !ctx.origin.is_local() || others.is_empty() {
+        return Ok(out);
+    }
+    let question = MessageBody::S3Body(S3Payload::HostListRequest {
+        instance_id: instance_id.to_string(),
+    });
+    let body = tentaflow_protocol::cbor::encode(&question)
+        .map_err(|e| ProtocolError::internal(format!("message body encode failed: {e}")))?;
+    let asked = others.iter().map(|node| {
+        let ask = super::app_route::forward_to_node(ctx, node, body.clone());
+        tokio::time::timeout(DISK_ASK_LIMIT, ask)
+    });
+    // The limit needs the runtime from the start.
+    let answers = block_on(async { futures::future::join_all(asked).await })?;
+    for (node, answer) in others.into_iter().zip(answers) {
+        let Ok(Ok(MessageBody::S3Body(S3Payload::HostListResponse { hosts, .. }))) = answer else {
+            tracing::info!(peer = %node, "s3: no word about the volume of this host");
+            continue;
+        };
+        let told = hosts.into_iter().find(|h| h.local && h.node_id == node);
+        if let Some(state) = told.and_then(|h| h.volume_encryption) {
+            out.insert(node, state);
+        }
+    }
+    Ok(out)
 }
 
 /// The free space of these nodes, without those that do not say. A host

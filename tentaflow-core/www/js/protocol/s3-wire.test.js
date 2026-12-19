@@ -115,3 +115,12 @@ test('no S3 request of the codec is left out of the check above', { skip }, () =
   const known = Object.keys(codec.encode).filter((k) => /^s3[A-Z]/.test(k)).sort();
   assert.deepEqual(known, Object.keys(REQUESTS).sort());
 });
+
+// "Nowy bucket" names the disk of each node: the answer about hosts carries it
+// to the page in camelCase, and an older node that does not say it gives null.
+test('the hosts tell the page whether their disks are encrypted', { skip }, () => {
+  const host = { node_id: 'n1', since_ms: 0, local: true, online: true, free_bytes: 5, volume_encryption: 'encrypted' };
+  const body = wasm.encodeBody('S3Body', 'HostListResponse', JSON.stringify({ instance_id: instanceId, hosts: [host, { ...host, node_id: 'n2', local: false, volume_encryption: null }] }));
+  const { hosts } = wasm.decodeMessageBody(body);
+  assert.deepEqual(hosts.map((h) => [h.nodeId, h.freeBytes, h.volumeEncryption]), [['n1', 5, 'encrypted'], ['n2', 5, null]]);
+});

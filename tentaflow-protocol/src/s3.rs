@@ -417,6 +417,12 @@ pub struct S3HostInfo {
     /// `HostListRequest`; `None` = it did not say.
     #[serde(default)]
     pub free_bytes: Option<u64>,
+    /// Whether the volume it keeps buckets on is encrypted, as
+    /// `S3BucketSecurity::volume_encryption` says it (`encrypted`,
+    /// `not_encrypted`, `unknown`), in the answer to `HostListRequest`;
+    /// `None` = it did not say. A new bucket for patient data is placed by it.
+    #[serde(default)]
+    pub volume_encryption: Option<String>,
 }
 
 /// A key or bucket of the instance recorded for another organization than

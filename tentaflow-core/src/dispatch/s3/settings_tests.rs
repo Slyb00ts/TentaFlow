@@ -790,3 +790,29 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
         .unwrap()
         .is_some());
 }
+
+/// The list of hosts says whether the volume of each is encrypted, so that
+/// patient data can be placed on one that is: this node's as it is found,
+/// nothing for a host that does not answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_hosts_say_whether_their_disks_are_encrypted() {
+    let l = Live::start("disks");
+    let admin = l.admin.clone();
+    super::tests::host(&l.state, &l.inst, "node-x");
+    let asked = l.ask(
+        &admin,
+        S3Payload::HostListRequest {
+            instance_id: l.inst.clone(),
+        },
+    );
+    let S3Payload::HostListResponse { hosts, .. } = asked.unwrap() else {
+        panic!()
+    };
+    let disk = |local: bool| {
+        let host = hosts.iter().find(|h| h.local == local).unwrap();
+        host.volume_encryption.clone()
+    };
+    let here = crate::s3::volume_crypt::detect(l.run().engine.volume().root());
+    assert_eq!(disk(true).as_deref(), Some(here.state.as_str()));
+    assert_eq!(disk(false), None, "a host that does not answer says nothing");
+}
