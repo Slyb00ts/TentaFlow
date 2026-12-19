@@ -71,6 +71,11 @@ pub fn tls_config(
 /// signature. Bytes that come one at a time do not prolong it.
 const UNSIGNED_BODY_WAIT: Duration = Duration::from_secs(10);
 
+/// How long a GET or HEAD whose head does not say that it has no body (a
+/// chunked one, or HTTP/2 without the end of the stream on the head) has to
+/// show that its body is empty.
+const EMPTY_BODY_WAIT: Duration = Duration::from_secs(10);
+
 pub struct ServerOptions {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// Time allowed to receive request headers (slowloris guard).
@@ -151,6 +156,9 @@ impl GuardedService {
         mut req: http::Request<s3s::Body>,
     ) -> std::result::Result<HttpResponse, HttpError> {
         if let Some((code, why)) = refused_at_the_door(&req) {
+            return error_response(code, why);
+        }
+        if let Some((code, why)) = without_body(&mut req).await {
             return error_response(code, why);
         }
         let request_id = new_request_id();
@@ -245,12 +253,15 @@ impl GuardedService {
     /// final: the name does exist, only the other node has not heard yet.
     pub async fn serve_forwarded(
         self,
-        req: http::Request<s3s::Body>,
+        mut req: http::Request<s3s::Body>,
         request_id: &str,
         from: String,
         bucket_id: Option<String>,
     ) -> std::result::Result<std::result::Result<HttpResponse, HttpError>, NotHome> {
         if let Some((code, why)) = refused_at_the_door(&req) {
+            return Ok(error_response(code, why));
+        }
+        if let Some((code, why)) = without_body(&mut req).await {
             return Ok(error_response(code, why));
         }
         let Some(bucket) = path_bucket(req.uri()) else {
@@ -393,8 +404,10 @@ impl Seen {
 /// - the upload of a browser's form. Its signature is inside the body, so up
 ///   to 20 MiB would be read for anybody, and s3s checks its rights for the
 ///   bucket only, not for the key (audit S3-8-1-3 A2, A3);
-/// - a GET or HEAD with a body. None of them has one, and the node that passes
-///   a request with a body on reads its answer whole (audit N1).
+/// - a GET or HEAD that says it has a body: a length other than 0. None of
+///   them has one, and the node that passes a request with a body on reads
+///   its answer whole (audit N1). One whose body may still be empty is left
+///   to [`without_body`].
 fn refused_at_the_door<B: hyper::body::Body>(
     req: &http::Request<B>,
 ) -> Option<(s3s::S3ErrorCode, &'static str)> {
@@ -418,11 +431,8 @@ fn refused_at_the_door<B: hyper::body::Body>(
             "Only one way of signing a request is allowed.",
         ));
     }
-    if matches!(*req.method(), http::Method::GET | http::Method::HEAD) && carries_body(req) {
-        return Some((
-            s3s::S3ErrorCode::InvalidRequest,
-            "A GET or HEAD request carries no body.",
-        ));
+    if is_get_or_head(req) && says_it_has_a_body(req.headers()) {
+        return Some((s3s::S3ErrorCode::InvalidRequest, NO_BODY));
     }
     form.then_some((
         s3s::S3ErrorCode::NotImplemented,
@@ -432,16 +442,50 @@ fn refused_at_the_door<B: hyper::body::Body>(
 
 const FORM: &[u8] = b"multipart/form-data";
 
-/// The request has a body, or says it has one: a length other than 0 (one
-/// that cannot be read included), or any transfer coding.
-fn carries_body<B: hyper::body::Body>(req: &http::Request<B>) -> bool {
-    let h = req.headers();
+const NO_BODY: &str = "A GET or HEAD request carries no body.";
+
+fn is_get_or_head<B>(req: &http::Request<B>) -> bool {
+    matches!(*req.method(), http::Method::GET | http::Method::HEAD)
+}
+
+/// The head gives the request a length other than 0, or one that cannot be
+/// read. A transfer coding says nothing yet: an empty chunked body is no
+/// body, as for AWS.
+fn says_it_has_a_body(h: &http::HeaderMap) -> bool {
     let length = |v: &http::HeaderValue| v.to_str().ok()?.trim().parse::<u64>().ok();
-    !req.body().is_end_stream()
-        || h.contains_key(http::header::TRANSFER_ENCODING)
-        || h.get_all(http::header::CONTENT_LENGTH)
-            .iter()
-            .any(|v| length(v) != Some(0))
+    h.get_all(http::header::CONTENT_LENGTH)
+        .iter()
+        .any(|v| length(v) != Some(0))
+}
+
+/// A GET or HEAD whose body has not ended with its head is read until it
+/// does, within [`EMPTY_BODY_WAIT`]: one that ends without data is served
+/// as having none, one that brings data is refused at its first piece, and
+/// so is one that does not end in time (audit N1).
+async fn without_body(
+    req: &mut http::Request<s3s::Body>,
+) -> Option<(s3s::S3ErrorCode, &'static str)> {
+    use http_body_util::BodyExt;
+    if !is_get_or_head(req) || hyper::body::Body::is_end_stream(req.body()) {
+        return None;
+    }
+    let body = req.body_mut();
+    let empty = tokio::time::timeout(EMPTY_BODY_WAIT, async {
+        while let Some(frame) = body.frame().await {
+            match frame.map(hyper::body::Frame::into_data) {
+                Ok(Ok(data)) if !data.is_empty() => return false,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        true
+    })
+    .await;
+    if !matches!(empty, Ok(true)) {
+        return Some((s3s::S3ErrorCode::InvalidRequest, NO_BODY));
+    }
+    *req.body_mut() = s3s::Body::empty();
+    None
 }
 
 fn new_request_id() -> String {
@@ -1208,21 +1252,31 @@ mod tests {
         engine.close();
     }
 
-    /// Audit N1: a GET or HEAD with a body, or that says it has one, is
-    /// refused on the node that takes it and on the one it was passed on to,
-    /// without a byte of the body. One without a body is served.
+    /// Audit N1: a GET or HEAD that says it has a body is refused on the
+    /// node that takes it and on the one it was passed on to, without a byte
+    /// of the body, and one whose body brings data after its first piece of
+    /// it. One whose body is empty, chunked or not, is served, as by AWS.
     #[tokio::test]
     async fn a_get_or_head_with_a_body_is_refused_unread() {
         let vol = Volume::new().await;
         let engine = vol.open().unwrap();
+        let data: &[&'static [u8]] = &[b"y", b"x"];
+        // The length, a chunked body, its pieces, and for a refused request
+        // how often its body may be asked for a piece.
+        let cases: [(Option<&str>, bool, Option<&[&'static [u8]]>, Option<usize>); 10] = [
+            (Some("1"), false, Some(&[b"x"]), Some(0)),
+            (Some("x"), false, None, Some(0)),
+            (Some("1"), true, Some(&[]), Some(0)),
+            (Some("0"), false, Some(data), Some(2)),
+            (None, true, Some(data), Some(2)),
+            (None, false, Some(data), Some(2)),
+            (None, true, Some(&[]), None),
+            (None, true, Some(&[b""]), None),
+            (Some("0"), false, None, None),
+            (None, true, None, None),
+        ];
         for method in ["GET", "HEAD"] {
-            for (length, chunked, body) in [
-                (Some("1"), false, true),
-                (Some("0"), false, true),
-                (Some("x"), false, false),
-                (None, true, false),
-                (None, false, true),
-            ] {
+            for (length, chunked, pieces, refused) in cases {
                 for passed_on in [false, true] {
                     let mut request = signed(method, "/box/k", "");
                     let h = request.headers_mut();
@@ -1233,8 +1287,10 @@ mod tests {
                     if chunked {
                         h.insert("transfer-encoding", "chunked".parse().unwrap());
                     }
-                    let (slow, asked) = Slow::body(vec![b"x"], Duration::from_millis(1));
-                    if body {
+                    let pieces = pieces.map(<[_]>::to_vec);
+                    let (slow, asked) =
+                        Slow::body(pieces.clone().unwrap_or_default(), Duration::from_millis(1));
+                    if pieces.is_some() {
                         *request.body_mut() = slow;
                     }
                     let answer = if passed_on {
@@ -1246,17 +1302,48 @@ mod tests {
                         front(&engine).serve(request).await
                     };
                     let (got, text) = read(answer.ok().unwrap()).await;
-                    let case = format!("{method} {length:?} {chunked} {body} {passed_on}");
-                    assert_eq!(
-                        (got, text.contains("InvalidRequest")),
-                        (400, true),
-                        "{case}: {text}"
-                    );
-                    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "{case}");
+                    let case = format!("{method} {length:?} {chunked} {pieces:?} {passed_on}");
+                    let asked = asked.load(std::sync::atomic::Ordering::SeqCst);
+                    match refused {
+                        Some(most) => {
+                            assert_eq!(
+                                (got, text.contains("InvalidRequest")),
+                                (400, true),
+                                "{case}: {text}"
+                            );
+                            assert!(asked <= most, "{case}: asked {asked} times");
+                        }
+                        None => assert_eq!(got, 404, "{case}: {text}"),
+                    }
                 }
             }
             assert_eq!(ask(&engine, method, "/box/k", "").await.0, 404, "{method}");
         }
+        engine.close();
+    }
+
+    /// Audit N1: a GET or HEAD whose body does not end is refused after a
+    /// while, even when the pieces it sends are empty.
+    #[tokio::test]
+    async fn a_get_whose_body_does_not_end_is_refused_in_time() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        tokio::time::pause();
+        let began = tokio::time::Instant::now();
+        let mut request = signed("GET", "/box/k", "");
+        request.headers_mut().remove("content-length");
+        let empty: &'static [u8] = b"";
+        let (slow, _) = Slow::body(vec![empty; 1000], Duration::from_secs(1));
+        *request.body_mut() = slow;
+        let (got, text) = read(front(&engine).serve(request).await.ok().unwrap()).await;
+        assert_eq!(
+            (got, text.contains("InvalidRequest")),
+            (400, true),
+            "{text}"
+        );
+        let took = began.elapsed();
+        let within = EMPTY_BODY_WAIT..EMPTY_BODY_WAIT + Duration::from_secs(1);
+        assert!(within.contains(&took), "{took:?}");
         engine.close();
     }
 
