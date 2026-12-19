@@ -858,3 +858,42 @@ async fn of_another_organization_nothing_is_told_or_granted() {
         .iter()
         .all(|r| r.subject_id != outsider && r.subject_id != theirs));
 }
+
+/// Audit N8: SSE-S3 is switched off by an administrator of the bucket's own
+/// organization; an ACL on a bucket of another one is not enough.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn encryption_is_switched_off_only_in_the_callers_organization() {
+    let l = Live::start("sse-off");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    l.bucket(B, &owner, false).await;
+    l.grant(&l.admin, "s3.keys");
+    l.acl(B, ("user", &l.admin), "admin", "allow");
+    let move_to = |org: &str| {
+        let conn = l.state.db.write().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+             VALUES (?1, ?1, ?1, datetime('now'))",
+            [org],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE s3_buckets SET org_id = ?1 WHERE instance_id = ?2 AND bucket = ?3",
+            rusqlite::params![org, l.inst, B],
+        )
+        .unwrap();
+    };
+    let admin = super::tests::ctx(&l.state, &l.admin, true);
+    let off = || {
+        let asked = S3Payload::BucketEncryptionSetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            mode: "none".into(),
+        };
+        super::tests::send(&admin, asked)
+    };
+    move_to("org-2");
+    assert_eq!(why(off()), "not_administrator");
+    assert!(l.audit("s3.bucket.encryption").is_empty());
+    move_to("org-1");
+    off().unwrap();
+}

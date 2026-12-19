@@ -1815,7 +1815,11 @@ fn bucket_encryption_set(
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let row = match row {
         Some(row) => row,
-        None => instance_bucket_here(ctx, instance_id, bucket)?,
+        None => {
+            let row = instance_bucket_here(ctx, instance_id, bucket)?;
+            of_own_organization(ctx, &row)?;
+            row
+        }
     };
     let principal = caller_principal(ctx)?;
     on_bucket(
@@ -1828,6 +1832,20 @@ fn bucket_encryption_set(
         bucket: bucket.to_string(),
         security: bucket_security_of(&run, &row)?,
     })
+}
+
+/// SSE-S3 is switched off only for a bucket of the caller's own organization:
+/// an ACL on a bucket of another one does not make an administrator of the
+/// instance one who may lower its protection (audit N8).
+fn of_own_organization(ctx: &HandlerContext, row: &repo::DbS3Bucket) -> Result<(), ProtocolError> {
+    if row.org_id == org_of(ctx)? {
+        return Ok(());
+    }
+    Err(ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        "only an administrator of the bucket's organization may switch its encryption off",
+    )
+    .because("not_administrator", NO_PARAMS))
 }
 
 /// Only `s3.admin`: the policy administrators who may always repair a
@@ -2930,7 +2948,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
     match payload {
         P::BucketEncryptionSetRequest { mode, .. } if mode == "none" => {
             super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
-            require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
+            of_own_organization(ctx, &require_bucket_admin(ctx, instance_id, bucket)?)
         }
         P::AclSetRequest { .. }
         | P::AclClearRequest { .. }
