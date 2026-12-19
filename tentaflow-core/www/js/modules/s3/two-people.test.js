@@ -1,0 +1,470 @@
+// ===== File: modules/s3/two-people.test.js - whole screens while somebody else changes the same bucket =====
+//
+// One test for each finding of the review (PRZEGLAD-S3-7-KONSOLA-A.md) that a
+// person would meet on a screen; B15 and the rest of B1 are in `transfers.test.js`.
+
+import { test, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { button, choose, click, closeScreen, createStore, go, openRow, openScreen, opened, page, person, quiet, refresh, right, role, said, send, toasts, top, type } from './_fake-store.js';
+
+const KEY = 'raporty/wynik.txt';
+const ARN = (login, kind = 'user') => `arn:aws:iam::org-1:${kind}/${login}`;
+// Told as yes or no: a failed assertion would print the whole document with a button.
+const has = (act) => Boolean(button(act));
+const rule = (o) => ({ id: 'r', enabled: true, prefix: '', tags: [], ...o });
+let store;
+beforeEach(() => { store = createStore(); });
+after(closeScreen);
+
+test('B1: a name taken while a file was on its way is asked about, with whose file it is', async () => {
+  store.bucket('b');
+  await openScreen({ bucket: 'b', prefix: 'raporty/' });
+  assert.match(page(), /Nie ma tu jeszcze plików/);
+  const release = store.holdBytes();
+  await send({ 'wynik.txt': 'mine' });
+  const meanwhile = page();
+  store.put('b', KEY, 'theirs, longer');
+  await release();
+  assert.equal(store.files('b', KEY)[0].by, 'Ewa Lis');
+  assert.match(page(), /Taki plik już tu jest \(Ewa Lis, dziś, [\d:]+, 14 B\)\. Pojawił się, gdy Twój był wysyłany\. Gdy go podmienisz, zniknie na stałe\./);
+  store.put('b', KEY, 'theirs again');
+  await click('send-go');
+  assert.equal(store.files('b', KEY)[0].size, 12, 'agreed to one file, not to the next');
+  await click('send-go');
+  assert.equal(store.files('b', KEY)[0].by, 'Anna');
+  assert.doesNotMatch(meanwhile, /Nie ma tu jeszcze plików/, 'no invitation while the first file is being sent');
+  assert.match(meanwhile, /Przerwij/);
+});
+
+test('B1: somebody who may only write does not replace a file they cannot see', async () => {
+  store.bucket('b', { rights: { read: right(false), settings: right(false) } });
+  store.put('b', 'plan.txt', 'theirs');
+  await openScreen({ bucket: 'b' });
+  await send({ 'plan.txt': 'mine' });
+  assert.equal(store.files('b', 'plan.txt')[0].by, 'Ewa Lis');
+  assert.match(page(), /Ta nazwa jest już zajęta/);
+  assert.equal(has('send-go'), false);
+  await click('send-cancel');
+});
+
+test('B2: deleting a file somebody has replaced meanwhile deletes nothing and shows the new one', async () => {
+  store.bucket('b');
+  store.put('b', KEY, 'mine');
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('remove');
+  await type('retype', 'wynik.txt');
+  store.put('b', KEY, 'theirs, longer');
+  await click('delete');
+  assert.equal(store.files('b', KEY)[0]?.size, 14, 'their file is there');
+  assert.equal(Boolean(top()), false);
+  assert.match(page(), /Ktoś podmienił albo usunął ten plik/);
+  assert.match(page(), /14 B/);
+  await click('remove');
+  await type('retype', 'wynik.txt');
+  await click('delete');
+  assert.equal(store.files('b', KEY).length, 0, 'the file that is shown goes');
+});
+
+test('B3: a deletion for good takes only the versions that were shown', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'one');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('purge');
+  assert.match(said(), /Zniknie na stałe/);
+  await type('retype', 'wynik.txt');
+  store.put('b', KEY, 'sent meanwhile');
+  await click('purge');
+  assert.equal(store.files('b', KEY).length, 3, 'nothing went');
+  assert.match(said(), /Wersje tego pliku zmieniły się/);
+  assert.match(said(), /Zniknie razem z poprzednią wersją/);
+  assert.ok(button('purge').hasAttribute('disabled'), 'the new state is agreed to anew');
+  await type('retype', 'wynik.txt');
+  await click('purge');
+  assert.equal(store.files('b', KEY).length, 0);
+});
+
+test('B4: the end of a deletion for good says what really went and what stayed', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'held', { hold: true });
+  store.put('b', KEY, 'free');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('purge');
+  assert.match(said(), /1 wersja zostanie, bo jest blokada prawna/);
+  await type('retype', 'wynik.txt');
+  await click('purge');
+  assert.deepEqual(toasts, [], 'nobody says that the file is gone');
+  assert.match(page(), /zniknęła na stałe 1 wersja\. 1 wersja została, bo jest blokada prawna/);
+
+  await click('purge');
+  assert.match(said(), /Teraz nic nie zniknie/);
+  await type('retype', 'wynik.txt');
+  assert.ok(button('purge').hasAttribute('disabled'), 'there is nothing to agree to');
+});
+
+test('B4: one version taken away is not the whole file', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  const old = store.put('b', KEY, 'one');
+  store.put('b', KEY, 'two');
+  await openScreen({ bucket: 'b', key: KEY, version: old.versionId });
+  assert.match(page(), /Usuń tę wersję/);
+  await click('remove');
+  await type('retype', 'wynik.txt');
+  await click('purge');
+  assert.equal(store.files('b', KEY).length, 1);
+  assert.deepEqual(toasts, ['Jedna wersja pliku wynik.txt usunięta na stałe.']);
+});
+
+test('B4: a long deletion for good is followed to its end, and one that was lost is not called done', async () => {
+  for (const lost of [false, true]) {
+    store = createStore();
+    store.bucket('b', { versioning: 'enabled' });
+    store.put('b', KEY, 'held', { hold: true });
+    store.put('b', KEY, 'free');
+    store.slowPurge = lost ? 'forgotten' : true;
+    store.mark('b', KEY);
+    await openScreen({ bucket: 'b', key: KEY });
+    await click('purge');
+    await type('retype', 'wynik.txt');
+    const late = store.hold('s3ObjectPurgeStatusRequest');
+    await click('purge');
+    assert.match(said(), /Usuwanie pliku wynik\.txt trwa/);
+    await late.release();
+    if (lost) {
+      assert.match(said(), /Nie wiadomo, jak skończyło się/);
+      await click('cancel');
+    }
+    await quiet(20);
+    assert.match(page(), lost ? /Nie wiadomo, jak skończyło się usuwanie pliku wynik\.txt/ : /zniknęła na stałe 1 wersja\. 1 wersja została, bo jest blokada prawna/);
+    assert.deepEqual(toasts, []);
+  }
+});
+
+test('B5: a link and a download lead to the version on the screen', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  const seen = store.put('b', KEY, 'one');
+  await openScreen({ bucket: 'b', key: KEY });
+  store.put('b', KEY, 'two');
+  await click('download');
+  assert.match(opened.at(-1), new RegExp(`versionId=${seen.versionId}$`));
+  await click('link');
+  assert.match(role('link').value, new RegExp(`versionId=${seen.versionId}$`));
+  assert.match(said(), /Link prowadzi do tej wersji pliku/);
+});
+
+test('B5: where no versions are kept the link says what it leads to', async () => {
+  store.bucket('b');
+  store.put('b', KEY, 'one');
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('link');
+  assert.doesNotMatch(role('link').value, /versionId/);
+  assert.match(said(), /Gdy ktoś podmieni ten plik, link poprowadzi do nowego/);
+});
+
+test('B6: labels made for one file are never put on the next one', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'one', { tags: [{ name: 'stan', value: 'nowy' }] });
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('tags');
+  await type('tag-value', 'sprawdzony');
+  store.put('b', KEY, 'two', { tags: [{ name: 'autor', value: 'ewa' }] });
+  await refresh();
+  await click('save');
+  assert.deepEqual(store.files('b', KEY).map((v) => v.tags), [[{ name: 'autor', value: 'ewa' }], [{ name: 'stan', value: 'nowy' }]]);
+  assert.match(said(), /Ktoś podmienił albo usunął ten plik/);
+});
+
+test('B6: labels somebody else has saved are shown before mine replace them', async () => {
+  store.bucket('b');
+  store.put('b', KEY, 'one', { tags: [{ name: 'stan', value: 'nowy' }] });
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('tags');
+  await type('tag-value', 'sprawdzony');
+  store.files('b', KEY)[0].tags = [{ name: 'stan', value: 'odrzucony' }];
+  await click('save');
+  assert.equal(store.files('b', KEY)[0].tags[0].value, 'odrzucony');
+  assert.match(said(), /stan: odrzucony/);
+  await click('save');
+  assert.equal(store.files('b', KEY)[0].tags[0].value, 'sprawdzony');
+});
+
+const group = (level) => ['read', 'write', 'admin'].slice(0, level).map((action) => ({ subjectType: 'group', subjectId: 'g1', action, effect: 'allow' }));
+const names = [{ subjectType: 'group', subjectId: 'g1', name: 'Radiologia', login: 'radiologia', members: 3, arn: ARN('radiologia', 'group'), inPolicy: [] }];
+
+test('B7: access changed by somebody else is shown, also when the page under the window already knows it', async () => {
+  const b = store.bucket('b', { grants: group(1), names });
+  await openScreen({ bucket: 'b', section: 'access' });
+  b.access.grants = group(3);
+  const late = store.hold('s3BucketAccessGetRequest');
+  await refresh();
+  await openRow('rows', 'Radiologia');
+  await late.release();
+  await choose('level', 'deny');
+  await click('save');
+  assert.deepEqual(b.access.grants.map((g) => g.effect), ['allow', 'allow', 'allow'], 'their change was not replaced unseen');
+  assert.match(said(), /Ktoś zmienił dostęp, gdy to okno było otwarte/);
+  assert.match(said(), /Radiologia: pełne prawa, cały bucket/);
+  await click('save');
+  assert.deepEqual(b.access.grants.map((g) => g.effect), ['deny', 'deny', 'deny']);
+});
+
+test('B8: a second repair does not take away rules that read again', async () => {
+  const b = store.bucket('b', { broken: true });
+  await openScreen({ bucket: 'b' });
+  await click('repair');
+  const theirs = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Deny', Principal: { AWS: [ARN('jan')] }, Action: ['s3:*'], Resource: ['arn:aws:s3:::b/tajne/*'] }] });
+  b.broken = false;
+  b.access.policy = theirs;
+  await click('repair-now');
+  assert.equal(b.access.policy, theirs);
+  assert.match(said(), /już działają, więc nic nie zostało usunięte/);
+});
+
+test('B8: the repair cannot be pressed on rules that read', async () => {
+  const b = store.bucket('b', { broken: true });
+  await openScreen({ bucket: 'b' });
+  b.broken = false;
+  await click('repair');
+  assert.equal(has('repair-now'), false);
+  assert.match(said(), /już działają/);
+});
+
+test('B9: taking a folder away from somebody leaves the ban that stands beside it', async () => {
+  const b = store.bucket('b', { names: [{ subjectType: 'user', subjectId: 'u5', name: 'Jan Nowak', login: 'jan', members: null, arn: ARN('jan'), inPolicy: [ARN('jan')] }] });
+  const who = { Principal: { AWS: [ARN('jan')] } };
+  const ban = { Effect: 'Deny', ...who, Action: ['s3:DeleteObject'], Resource: ['arn:aws:s3:::b/badania/*'] };
+  const read = ['s3:GetObject', 's3:GetObjectVersion', 's3:GetObjectAttributes', 's3:GetObjectTagging', 's3:GetObjectRetention', 's3:GetObjectLegalHold'];
+  b.access.policy = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', ...who, Action: read, Resource: ['arn:aws:s3:::b/badania/*'] }, ban] });
+  await openScreen({ bucket: 'b', section: 'access' });
+  await openRow('rows', 'czytanie');
+  const words = said();
+  await click('remove');
+  assert.deepEqual(JSON.parse(b.access.policy || '{"Statement":[]}').Statement, [ban]);
+  assert.match(words, /Usuń ten wpis/);
+  assert.match(words, /nadal mieć dostęp przez grupę/);
+});
+
+test('B10: access is given to the very folder that was typed, and the window shows which it is', async () => {
+  store = createStore({ users: [person('u5', 'Jan Nowak', 'jan')] });
+  const b = store.bucket('b');
+  await openScreen({ bucket: 'b', section: 'access' });
+  await click('add');
+  const box = role('subject');
+  box.querySelector('input').value = 'Jan Nowak';
+  box.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'u5', label: 'Jan Nowak' } }));
+  await choose('place', 'folder');
+  await type('folder', '/foo/');
+  const words = said();
+  await click('save');
+  assert.deepEqual(JSON.parse(b.access.policy).Statement.flatMap((s) => s.Condition?.StringLike['s3:prefix'] || s.Resource), ['arn:aws:s3:::b//foo/*', '/foo/*']);
+  assert.match(words, /Zapisze się dokładnie tak: „\/foo\/”/);
+});
+
+test('B11: a key limited to folders of one bucket says beside the other that it opens it whole', async () => {
+  store.bucket('lab');
+  store.bucket('wyniki');
+  await openScreen({ tab: 'keys' });
+  await click('new-key');
+  await type('name', 'orthanc');
+  const list = role('buckets');
+  list.value = ['lab', 'wyniki'];
+  list.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: ['lab', 'wyniki'] } }));
+  await quiet(2);
+  const limit = (name) => top().querySelector(`[data-bucket="${name}"]`);
+  assert.ok(limit('lab'), 'the form says what the key gets of the bucket lab');
+  assert.match(said(limit('lab')), /Cały bucket/);
+  await choose(limit('wyniki').querySelector('[data-role="limit"]'), 'some');
+  assert.ok(button('make').hasAttribute('disabled'), 'a limit without a folder is not a limit yet');
+  await type(limit('wyniki').querySelector('[data-role="limit-folder"]'), ' his');
+  assert.match(said(limit('wyniki')), /Zapisze się dokładnie tak: „ his\/”/);
+  assert.match(said(limit('lab')), /Cały bucket/);
+  await click('make');
+  assert.deepEqual(store.asked('s3KeyCreateRequest')[0].spec.scope.prefixes, ['lab/', 'wyniki/ his/']);
+});
+
+const cleanup = [rule({ noncurrentDays: 30, expireDays: 10 })];
+
+test('B12: days kept for old versions are saved on the rules that are there, not on remembered ones', async () => {
+  const b = store.bucket('b', { versioning: 'enabled', cleanup });
+  await openScreen({ bucket: 'b', section: 'protection' });
+  await type('days', '40');
+  await click('save-protection');
+  b.config.cleanup = [rule({ noncurrentDays: 40 })];
+  await go('bucket=b&section=settings');
+  await go('bucket=b&section=protection');
+  await type('days', '50');
+  await click('save-protection');
+  assert.deepEqual(b.config.cleanup.map((r) => [r.noncurrentDays, r.expireDays ?? null]), [[50, null]], 'the deletion of files they switched off stays off');
+});
+
+test('B12: rules changed while the form was open are shown first and joined after', async () => {
+  const b = store.bucket('b', { versioning: 'enabled', cleanup });
+  await openScreen({ bucket: 'b', section: 'protection' });
+  await type('days', '50');
+  b.config.cleanup = [rule({ noncurrentDays: 30 })];
+  await click('save-protection');
+  assert.equal(b.config.cleanup[0].noncurrentDays, 30);
+  assert.match(page(), /Termin usuwania gotowych plików: nigdy, przedtem: 10 dni/);
+  assert.equal(role('days').value, '50', 'what was typed stays');
+  await click('save-protection');
+  assert.deepEqual(b.config.cleanup.map((r) => [r.noncurrentDays, r.expireDays ?? null]), [[50, null]]);
+});
+
+test('B12: the cleanup window shows what was changed under it and adds to it', async () => {
+  const b = store.bucket('b', { cleanup: [rule({ abortUploadsDays: 7, expireDays: 10 })] });
+  await openScreen({ bucket: 'b', section: 'settings' });
+  await click('cleanup');
+  await type('abortUploadsDays', '3');
+  b.config.cleanup = [rule({ abortUploadsDays: 7 })];
+  await refresh();
+  await click('save');
+  assert.equal(b.config.cleanup[0].abortUploadsDays, 7);
+  assert.match(said(), /Termin usuwania gotowych plików: nigdy, przedtem: 10 dni/);
+  await click('save');
+  assert.deepEqual(b.config.cleanup.map((r) => [r.abortUploadsDays, r.expireDays ?? null]), [[3, null]]);
+});
+
+test('labels of a bucket and its access from web pages are not saved over somebody else\'s unseen', async () => {
+  const b = store.bucket('b');
+  b.config.cors = [{ id: null, origins: ['https://a.pl'], methods: ['GET', 'HEAD'], allowedHeaders: ['*'], exposeHeaders: [], maxAgeSecs: 3600 }];
+  await openScreen({ bucket: 'b', section: 'settings' });
+  await click('tags');
+  await type('tag-name', 'dział');
+  await type('tag-value', 'lab');
+  b.config.tags = [{ name: 'autor', value: 'ewa' }];
+  await refresh();
+  await click('save');
+  assert.deepEqual(b.config.tags, [{ name: 'autor', value: 'ewa' }]);
+  assert.match(said(), /autor: ewa/);
+  await click('save');
+  assert.deepEqual(b.config.tags, [{ name: 'dział', value: 'lab' }]);
+
+  await click('cors');
+  await choose('level', 'write');
+  b.config.cors[0].origins = ['https://b.pl'];
+  await refresh();
+  await click('save');
+  assert.deepEqual(b.config.cors[0].methods, ['GET', 'HEAD']);
+  assert.match(said(), /https:\/\/b\.pl: GET, HEAD/);
+  await click('save');
+  assert.deepEqual([b.config.cors[0].origins, b.config.cors[0].methods.includes('PUT')], [['https://a.pl'], true]);
+});
+
+const reader = () => ({ accessKeyId: 'TFREADER0001', name: 'pacs', kind: 'service', status: 'active', subject: 'key:TFREADER0001', scope: { buckets: [], prefixes: [], actions: [], createBuckets: false, sourceIps: [] }, expiresAtMs: null, lastUsedAtMs: null, createdAtMs: Date.now() - 1000, createdBy: 'u0', can: [{ bucket: 'b', read: right(true), write: right(true) }] });
+
+test('B13: a file of somebody else is not said to come from the program', async () => {
+  store = createStore({ keys: [reader()] });
+  store.bucket('b');
+  await openScreen({ access: 'TFREADER0001' });
+  await click('connect');
+  store.keys[0].lastUsedAtMs = Date.now() + 1000;
+  store.put('b', 'obcy.txt', 'x', { at: Date.now() + 1000 });
+  await quiet(20);
+  assert.doesNotMatch(said(), /Program zapisał/);
+  assert.match(said(), /Klucz został użyty o/);
+  assert.match(said(), /W buckecie b pojawił się nowy plik obcy\.txt/);
+  assert.match(said(), /Nie wiadomo, czy wysłał go ten program/);
+});
+
+test('B13: a key that only reads is asked to read', async () => {
+  store = createStore({ keys: [{ ...reader(), can: [{ bucket: 'b', read: right(true), write: right(false) }] }] });
+  store.bucket('b');
+  await openScreen({ access: 'TFREADER0001' });
+  await click('connect');
+  assert.match(said(), /Pobierz w programie dowolny plik/);
+});
+
+test('B14: a late page of versions does not draw the file over the folder opened since', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  for (let i = 0; i < 130; i += 1) store.put('b', KEY, `version ${i}`);
+  store.put('b', 'inne/plan.txt', 'x');
+  await openScreen({ bucket: 'b', key: KEY });
+  const late = store.hold('s3ObjectVersionListRequest');
+  await click('more-versions');
+  await go('bucket=b&prefix=inne%2F');
+  assert.match(page(), /plan\.txt/);
+  await late.release();
+  assert.match(page(), /plan\.txt/);
+  assert.doesNotMatch(page(), /Poprzednie wersje/);
+});
+
+test('a right to write taken away takes the button away when the bucket is opened again', async () => {
+  const b = store.bucket('b', { rights: { settings: right(false), purge: right(false) } });
+  store.put('b', 'a.txt', 'x');
+  await openScreen({ bucket: 'b' });
+  assert.equal(has('send'), true);
+  b.rights.write = right(false);
+  await go('tab=buckets');
+  await go('bucket=b');
+  assert.equal(has('send'), false);
+});
+
+test('who loses the right to manage a bucket is left with its files', async () => {
+  const b = store.bucket('b', { grants: group(1), names });
+  store.put('b', 'a.txt', 'x');
+  await openScreen({ bucket: 'b', section: 'access' });
+  await openRow('rows', 'Radiologia');
+  b.rights.settings = right(false);
+  await click('remove');
+  assert.deepEqual(b.access.grants, []);
+  assert.match(page(), /a\.txt/);
+  assert.doesNotMatch(page(), /Ochrona/);
+});
+
+test('how long a deleted file can be brought back is not promised where a rule for its folder takes it sooner', async () => {
+  store.bucket('b', { versioning: 'enabled', cleanup: [rule({ noncurrentDays: 30 }), rule({ id: 'x', prefix: 'raporty/', noncurrentDays: 7 })] });
+  store.put('b', KEY, 'x');
+  store.put('b', 'plan.txt', 'x');
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('remove');
+  assert.match(said(), /Możesz go potem przywrócić/);
+  assert.doesNotMatch(said(), /30 dni/);
+  await openScreen({ bucket: 'b', key: 'plan.txt' });
+  await click('remove');
+  assert.match(said(), /Przez 30 dni możesz go jeszcze przywrócić/);
+});
+
+test('an owner who may not read the directory finds a person by name and gives them access', async () => {
+  store = createStore({ admin: false, directory: false, users: [person('u5', 'Jan Nowak', 'jan'), person('u6', 'Ewa Lis', 'ewa')] });
+  const b = store.bucket('b');
+  await openScreen({ bucket: 'b', section: 'access' });
+  await click('add');
+  assert.match(said(), /Wpisz co najmniej 2 znaki/);
+  await type('subject', 'no');
+  await quiet(10);
+  const box = role('subject');
+  assert.deepEqual(box.options.map((o) => [o.label, o.description]), [['Jan Nowak', 'jan']]);
+  box.querySelector('input').value = 'Jan Nowak';
+  box.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'u5', label: 'Jan Nowak' } }));
+  await quiet();
+  await click('save');
+  assert.deepEqual(b.access.grants, [{ subjectType: 'user', subjectId: 'u5', action: 'read', effect: 'allow' }]);
+});
+
+test('an entry that is already there is said to be replaced before the button is pressed', async () => {
+  store = createStore({ groups: [{ id: 'g1', name: 'radiologia', memberCount: 3 }] });
+  store.bucket('b', { grants: group(1), names });
+  await openScreen({ bucket: 'b', section: 'access' });
+  await click('add');
+  await choose('type', 'group');
+  role('subject').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: 'g1', label: 'radiologia' } }));
+  await quiet();
+  assert.match(said(), /Zastąpi wpis: Radiologia: czytanie, cały bucket/);
+  assert.match(button('save').textContent, /Zmień dostęp/);
+});
+
+test('the bucket of the journal is not a place for files, and two keys of one name differ on the list', async () => {
+  store = createStore({ keys: [reader(), { ...reader(), accessKeyId: 'TFREADER0002' }] });
+  store.bucket('tentaflow-audit-2026');
+  store.bucket('lab');
+  await openScreen({});
+  assert.match(page(), /lab/);
+  assert.doesNotMatch(page(), /tentaflow-audit/);
+  await go('tab=keys');
+  assert.match(page(), /pacs \(…0001\)/);
+  assert.match(page(), /pacs \(…0002\)/);
+  await go('access=TFREADER0002');
+  await click('delete');
+  assert.match(said(), /kończy się na …0002/);
+});
