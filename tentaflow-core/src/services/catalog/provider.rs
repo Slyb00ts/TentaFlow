@@ -527,6 +527,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     // already carries and add no media of their own.
     "rag_query_seed",
     "rag_followup",
+    "rag_subqueries",
     "vector",
     "reranker",
     "rag_accumulate",
