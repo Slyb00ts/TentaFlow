@@ -249,6 +249,8 @@ Tylko gdy pozostałe kopie mogłyby bez tego noda nie dokończyć zmiany zestawu
 
 Komunikat: „the environment was not changed, because the copies of a bus partition are still being changed ...; try again in a minute”. Nic się wtedy nie zmienia; ponów po minucie.
 
+Node pamięta to także po restarcie: jeśli nowy przydział mógł opublikować właśnie on, zmiana jest odrzucana, dopóki większość pozostałych kopii go nie potwierdzi. Przywróć więc łączność z ich nodami i ponów. Gdy te nody przepadły na dobre, partycja i tak nie ma większości; usuń jej topik, a zmiana środowiska przejdzie.
+
 ### Partycja bez lidera po odejściu noda
 
 Zdarza się tylko po wersji rozwojowej, która usuwała już kopie, ale nie sprawdzała zapisu nowego zestawu (punkt 3 wyżej). Objaw: pozostałe nody uruchomiły się ponownie w tym samym czasie i od tej pory partycja nie ma lidera, a „Partycje i kopie” pokazuje w zestawie node, który odszedł.

@@ -85,8 +85,12 @@ impl Run {
 
     /// The leader a dies while c is taken out of the set, and c, which agreed
     /// to that like b, publishes the row without itself. Started again, b would
-    /// do so only later. Then c goes, once a and b know the row.
-    async fn c_publishes_the_row_without_it(&self, held: &[usize]) -> Option<()> {
+    /// do so only later. Returns the leaving of c, which still waits for a and b
+    /// to know the row.
+    async fn c_publishes_the_row_without_it(
+        &self,
+        held: &[usize],
+    ) -> Option<tokio::task::JoinHandle<Option<bool>>> {
         let world = &self.world;
         world.ledger.hold(held);
         self.crash_after(&*world.node(A)?, roll(3));
@@ -97,13 +101,30 @@ impl Run {
         world.start(B).await;
         let author = || world.ledger.left_out_by(&world.names[C]);
         self.until(30, || author().is_some()).await?;
-        (author() == Some(C)).then_some(())?;
-        world.start(A).await;
+        (author() == Some(C)).then_some(left)
+    }
+
+    /// That, and then c goes, once a and b know the row.
+    async fn c_goes_after_it_published_the_row(&self, held: &[usize]) -> Option<()> {
+        let left = self.c_publishes_the_row_without_it(held).await?;
+        self.world.start(A).await;
         self.until(70, || left.is_finished()).await?;
         (left.await.unwrap_or(None) == Some(true)).then_some(())?;
-        world.crash(C, true);
-        world.gone.lock().insert(C);
+        self.c_is_gone();
         Some(())
+    }
+
+    fn c_is_gone(&self) {
+        self.world.crash(C, true);
+        self.world.gone.lock().insert(C);
+    }
+
+    /// Whether c may go, asked now.
+    async fn c_may_go(&self, within: u64) -> Option<bool> {
+        let world = &self.world;
+        let asked = leave(world, world.node(C)?, Duration::from_secs(within));
+        self.until(within + 30, || asked.is_finished()).await?;
+        Some(asked.await.unwrap_or(None).is_some())
     }
 
     async fn stop_the_two_that_stay(&self) -> Option<()> {
@@ -186,7 +207,32 @@ async fn the_second_copy_of_a_write_comes_back(run: &Run, a_dies: bool) -> Optio
 async fn the_author_of_a_row_goes_with_its_ledger(run: &Run) -> Option<()> {
     let world = &run.world;
     run.settled().await?;
-    run.c_publishes_the_row_without_it(&[A, B]).await?;
+    run.c_goes_after_it_published_the_row(&[A, B]).await?;
+    world.ledger.wipe(world, C);
+    world.ledger.hold(&[]);
+    run.stop_the_two_that_stay().await
+}
+
+/// c is cut off when it has just published the row, and restarts. It holds no
+/// copy any more and is asked again whether it may go, while nobody else has the
+/// row.
+async fn the_author_of_a_row_restarts_before_it_goes(run: &Run) -> Option<()> {
+    let world = &run.world;
+    run.settled().await?;
+    let left = run.c_publishes_the_row_without_it(&[A, B]).await?;
+    run.isolate(C);
+    world.crash(C, true);
+    run.until(90, || left.is_finished()).await?;
+    world.start(A).await;
+    world.start(C).await;
+    run.wait(1_000).await?;
+    if !run.c_may_go(5).await? {
+        run.reconnect(C);
+        run.until(60, || run.leading(|leader| leader != C) > 0)
+            .await?;
+        run.c_may_go(30).await?.then_some(())?;
+    }
+    run.c_is_gone();
     world.ledger.wipe(world, C);
     world.ledger.hold(&[]);
     run.stop_the_two_that_stay().await
@@ -203,7 +249,7 @@ async fn a_row_is_refused_for_its_clock(run: &Run) -> Option<()> {
     let of_b = || world.ledger.row(B).map(|row| row.replicas);
     reorder(world, world.node(A)?, run.leads(A), order.clone());
     run.until(30, || of_b().as_ref() == Some(&order)).await?;
-    run.c_publishes_the_row_without_it(&[C]).await?;
+    run.c_goes_after_it_published_the_row(&[C]).await?;
     run.wait(5_000).await?;
     run.stop_the_two_that_stay().await
 }
@@ -296,6 +342,11 @@ fn a_leader_that_dies_right_after_it_cut_a_copy_takes_no_write_with_it() {
 #[test]
 fn the_copies_that_stay_go_on_without_the_ledger_of_the_one_that_left() {
     play(|run| the_author_of_a_row_goes_with_its_ledger(run).boxed_local());
+}
+
+#[test]
+fn the_copies_that_stay_go_on_although_the_one_that_left_restarted_first() {
+    play(|run| the_author_of_a_row_restarts_before_it_goes(run).boxed_local());
 }
 
 #[test]

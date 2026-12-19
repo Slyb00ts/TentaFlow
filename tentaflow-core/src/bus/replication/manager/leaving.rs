@@ -103,7 +103,9 @@ impl ReplicationManager {
             seam::sleep(LEAVE_RETRY);
         }
         let until = deadline.max(Instant::now() + ROWS_KNOWN_PATIENCE);
-        if let Some((_, topic, partition)) = self.needed_for(leaving.clone(), until)? {
+        let mut rows = leaving.clone();
+        rows.extend(self.out_by_its_agreement()?);
+        if let Some((_, topic, partition)) = self.needed_for(rows, until)? {
             return Err(ReplError::ReplicaAddUnconfirmed { topic, partition });
         }
         leaving.clear();
@@ -125,6 +127,30 @@ impl ReplicationManager {
             );
         }
         Ok(Departure { left, kept })
+    }
+
+    /// The partitions this node is out of by a change it agreed to itself, and
+    /// whose row is still the newest it knows. It may have published that row
+    /// and stopped before anyone else had it, and the registry knows nothing of
+    /// a partition this node holds no copy of, so a restart would let it go
+    /// without asking. A later row is one the copies of the new set made: they
+    /// go by the change, and this node may have left them long ago.
+    fn out_by_its_agreement(&self) -> Result<Vec<PartitionKey>, ReplError> {
+        let mut rows = self.assignments.list_for_instance(&self.instance_id)?;
+        rows.retain(|row| {
+            !row.replicas.contains(&self.local_node_id)
+                && match self.follower_factory.load_set_change(row) {
+                    Ok(None) => false,
+                    Ok(Some(record)) if record.is_empty() => false,
+                    Ok(Some(record)) => SetChange::decode(&record).map_or(true, |change| {
+                        change.row.topic_generation == row.topic_generation
+                            && change.epoch() == row.leader_epoch
+                    }),
+                    // It agreed to something, and may have been the one.
+                    Err(_) => true,
+                }
+        });
+        Ok(rows.iter().map(key_of).collect())
     }
 
     /// Whether this copy agreed to a change of its set whose row has not

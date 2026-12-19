@@ -278,6 +278,54 @@ async fn a_node_does_not_go_with_a_row_the_others_wait_for() {
     assert_eq!((departure.left, departure.kept.len()), (0, 1));
 }
 
+/// C agreed to go, published the row without itself and restarted before
+/// anybody else had it. It holds no copy any more, so nothing it runs tells it
+/// that A and B still need the row from it; its disk does. Once the two have a
+/// later row, C owes them nothing, also when they cannot be asked.
+#[tokio::test]
+async fn a_node_that_restarted_after_it_left_still_waits_until_its_row_is_known() {
+    let base = row_of(&["A", "B", "C"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    let mut change = change_of(&base, "D");
+    change.row.replicas = names(&["A", "B"]);
+    change.row.isr = names(&["A", "B"]);
+    change.row.epoch_slots = base.epoch_slots.clone();
+    let before = copy("C", &base).await;
+    assert!(ask_to_agree(&before, "A", &change).await.agreed);
+    let disk = Arc::clone(&before.follower_factory);
+    drop(before);
+    let c = build_on("C", disk);
+    c.assignments.seed(change.row.clone());
+
+    let refused = leave(&c, Duration::from_millis(600))
+        .await
+        .expect_err("nobody else has the row, and nobody answers");
+    assert!(
+        matches!(
+            refused,
+            ReplError::ReplicaAddUnconfirmed { partition: 0, .. }
+        ),
+        "{refused:?}"
+    );
+
+    connect(&[&a, &b, &c]);
+    for fx in [&a, &b] {
+        fx.assignments.seed(change.row.clone());
+        fx.manager.apply_assignment(change.row.clone()).await;
+    }
+    leave(&c, Duration::from_millis(600))
+        .await
+        .expect("A and B have the row");
+
+    let alone = build_on("C", Arc::clone(&c.follower_factory));
+    let mut later = change.row.clone();
+    later.leader_epoch += 1;
+    alone.assignments.seed(later);
+    leave(&alone, Duration::from_millis(600))
+        .await
+        .expect("A and B went on from the row long ago");
+}
+
 /// C finished its own removal after A went down, and the ledger of B refused
 /// the row (it holds one with a later clock). B, which agreed and waits, gets
 /// the row from C, which has no copy any more.
