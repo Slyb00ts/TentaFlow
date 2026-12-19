@@ -129,7 +129,7 @@ function listShellHtml() {
         <div class="actions" data-role="actions" hidden><tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(O('add.button'))}</tf-button></div>
       </div>
       <div data-role="notice"></div>
-      <div data-role="body">${loadingHtml(T('shell.loading'))}</div>
+      <div class="stack" data-role="body">${loadingHtml(T('shell.loading'))}</div>
     </div>`;
 }
 
@@ -326,7 +326,7 @@ function progressShellHtml() {
         <div class="actions"><tf-button variant="secondary" icon="arrow-left" data-act="back">${escapeHtml(O('title'))}</tf-button></div>
       </div>
       <div data-role="notice"></div>
-      <div data-role="body">${loadingHtml(T('shell.loading'))}</div>
+      <div class="stack" data-role="body">${loadingHtml(T('shell.loading'))}</div>
     </div>`;
 }
 
