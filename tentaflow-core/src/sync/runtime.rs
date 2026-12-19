@@ -1495,7 +1495,7 @@ impl SyncRuntime {
         self.ledger.reset_core_partitions()?;
         crate::sync::core_capture::clear_core_capture_journal(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
-        repository::reseed_core_state_after_import(&self.db)
+        repository::reseed_core_state_from_current_rows(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         crate::sync::core_capture::drain_pending_core_captures_with(
             &self.db,

@@ -21,7 +21,7 @@ use tracing::{info, warn};
 
 use crate::db::{self, DbPool};
 use crate::services::org::DEFAULT_ORG_ID;
-use crate::sync::ledger::{LedgerResult, SyncLedgerError};
+use crate::sync::ledger::{HybridLogicalTimestamp, LedgerResult, SyncLedgerError};
 
 /// Klucz w `settings` trzymajacy persystowany single-flight stan adopcji.
 /// Jeden wiersz na nod - adopcja jest globalna dla noda, nie per-peer, bo nod
@@ -499,6 +499,18 @@ pub struct BaselineSnapshot {
     pub user_identity_keys: Vec<UserIdentityKeyRow>,
     pub node_user_assignments: Vec<NodeUserAssignmentRow>,
     pub sync_explicit_shares: Vec<SyncExplicitShareRow>,
+    /// When each of these rows, and each one the donor has removed, last
+    /// changed. Empty from a donor of an older build.
+    #[serde(default)]
+    pub row_versions: Vec<RowVersion>,
+}
+
+/// One entry of `core_resource_versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowVersion {
+    pub resource_type: String,
+    pub resource_id: String,
+    pub hlc: HybridLogicalTimestamp,
 }
 
 impl BaselineSnapshot {
@@ -987,6 +999,33 @@ fn capture_baseline_snapshot_tx(
         .map_err(map_err)?;
     drop(stmt);
 
+    let mut row_versions = Vec::new();
+    let mut stmt = tx
+        .prepare(
+            "SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
+             FROM core_resource_versions WHERE resource_type = ?1 AND hlc_wall > 0",
+        )
+        .map_err(map_err)?;
+    for resource_type in imported_resource_types() {
+        let rows = stmt
+            .query_map([resource_type], |r| {
+                Ok(RowVersion {
+                    resource_type: r.get(0)?,
+                    resource_id: r.get(1)?,
+                    hlc: HybridLogicalTimestamp {
+                        wall_time_ms: r.get(2)?,
+                        logical: r.get(3)?,
+                        node_id: r.get(4)?,
+                    },
+                })
+            })
+            .map_err(map_err)?;
+        for row in rows {
+            row_versions.push(row.map_err(map_err)?);
+        }
+    }
+    drop(stmt);
+
     Ok(BaselineSnapshot {
         epoch,
         organizations,
@@ -1003,6 +1042,7 @@ fn capture_baseline_snapshot_tx(
         user_identity_keys,
         node_user_assignments,
         sync_explicit_shares,
+        row_versions,
     })
 }
 
@@ -1029,15 +1069,14 @@ pub const BASELINE_TABLE_NAMES: &[&str] = &[
     "sync_explicit_shares",
 ];
 
-/// The resource types whose rows an import writes or remaps. The snapshot
-/// carries no versions and those held here were stamped for other rows, so the
-/// reseed after the import gives these a fresh time.
-pub(crate) fn imported_resource_types() -> Vec<&'static str> {
+/// The places in the last-writer order a baseline takes over from the donor:
+/// those of the rows it carries, and the one of a node's operator flag.
+fn imported_resource_types() -> Vec<&'static str> {
     BASELINE_TABLE_NAMES
         .iter()
-        .chain(&["sync_user_org_profiles"])
         .filter_map(|table| crate::sync::core_registry::descriptor_for_table(table))
         .map(|descriptor| descriptor.resource_type)
+        .chain([crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE])
         .collect()
 }
 
@@ -1490,7 +1529,7 @@ fn import_baseline_tx(
     // Po remapie usuwamy lokalne org_memberships/profile wskazujace na orgi inne
     // niz dawcy (joiner nie ma juz wlasnej org - wchlonal org dawcy).
     drop_foreign_org_rows(tx, donor_org_id, &map_err)?;
-    forget_membership_removals(tx, &map_err)?;
+    take_over_row_versions(tx, snapshot, local_node_id, &map_err)?;
     for org_id in std::collections::BTreeSet::from([donor_org_id, DEFAULT_ORG_ID]) {
         db::repository::bump_sync_permission_epoch_with_conn(tx, org_id)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
@@ -1621,27 +1660,65 @@ fn end_what_the_donor_removed(
     )
 }
 
-/// Rows of these kinds are removed or revoked in the joiner's own world too, and
-/// the recorded version of such a removal would refuse the donor's add of the
-/// same row for as long as the joiner's clock was ahead. That world is gone with
-/// the import; the reseed after it records a version for every row that is left.
-fn forget_membership_removals(
+/// The order of the imported kinds starts over with the donor's: what was
+/// recorded here belongs to the joiner's discarded world, where a removal would
+/// refuse the donor's add of the same row for as long as the joiner's clock was
+/// ahead. An imported row keeps the time of its last real change, so the reseed
+/// after this states it as old as it is: a removal or change the donor made
+/// since the snapshot wins over it, and a row the donor had removed before does
+/// not come back to the others. Rows only the joiner has get a version when the
+/// reseed states them. This node's own registry row is not imported, so it
+/// keeps its versions too.
+fn take_over_row_versions(
     tx: &Transaction<'_>,
+    snapshot: &BaselineSnapshot,
+    local_node_id: &str,
     map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
 ) -> LedgerResult<()> {
     use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
-    for kind in [
-        Kind::GroupMember,
-        Kind::OrgMembership,
-        Kind::UserIdentityKey,
-        Kind::NodeUserAssignment,
-        Kind::SyncExplicitShare,
-        Kind::FlowModelBinding,
-        Kind::FlowVersion,
-    ] {
+    let kinds = imported_resource_types();
+    for kind in &kinds {
         tx.execute(
-            "DELETE FROM core_resource_versions WHERE resource_type = ?1",
-            [descriptor_for_kind(kind).resource_type],
+            "DELETE FROM core_resource_versions WHERE resource_type = ?1 AND resource_id <> ?2",
+            [kind, local_node_id],
+        )
+        .map_err(map_err)?;
+    }
+    // The import moves these rows to other accounts.
+    tx.execute(
+        "DELETE FROM core_resource_versions WHERE resource_type = ?1",
+        [descriptor_for_kind(Kind::SyncUserOrgProfile).resource_type],
+    )
+    .map_err(map_err)?;
+    // A snapshot of a flow never changes, so one held here is as old as it was;
+    // only the removals are of the discarded world.
+    tx.execute(
+        "DELETE FROM core_resource_versions WHERE resource_type = ?1 \
+         AND resource_id NOT IN (SELECT id FROM flow_versions)",
+        [descriptor_for_kind(Kind::FlowVersion).resource_type],
+    )
+    .map_err(map_err)?;
+
+    let bindings: std::collections::BTreeSet<&str> = snapshot
+        .flow_model_bindings
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
+    let binding_type = descriptor_for_kind(Kind::FlowModelBinding).resource_type;
+    for version in &snapshot.row_versions {
+        let id = version.resource_id.as_str();
+        if id == local_node_id || !kinds.contains(&version.resource_type.as_str()) {
+            continue;
+        }
+        if version.resource_type == binding_type && !bindings.contains(id) {
+            tx.execute("DELETE FROM flow_model_bindings WHERE id = ?1", [id])
+                .map_err(map_err)?;
+        }
+        crate::sync::core_materializer::write_resource_version(
+            tx,
+            &version.resource_type,
+            id,
+            &version.hlc,
         )
         .map_err(map_err)?;
     }

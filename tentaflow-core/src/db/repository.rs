@@ -5335,10 +5335,9 @@ fn compliance_processor_fields(
     fields
 }
 
-/// Sets aside the version of every row before the reseed writes them again,
-/// except those of the resource types in `replaced`. Returns the last capture
-/// of the journal so far.
-fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>, replaced: &[&str]) -> Result<i64> {
+/// Sets aside the version of every row before the reseed writes them again.
+/// Returns the last capture of the journal so far.
+fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>) -> Result<i64> {
     // A version of time zero predates the clock and orders nothing.
     tx.execute_batch(
         "DROP TABLE IF EXISTS temp.reseed_versions;
@@ -5351,12 +5350,6 @@ fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>, replaced: &[&str]) -
              SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node
              FROM core_resource_versions WHERE hlc_wall > 0;",
     )?;
-    for resource_type in replaced {
-        tx.execute(
-            "DELETE FROM temp.reseed_versions WHERE resource_type = ?1",
-            [resource_type],
-        )?;
-    }
     Ok(tx.query_row(
         "SELECT COALESCE(MAX(rowid), 0) FROM __tentaflow_core_sync_captures",
         [],
@@ -5369,11 +5362,19 @@ fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>, replaced: &[&str]) -
 /// change of it: with the time of the rebuild it would outrank a change made
 /// elsewhere that this node has not seen yet.
 fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64) -> Result<()> {
+    // The operation goes out under this node's id. With the instant of another
+    // node's write it could win the tie against that very write, or against the
+    // removal a baseline brought the version of, so it goes just below.
+    const AT_VERSION: &str = "SET hlc_wall = v.hlc_wall \
+             - (v.hlc_node <> c.hlc_node AND v.hlc_logical = 0), \
+         hlc_logical = CASE WHEN v.hlc_node = c.hlc_node THEN v.hlc_logical \
+             WHEN v.hlc_logical = 0 THEN 4294967295 ELSE v.hlc_logical - 1 END";
     tx.execute(
-        "UPDATE __tentaflow_core_sync_captures AS c \
-         SET hlc_wall = v.hlc_wall, hlc_logical = v.hlc_logical, hlc_node = v.hlc_node \
-         FROM temp.reseed_versions AS v \
-         WHERE c.rowid > ?1 AND v.resource_type = c.resource_type AND v.resource_id = c.resource_id",
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM temp.reseed_versions AS v WHERE c.rowid > ?1 \
+               AND v.resource_type = c.resource_type AND v.resource_id = c.resource_id"
+        ),
         [first_capture],
     )?;
     tx.execute_batch(
@@ -5382,6 +5383,20 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
              SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
              FROM temp.reseed_versions;
          DROP TABLE temp.reseed_versions;",
+    )?;
+    // The only update the reseed states about a node is its operator flag,
+    // which has a place of its own in the order.
+    tx.execute(
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM core_resource_versions AS v WHERE c.rowid > ?1 \
+               AND c.resource_type = 'core.sync_node' AND c.action = 'update' \
+               AND v.resource_type = ?2 AND v.resource_id = c.resource_id"
+        ),
+        rusqlite::params![
+            first_capture,
+            crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE
+        ],
     )?;
     Ok(())
 }
@@ -5406,22 +5421,12 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
 /// replicate sealed over `SharedSecretsSync`. Each descriptor is reseeded exactly
 /// once, so no resource is duplicated.
 pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
-    reseed_core_state(pool, &[])
-}
-
-/// The same after a donor's baseline was imported: the rows of the kinds it
-/// replaced get a fresh time, their stored versions are of other rows.
-pub fn reseed_core_state_after_import(pool: &DbPool) -> Result<usize> {
-    reseed_core_state(pool, &crate::sync::core_baseline::imported_resource_types())
-}
-
-fn reseed_core_state(pool: &DbPool, replaced: &[&str]) -> Result<usize> {
     use crate::sync::core_registry::{CoreSyncResourceKind as K, CORE_SYNC_DESCRIPTORS};
     use crate::sync::runtime::SqlWriteAction::{Insert, Update};
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    let first_capture = reseed_remember_versions(&tx, replaced)?;
+    let first_capture = reseed_remember_versions(&tx)?;
     let mut emitted = 0usize;
     // Bus rows are read here (harmless SELECTs inside the tx already held)
     // but published AFTER this function drops its `acquire(pool)` guard -
@@ -5641,9 +5646,38 @@ fn reseed_core_state(pool: &DbPool, replaced: &[&str]) -> Result<usize> {
                         field_optional_string(owner.as_deref()),
                     );
                     fields.insert("sync_profile".to_string(), field_string(&profile));
-                    fields.insert("operator".to_string(), field_bool(operator));
-                    record_core_capture_tx(&tx, descriptor.kind, node_id, Insert, fields, owner)?;
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        node_id.clone(),
+                        Insert,
+                        fields,
+                        owner.clone(),
+                    )?;
                     emitted += 1;
+                    // The operator flag is ordered apart from the row, so it is
+                    // stated apart, at the time it was set
+                    // (`reseed_at_stored_versions`).
+                    let flag = crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE;
+                    let set_at = crate::sync::core_materializer::stored_resource_version(
+                        &tx, flag, &node_id,
+                    )?;
+                    if operator || set_at.is_some() {
+                        let now = record_core_capture_tx(
+                            &tx,
+                            descriptor.kind,
+                            node_id.clone(),
+                            Update,
+                            BTreeMap::from([("operator".to_string(), field_bool(operator))]),
+                            owner,
+                        )?;
+                        if set_at.is_none() {
+                            crate::sync::core_materializer::write_resource_version(
+                                &tx, flag, &node_id, &now,
+                            )?;
+                        }
+                        emitted += 1;
+                    }
                 }
             }
             K::UserIdentityKey => {

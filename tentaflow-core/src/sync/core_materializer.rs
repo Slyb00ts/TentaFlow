@@ -13167,6 +13167,164 @@ mod tests {
         assert_eq!(level(&b), "allow");
     }
 
+    /// SYNC-FINDINGS 4 and 8: a node that takes over the baseline of another
+    /// one states the rows again. What the donor removes or changes while the
+    /// import runs, or had removed before, stays so, and what the donor sends
+    /// afterwards still counts on the node that joined.
+    #[test]
+    fn a_joining_node_brings_back_nothing_the_donor_removed() {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        use repository as db;
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (donor, joiner) = (new_node(), new_node());
+        // What has to wait for another row is tried again, as the inbox does.
+        let deliver = |mut ops: Vec<SyncOperation>, to: &crate::db::DbPool| {
+            for _ in 0..3 {
+                ops.retain(|op| {
+                    let applied = apply_core_operation(to, op);
+                    matches!(applied, Err(SyncLedgerError::DeferredOrdering(_)))
+                });
+            }
+        };
+        let params = |description: &'static str| crate::db::models::FlowParams {
+            name: "flow",
+            description: Some(description),
+            is_default: false,
+            service_type: None,
+            flow_json: "{}",
+            status: "active",
+            published_model_name: None,
+            actor_user_id: None,
+        };
+        let flow = db::create_flow(&donor, &params("0")).unwrap();
+        let before = db::create_flow_model_binding(&donor, &flow, "gone-before", 1).unwrap();
+        let during = db::create_flow_model_binding(&donor, &flow, "gone-during", 1).unwrap();
+        let user = db::create_user_account(&donor, "member", "hash", "m", "").unwrap();
+        let group = db::create_group(&donor, "first", "").unwrap();
+        db::add_user_to_group(&donor, &group, &user).unwrap();
+        let old_group = db::create_group(&donor, "old", "").unwrap();
+        let edit = |times: std::ops::RangeInclusive<i64>| {
+            for version in times {
+                db::update_flow_with_snapshot(&donor, &flow, version, &params("n"), None).unwrap();
+            }
+        };
+        edit(1..=1);
+        let history = |node: &crate::db::DbPool| -> Vec<String> {
+            // All of it: the list the console shows ends with the newest few.
+            let all = "SELECT id FROM flow_versions WHERE flow_id = ?1 ORDER BY version_num DESC";
+            let conn = node.read().unwrap();
+            let mut stmt = conn.prepare(all).unwrap();
+            let ids = stmt.query_map([&flow], |r| r.get(0)).unwrap();
+            ids.map(|id| id.unwrap()).collect()
+        };
+        let pruned = history(&donor).pop().unwrap();
+        deliver(s3_sent(&donor, "donor"), &joiner);
+        assert_eq!(history(&joiner), std::slice::from_ref(&pruned));
+
+        // The joiner does not hear of these.
+        db::delete_flow_model_binding(&donor, &before).unwrap();
+        db::delete_group(&donor, &old_group).unwrap();
+        edit(2..=1 + db::FLOW_VERSIONS_KEEP);
+        assert!(!history(&donor).contains(&pruned));
+        s3_sent(&donor, "donor");
+        // Both databases stamp with the clock of this process, so the node the
+        // donor's writes come from has to be named.
+        let own = "UPDATE core_resource_versions SET hlc_node = 'donor'";
+        donor.write().unwrap().execute(own, []).unwrap();
+        let epoch = crate::sync::ledger::BaselineEpoch {
+            counter: 3,
+            origin_node: "donor".into(),
+        };
+        let snapshot = capture_baseline_snapshot(&donor, epoch).unwrap();
+        db::delete_flow_model_binding(&donor, &during).unwrap();
+        db::remove_user_from_group(&donor, &group, &user).unwrap();
+        db::update_group(&donor, &group, "second", "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        import_baseline(&joiner, &snapshot, "donor", "zz-joiner").unwrap();
+        let removed = db::get_flow_model_binding(&joiner, &before).unwrap();
+        assert!(removed.is_none());
+        crate::sync::core_capture::clear_core_capture_journal(&joiner).unwrap();
+        db::reseed_core_state_from_current_rows(&joiner).unwrap();
+        let has_old_group = |node: &crate::db::DbPool| -> bool {
+            let row = "SELECT EXISTS(SELECT 1 FROM user_groups WHERE id = ?1)";
+            let conn = node.read().unwrap();
+            conn.query_row(row, [&old_group], |r| r.get(0)).unwrap()
+        };
+        assert!(has_old_group(&joiner));
+        let state = |node: &crate::db::DbPool| -> (Vec<String>, i64, String) {
+            let bindings = db::list_flow_model_bindings(node).unwrap();
+            let conn = node.read().unwrap();
+            let members = "SELECT COUNT(*) FROM group_members WHERE group_id = ?1";
+            let name = "SELECT name FROM user_groups WHERE id = ?1";
+            (
+                bindings
+                    .into_iter()
+                    .map(|b| b.id)
+                    .filter(|id| [&before, &during].contains(&id))
+                    .collect(),
+                conn.query_row(members, [&group], |r| r.get(0)).unwrap(),
+                conn.query_row(name, [&group], |r| r.get(0)).unwrap(),
+            )
+        };
+        let kept = history(&donor);
+        let since = s3_sent(&donor, "donor");
+        deliver(s3_sent(&joiner, "zz-joiner"), &donor);
+        let want = (Vec::new(), 0, "second".to_string());
+        assert_eq!(state(&donor), want, "the joining node brought a row back");
+        assert_eq!(history(&donor), kept);
+        assert!(!has_old_group(&donor));
+        deliver(since, &joiner);
+        assert_eq!(state(&joiner), want, "a change of the donor's was refused");
+    }
+
+    /// SYNC-FINDINGS 15: a node that writes its ledger anew states the
+    /// operator flag at the time it was set. A node taken off the list
+    /// meanwhile is not put back on it, and an older change of the flag that
+    /// arrives late does not win here either.
+    #[test]
+    fn a_rebuilt_ledger_states_the_operator_flag_at_the_time_it_was_set() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        for db in [&a, &b] {
+            let mut conn = repository::acquire_for_baseline(db).unwrap();
+            let tx = conn.transaction().unwrap();
+            for node in ["node-a", "node-b"] {
+                seed_node(&tx, node, true);
+            }
+            seed_node(&tx, "node-x", false);
+            tx.commit().unwrap();
+        }
+        let flag = |value: bool, author: &str, wall: i64| {
+            let fields = field_map(&[("operator", FieldValue::Bool(value))]);
+            at_wall_time(
+                node_operation("node-x", author, ActionType::Update, fields),
+                wall,
+            )
+        };
+        let on = |db: &crate::db::DbPool| {
+            let mut conn = repository::acquire_for_baseline(db).unwrap();
+            let tx = conn.transaction().unwrap();
+            node_is_operator(&tx, "node-x").unwrap()
+        };
+        for db in [&a, &b] {
+            apply_core_operation(db, &flag(true, "node-b", 1000)).unwrap();
+        }
+        apply_core_operation(&b, &flag(false, "node-b", 3000)).unwrap();
+
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        for op in s3_sent(&a, "node-a") {
+            if op.body.resource_type == "core.sync_node" {
+                let _ = apply_core_operation(&b, &op);
+            }
+        }
+        assert!(!on(&b), "the rebuild put a node back on the operator list");
+        apply_core_operation(&a, &flag(false, "node-b", 900)).unwrap();
+        assert!(on(&a), "an older change of the flag won");
+        apply_core_operation(&a, &flag(false, "node-b", 3000)).unwrap();
+        assert!(!on(&a), "the later change of the flag was refused");
+    }
+
     /// Review S3-8-1-2 B2: a settings change of a bucket ends after an
     /// earlier bucket of another node took the name. It belongs to the bucket
     /// that was changed, which waits for its name now. Nothing is written

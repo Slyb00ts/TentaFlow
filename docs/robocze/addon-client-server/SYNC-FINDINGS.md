@@ -30,10 +30,10 @@ Propozycja: najpierw aktualizować dawcę albo dodać do migawki `valid_until` i
 Miejsce: `sync/core_baseline.rs:2266`.
 
 **4. Migawka cofa usunięcie zrobione u dawcy w trakcie przyłączania (recenzja 1, #2).**
-Kiedy: dawca usuwa wiersz po zrobieniu migawki, a przed zakończeniem importu u dołączającego.
-Skutek: dołączający wysyła wiersz ze świeższym czasem i usunięcie przegrywa na wszystkich węzłach.
-Propozycja: przenosić w migawce oryginalne wersje wierszy i nie wysyłać zaimportowanych jako nowych.
-Miejsce: `db/repository.rs:5351` (`reseed_core_state_from_current_rows`).
+Naprawione 18.12.2026 (S3-8): migawka niesie wersje wierszy dawcy (`row_versions`), a dołączający podaje
+zaimportowane wiersze dalej z tymi wersjami, nie ze świeżym czasem. Wiersz, który u dawcy nie ma wersji,
+i migawka od dawcy ze starszą wersją dają świeży czas jak dotąd.
+Miejsce: `sync/core_baseline.rs` (`take_over_row_versions`), `db/repository.rs` (`reseed_at_stored_versions`).
 
 **5. Usunięcie rodzica nie zostawia śladu po dzieciach (recenzja 1, #9).**
 Kiedy: węzeł, grupa lub konto znika, baza kaskadowo kasuje przypisania i członkostwa, a rodzic wraca pod
@@ -60,11 +60,11 @@ Propozycja: wyznaczać zwycięzcę po wersji w obrębie `model_pattern` i zapisa
 Miejsce: `sync/core_materializer.rs:2472`, `db/repository.rs:8342`.
 
 **8. Przyłączenie węzła rozsyła powiązania i historię, które dawca wcześniej usunął (recenzja 2, #7).**
-Kiedy: dawca usunął powiązanie albo przyciął historię przepływu, a dołączający nadal ma te wiersze.
-Skutek: wracają do całej sieci jako nowe. Nie dotyczy to uprawnień, te W11 uzgadnia.
-Propozycja: przy imporcie usuwać powiązania, których dawca nie podaje, a historii sprzed przyłączenia nie
-wysyłać.
-Miejsce: `sync/core_baseline.rs:1497` (uzgadnianie obejmuje tylko uprawnienia), `sync/core_baseline.rs:2074`.
+Naprawione 18.12.2026 (S3-8): wersje z migawki obejmują też wiersze usunięte u dawcy, więc powiązanie
+usunięte u dawcy znika przy imporcie, a historia przepływu idzie dalej z czasem powstania i przegrywa z
+późniejszym przycięciem. Konto, rola, grupa lub przepływ usunięte u dawcy też nie wracają do sieci, ale na
+samym dołączającym węźle zostają.
+Miejsce: `sync/core_baseline.rs` (`take_over_row_versions`).
 
 **9. Każdy start nadpisuje powiązania przepływów RAG (recenzja 2, #8).**
 Kiedy: administrator zmieni priorytet, przepływ albo usunie powiązanie wbudowanego wyszukiwania, a potem
@@ -111,11 +111,8 @@ Propozycja: odrzucać operacje z czasem niemożliwie odległym i odmówić zapis
 Miejsce: `sync/hlc.rs:130`.
 
 **15. Ponowne rozesłanie danych nie stempluje flagi operatora.**
-Kiedy: po przyłączeniu węzła `SyncNode` jest wysyłany z polem `operator`, ale wersja trafia tylko do
-ogólnego miejsca wiersza, nie do osobnego miejsca tej flagi.
-Skutek: spóźniona starsza zmiana flagi może wygrać z wysłaną.
-Propozycja: stemplować oba miejsca, tak jak zwykły zapis profilu.
-Miejsce: `db/repository.rs:5544`.
+Naprawione 18.12.2026 (S3-8): flaga operatora idzie osobną operacją, z czasem jej ostatniej zmiany.
+Miejsce: `db/repository.rs` (`reseed_core_state_from_current_rows`, `K::SyncNode`).
 
 **16. Mesh nie sprawdza wersji protokołu.**
 Kiedy: w sieci pracują węzły z różnymi wersjami. `SCHEMA_VERSION` porównuje tylko WebSocket panelu i

@@ -410,9 +410,11 @@ A core, KV or file operation that fails on this node's own state (lock, disk, me
 table, a file store, an addon database) is held out of the drain window and tried with one
 operation per maintenance tick; keep the `rusqlite::Error` in the chain, or the failure cannot be
 told from a refused row. Every replicated kind whose rows can be removed or revoked belongs in
-`is_lww_tracked`, under the version id its local writes stamp (`version_resource_id`), and in the
-baseline's `forget_membership_removals`; a revocation never waits for its row. Every local write is
-stamped by `stamp_local_write`, above the stored version and under this node's own id. An account gets
+`is_lww_tracked`, under the version id its local writes stamp (`version_resource_id`); a revocation
+never waits for its row. Every local write is
+stamped by `stamp_local_write`, above the stored version and under this node's own id. A reseed is no
+write: it states a row at the version stored for it, and a baseline import takes the donor's versions over
+with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. An account gets
 its first membership once, when it is created or first activated, through a captured write - never from
 a seed that runs on every start. A change that is not scoped to an organization (account, node
 assignment) bumps the sync epoch of every organization. An open connection reads its organization only
