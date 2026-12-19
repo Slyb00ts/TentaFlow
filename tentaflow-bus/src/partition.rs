@@ -3204,15 +3204,14 @@ impl Partition {
     }
 
     fn fence(&self, op: FenceOp) -> Result<()> {
-        if let FenceOp::RaiseEpoch(epoch) = op {
+        if let FenceOp::RaiseEpoch(_) = op {
             if self.inner.state.detached.load(Ordering::Acquire) {
-                // No writer to order against; the stamp only guards what a
-                // detached partition will never accept again.
-                self.inner
-                    .state
-                    .leader_epoch
-                    .fetch_max(epoch, Ordering::AcqRel);
-                return Ok(());
+                // Nothing of this partition writes into the directory any
+                // more (`end`), so the raise could not be made durable. A
+                // raise that only lived in memory would be a vote promised
+                // while the instance stops and forgotten by the restart:
+                // refused instead, and the caller promises nothing.
+                return Err(BusError::PartitionDetached);
             }
         }
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
@@ -4515,6 +4514,13 @@ mod tests {
             held.append_batch(one_record_batch(4, 8)),
             Err(BusError::PartitionDetached)
         ));
+        // A raise of the epoch could only live in memory now: a vote promised
+        // on it would not survive the restart, so it is refused.
+        assert!(matches!(
+            held.set_leader_epoch(5),
+            Err(BusError::PartitionDetached)
+        ));
+        assert_eq!(held.leader_epoch(), 0);
         // Detached is for good: closing it again must not write.
         std::fs::remove_file(dir.join("partition.meta")).unwrap();
         let files = files_in(&dir);
