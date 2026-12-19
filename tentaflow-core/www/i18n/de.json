@@ -15852,6 +15852,8 @@
       },
       "held": {
         "nothing": "Nichts",
+        "at_least": "Mindestens {what}",
+        "unknown": "Anzahl unbekannt",
         "topics": "{count} {n|Topic|Topics|Topics}",
         "partitions": "{count} {n|Partition|Partitionen|Partitionen}",
         "groups": "{count} {n|Empfänger|Empfänger|Empfänger}",
@@ -15891,6 +15893,7 @@
         "note_failed": "Versucht es von selbst weiter.",
         "note_finished": "Beendet {when}",
         "note_after_nodes": "Beginnt, sobald der Server seine eigenen Daten gelöscht hat.",
+        "note_script_later": "Das Skript erscheint, sobald kein Server mehr dorthin schreibt.",
         "note_confirmed": "Ausführung des Skripts bestätigt von {user}, {when}",
         "reason": "Grund: {reason}"
       },
@@ -15898,6 +15901,7 @@
         "button": "Skript anzeigen",
         "title": "Skript für den Datenbankadministrator: {name}",
         "lead": "Geben Sie dieses Skript dem Datenbankadministrator. Es löscht nur die Zeilen dieser Organisation und kann mehrmals ausgeführt werden.",
+        "where": "Datenbank: {place}.",
         "download": "Datei herunterladen",
         "confirm": "Ausführung bestätigen",
         "note": "TentaFlow prüft diese Datenbank nicht und verlässt sich auf Ihre Bestätigung. Sie wird mit Ihrem Namen im Audit-Protokoll vermerkt.",
@@ -15910,6 +15914,7 @@
         "name_taken": "Eine Organisation mit diesem Namen gibt es bereits.",
         "name_mismatch": "Der Name stimmt nicht überein. Es wurde nichts gelöscht.",
         "blocked": "Diese Organisation kann jetzt nicht gelöscht werden. Es wurde nichts gelöscht. Schließen und öffnen Sie das Fenster erneut, um den Grund zu sehen.",
+        "still_writing": "Noch nicht alle Server haben aufgehört, Daten dieser Organisation zu schreiben, daher ist es für das Skript zu früh. Schließen Sie das Fenster: Die Tabelle zeigt, auf welchen Server gewartet wird.",
         "database_not_waiting": "Diese Datenbank wartet nicht mehr auf eine Bestätigung."
       }
     }

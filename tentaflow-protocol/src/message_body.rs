@@ -7967,6 +7967,9 @@ pub struct OrganizationData {
     pub bridges: u64,
     pub statistics_rows: u64,
     pub journal_rows: u64,
+    /// There was, or is, more than the numbers say: something could not be read,
+    /// or a step was cut off before its count. A zero then means "unknown".
+    pub at_least: bool,
 }
 
 /// One node in the preview or in the progress of a deletion.
@@ -7996,6 +7999,9 @@ pub struct OrganizationDatabase {
     pub target_id: String,
     /// The bridge it was set up with.
     pub label: String,
+    /// `hosts/database/schema`: the same bridge may have pointed elsewhere before.
+    #[serde(default)]
+    pub place: String,
     /// `journal` | `statistics`.
     pub kind: String,
     /// The nodes delete the rows themselves; otherwise the administrator of the
@@ -8006,9 +8012,14 @@ pub struct OrganizationDatabase {
     /// Progress only: `pending` | `failed` | `done` | `confirmed`.
     pub state: String,
     pub rows_deleted: u64,
+    /// More may have gone than `rows_deleted` (`OrganizationData::at_least`).
+    #[serde(default)]
+    pub rows_at_least: bool,
     pub error: Option<String>,
     pub confirmed_by: Option<String>,
     pub confirmed_at_ms: Option<i64>,
+    /// Empty as long as a node may still write there
+    /// (`OrganizationDeletionProgress::still_writing`).
     pub script: String,
 }
 
@@ -8043,6 +8054,11 @@ pub struct OrganizationDeletionProgress {
     pub overall: OrganizationDeletionState,
     pub nodes: Vec<OrganizationNode>,
     pub databases: Vec<OrganizationDatabase>,
+    /// The first node that has not said yet that it stopped writing rows of the
+    /// organization. Until every one has, a database cannot be cleared by a script
+    /// for good: rows written after it would stay.
+    #[serde(default)]
+    pub still_writing: Option<String>,
 }
 
 /// What one node says of one organization when another node asks
@@ -8063,6 +8079,9 @@ pub struct OrganizationOnNode {
 pub struct OrganizationErasureOnNode {
     /// `running` | `failed` | `done`.
     pub state: String,
+    /// Nothing on the node writes rows of the organization any more.
+    #[serde(default)]
+    pub writes_ended: bool,
     pub removed: OrganizationData,
     pub error: Option<String>,
     pub finished_at_ms: Option<i64>,

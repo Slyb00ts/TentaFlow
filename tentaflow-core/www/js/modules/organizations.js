@@ -243,7 +243,7 @@ function previewHtml(preview) {
 }
 
 const placeRow = (row) => ({
-  where: `${title(row.where)}${row.state ? `<div>${chip({ tone: row.tone, label: [row.state, row.since].filter(Boolean).join(' ') })}</div>` : ''}`,
+  where: `${title(row.where)}${sub(row.place)}${row.state ? `<div>${chip({ tone: row.tone, label: [row.state, row.since].filter(Boolean).join(' ') })}</div>` : ''}`,
   what: escapeHtml(row.what),
 });
 
@@ -325,7 +325,7 @@ function progressHtml() {
 }
 
 const stepRow = (row) => ({
-  where: title(row.where),
+  where: `${title(row.where)}${sub(row.place)}`,
   state: chip({ tone: row.tone, label: row.state }),
   removed: escapeHtml(row.removed),
   note: `${escapeHtml(row.note)}${row.reason ? sub(O('step.reason', { reason: row.reason })) : ''}`,
@@ -379,7 +379,7 @@ function openScript(progress, database, onConfirmed) {
   const win = windowEl({ title: O('script.title', { name: database.label }), icon: 'database', width: 760, cls: 'tb-change-window' });
   win.innerHTML = `
     <div slot="body" class="stack">
-      <div class="muted">${escapeHtml(O('script.lead'))}</div>
+      <div class="muted">${escapeHtml(O('script.lead'))} ${escapeHtml(O('script.where', { place: database.place }))}</div>
       <pre class="tb-stats-preview" data-role="script">${escapeHtml(database.script)}</pre>
       <div class="tb-will-happen">${sprite('info')}<div>${escapeHtml(O('script.note'))}</div></div>
       <div class="tb-window-error" role="alert" data-role="error" hidden>${sprite('alert')}<span></span></div>

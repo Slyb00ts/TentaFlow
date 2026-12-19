@@ -921,15 +921,19 @@ pub struct OrgFootprint {
     pub partitions: u64,
     pub bytes: u64,
     pub groups: u64,
+    /// `OrgLogOnDisk::at_least`.
+    pub at_least: bool,
 }
 
-/// Counted from the rows and the files, without opening or making anything.
+/// Counted from the rows and the files, without opening or making anything. A
+/// topic is one by its name: some are here with a row only, some with a directory
+/// only.
 pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFootprint> {
-    let topics = crate::db::repository::bus_topic_list(db, addon_id, org_id)?.len() as u64;
+    let rows = crate::db::repository::bus_topic_list(db, addon_id, org_id)?;
     let running = BusInstanceId::parse(addon_id)
         .ok()
         .and_then(|id| crate::bus::instance(&id));
-    let (on_disk, groups) = match running {
+    let (mut on_disk, groups) = match running {
         Some(service) => (
             crate::bus::topics::org_log_on_disk(service.bus_dir(), org_id),
             crate::db::repository::bus_group_list(service.local_db(), org_id)?.len() as u64,
@@ -951,11 +955,13 @@ pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFoo
             )
         }
     };
+    on_disk.topics.extend(rows.into_iter().map(|row| row.name));
     Ok(OrgFootprint {
-        topics: topics.max(on_disk.topics.len() as u64),
+        topics: on_disk.topics.len() as u64,
         partitions: u64::from(on_disk.partitions),
         bytes: on_disk.bytes,
         groups,
+        at_least: on_disk.at_least,
     })
 }
 
@@ -1357,6 +1363,7 @@ mod tests {
             partitions: 1,
             bytes: 100,
             groups: 0,
+            at_least: false,
         };
         assert_eq!(org_footprint(&db, addon_id, "org-1").unwrap(), held);
 
@@ -1370,6 +1377,57 @@ mod tests {
             crate::bus::instance(&BusInstanceId::parse(addon_id).unwrap()).is_none(),
             "it was opened for the work alone"
         );
+    }
+
+    /// The data of a deleted topic is on an instance that does not open: nobody
+    /// can clear it, and that is what the alarm is for.
+    #[test]
+    fn a_deleted_topic_of_an_instance_that_does_not_open_raises_the_alarm() {
+        use crate::db::repository::erasures;
+        use crate::services::org::erasure::{alarms, Eraser};
+        let _home = locked_test_home();
+        let db = test_db();
+        let addon_id = unique_addon_id();
+        install_row(&db, &addon_id);
+        erasures::topic_erasure_mark_tx(
+            &db.write().unwrap(),
+            &addon_id,
+            "org-1",
+            "orders.created",
+            1 << 16,
+            1,
+        )
+        .unwrap();
+        let manifest = |text: &str| {
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET manifest_json = ?2 WHERE addon_id = ?1",
+                    [addon_id.as_str(), text],
+                )
+                .unwrap();
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let eraser = Eraser::new(db.clone(), None, dir.path().to_path_buf());
+        let now = crate::bus::now_ms();
+
+        manifest("");
+        runtime.block_on(eraser.round(now));
+        assert_eq!(alarms(&db).unwrap().failing, 1);
+        assert!(
+            erasures::topic_erasures_due(&db, &addon_id, now)
+                .unwrap()
+                .is_empty(),
+            "not tried again at every round"
+        );
+
+        manifest(&crate::addon::native_apps::test_support::fixture_manifest_toml(false));
+        runtime.block_on(eraser.round(now + 3_600_000));
+        assert_eq!(alarms(&db).unwrap().failing, 0);
+        assert!(erasures::topic_erasures_due(&db, &addon_id, i64::MAX)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

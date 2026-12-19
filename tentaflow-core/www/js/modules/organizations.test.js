@@ -24,12 +24,12 @@ const typeInto = (el, value) => { el.value = value; el.dispatchEvent(new window.
 const org = (orgId, name, over = {}) => ({
   orgId, name, createdAt: '2026-12-01 08:00:00', isDefault: false, members: 2, topics: 3, bytes: 347_078_656, nodes: ['serwer-a'], deletion: null, ...over,
 });
-const data = (over = {}) => ({ topics: 0, partitions: 0, bytes: 0, groups: 0, bridges: 0, statisticsRows: 0, journalRows: 0, ...over });
+const data = (over = {}) => ({ topics: 0, partitions: 0, bytes: 0, groups: 0, bridges: 0, statisticsRows: 0, journalRows: 0, atLeast: false, ...over });
 const node = (nodeId, over = {}) => ({
   nodeId, label: `serwer-${nodeId.toLowerCase()}`, thisNode: false, answer: 'ok', lastSeenMs: null, data: data(), state: 'waiting', error: null, finishedAtMs: null, ...over,
 });
 const database = (over = {}) => ({
-  targetId: 'db1', label: 'dziennik', kind: 'journal', managed: true, rows: 5, state: 'pending', rowsDeleted: 0, error: null, confirmedBy: null, confirmedAtMs: null, script: 'DELETE FROM x;', ...over,
+  targetId: 'db1', label: 'dziennik', place: 'pg1:5432/tf/public', kind: 'journal', managed: true, rows: 5, state: 'pending', rowsDeleted: 0, rowsAtLeast: false, error: null, confirmedBy: null, confirmedAtMs: null, script: 'DELETE FROM x;', ...over,
 });
 const preview = (over = {}) => ({
   orgId: 'org-2', name: 'Szpital', topics: ['wyniki'], bridges: ['mqtt'], members: 2, databases: [], blockers: [],
@@ -177,7 +177,35 @@ test('the progress says what each server does and takes the word that a script w
   assert.deepEqual(calls.find(([kind]) => kind === 'iamConfirmDatabaseClearedRequest')[1], { orgId: 'org-2', targetId: 'db1' });
 });
 
+test('the script waits for the last server that may still write, and two databases of one name are told apart', async () => {
+  const progress = {
+    orgId: 'org-2', name: 'Szpital', requestedBy: null, requestedAtMs: Date.now(), overall: { state: 'waiting_node', subject: 'serwer-b' }, stillWriting: 'serwer-b',
+    nodes: [node('A', { thisNode: true, state: 'done' }), node('B', { answer: 'off' })],
+    databases: [
+      database({ managed: false, script: '' }),
+      database({ targetId: 'db2', place: 'pg2:5432/tf/public', state: 'failed', error: 'permission denied', script: '' }),
+    ],
+  };
+  const root = await open({ org: 'org-2' }, { iamOrganizationDeletionProgressRequest: () => ({ progress }) });
+  const rows = cells(table(root, 'steps'));
+  assert.match(rows[2], /pg1:5432\/tf\/public.*Czeka na serwer serwer-b.*Skrypt pojawi się/);
+  assert.match(rows[3], /pg2:5432\/tf\/public.*Błąd.*permission denied/);
+  assert.equal(buttonsOf(table(root, 'steps')).filter((b) => b.dataset.act === 'script').length, 0);
+  const ready = M.progressRows({ ...progress, stillWriting: null });
+  assert.deepEqual(ready.map((row) => row.script), [false, false, true, true]);
+});
+
+test('a number that may be too low is never shown as exact', () => {
+  const rows = M.progressRows({
+    nodes: [node('A', { state: 'done', data: data({ topics: 3, atLeast: true }) }), node('B', { state: 'running', data: data({ atLeast: true }) })],
+    databases: [database({ rowsDeleted: 7, rowsAtLeast: true }), database({ rowsAtLeast: true, state: 'done' })],
+    stillWriting: null,
+  });
+  assert.deepEqual(rows.map((row) => norm(row.removed)), ['Co najmniej 3 topiki', 'Liczba nieznana', 'Co najmniej 7 wierszy', 'Liczba nieznana']);
+});
+
 test('a refusal is told in plain words', () => {
+  assert.match(M.errorText(new Error("organizations.still_writing: 'serwer-b' has not stopped writing yet")), /^Nie wszystkie serwery przestały zapisywać/);
   assert.equal(M.errorText(new Error('organizations.name_taken: there is an organization of that name')), 'Jest już organizacja o tej nazwie.');
   assert.equal(M.errorText(new Error('request timed out')), 'request timed out');
 });

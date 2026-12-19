@@ -12861,7 +12861,9 @@ impl BusService {
         // The bridges of the org go first: their pumps stop (they would read
         // and write the topics removed below), then each bridge is deleted
         // with its key, rights, per-key data-hiding rules and secrets, and
-        // this node's local history of it goes with them. The `br-` groups,
+        // this node's local history goes with them - of every bridge that is
+        // gone, so one whose row went in an attempt that was cut off here, or
+        // with the purge of another node, is not left behind. The `br-` groups,
         // their offsets and the cursor topics follow with the generic removal
         // of groups, offsets and topics further down. This comes BEFORE the
         // `purged_orgs` bump on purpose: a failure here returns an error with
@@ -12882,14 +12884,9 @@ impl BusService {
             }
         };
         let bridges_deleted = removed.len() as u32;
-        for gone in &removed {
-            if let Err(e) = bridge::status::delete_local(&self.local_db, &gone.bridge.bridge_id) {
-                tracing::warn!(
-                    org_id = %org_id, error = %e,
-                    "purge_org: a bridge's local history could not be removed"
-                );
-            }
-        }
+        #[cfg(test)]
+        erasure::test_hooks::reach("org_bridges_deleted", org_id, "");
+        bridge::status::forget_deleted(&self.db, &self.instance_id, &self.local_db)?;
         self.leader_since.retain(|k, _| k.0 != org_id);
 
         // Before any topic data is touched, so a `ConsumerHandle` opened for this
@@ -12903,7 +12900,9 @@ impl BusService {
         self.block_org(org_id);
 
         let on_disk = topics::org_log_on_disk(&self.bus_dir, org_id);
-        let mut names = on_disk.topics.clone();
+        // By name: a topic may have its row only, not opened here yet, and
+        // another its directory only, deleted with its row a moment ago.
+        let mut names = on_disk.topics;
         names.extend(
             crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id)?
                 .into_iter()
@@ -12927,9 +12926,7 @@ impl BusService {
         // and reads the topic row under it, so none can make a directory behind
         // the removal.
         let _incarnation = self.topic_incarnation_lock.lock();
-        let topics_deleted =
-            crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?
-                as u32;
+        crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?;
         // Once more: what was opened between the block above and the lock.
         self.block_org(org_id);
         self.wait_for_commits(org_id);
@@ -13026,9 +13023,7 @@ impl BusService {
         )?;
 
         let report = PurgeReport {
-            // A topic whose row another node's delete already took still had
-            // its log here.
-            topics_deleted: topics_deleted.max(on_disk.topics.len() as u32),
+            topics_deleted: names.len() as u32,
             partitions_deleted: on_disk.partitions,
             bytes_deleted: on_disk.bytes,
             groups_deleted,
@@ -13040,6 +13035,7 @@ impl BusService {
             field_policies_deleted,
             schema_subjects_deleted,
             bridges_deleted,
+            at_least: on_disk.at_least,
         };
         // Run again after a failure or a restart it finds nothing and says nothing.
         if report == PurgeReport::default() {
@@ -13236,6 +13232,9 @@ pub struct PurgeReport {
     /// Bridges to external systems deleted for this org, with their keys,
     /// rights, per-key rules and secrets.
     pub bridges_deleted: u32,
+    /// Some of the log could not be read before it was removed: there was more
+    /// than the topics, partitions and bytes above say.
+    pub at_least: bool,
 }
 
 /// Aggregate result of one `run_retention_sweep` call, across every org and

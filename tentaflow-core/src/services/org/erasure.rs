@@ -16,6 +16,9 @@
 //               also ends the bridges that write the two below.
 //   Journals    rows and files of the SQLite message journals.
 //   Statistics  the counters in memory and in the file of this node.
+//   WritesEnded from here on nothing on this node writes a row of it, also into
+//               a database. The others are told: the administrator of a database
+//               clears it once, after the last of them.
 //   Databases   rows in PostgreSQL the node may delete from. Every node does it
 //               after its own part, so rows it sent late go as well; what another
 //               node removed already is not there. A database of an administrator
@@ -23,8 +26,10 @@
 //               (`repo::confirm_database_cleared`).
 //
 // A step that fails leaves the record, with the reason, and the whole is run
-// again after a pause that grows (`bus::erasure::pause_ms`). Audit entries are
-// not part of any of this: they stay.
+// again after a pause that grows (`bus::erasure::pause_ms`). What went is counted
+// as it goes; a step cut off before its count leaves a number that says "at
+// least" (`erasures::org_erasure_counting`). Audit entries are not part of any of
+// this: they stay.
 // =============================================================================
 
 use std::path::PathBuf;
@@ -59,10 +64,17 @@ enum Step {
     Bus,
     Journals,
     Statistics,
+    WritesEnded,
     Databases,
 }
 
-const STEPS: [Step; 4] = [Step::Bus, Step::Journals, Step::Statistics, Step::Databases];
+const STEPS: [Step; 5] = [
+    Step::Bus,
+    Step::Journals,
+    Step::Statistics,
+    Step::WritesEnded,
+    Step::Databases,
+];
 
 /// The worker. One per process: it belongs to the node, not to a bus instance.
 pub struct Eraser {
@@ -149,7 +161,9 @@ impl Eraser {
     }
 
     async fn erase_organization(&self, job: &OrgErasure) {
-        let mut outcome = self.check_deleted(&job.org_id);
+        let mut outcome = self
+            .check_deleted(&job.org_id)
+            .and_then(|()| erasures::org_erasure_resumed(&self.pool, &job.org_id));
         for step in STEPS {
             if outcome.is_err() {
                 break;
@@ -177,12 +191,12 @@ impl Eraser {
     }
 
     fn finish(&self, job: &OrgErasure, now_ms: i64) -> anyhow::Result<()> {
-        erasures::org_erasure_finished(&self.pool, &job.org_id, now_ms)?;
-        let removed = erasures::org_erasure_get(&self.pool, &job.org_id)?
-            .map(|done| done.removed)
-            .unwrap_or_default();
-        tracing::info!(org_id = %job.org_id, ?removed, "organization erasure: this node is clear");
-        self.audit(job, "org.data_removed", &serde_json::to_string(&removed)?)
+        if let Some(removed) =
+            erasures::org_erasure_finished(&self.pool, &job.org_id, &job.request, now_ms)?
+        {
+            tracing::info!(org_id = %job.org_id, ?removed, "organization erasure: this node is clear");
+        }
+        Ok(())
     }
 
     fn put_off(&self, job: &OrgErasure, error: &str, now_ms: i64) -> anyhow::Result<()> {
@@ -198,76 +212,70 @@ impl Eraser {
         )?;
         // Once: the attempts go on every hour.
         if job.attempts == 0 {
-            self.audit(job, "org.data_removal_failed", error)?;
+            let node = crate::sync::runtime::local_node_id();
+            crate::db::repository::log_audit(
+                &self.pool,
+                job.request.requested_by.as_deref(),
+                None,
+                "org.data_removal_failed",
+                Some(&job.org_id),
+                Some(&job.request.audit_details(error)),
+                None,
+                node.as_deref(),
+            )?;
         }
         Ok(())
     }
 
-    fn audit(&self, job: &OrgErasure, action: &str, what: &str) -> anyhow::Result<()> {
-        let node = crate::sync::runtime::local_node_id();
-        crate::db::repository::log_audit(
-            &self.pool,
-            job.request.requested_by.as_deref(),
-            None,
-            action,
-            Some(&job.org_id),
-            Some(&format!(
-                "request={} requested_on={} {what}",
-                job.request.request_id, job.request.requested_on_node
-            )),
-            None,
-            node.as_deref(),
-        )?;
-        Ok(())
-    }
-
-    /// One step, with what it removed added to the account of the organization at
-    /// once: a later failure or a restart does not lose the count.
     async fn run(&self, step: Step, job: &OrgErasure) -> anyhow::Result<()> {
-        let removed = match step {
-            Step::Bus => self.erase_bus(&job.org_id).await?,
+        match step {
+            Step::Bus => self.erase_bus(&job.org_id).await,
             Step::Journals => {
-                let (dir, org_id) = (self.data_dir.clone(), job.org_id.clone());
-                let erased = tokio::task::spawn_blocking(move || {
-                    crate::bus::bridge::journal::sqlite::erase_org(&dir, &org_id)
+                let dir = self.data_dir.clone();
+                self.counted(&job.org_id, move |org_id| {
+                    let erased = crate::bus::bridge::journal::sqlite::erase_org(&dir, org_id)?;
+                    Ok(OrgErasureRemoved {
+                        journal_files: erased.files,
+                        journal_rows: erased.rows,
+                        ..Default::default()
+                    })
                 })
-                .await??;
-                OrgErasureRemoved {
-                    journal_files: erased.files,
-                    journal_rows: erased.rows,
-                    ..Default::default()
-                }
+                .await
             }
             Step::Statistics => {
-                let org_id = job.org_id.clone();
-                let rows = tokio::task::spawn_blocking(move || {
-                    traffic::service::store()
-                        .map_or(Ok(0), |store| store.erase_org(traffic::recorder(), &org_id))
+                self.counted(&job.org_id, |org_id| {
+                    let rows = traffic::service::store()
+                        .map_or(Ok(0), |store| store.erase_org(traffic::recorder(), org_id))?;
+                    Ok(OrgErasureRemoved {
+                        statistics_rows: rows,
+                        ..Default::default()
+                    })
                 })
-                .await??;
-                OrgErasureRemoved {
-                    statistics_rows: rows,
-                    ..Default::default()
-                }
+                .await
             }
-            Step::Databases => return self.erase_databases(&job.org_id).await,
-        };
-        self.add_removed(&job.org_id, &removed)
+            Step::WritesEnded => self.writes_ended(&job.org_id).await,
+            Step::Databases => self.erase_databases(&job.org_id).await,
+        }
     }
 
-    fn add_removed(&self, org_id: &str, removed: &OrgErasureRemoved) -> anyhow::Result<()> {
-        if *removed == OrgErasureRemoved::default() {
-            return Ok(());
-        }
-        erasures::org_erasure_add_removed(&self.pool, org_id, removed)
+    async fn counted(
+        &self,
+        org_id: &str,
+        remove: impl FnOnce(&str) -> anyhow::Result<OrgErasureRemoved> + Send + 'static,
+    ) -> anyhow::Result<()> {
+        let (pool, org_id) = (self.pool.clone(), org_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            count_removal(&pool, &org_id, || remove(&org_id)).map(|_| ())
+        })
+        .await?
     }
 
     /// Every instance installed here, also one that is disabled. An instance that
     /// fails does not keep the others waiting.
-    async fn erase_bus(&self, org_id: &str) -> anyhow::Result<OrgErasureRemoved> {
+    async fn erase_bus(&self, org_id: &str) -> anyhow::Result<()> {
         let (pool, org) = (self.pool.clone(), org_id.to_string());
-        let (removed, failures) = tokio::task::spawn_blocking(move || {
-            let mut removed = OrgErasureRemoved::default();
+        let (bridges, failures) = tokio::task::spawn_blocking(move || {
+            let mut bridges = 0;
             let mut failures = Vec::new();
             let instances = crate::bus::native::installed_instances(&pool).unwrap_or_else(|e| {
                 failures.push(format!("{e:#}"));
@@ -275,29 +283,28 @@ impl Eraser {
             });
             for instance_id in instances {
                 let purged = crate::bus::native::with_engine(&pool, &instance_id, |engine| {
-                    engine.purge_org(&org).map_err(anyhow::Error::from)
+                    count_removal(&pool, &org, || {
+                        let report = engine.purge_org(&org)?;
+                        Ok(OrgErasureRemoved {
+                            topics: u64::from(report.topics_deleted),
+                            partitions: u64::from(report.partitions_deleted),
+                            bytes: report.bytes_deleted,
+                            groups: u64::from(report.groups_deleted),
+                            bridges: u64::from(report.bridges_deleted),
+                            at_least: report.at_least,
+                            ..Default::default()
+                        })
+                    })
                 });
                 match purged.and_then(|purged| purged) {
-                    Ok(report) => removed.add(&OrgErasureRemoved {
-                        topics: u64::from(report.topics_deleted),
-                        partitions: u64::from(report.partitions_deleted),
-                        bytes: report.bytes_deleted,
-                        groups: u64::from(report.groups_deleted),
-                        bridges: u64::from(report.bridges_deleted),
-                        ..Default::default()
-                    }),
+                    Ok(removed) => bridges += removed.bridges,
                     Err(e) => failures.push(format!("{instance_id}: {e:#}")),
                 }
             }
-            (removed, failures)
+            (bridges, failures)
         })
         .await?;
-        if !failures.is_empty() {
-            // What the other instances removed is gone, so it is counted now.
-            self.add_removed(org_id, &removed)?;
-            anyhow::bail!(failures.join("; "));
-        }
-        if removed.bridges > 0 {
+        if bridges > 0 {
             // Their pumps were told to stop; one that is writing a batch into a
             // journal gets this long before it is dropped.
             tokio::time::sleep(
@@ -305,7 +312,19 @@ impl Eraser {
             )
             .await;
         }
-        Ok(removed)
+        if !failures.is_empty() {
+            anyhow::bail!(failures.join("; "));
+        }
+        Ok(())
+    }
+
+    /// The bridges have ended and the statistics count nothing of it any more; a
+    /// batch of them read before that is on its way at most, and is waited for.
+    async fn writes_ended(&self, org_id: &str) -> anyhow::Result<()> {
+        if let Some(store) = traffic::service::store() {
+            drop(store.hold_shipping().await);
+        }
+        erasures::org_erasure_writes_ended(&self.pool, org_id)
     }
 
     #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -323,32 +342,11 @@ impl Eraser {
             if !database.managed || database.state != Pending {
                 continue;
             }
-            match self.erase_database(&database).await {
-                Ok(rows) => {
-                    erasures::org_erasure_database_done(
-                        &self.pool,
-                        org_id,
-                        &database.target_id,
-                        rows,
-                    )?;
-                    self.add_removed(
-                        org_id,
-                        &OrgErasureRemoved {
-                            database_rows: rows,
-                            ..Default::default()
-                        },
-                    )?;
-                }
-                Err(e) => {
-                    let error = e.to_string();
-                    erasures::org_erasure_database_failed(
-                        &self.pool,
-                        org_id,
-                        &database.target_id,
-                        &error,
-                    )?;
-                    failures.push(format!("{}: {error}", database.label));
-                }
+            erasures::org_erasure_counting(&self.pool, org_id, Some(&database.target_id))?;
+            let tried = self.erase_database(&database).await;
+            erasures::org_erasure_database_tried(&self.pool, org_id, &database.target_id, &tried)?;
+            if let Some(error) = tried.error {
+                failures.push(format!("{}: {error}", database.label));
             }
         }
         if !failures.is_empty() {
@@ -361,8 +359,16 @@ impl Eraser {
     async fn erase_database(
         &self,
         database: &erasures::OrgErasureDatabase,
-    ) -> Result<u64, traffic::ship::ShipError> {
-        let target = database_target(&self.pool, self.cipher.as_deref(), database).await?;
+    ) -> erasures::DatabaseAttempt {
+        let target = match database_target(&self.pool, self.cipher.as_deref(), database).await {
+            Ok(target) => target,
+            Err(e) => {
+                return erasures::DatabaseAttempt {
+                    error: Some(e.to_string()),
+                    ..Default::default()
+                }
+            }
+        };
         // A batch of statistics read from the file before it was cleared must not
         // arrive after the delete.
         let _shipping = match (database.kind, traffic::service::store()) {
@@ -373,7 +379,17 @@ impl Eraser {
         };
         let tables = database_tables(database);
         let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
-        Ok(traffic::pg::erase_org(&target, &tables, &database.org_id).await?)
+        match traffic::pg::erase_org(&target, &tables, &database.org_id).await {
+            Ok(rows) => erasures::DatabaseAttempt {
+                rows,
+                ..Default::default()
+            },
+            Err(stopped) => erasures::DatabaseAttempt {
+                rows: stopped.deleted,
+                at_least: stopped.reached,
+                error: Some(traffic::ship::ShipError::from(stopped.error).to_string()),
+            },
+        }
     }
 
     /// The deleted topics of every instance: what this node keeps of them, then
@@ -410,9 +426,7 @@ impl Eraser {
                     Ok(left) => {
                         remains.extend(left.into_iter().map(|left| (instance_id.clone(), left)))
                     }
-                    Err(e) => {
-                        tracing::warn!(instance = %instance_id, error = %e, "bus erasure: the instance cannot be opened, will retry")
-                    }
+                    Err(e) => instance_failed(&pool, &instance_id, &format!("{e:#}"), now_ms),
                 }
             }
             remains
@@ -464,6 +478,39 @@ impl Eraser {
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+}
+
+/// Runs a step that removes something, with the mark that it is being counted: a
+/// step that fails, or never gets to its count, may have removed more than the
+/// account of the organization says, and the account then says so.
+fn count_removal(
+    pool: &DbPool,
+    org_id: &str,
+    remove: impl FnOnce() -> anyhow::Result<OrgErasureRemoved>,
+) -> anyhow::Result<OrgErasureRemoved> {
+    erasures::org_erasure_counting(pool, org_id, None)?;
+    let outcome = remove();
+    #[cfg(test)]
+    topics::test_hooks::reach("org_data_removed", org_id, "");
+    let unknown = OrgErasureRemoved {
+        at_least: true,
+        ..Default::default()
+    };
+    erasures::org_erasure_add_removed(pool, org_id, outcome.as_ref().unwrap_or(&unknown))?;
+    outcome
+}
+
+/// The instance does not open, so none of its deleted topics can be looked at:
+/// each waits with the reason, where the alarm sees it.
+fn instance_failed(pool: &DbPool, instance_id: &str, error: &str, now_ms: i64) {
+    match erasures::topic_erasures_due(pool, instance_id, now_ms) {
+        Ok(marks) => marks
+            .iter()
+            .for_each(|mark| topics::topic_failed(pool, instance_id, mark, error, now_ms)),
+        Err(e) => {
+            tracing::warn!(instance = %instance_id, error = %e, "bus erasure: the deleted topics cannot be read")
+        }
     }
 }
 

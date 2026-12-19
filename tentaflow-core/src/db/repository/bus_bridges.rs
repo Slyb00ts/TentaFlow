@@ -324,6 +324,9 @@ pub fn bus_bridge_create_with_key(
     row.enabled = false;
     row.generation = 1;
     let created = with_writer_tx(pool, |tx| {
+        // Before the key: the deletion of the organization lists its bridges
+        // once, and one created behind that list would stay with its key.
+        super::erasures::refuse_if_deleted_tx(tx, &row.org_id)?;
         let taken: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM bus_bridges \
              WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3)",

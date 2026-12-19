@@ -194,7 +194,7 @@ async fn nobody_but_an_administrator_reaches_the_page() {
         },
         P::ReqConfirmDatabaseCleared {
             org_id: org_id.clone(),
-            target_id: "statistics".to_string(),
+            target_id: "statistics@0".to_string(),
         },
         P::ReqOrganizationsOnNode { org_id: None },
     ] {
@@ -227,7 +227,11 @@ async fn a_node_that_is_off_is_waited_for_and_one_elsewhere_is_not_asked() {
     .unwrap();
 
     ask(&ctx, delete_request(&org_id, "Szpital")).await.unwrap();
-    erasures::org_erasure_finished(&state.db, &org_id, 1).unwrap();
+    let asked = erasures::org_erasure_get(&state.db, &org_id)
+        .unwrap()
+        .unwrap()
+        .request;
+    erasures::org_erasure_finished(&state.db, &org_id, &asked, 1).unwrap();
     match ask(&ctx, P::ReqOrganizationDeletionProgress { org_id })
         .await
         .unwrap()
@@ -258,6 +262,94 @@ async fn a_node_that_is_off_is_waited_for_and_one_elsewhere_is_not_asked() {
     }
 }
 
+async fn progress_of(ctx: &HandlerContext, org_id: &str) -> OrganizationDeletionProgress {
+    let request = P::ReqOrganizationDeletionProgress {
+        org_id: org_id.to_string(),
+    };
+    match ask(ctx, request).await.unwrap() {
+        P::ResOrganizationDeletionProgress { progress } => progress,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The administrator of a database runs the script once. A node that may still
+/// write there would leave rows nobody looks for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_script_waits_until_every_node_of_the_mesh_has_stopped_writing() {
+    let state = AppState::for_test();
+    let ctx = context(&state, "admin");
+    let org_id = created(&ctx, "Szpital").await.unwrap();
+    let off = "a".repeat(64);
+    repository::add_trusted_node(&state.db, &off, "key", "rentgen", "test", None).unwrap();
+    let environment = crate::services::environment::get_node_environment(&state.db);
+    state
+        .db
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, \
+                 environment, endpoint_json, tls_json, auth_json, routes_json, key_uid, \
+                 created_at_ms, updated_at_ms) \
+             VALUES ('tentabus-00000001', ?1, 'b-1', 'Baza', 'message_log', 0, ?2, ?3, '{}', ?4, \
+                 '[]', 'key', 1, 1)",
+            [
+                org_id.as_str(),
+                environment.as_str(),
+                r#"{"backend":"postgres","hosts":["db.example.test:5432"],"database":"audit",
+                    "schema":"szpital","table":"message_log","schema_mode":"external",
+                    "retention_days":30}"#,
+                r#"{"mechanism":"scram_sha_256","username":"tf"}"#,
+            ],
+        )
+        .unwrap();
+    ask(&ctx, delete_request(&org_id, "Szpital")).await.unwrap();
+
+    let confirm = |target_id: &str| {
+        ask(
+            &ctx,
+            P::ReqConfirmDatabaseCleared {
+                org_id: org_id.clone(),
+                target_id: target_id.to_string(),
+            },
+        )
+    };
+    // This node first, then the one that is off; then that one leaves the mesh.
+    let here = progress_of(&ctx, &org_id).await.nodes[0].label.clone();
+    let waits: [(String, fn(&DbPool, &str, &str)); 2] = [
+        (here, |db, org_id, _| {
+            erasures::org_erasure_writes_ended(db, org_id).unwrap()
+        }),
+        ("rentgen".to_string(), |db, _, off| {
+            repository::remove_trusted_node(db, off).unwrap()
+        }),
+    ];
+    for (label, stops) in waits {
+        let progress = progress_of(&ctx, &org_id).await;
+        assert_eq!(progress.still_writing.as_deref(), Some(label.as_str()));
+        assert_eq!(progress.databases[0].script, "");
+        assert_eq!(
+            progress.databases[0].place,
+            "db.example.test:5432/audit/szpital"
+        );
+        let refused = confirm(&progress.databases[0].target_id).await.unwrap_err();
+        assert_eq!(refused.code, ProtocolErrorCode::Conflict);
+        assert!(
+            refused
+                .message
+                .starts_with(&format!("organizations.still_writing: '{label}'")),
+            "{}",
+            refused.message
+        );
+        stops(&state.db, &org_id, &off);
+    }
+    let progress = progress_of(&ctx, &org_id).await;
+    assert_eq!(progress.still_writing, None);
+    assert!(progress.databases[0].script.contains("DELETE"));
+    confirm(&progress.databases[0].target_id).await.unwrap();
+    let progress = progress_of(&ctx, &org_id).await;
+    assert_eq!(progress.databases[0].state, "confirmed");
+}
+
 fn node(label: &str, answer: Answer) -> Node {
     Node {
         node_id: label.to_string(),
@@ -269,13 +361,15 @@ fn node(label: &str, answer: Answer) -> Node {
 
 fn database(state: &str, rows_deleted: u64) -> OrganizationDatabase {
     OrganizationDatabase {
-        target_id: "statistics".to_string(),
+        target_id: "statistics@0".to_string(),
         label: "Historia".to_string(),
+        place: "db.example.test:5432/audit/stats".to_string(),
         kind: "statistics".to_string(),
         managed: true,
         rows: None,
         state: state.to_string(),
         rows_deleted,
+        rows_at_least: false,
         error: None,
         confirmed_by: None,
         confirmed_at_ms: None,
@@ -292,6 +386,7 @@ fn cleared(label: &str, state: &str, databases: Vec<OrganizationDatabase>) -> No
             kept_s3_keys: vec![format!("s3-{label}")],
             erasure: Some(OrganizationErasureOnNode {
                 state: state.to_string(),
+                writes_ended: state == "done",
                 removed: OrganizationData::default(),
                 error: None,
                 finished_at_ms: None,

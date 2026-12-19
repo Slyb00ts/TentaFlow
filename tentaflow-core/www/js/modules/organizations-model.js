@@ -37,6 +37,9 @@ export function sublineOf(org) {
   return [org.isDefault ? O('default') : '', created].filter(Boolean).join(' · ');
 }
 
+/** A number that may be too low: a server could not read everything, or was cut off while deleting. */
+const atLeast = (text) => (text ? O('held.at_least', { what: text }) : O('held.unknown'));
+
 /** "3 topiki, 12 partycji, 331 MB, …" - only what is there. */
 export function heldText(data) {
   const count = (key, field) => {
@@ -53,7 +56,16 @@ export function heldText(data) {
     ...count('journal_rows', 'journalRows'),
     ...count('statistics_rows', 'statisticsRows'),
   ];
+  if (data?.atLeast) return atLeast(parts.join(', '));
   return parts.length ? parts.join(', ') : O('held.nothing');
+}
+
+/** The rows deleted from a database so far. */
+function rowsDeletedText(database) {
+  const n = Number(database.rowsDeleted) || 0;
+  const rows = O('held.rows', { count: fmtCount(n), n });
+  if (database.rowsAtLeast) return atLeast(n > 0 ? rows : '');
+  return n > 0 || database.state === 'done' ? rows : '-';
 }
 
 /** Names on one line; past `NAMES_SHOWN` the rest is counted. */
@@ -75,10 +87,10 @@ const databaseName = (database) => O(`place.${database.kind === 'statistics' ? '
 const isMs = (ms) => ms != null && Number(ms) > 0;
 const when = (ms) => fmtDayTime(Number(ms));
 
-/** The rows of "Co zostanie usunięte": `{ key, where, tone, state, since, what }`. */
+/** The rows of "Co zostanie usunięte": `{ key, where, place, tone, state, since, what }`; `place` tells two databases of one name apart. */
 export function previewRows(preview) {
   const nodes = preview.nodes.map((node) => {
-    const row = { key: node.nodeId, where: nodeName(node), since: '' };
+    const row = { key: node.nodeId, where: nodeName(node), place: '', since: '' };
     if (node.answer === 'ok') return { ...row, tone: 'ok', state: O('place.node_ok'), what: heldText(node.data) };
     if (node.answer === 'unsupported') return { ...row, tone: 'warn', state: O('place.node_old'), what: O('place.old_note') };
     return {
@@ -91,7 +103,7 @@ export function previewRows(preview) {
     const rows = database.rows == null ? null : O('held.rows', { count: fmtCount(n), n });
     const external = [rows, O('place.database_external')].filter(Boolean).join('. ');
     return {
-      key: database.targetId, where: databaseName(database), tone: '', state: '', since: '',
+      key: database.targetId, where: databaseName(database), place: database.place, tone: '', state: '', since: '',
       what: database.managed ? rows ?? O('place.database_silent') : external,
     };
   });
@@ -114,33 +126,34 @@ function nodeStep(node) {
   return { tone: 'info', state: 'step.running', note: '' };
 }
 
-function databaseStep(database) {
+function databaseStep(database, stillWriting) {
   if (database.state === 'done') return { ...DONE, note: '' };
   if (database.state === 'confirmed') {
     return { ...DONE, note: O('step.note_confirmed', { user: database.confirmedBy || '-', when: when(database.confirmedAtMs) }) };
   }
   // A database the servers may not delete from waits for its administrator; one
-  // that keeps failing may be cleared the same way.
-  if (!database.managed) return { tone: 'warn', state: 'step.waiting_database', note: '', reason: database.error, script: true };
-  if (database.state === 'failed') return { tone: 'err', state: 'step.failed', note: O('step.note_failed'), reason: database.error, script: true };
+  // that keeps failing may be cleared the same way. Only once no server writes
+  // there: rows written after the script would stay.
+  const script = !stillWriting;
+  if (!database.managed && stillWriting) return { tone: 'warn', state: 'step.waiting_node', name: stillWriting, note: O('step.note_script_later'), reason: database.error };
+  if (!database.managed) return { tone: 'warn', state: 'step.waiting_database', note: '', reason: database.error, script };
+  if (database.state === 'failed') return { tone: 'err', state: 'step.failed', note: O('step.note_failed'), reason: database.error, script };
   return { tone: 'neutral', state: 'step.waiting', note: O('step.note_after_nodes') };
 }
 
-/** The rows of the progress: `{ key, where, tone, state, removed, note, reason, script }`. */
+/** The rows of the progress: `{ key, where, place, tone, state, removed, note, reason, script }`. */
 export function progressRows(progress) {
-  const row = (key, where, removed, step, name) => ({
-    key, where, removed, tone: step.tone, state: O(step.state, { name }), note: step.note, reason: step.reason || '', script: step.script === true,
+  const row = (key, where, place, removed, step, name) => ({
+    key, where, place, removed, tone: step.tone, state: O(step.state, { name: step.name || name }), note: step.note, reason: step.reason || '', script: step.script === true,
   });
   return [
     ...progress.nodes.map((node) => {
       const removed = node.answer === 'ok' && node.state !== 'waiting' ? heldText(node.data) : '-';
-      return row(node.nodeId, nodeName(node), removed, nodeStep(node), node.label);
+      return row(node.nodeId, nodeName(node), '', removed, nodeStep(node), node.label);
     }),
-    ...progress.databases.map((database) => {
-      const n = Number(database.rowsDeleted) || 0;
-      const removed = n > 0 || database.state === 'done' ? O('held.rows', { count: fmtCount(n), n }) : '-';
-      return row(database.targetId, databaseName(database), removed, databaseStep(database), database.label);
-    }),
+    ...progress.databases.map((database) => (
+      row(database.targetId, databaseName(database), database.place, rowsDeletedText(database), databaseStep(database, progress.stillWriting), database.label)
+    )),
   ];
 }
 
@@ -158,7 +171,7 @@ export function requestedText({ requestedBy, requestedAtMs }) {
   return requestedBy ? O('progress.requested', { user: requestedBy, when: at }) : O('progress.requested_nobody', { when: at });
 }
 
-const ERRORS = ['not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'database_not_waiting'];
+const ERRORS = ['not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting'];
 
 /** A refusal in plain words: the server starts its message with `organizations.<code>`. */
 export function errorText(err) {

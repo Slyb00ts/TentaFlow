@@ -914,6 +914,18 @@ async fn connect_to_erase(target: &PgTarget) -> Result<PgConnection, DriverError
     connect(&options).await
 }
 
+/// A deletion that did not get through, with what it had done by then.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct EraseStopped {
+    pub error: DriverError,
+    /// Rows that are gone for certain.
+    pub deleted: u64,
+    /// The database was reached, so more may have gone than `deleted`: of the
+    /// table it broke off in, nobody knows how many.
+    pub reached: bool,
+}
+
 /// Deletes the rows of `org_id` from `tables` of the target's schema (the two of
 /// the statistics, or the table of a message journal). What is not there holds
 /// nothing: the schema is never made for this.
@@ -921,13 +933,21 @@ pub async fn erase_org(
     target: &PgTarget,
     tables: &[&str],
     org_id: &str,
-) -> Result<u64, DriverError> {
-    let conn = connect_to_erase(target).await?;
+) -> Result<u64, EraseStopped> {
+    let stopped = |error, deleted, reached| EraseStopped {
+        error,
+        deleted,
+        reached,
+    };
+    let conn = connect_to_erase(target)
+        .await
+        .map_err(|e| stopped(e, 0, false))?;
     let mut deleted = 0;
     for table in tables {
         deleted +=
             crate::pg::delete_matching(&conn, &target.schema, table, "org_id = $1", &[&org_id])
-                .await?;
+                .await
+                .map_err(|e| stopped(e, deleted, true))?;
     }
     Ok(deleted)
 }

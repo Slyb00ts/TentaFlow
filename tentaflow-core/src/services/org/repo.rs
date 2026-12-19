@@ -558,12 +558,17 @@ pub fn delete_organization(
 
 /// Records that the administrator of a database removed the rows of a deleted
 /// organization from it. Replicated, so every node stops waiting for it.
-/// `Ok(false)`: no such database is waiting here.
+/// `Ok(false)`: no such database is waiting. `waits_elsewhere`: another node said
+/// that it waits for this one, which need not have written there itself.
+///
+/// The caller has asked every node whether it stopped writing: a row written after
+/// the script ran would stay, and nobody looks again.
 pub fn confirm_database_cleared(
     pool: &DbPool,
     org_id: &str,
     target_id: &str,
     confirmed_by: &str,
+    waits_elsewhere: bool,
 ) -> Result<bool> {
     use crate::db::repository::erasures;
     let Some(erasure) = erasures::org_erasure_get(pool, org_id).map_err(map_db)? else {
@@ -576,7 +581,9 @@ pub fn confirm_database_cleared(
     };
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
-    if !erasures::org_erasure_database_confirm_tx(&tx, org_id, &confirmed).map_err(map_db)? {
+    let waited =
+        erasures::org_erasure_database_confirm_tx(&tx, org_id, &confirmed).map_err(map_db)?;
+    if !waited && !waits_elsewhere {
         return Ok(false);
     }
     // With the status and the request: a node this reaches before the deletion

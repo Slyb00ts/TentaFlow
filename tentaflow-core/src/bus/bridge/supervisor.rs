@@ -1872,6 +1872,7 @@ impl BridgeSupervisor {
             return;
         }
         let db = self.svc.local_db().clone();
+        let (platform, instance_id) = (self.svc.db().clone(), self.svc.instance_id().to_string());
         let _ = blocking(move || {
             for (bridge, route, ok, error) in writes {
                 if let Err(e) = status::write_state(&db, &bridge, &route, ok, error.as_ref()) {
@@ -1884,6 +1885,11 @@ impl BridgeSupervisor {
                 }
             }
             let _ = status::prune_samples(&db, ts);
+            // A bridge deleted while this was on its way had its rows removed
+            // just before they were written again.
+            if let Err(e) = status::forget_deleted(&platform, &instance_id, &db) {
+                tracing::debug!(error = %e, "bridges: local rows of deleted bridges not removed");
+            }
         })
         .await;
     }

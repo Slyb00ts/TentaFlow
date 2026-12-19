@@ -1378,18 +1378,40 @@ pub struct OrgLogOnDisk {
     pub partitions: u32,
     /// Length of the segment files.
     pub bytes: u64,
+    /// Something there could not be read: it holds at least what is counted.
+    pub at_least: bool,
 }
 
 /// Read from the files, without opening a partition: the rows say how many
 /// partitions a topic has, not how many have a copy on this node, and a
 /// partition opened only to be measured would lock out a producer for a moment.
 pub fn org_log_on_disk(bus_dir: &std::path::Path, org_id: &str) -> OrgLogOnDisk {
+    let unread = std::cell::Cell::new(false);
+    // What is not there (any more) holds nothing; what cannot be read is unknown.
+    let known = |found: std::io::Result<std::fs::Metadata>| match found {
+        Ok(found) => Some(found),
+        Err(e) => {
+            unread.set(unread.get() || e.kind() != std::io::ErrorKind::NotFound);
+            None
+        }
+    };
+    let entries = |path: &std::path::Path| {
+        let mut found = Vec::new();
+        let listed = std::fs::read_dir(path).and_then(|entries| {
+            for entry in entries {
+                found.push(entry?);
+            }
+            Ok(())
+        });
+        if listed.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            unread.set(true);
+        }
+        found
+    };
     let directories = |path: &std::path::Path| {
-        std::fs::read_dir(path)
+        entries(path)
             .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|entry| known(entry.metadata()).is_some_and(|found| found.is_dir()))
             .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
             .collect::<Vec<_>>()
     };
@@ -1403,17 +1425,16 @@ pub fn org_log_on_disk(bus_dir: &std::path::Path, org_id: &str) -> OrgLogOnDisk 
                 continue;
             }
             held.partitions += 1;
-            held.bytes += std::fs::read_dir(&path)
+            held.bytes += entries(&path)
                 .into_iter()
-                .flatten()
-                .flatten()
                 .filter(|file| file.path().extension().is_some_and(|ext| ext == "log"))
-                .filter_map(|file| file.metadata().ok())
-                .map(|meta| meta.len())
+                .filter_map(|file| known(file.metadata()))
+                .map(|found| found.len())
                 .sum::<u64>();
         }
         held.topics.insert(topic);
     }
+    held.at_least = unread.get();
     held
 }
 

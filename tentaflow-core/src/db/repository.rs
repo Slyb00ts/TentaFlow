@@ -25935,9 +25935,7 @@ fn bus_topic_insert(
         // Asked in the transaction that inserts: the status may have turned
         // `deleted` after the caller last looked, and a topic created behind it
         // would outlive the organization.
-        if erasures::org_is_deleted_tx(tx, &row.org_id)? {
-            return Err(anyhow::Error::new(OrganizationDeleted(row.org_id.clone())));
-        }
+        erasures::refuse_if_deleted_tx(tx, &row.org_id)?;
         if let Some(parent) = parent {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM bus_topics \
@@ -27842,6 +27840,7 @@ fn map_bus_quota_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusQuota> {
 /// every column except the PK is overwritten.
 pub fn bus_quota_set(pool: &DbPool, row: &DbBusQuota) -> Result<()> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     conn.execute(
         &format!(
             "INSERT INTO bus_org_quotas ({BUS_QUOTA_COLUMNS}) VALUES \
@@ -28056,6 +28055,7 @@ pub(crate) fn publish_bus_schema_subject_capture(
 /// created it, and its row, deprecations included, must not be overwritten.
 pub fn bus_schema_subject_insert(pool: &DbPool, row: &DbBusSchemaSubject) -> Result<bool> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     clear_bus_schema_subject_tombstone(
         &conn,
         &row.instance_id,
@@ -28518,6 +28518,8 @@ pub fn bus_schema_version_insert(
     row: &DbBusSchemaVersion,
 ) -> std::result::Result<(), BusSchemaVersionInsertError> {
     let conn = acquire(pool).map_err(BusSchemaVersionInsertError::Other)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)
+        .map_err(BusSchemaVersionInsertError::Other)?;
     let insert_result = conn.execute(
         &format!(
             "INSERT INTO bus_schema_versions ({BUS_SCHEMA_VERSION_COLUMNS}) VALUES \

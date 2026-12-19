@@ -276,9 +276,19 @@ impl OrgErasureRequest {
             requested_at_ms: crate::bus::now_ms(),
         }
     }
+
+    /// `what` as the details of an audit entry of this deletion.
+    pub(crate) fn audit_details(&self, what: &str) -> String {
+        format!(
+            "request={} requested_on={} {what}",
+            self.request_id, self.requested_on_node
+        )
+    }
 }
 
-/// What one node removed, summed over every attempt.
+/// What one node removed, summed over every attempt. `at_least`: a step was cut
+/// off, or failed, after it had removed something that was not counted;
+/// `database_rows_at_least` is the same for the rows in PostgreSQL.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrgErasureRemoved {
@@ -291,6 +301,8 @@ pub struct OrgErasureRemoved {
     pub journal_files: u64,
     pub journal_rows: u64,
     pub database_rows: u64,
+    pub at_least: bool,
+    pub database_rows_at_least: bool,
 }
 
 impl OrgErasureRemoved {
@@ -304,6 +316,8 @@ impl OrgErasureRemoved {
         self.journal_files += other.journal_files;
         self.journal_rows += other.journal_rows;
         self.database_rows += other.database_rows;
+        self.at_least |= other.at_least;
+        self.database_rows_at_least |= other.database_rows_at_least;
     }
 }
 
@@ -316,6 +330,8 @@ pub struct OrgErasure {
     /// Everything this node removes by itself is gone. A database the
     /// administrator of it has to clear is not part of this.
     pub done: bool,
+    /// Nothing on this node writes rows of it any more, into a database either.
+    pub writes_ended: bool,
     pub attempts: u32,
     pub next_attempt_at_ms: i64,
     pub last_error: Option<String>,
@@ -334,21 +350,70 @@ pub enum ErasureDatabaseKind {
 impl OrgErasureDatabase {
     /// The place in the database the bridge was set up with.
     pub fn postgres(&self) -> Option<crate::bus::bridge::journal::PgSettings> {
+        Some(postgres_settings(&self.bridge)?.0)
+    }
+
+    /// Which database it is, as its administrator names it.
+    pub fn place(&self) -> String {
         postgres_settings(&self.bridge)
+            .map(|(settings, hosts)| place(&settings, &hosts))
+            .unwrap_or_default()
     }
 }
 
-/// `None` for a bridge that is no journal in PostgreSQL. A row that no longer
-/// reads as one was never one that wrote.
-fn postgres_settings(bridge: &DbBusBridge) -> Option<crate::bus::bridge::journal::PgSettings> {
+fn place(settings: &crate::bus::bridge::journal::PgSettings, hosts: &[String]) -> String {
+    format!(
+        "{}/{}/{}",
+        hosts.join(","),
+        settings.database,
+        settings.schema
+    )
+}
+
+/// The settings of a journal in PostgreSQL with its hosts (`host:port`). `None`
+/// for a bridge that is none. A row that no longer reads as one was never one
+/// that wrote.
+fn postgres_settings(
+    bridge: &DbBusBridge,
+) -> Option<(crate::bus::bridge::journal::PgSettings, Vec<String>)> {
     use crate::bus::bridge::journal::{Backend, JournalSettings};
     use crate::bus::bridge::model::{BridgeConfig, BridgeKind};
-    BridgeConfig::from_row(bridge)
+    let config = BridgeConfig::from_row(bridge)
         .ok()
-        .filter(|config| config.kind == BridgeKind::MessageLog)
-        .and_then(|config| JournalSettings::parse(&config.endpoint, &config.auth).ok())
-        .filter(|settings| settings.backend == Backend::Postgres)
-        .and_then(|settings| settings.postgres)
+        .filter(|config| config.kind == BridgeKind::MessageLog)?;
+    let settings = JournalSettings::parse(&config.endpoint, &config.auth)
+        .ok()
+        .filter(|settings| settings.backend == Backend::Postgres)?
+        .postgres?;
+    let mut hosts: Vec<String> = crate::bus::bridge::supervisor::parse_hosts(&config.endpoint)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(host, port)| format!("{}:{port}", host.to_lowercase()))
+        .collect();
+    hosts.sort();
+    Some((settings, hosts))
+}
+
+/// The id of a database in the account of a deletion: what it is for, and the
+/// place itself. Nodes that were split may have written to two databases through
+/// one setting, and each of them has to be cleared and confirmed.
+fn target_id(
+    kind: ErasureDatabaseKind,
+    bridge: &DbBusBridge,
+    settings: &crate::bus::bridge::journal::PgSettings,
+    hosts: &[String],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let place = place(settings, hosts);
+    let (what, place) = match kind {
+        ErasureDatabaseKind::Statistics => ("statistics".to_string(), place),
+        ErasureDatabaseKind::Journal => (
+            format!("{}/{}", bridge.instance_id, bridge.bridge_id),
+            format!("{place}/{}", settings.table),
+        ),
+    };
+    let digest = hex::encode(Sha256::digest(place.as_bytes()));
+    format!("{what}@{}", &digest[..16])
 }
 
 impl ErasureDatabaseKind {
@@ -412,6 +477,8 @@ pub struct OrgErasureDatabase {
     pub secrets: Vec<(String, String)>,
     pub state: ErasureDatabaseState,
     pub rows_deleted: u64,
+    /// More may have gone than `rows_deleted` says (`OrgErasureRemoved`).
+    pub rows_at_least: bool,
     pub last_error: Option<String>,
     pub confirmed_by: Option<String>,
     pub confirmed_at_ms: Option<i64>,
@@ -424,6 +491,18 @@ pub(crate) fn org_is_deleted_tx(conn: &Connection, org_id: &str) -> rusqlite::Re
         "SELECT EXISTS(SELECT 1 FROM organizations WHERE org_id = ?1 AND status = 'deleted')",
     )?
     .query_row(params![org_id], |r| r.get(0))
+}
+
+/// Refuses, in the transaction that writes a row of `org_id`, a write that set
+/// out before the organization was deleted: its data is being cleared, and the
+/// row would be left behind.
+pub(crate) fn refuse_if_deleted_tx(conn: &Connection, org_id: &str) -> Result<()> {
+    if org_is_deleted_tx(conn, org_id)? {
+        return Err(anyhow::Error::new(super::OrganizationDeleted(
+            org_id.to_string(),
+        )));
+    }
+    Ok(())
 }
 
 pub fn org_is_deleted(pool: &DbPool, org_id: &str) -> Result<bool> {
@@ -558,7 +637,7 @@ fn database_of_bridge_tx(
     else {
         return Ok(None);
     };
-    let Some(settings) = postgres_settings(&bridge) else {
+    let Some((settings, hosts)) = postgres_settings(&bridge) else {
         return Ok(None);
     };
     let secrets = super::bus_bridges::bridge_secrets_tx(tx, instance_id, bridge_org, bridge_id)?
@@ -567,10 +646,7 @@ fn database_of_bridge_tx(
         .collect();
     Ok(Some(OrgErasureDatabase {
         org_id: org_id.to_string(),
-        target_id: match kind {
-            ErasureDatabaseKind::Statistics => "statistics".to_string(),
-            ErasureDatabaseKind::Journal => format!("{instance_id}/{bridge_id}"),
-        },
+        target_id: target_id(kind, &bridge, &settings, &hosts),
         kind,
         managed: settings.managed,
         label: bridge.name.clone(),
@@ -578,6 +654,7 @@ fn database_of_bridge_tx(
         secrets,
         state: ErasureDatabaseState::Pending,
         rows_deleted: 0,
+        rows_at_least: false,
         last_error: None,
         confirmed_by: None,
         confirmed_at_ms: None,
@@ -625,7 +702,8 @@ pub fn org_erasures_reconcile(pool: &DbPool) -> Result<Vec<String>> {
 }
 
 const ERASURE_COLUMNS: &str = "org_id, org_name, request_id, requested_by, requested_on_node, \
-     requested_at_ms, state, attempts, next_attempt_at_ms, last_error, removed_json, finished_at_ms";
+     requested_at_ms, state, attempts, next_attempt_at_ms, last_error, removed_json, \
+     finished_at_ms, writes_ended";
 
 fn map_erasure(r: &rusqlite::Row<'_>) -> rusqlite::Result<OrgErasure> {
     Ok(OrgErasure {
@@ -643,6 +721,7 @@ fn map_erasure(r: &rusqlite::Row<'_>) -> rusqlite::Result<OrgErasure> {
         last_error: r.get(9)?,
         removed: serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_default(),
         finished_at_ms: r.get(11)?,
+        writes_ended: r.get(12)?,
     })
 }
 
@@ -668,39 +747,124 @@ pub fn org_erasures(pool: &DbPool) -> Result<Vec<OrgErasure>> {
     Ok(rows)
 }
 
-/// Adds what a finished step removed, so a later failure or a restart does not
-/// lose the count.
+/// A step is about to remove data of the organization: what the node keeps itself
+/// (`target_id` is `None`), or rows in a database. Its count closes this
+/// (`org_erasure_add_removed`, `org_erasure_database_tried`).
+pub fn org_erasure_counting(pool: &DbPool, org_id: &str, target_id: Option<&str>) -> Result<()> {
+    acquire(pool)?.execute(
+        "UPDATE org_erasures SET counting = ?2 WHERE org_id = ?1",
+        params![org_id, target_id.unwrap_or_default()],
+    )?;
+    Ok(())
+}
+
+/// The work starts, perhaps again. A step that was cut off removed something
+/// nobody can count any more: from here on the number is a lower bound.
+pub fn org_erasure_resumed(pool: &DbPool, org_id: &str) -> Result<()> {
+    with_writer_tx(pool, |tx| {
+        let cut_off: Option<String> = tx
+            .query_row(
+                "SELECT counting FROM org_erasures WHERE org_id = ?1",
+                params![org_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(target_id) = cut_off else {
+            return Ok(());
+        };
+        if !target_id.is_empty() {
+            tx.execute(
+                "UPDATE org_erasure_databases SET rows_at_least = 1 \
+                 WHERE org_id = ?1 AND target_id = ?2",
+                params![org_id, target_id],
+            )?;
+        }
+        add_removed_tx(
+            tx,
+            org_id,
+            &OrgErasureRemoved {
+                at_least: target_id.is_empty(),
+                database_rows_at_least: !target_id.is_empty(),
+                ..Default::default()
+            },
+        )
+    })
+}
+
+/// Adds what a step removed, so a later failure or a restart does not lose the
+/// count.
 pub fn org_erasure_add_removed(
     pool: &DbPool,
     org_id: &str,
     removed: &OrgErasureRemoved,
 ) -> Result<()> {
-    with_writer_tx(pool, |tx| {
-        let held: Option<String> = tx
-            .query_row(
-                "SELECT removed_json FROM org_erasures WHERE org_id = ?1",
-                params![org_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(held) = held else { return Ok(()) };
-        let mut total: OrgErasureRemoved = serde_json::from_str(&held).unwrap_or_default();
-        total.add(removed);
-        tx.execute(
-            "UPDATE org_erasures SET removed_json = ?2 WHERE org_id = ?1",
-            params![org_id, serde_json::to_string(&total)?],
-        )?;
-        Ok(())
-    })
+    with_writer_tx(pool, |tx| add_removed_tx(tx, org_id, removed))
 }
 
-pub fn org_erasure_finished(pool: &DbPool, org_id: &str, now_ms: i64) -> Result<()> {
-    acquire(pool)?.execute(
-        "UPDATE org_erasures SET state = 'done', last_error = NULL, finished_at_ms = ?2 \
-         WHERE org_id = ?1 AND state = 'pending'",
-        params![org_id, now_ms],
+fn add_removed_tx(tx: &Transaction<'_>, org_id: &str, removed: &OrgErasureRemoved) -> Result<()> {
+    let mut total = removed_tx(tx, org_id)?;
+    total.add(removed);
+    tx.execute(
+        "UPDATE org_erasures SET removed_json = ?2, counting = NULL WHERE org_id = ?1",
+        params![org_id, serde_json::to_string(&total)?],
     )?;
     Ok(())
+}
+
+fn removed_tx(tx: &Transaction<'_>, org_id: &str) -> Result<OrgErasureRemoved> {
+    let held: Option<String> = tx
+        .query_row(
+            "SELECT removed_json FROM org_erasures WHERE org_id = ?1",
+            params![org_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(held
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+/// Nothing on this node writes rows of the organization any more.
+pub fn org_erasure_writes_ended(pool: &DbPool, org_id: &str) -> Result<()> {
+    acquire(pool)?.execute(
+        "UPDATE org_erasures SET writes_ended = 1 WHERE org_id = ?1",
+        params![org_id],
+    )?;
+    Ok(())
+}
+
+/// This node is clear: the state and its audit entry, or neither. `None` when it
+/// was recorded before.
+pub fn org_erasure_finished(
+    pool: &DbPool,
+    org_id: &str,
+    request: &OrgErasureRequest,
+    now_ms: i64,
+) -> Result<Option<OrgErasureRemoved>> {
+    let node = crate::sync::runtime::local_node_id();
+    with_writer_tx(pool, |tx| {
+        let finished = tx.execute(
+            "UPDATE org_erasures SET state = 'done', last_error = NULL, finished_at_ms = ?2 \
+             WHERE org_id = ?1 AND state = 'pending'",
+            params![org_id, now_ms],
+        )?;
+        if finished == 0 {
+            return Ok(None);
+        }
+        let removed = removed_tx(tx, org_id)?;
+        super::log_audit_tx(
+            tx,
+            request.requested_by.as_deref(),
+            None,
+            "org.data_removed",
+            Some(org_id),
+            Some(&request.audit_details(&serde_json::to_string(&removed)?)),
+            None,
+            node.as_deref(),
+        )?;
+        Ok(Some(removed))
+    })
 }
 
 pub fn org_erasure_failed(
@@ -721,7 +885,7 @@ pub fn org_erasure_databases(pool: &DbPool, org_id: &str) -> Result<Vec<OrgErasu
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare(
         "SELECT org_id, target_id, kind, managed, label, bridge_json, secrets_json, state, \
-                rows_deleted, last_error, confirmed_by, confirmed_at_ms \
+                rows_deleted, last_error, confirmed_by, confirmed_at_ms, rows_at_least \
          FROM org_erasure_databases WHERE org_id = ?1 ORDER BY kind, target_id",
     )?;
     let decode = |text: String, column: usize| {
@@ -744,40 +908,58 @@ pub fn org_erasure_databases(pool: &DbPool, org_id: &str) -> Result<Vec<OrgErasu
                 last_error: r.get(9)?,
                 confirmed_by: r.get(10)?,
                 confirmed_at_ms: r.get(11)?,
+                rows_at_least: r.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
-/// The rows of one database are gone. Its copied secrets go with that: nothing
-/// connects there again.
-pub fn org_erasure_database_done(
-    pool: &DbPool,
-    org_id: &str,
-    target_id: &str,
-    rows_deleted: u64,
-) -> Result<()> {
-    acquire(pool)?.execute(
-        "UPDATE org_erasure_databases SET state = 'done', rows_deleted = rows_deleted + ?3, \
-             last_error = NULL, secrets_json = '[]' \
-         WHERE org_id = ?1 AND target_id = ?2",
-        params![org_id, target_id, rows_deleted as i64],
-    )?;
-    Ok(())
+/// What one attempt to clear a database did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DatabaseAttempt {
+    pub rows: u64,
+    /// More may have gone than `rows` (the connection broke in a delete).
+    pub at_least: bool,
+    /// Why rows are left; `None`: they are all gone.
+    pub error: Option<String>,
 }
 
-pub fn org_erasure_database_failed(
+/// Records an attempt with the rows it removed. Once they are all gone the copied
+/// secrets go as well: nothing connects there again.
+pub fn org_erasure_database_tried(
     pool: &DbPool,
     org_id: &str,
     target_id: &str,
-    error: &str,
+    attempt: &DatabaseAttempt,
 ) -> Result<()> {
-    acquire(pool)?.execute(
-        "UPDATE org_erasure_databases SET last_error = ?3 WHERE org_id = ?1 AND target_id = ?2",
-        params![org_id, target_id, error],
-    )?;
-    Ok(())
+    with_writer_tx(pool, |tx| {
+        tx.execute(
+            "UPDATE org_erasure_databases SET \
+                 rows_deleted = rows_deleted + ?3, \
+                 rows_at_least = MAX(rows_at_least, ?4), \
+                 last_error = ?5, \
+                 state = CASE WHEN ?5 IS NULL THEN 'done' ELSE state END, \
+                 secrets_json = CASE WHEN ?5 IS NULL THEN '[]' ELSE secrets_json END \
+             WHERE org_id = ?1 AND target_id = ?2",
+            params![
+                org_id,
+                target_id,
+                attempt.rows as i64,
+                attempt.at_least,
+                attempt.error
+            ],
+        )?;
+        add_removed_tx(
+            tx,
+            org_id,
+            &OrgErasureRemoved {
+                database_rows: attempt.rows,
+                database_rows_at_least: attempt.at_least,
+                ..Default::default()
+            },
+        )
+    })
 }
 
 /// The administrator says the rows are gone from a database. `false` when there

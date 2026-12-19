@@ -663,6 +663,28 @@ pub fn delete_local(db: &DbPool, bridge_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Removes what this node stored about bridges of the instance that are gone from
+/// the configuration (`platform`), whoever deleted them: an attempt that was cut
+/// off after that, another node, or this one while a state was being written.
+pub fn forget_deleted(platform: &DbPool, instance_id: &str, db: &DbPool) -> Result<()> {
+    let live: Vec<String> =
+        crate::db::repository::bus_bridges::bus_bridge_list_instance(platform, instance_id)?
+            .into_iter()
+            .map(|bridge| bridge.bridge_id)
+            .collect();
+    let live = serde_json::to_string(&live)?;
+    let conn = db.write()?;
+    for table in ["bus_bridge_state", "bus_bridge_samples"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE bridge_id NOT IN (SELECT value FROM json_each(?1))"
+            ),
+            rusqlite::params![live],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn prune_samples(db: &DbPool, now_ms: i64) -> Result<usize> {
     let conn = db.write()?;
     Ok(conn.execute(
