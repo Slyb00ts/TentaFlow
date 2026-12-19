@@ -12,6 +12,8 @@
 .tb-root [hidden] { display: none !important; }
 /* A body that holds several cards (the organizations page) keeps them apart like the root does. */
 .tb-root > .stack { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+/* An empty notice slot of the organizations page adds no second gap under the header. */
+.tb-root[data-role="orgs"] > [data-role="notice"]:empty { display: none; }
 
 /* =============================================================================
    U0 shell (PLAN-UI-20260923, mockups tentabus-20260923 T01/T11/T12): the
