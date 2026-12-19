@@ -1597,9 +1597,9 @@ fn apply_user_group(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute("DELETE FROM user_groups WHERE id = ?1", rusqlite::params![id])
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::UserGroup, id).map_err(sql_error)
+        }
     }
 }
 
@@ -2459,15 +2459,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
     // The wire is_system flag is never trusted either: no node legitimately
     // produces an is_system=true op (flow captures always send false, the seed
     // writes raw SQL without capture), so Insert/Update below coerce it to 0.
-    let local_is_system: Option<bool> = tx
-        .query_row(
-            "SELECT is_system FROM flows WHERE id = ?1",
-            rusqlite::params![id],
-            |row| Ok(row.get::<_, i64>(0)? != 0),
-        )
-        .optional()
-        .map_err(sql_error)?;
-    if local_is_system == Some(true) {
+    if is_system_flow(tx, id).map_err(sql_error)? {
         tracing::warn!(
             flow_id = %id,
             action = ?operation.body.action,
@@ -2531,9 +2523,47 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute("DELETE FROM flows WHERE id = ?1", rusqlite::params![id])
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::Flow, id).map_err(sql_error)
+        }
+    }
+}
+
+fn is_system_flow(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM flows WHERE id = ?1 AND is_system <> 0)";
+    tx.query_row(sql, [id], |row| row.get(0))
+}
+
+/// What a replicated deletion of one row removes, by the id the row has in
+/// `core_resource_versions`. A deletion reaches a node as an operation or inside
+/// a baseline (`core_baseline::remove_what_the_donor_deleted`) and has to do the
+/// same both ways, so the kinds a baseline deletes by are here.
+pub(crate) fn delete_replicated_row(
+    tx: &rusqlite::Transaction<'_>,
+    kind: CoreSyncResourceKind,
+    id: &str,
+) -> rusqlite::Result<usize> {
+    match kind {
+        // Seeded by every node for itself, see `apply_flow`.
+        CoreSyncResourceKind::Flow if is_system_flow(tx, id)? => Ok(0),
+        CoreSyncResourceKind::Flow => tx.execute("DELETE FROM flows WHERE id = ?1", [id]),
+        CoreSyncResourceKind::FlowModelBinding => {
+            tx.execute("DELETE FROM flow_model_bindings WHERE id = ?1", [id])
+        }
+        CoreSyncResourceKind::UserGroup => {
+            tx.execute("DELETE FROM user_groups WHERE id = ?1", [id])
+        }
+        CoreSyncResourceKind::SyncResourceAcl => {
+            match super::resource_id::decode_segments(id).as_deref() {
+                Some(key @ [_, _, _, _]) => tx.execute(
+                    "DELETE FROM sync_resource_acl \
+                     WHERE org_id = ?1 AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
+                    rusqlite::params_from_iter(key),
+                ),
+                _ => Ok(0),
+            }
+        }
+        _ => Ok(0),
     }
 }
 
@@ -2577,12 +2607,10 @@ fn apply_flow_model_binding(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM flow_model_bindings WHERE id = ?1",
-                rusqlite::params![id],
-            )
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::FlowModelBinding, id)
+                .map_err(sql_error)
+        }
     }
 }
 
@@ -2971,13 +2999,16 @@ fn apply_sync_resource_acl(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM sync_resource_acl \
-                 WHERE org_id = ?1 AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
-                rusqlite::params![org_id, addon_id, resource_type, resource_id],
-            )
-            .map_err(sql_error),
+        ActionType::Delete => {
+            let key = super::resource_id::scoped_acl_resource_id(
+                &org_id,
+                &addon_id,
+                &resource_type,
+                &resource_id,
+            );
+            delete_replicated_row(tx, CoreSyncResourceKind::SyncResourceAcl, &key)
+                .map_err(sql_error)
+        }
     }
 }
 
@@ -13178,25 +13209,7 @@ mod tests {
         use repository as db;
         let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
         let (donor, joiner) = (new_node(), new_node());
-        // What has to wait for another row is tried again, as the inbox does.
-        let deliver = |mut ops: Vec<SyncOperation>, to: &crate::db::DbPool| {
-            for _ in 0..3 {
-                ops.retain(|op| {
-                    let applied = apply_core_operation(to, op);
-                    matches!(applied, Err(SyncLedgerError::DeferredOrdering(_)))
-                });
-            }
-        };
-        let params = |description: &'static str| crate::db::models::FlowParams {
-            name: "flow",
-            description: Some(description),
-            is_default: false,
-            service_type: None,
-            flow_json: "{}",
-            status: "active",
-            published_model_name: None,
-            actor_user_id: None,
-        };
+        let params = flow_with_description;
         let flow = db::create_flow(&donor, &params("0")).unwrap();
         let before = db::create_flow_model_binding(&donor, &flow, "gone-before", 1).unwrap();
         let during = db::create_flow_model_binding(&donor, &flow, "gone-during", 1).unwrap();
@@ -13252,7 +13265,7 @@ mod tests {
             let conn = node.read().unwrap();
             conn.query_row(row, [&old_group], |r| r.get(0)).unwrap()
         };
-        assert!(has_old_group(&joiner));
+        assert!(!has_old_group(&joiner));
         let state = |node: &crate::db::DbPool| -> (Vec<String>, i64, String) {
             let bindings = db::list_flow_model_bindings(node).unwrap();
             let conn = node.read().unwrap();
@@ -13277,6 +13290,255 @@ mod tests {
         assert!(!has_old_group(&donor));
         deliver(since, &joiner);
         assert_eq!(state(&joiner), want, "a change of the donor's was refused");
+    }
+
+    /// Delivers the operations one after another. What has to wait for another
+    /// row is tried again, as the inbox does.
+    fn deliver(mut ops: Vec<SyncOperation>, to: &crate::db::DbPool) {
+        for _ in 0..3 {
+            ops.retain(|op| {
+                let applied = apply_core_operation(to, op);
+                matches!(applied, Err(SyncLedgerError::DeferredOrdering(_)))
+            });
+        }
+    }
+
+    /// What `node` wrote since the last time, as `name` sends it. All databases
+    /// here stamp with the clock of one process, which knows none of them, so
+    /// the versions these writes left get the name of their node as well.
+    fn sent_by(node: &crate::db::DbPool, name: &str) -> Vec<SyncOperation> {
+        let ops = s3_sent(node, name);
+        let conn = node.write().unwrap();
+        for op in &ops {
+            let hlc = &op.body.hlc_timestamp;
+            conn.execute(
+                "UPDATE core_resource_versions SET hlc_node = ?1 WHERE resource_type = ?2 \
+                 AND resource_id = ?3 AND hlc_wall = ?4 AND hlc_logical = ?5",
+                rusqlite::params![
+                    name,
+                    op.body.resource_type,
+                    op.body.resource_id,
+                    hlc.wall_time_ms,
+                    hlc.logical
+                ],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        ops
+    }
+
+    fn flow_with_description(description: &'static str) -> crate::db::models::FlowParams<'static> {
+        crate::db::models::FlowParams {
+            name: "flow",
+            description: Some(description),
+            is_default: false,
+            service_type: None,
+            flow_json: "{}",
+            status: "active",
+            published_model_name: None,
+            actor_user_id: None,
+        }
+    }
+
+    /// `to` takes the baseline `from` gives: the import, and the ledger written
+    /// anew after it.
+    fn adopt(from: (&crate::db::DbPool, &str), to: (&crate::db::DbPool, &str), counter: u64) {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        let epoch = BaselineEpoch {
+            counter,
+            origin_node: from.1.into(),
+        };
+        let snapshot = capture_baseline_snapshot(from.0, epoch).unwrap();
+        import_baseline(to.0, &snapshot, from.1, to.1).unwrap();
+        crate::sync::core_capture::clear_core_capture_journal(to.0).unwrap();
+        repository::reseed_core_state_from_current_rows(to.0).unwrap();
+    }
+
+    /// One row of each kind a baseline deletes by, and the history of the flow.
+    struct DeletedByBaseline {
+        flow: String,
+        binding: String,
+        group: String,
+    }
+
+    impl DeletedByBaseline {
+        const ACL: [&'static str; 4] = [DEFAULT_ORG_ID, "addon-x", "record", "r-1"];
+
+        /// Makes the rows on `node`.
+        fn create(node: &crate::db::DbPool) -> Self {
+            use repository as db;
+            let flow = db::create_flow(node, &flow_with_description("first")).unwrap();
+            let second = flow_with_description("second");
+            db::update_flow_with_snapshot(node, &flow, 1, &second, None).unwrap();
+            let rows = Self {
+                binding: db::create_flow_model_binding(node, &flow, "model-x", 1).unwrap(),
+                group: db::create_group(node, "group", "first").unwrap(),
+                flow,
+            };
+            Self::write_acl(node, "own");
+            rows
+        }
+
+        fn write_acl(node: &crate::db::DbPool, scope: &str) {
+            let [org, addon, kind, id] = Self::ACL;
+            repository::upsert_sync_resource_acl(
+                node, org, addon, kind, id, None, None, None, None, scope,
+            )
+            .unwrap();
+        }
+
+        /// The binding goes with its flow.
+        fn delete(&self, node: &crate::db::DbPool) {
+            let [org, addon, kind, id] = Self::ACL;
+            repository::delete_flow(node, &self.flow).unwrap();
+            repository::delete_group(node, &self.group).unwrap();
+            repository::delete_sync_resource_acl(node, org, addon, kind, id).unwrap();
+        }
+
+        /// Changes every row but the binding.
+        fn change(&self, node: &crate::db::DbPool) {
+            let params = flow_with_description("changed");
+            repository::update_flow_with_snapshot(node, &self.flow, 2, &params, None).unwrap();
+            repository::update_group(node, &self.group, "group", "changed").unwrap();
+            Self::write_acl(node, "all");
+        }
+
+        /// What `node` has of each row, `None` for one it does not have: the
+        /// description of the flow, of the group, the scope of the access entry,
+        /// the binding, and how many versions of the flow there are.
+        fn on(&self, node: &crate::db::DbPool) -> ([Option<String>; 4], i64) {
+            let conn = node.read().unwrap();
+            let [org, addon, kind, id] = Self::ACL;
+            let one = |sql: &str, key: &[&str]| -> Option<String> {
+                let key = rusqlite::params_from_iter(key);
+                conn.query_row(sql, key, |r| r.get(0)).optional().unwrap()
+            };
+            let rows = [
+                one("SELECT description FROM flows WHERE id = ?1", &[&self.flow]),
+                one(
+                    "SELECT description FROM user_groups WHERE id = ?1",
+                    &[&self.group],
+                ),
+                one(
+                    "SELECT visibility_scope FROM sync_resource_acl WHERE org_id = ?1 \
+                     AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
+                    &[org, addon, kind, id],
+                ),
+                one(
+                    "SELECT model_pattern FROM flow_model_bindings WHERE id = ?1",
+                    &[&self.binding],
+                ),
+            ];
+            let history = "SELECT COUNT(*) FROM flow_versions WHERE flow_id = ?1";
+            (
+                rows,
+                conn.query_row(history, [&self.flow], |r| r.get(0)).unwrap(),
+            )
+        }
+
+        fn rows(of: [&str; 4], history: i64) -> ([Option<String>; 4], i64) {
+            (of.map(|row| Some(row.to_string())), history)
+        }
+        const NONE: ([Option<String>; 4], i64) = ([None, None, None, None], 0);
+    }
+
+    /// Review S3-8-1-3 N3: what the donor deleted goes with its baseline from
+    /// the node that still had it, so the next baseline, given by that node,
+    /// does not bring it to a third one. The deletion is known there as well: a
+    /// late copy of the old rows is refused.
+    #[test]
+    fn what_a_donor_deleted_does_not_travel_on_with_the_next_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b, c) = (new_node(), new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        let old = sent_by(&a, "node-a");
+        deliver(old.clone(), &b);
+        let all = DeletedByBaseline::rows(["second", "first", "own", "model-x"], 1);
+        assert_eq!(shared.on(&b), all);
+
+        shared.delete(&a);
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        assert_eq!(
+            shared.on(&b),
+            DeletedByBaseline::NONE,
+            "kept by the second node"
+        );
+        adopt((&b, "node-b"), (&c, "node-c"), 4);
+        assert_eq!(
+            shared.on(&c),
+            DeletedByBaseline::NONE,
+            "brought to the third node"
+        );
+        deliver(old, &c);
+        assert_eq!(
+            shared.on(&c),
+            DeletedByBaseline::NONE,
+            "a late copy was taken"
+        );
+    }
+
+    /// Review S3-8-1-3 N3: the last change wins against a deletion that comes
+    /// with a baseline like against one that comes alone. A row changed after
+    /// the donor deleted it stays as it is, with the version of its change, and
+    /// the donor takes it back.
+    #[test]
+    fn a_row_changed_after_the_donor_deleted_it_outlives_the_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        shared.delete(&a);
+        shared.change(&b);
+        sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let changed = DeletedByBaseline::rows(["changed", "changed", "all", "model-x"], 2);
+        assert_eq!(shared.on(&b), changed);
+        deliver(sent_by(&b, "node-b"), &a);
+        let (rows, _) = shared.on(&a);
+        assert_eq!(
+            rows[..3],
+            changed.0[..3],
+            "the change lost to an older deletion"
+        );
+    }
+
+    /// A flow that ran on this node has run history, which holds on to its row.
+    /// The baseline is taken all the same, and the flow stays what it was: older
+    /// than its deletion. It is not brought back to the donor, and the deletion
+    /// takes it once the history is gone.
+    #[test]
+    fn a_flow_with_run_history_does_not_stop_a_baseline_that_deletes_it() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        let run = "INSERT INTO flow_executions (flow_id, status) VALUES (?1, 'success')";
+        b.write().unwrap().execute(run, [&shared.flow]).unwrap();
+        shared.delete(&a);
+        let deletions = sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let (rows, history) = shared.on(&b);
+        let want = [Some("second".into()), None, None, Some("model-x".into())];
+        assert_eq!((rows, history), (want, 1));
+        deliver(sent_by(&b, "node-b"), &a);
+        assert_eq!(
+            shared.on(&a),
+            DeletedByBaseline::NONE,
+            "brought back to the donor"
+        );
+        b.write()
+            .unwrap()
+            .execute("DELETE FROM flow_executions", [])
+            .unwrap();
+        deliver(deletions, &b);
+        assert_eq!(
+            shared.on(&b),
+            DeletedByBaseline::NONE,
+            "the deletion was refused"
+        );
     }
 
     /// SYNC-FINDINGS 15: a node that writes its ledger anew states the
