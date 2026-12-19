@@ -278,7 +278,12 @@ pub fn list_organizations(pool: &DbPool, status_filter: Option<&str>) -> Result<
     iter.map_err(map_db)
 }
 
+/// `Ok(false)` for an organization that does not exist or is deleted: a deletion
+/// is final.
 pub fn update_organization(pool: &DbPool, org_id: &str, patch: &OrgPatch) -> Result<bool> {
+    if patch.status.as_deref() == Some("deleted") {
+        return Err(OrgError::DeletedByEdit);
+    }
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
 
@@ -310,7 +315,7 @@ pub fn update_organization(pool: &DbPool, org_id: &str, patch: &OrgPatch) -> Res
         // "not found" from "no-op".
         let exists: Option<i64> = tx
             .query_row(
-                "SELECT 1 FROM organizations WHERE org_id = ?1",
+                "SELECT 1 FROM organizations WHERE org_id = ?1 AND status != 'deleted'",
                 params![org_id],
                 |r| r.get(0),
             )
@@ -320,7 +325,7 @@ pub fn update_organization(pool: &DbPool, org_id: &str, patch: &OrgPatch) -> Res
     }
 
     let sql = format!(
-        "UPDATE organizations SET {} WHERE org_id = ?{}",
+        "UPDATE organizations SET {} WHERE org_id = ?{} AND status != 'deleted'",
         sets.join(", "),
         binds.len() + 1
     );
@@ -354,111 +359,275 @@ pub fn update_organization(pool: &DbPool, org_id: &str, patch: &OrgPatch) -> Res
     Ok(n > 0)
 }
 
-pub fn delete_organization(pool: &DbPool, org_id: &str) -> Result<bool> {
+/// Why an organization cannot be deleted yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgDeletionBlocker {
+    /// The one every node starts with; what the nodes keep for themselves is
+    /// recorded under it.
+    DefaultOrganization,
+    /// An S3 instance installed for it. Its buckets and keys never go as a side
+    /// effect: removing the instance has rules of its own (a volume with data is
+    /// refused), and the administrator goes through them.
+    S3Instance { instance_id: String, name: String },
+    /// Buckets or access keys recorded for it in an instance of another
+    /// organization.
+    S3Data { instance_id: String },
+    /// Encryption keys of a removed S3 instance of it, kept until somebody
+    /// exports and deletes them.
+    S3KeptKeys { instance_id: String },
+    /// The shared history of the traffic statistics of every organization is
+    /// written through a bridge of this one.
+    StatisticsBridge { bridge_id: String, name: String },
+}
+
+impl std::fmt::Display for OrgDeletionBlocker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DefaultOrganization => write!(f, "the default organization cannot be deleted"),
+            Self::S3Instance { instance_id, name } => write!(
+                f,
+                "the S3 instance '{name}' ({instance_id}) belongs to it: remove the instance first"
+            ),
+            Self::S3Data { instance_id } => write!(
+                f,
+                "the S3 instance {instance_id} has buckets or access keys of it: delete them first"
+            ),
+            Self::S3KeptKeys { instance_id } => write!(
+                f,
+                "the keys of its removed S3 instance {instance_id} are kept: export and delete them first"
+            ),
+            Self::StatisticsBridge { name, .. } => write!(
+                f,
+                "the traffic statistics are written through its bridge '{name}': choose another one first"
+            ),
+        }
+    }
+}
+
+/// What stands in the way of deleting `org_id`, as far as this node knows. Keys
+/// of a removed S3 instance are local to a node, so the preview asks the others
+/// too (`dispatch::organizations`).
+pub fn organization_deletion_blockers(
+    pool: &DbPool,
+    org_id: &str,
+) -> Result<Vec<OrgDeletionBlocker>> {
+    let conn = pool.read().map_err(|e| OrgError::DbError(e.to_string()))?;
+    deletion_blockers(&conn, org_id).map_err(map_db)
+}
+
+fn deletion_blockers(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+) -> rusqlite::Result<Vec<OrgDeletionBlocker>> {
+    use crate::db::repository::s3::{S3_ORG_KEY, S3_PACKAGE_ID};
+    let mut blockers = Vec::new();
+    if org_id == super::DEFAULT_ORG_ID {
+        blockers.push(OrgDeletionBlocker::DefaultOrganization);
+    }
+    let installed: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT a.addon_id, COALESCE(NULLIF(a.display_name, ''), a.name) FROM addons a \
+             WHERE a.package_id = ?1 AND COALESCE( \
+                 (SELECT value FROM addon_config c WHERE c.addon_id = a.addon_id AND c.key = ?2), \
+                 ?3) = ?4 ORDER BY a.addon_id",
+        )?
+        .query_map(
+            params![S3_PACKAGE_ID, S3_ORG_KEY, super::DEFAULT_ORG_ID, org_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    let holding: Vec<String> = conn
+        .prepare(
+            "SELECT instance_id FROM s3_buckets WHERE org_id = ?1 \
+             UNION SELECT instance_id FROM s3_access_keys WHERE org_id = ?1 ORDER BY 1",
+        )?
+        .query_map(params![org_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    blockers.extend(
+        holding
+            .into_iter()
+            .filter(|id| !installed.iter().any(|(own, _)| own == id))
+            .map(|instance_id| OrgDeletionBlocker::S3Data { instance_id }),
+    );
+    blockers.extend(
+        installed
+            .into_iter()
+            .map(|(instance_id, name)| OrgDeletionBlocker::S3Instance { instance_id, name }),
+    );
+    let kept: Vec<String> = conn
+        .prepare(
+            "SELECT r.instance_id FROM s3_removed_instances r WHERE r.org_id = ?1 \
+             AND EXISTS (SELECT 1 FROM s3_instance_keys k WHERE k.instance_id = r.instance_id) \
+             AND NOT EXISTS (SELECT 1 FROM addons a WHERE a.addon_id = r.instance_id) \
+             ORDER BY r.instance_id",
+        )?
+        .query_map(params![org_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    blockers.extend(
+        kept.into_iter()
+            .map(|instance_id| OrgDeletionBlocker::S3KeptKeys { instance_id }),
+    );
+    let statistics: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![crate::metrics::traffic::settings::PG_BRIDGE_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(chosen) = statistics
+        .and_then(|raw| crate::metrics::traffic::PgBridgeRef::parse(&raw))
+        .filter(|chosen| chosen.org_id == org_id)
+    {
+        let name: Option<String> = conn
+            .query_row(
+                "SELECT name FROM bus_bridges \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND bridge_id = ?3",
+                params![chosen.instance_id, chosen.org_id, chosen.bridge_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        blockers.push(OrgDeletionBlocker::StatisticsBridge {
+            name: name.unwrap_or_else(|| chosen.bridge_id.clone()),
+            bridge_id: chosen.bridge_id,
+        });
+    }
+    Ok(blockers)
+}
+
+/// Deletes an organization for good. The status and the record of what this node
+/// has to clear (`erasures::org_erasure_begin_tx`) commit together; from then on
+/// the bus refuses it, and the erasure worker of every node removes its data
+/// (`services::org::erasure`) - here too when this ran outside the server (the
+/// command line). `Ok(false)`: not found or already deleted.
+pub fn delete_organization(
+    pool: &DbPool,
+    org_id: &str,
+    requested_by: Option<&str>,
+) -> Result<bool> {
+    use crate::db::repository::erasures;
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
+    let blockers = deletion_blockers(&tx, org_id).map_err(map_db)?;
+    if !blockers.is_empty() {
+        return Err(OrgError::DeletionBlocked(blockers));
+    }
     let n = tx
         .execute(
             "UPDATE organizations SET status = 'deleted' WHERE org_id = ?1 AND status != 'deleted'",
             params![org_id],
         )
         .map_err(map_db)?;
-    if n > 0 {
-        record_core_capture_tx(
-            &tx,
-            org_id,
-            crate::sync::core_registry::CoreSyncResourceKind::Organization,
-            org_id.to_string(),
-            crate::sync::runtime::SqlWriteAction::Update,
-            organization_changed_fields(None, None, None, None, None, Some("deleted")),
-            None,
-        )?;
-        crate::services::org_structure::purge_org_structure_tx(&tx, org_id).map_err(map_db)?;
+    if n == 0 {
+        return Ok(false);
     }
+    let request = erasures::OrgErasureRequest::new(requested_by);
+    let mut fields = organization_changed_fields(None, None, None, None, None, Some("deleted"));
+    fields.insert(
+        erasures::REQUEST_FIELD.to_string(),
+        field_string(&serde_json::to_string(&request).map_err(map_db)?),
+    );
+    record_core_capture_tx(
+        &tx,
+        org_id,
+        crate::sync::core_registry::CoreSyncResourceKind::Organization,
+        org_id.to_string(),
+        crate::sync::runtime::SqlWriteAction::Update,
+        fields,
+        requested_by.map(str::to_string),
+    )?;
+    erasures::org_erasure_begin_tx(&tx, org_id, &request).map_err(map_db)?;
+    crate::services::org_structure::purge_org_structure_tx(&tx, org_id).map_err(map_db)?;
+    crate::db::repository::log_audit_tx(
+        &tx,
+        requested_by,
+        None,
+        "org.deleted",
+        Some(org_id),
+        Some(&format!("request={}", request.request_id)),
+        None,
+        Some(&request.requested_on_node)
+            .filter(|node| !node.is_empty())
+            .map(String::as_str),
+    )
+    .map_err(map_db)?;
     tx.commit().map_err(map_db)?;
     drop(conn);
-    if n > 0 {
-        // Org deletion implicitly revokes every per-org gate decision; the
-        // permission matrix is invalidated wholesale by callers/the next
-        // membership write, but the gate-check cache is keyed on org_id in
-        // the ctx hash so a wholesale flush is required here.
-        crate::services::policy::GateCheckCache::global().invalidate_all();
-        // SUM/tentabus/DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`:
-        // this status flip is the ONLY place in this codebase an org's
-        // erasure becomes irreversible today (see `bus::mod.rs`'s
-        // `purge_org` doc - no separate hard-delete/compliance-erasure
-        // flow exists yet). Hard-purging TentaBus data here, rather than
-        // leaving it under a retention window nothing currently enforces,
-        // is what actually gives `purge_org` a production caller.
-        purge_bus_data_for_org(pool, org_id)?;
-    }
-    Ok(n > 0)
+    super::erasure::organization_deleted(org_id);
+    Ok(true)
 }
 
-/// GDPR/RODO erasure step of `delete_organization`: hard-deletes `org_id`'s
-/// data from every TentaBus instance currently running on this node
-/// (`bus::running_instances()` - every dashboard/REST/addon/flow/reactor
-/// entry point shares these engines, so nothing bus-side is left reachable
-/// once this returns `Ok`). Each instance's outcome is written to
-/// `audit_log` individually, success or failure, so a partial erasure is
-/// never silent; any failure is aggregated into ONE
-/// `OrgError::BusPurgeFailed` rather than being swallowed after the first.
+/// Records that the administrator of a database removed the rows of a deleted
+/// organization from it. Replicated, so every node stops waiting for it.
+/// `Ok(false)`: no such database is waiting. `waits_elsewhere`: another node said
+/// that it waits for this one, which need not have written there itself.
 ///
-/// Retry-safe: `BusService::purge_org` only deletes rows/keys/directories
-/// that still exist, so calling `delete_organization` again on an org whose
-/// status is already `'deleted'` does nothing (the `UPDATE ... WHERE status
-/// != 'deleted'` above matches zero rows and this function is never
-/// reached) - a failed purge must be retried by calling
-/// `purge_bus_data_for_org` directly, not by calling `delete_organization`
-/// a second time.
-fn purge_bus_data_for_org(pool: &DbPool, org_id: &str) -> Result<()> {
-    let mut failures = Vec::new();
-    for instance in crate::bus::running_instances() {
-        match instance.purge_org(org_id) {
-            Ok(report) => {
-                let _ = crate::db::repository::log_audit(
-                    pool,
-                    None,
-                    None,
-                    "bus.org.purge",
-                    Some(org_id),
-                    Some(&format!(
-                        "instance={} topics_deleted={} groups_deleted={} dir_removed={}",
-                        instance.instance_id(),
-                        report.topics_deleted,
-                        report.groups_deleted,
-                        report.dir_removed
-                    )),
-                    None,
-                    None,
-                );
-            }
-            Err(e) => {
-                tracing::error!(
-                    org_id, instance = %instance.instance_id(), error = %e,
-                    "delete_organization: BusService::purge_org failed"
-                );
-                failures.push(format!("{}: {e}", instance.instance_id()));
-            }
-        }
+/// The caller has asked every node whether it stopped writing: a row written after
+/// the script ran would stay, and nobody looks again.
+pub fn confirm_database_cleared(
+    pool: &DbPool,
+    org_id: &str,
+    target_id: &str,
+    confirmed_by: &str,
+    waits_elsewhere: bool,
+) -> Result<bool> {
+    use crate::db::repository::erasures;
+    let Some(erasure) = erasures::org_erasure_get(pool, org_id).map_err(map_db)? else {
+        return Ok(false);
+    };
+    let confirmed = erasures::DatabaseConfirmation {
+        target_id: target_id.to_string(),
+        confirmed_by: confirmed_by.to_string(),
+        confirmed_at_ms: crate::bus::now_ms(),
+    };
+    let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
+    let tx = conn.transaction().map_err(map_db)?;
+    let waited =
+        erasures::org_erasure_database_confirm_tx(&tx, org_id, &confirmed).map_err(map_db)?;
+    if !waited && !waits_elsewhere {
+        return Ok(false);
     }
-    if !failures.is_empty() {
-        let _ = crate::db::repository::log_audit(
-            pool,
-            None,
-            None,
-            "bus.org.purge_failed",
-            Some(org_id),
-            Some(&failures.join("; ")),
-            None,
-            None,
-        );
-        return Err(OrgError::BusPurgeFailed {
-            org_id: org_id.to_string(),
-            failures,
-        });
+    // With the status and the request: a node this reaches before the deletion
+    // itself starts its own clearing from it.
+    let mut fields = organization_changed_fields(None, None, None, None, None, Some("deleted"));
+    for (field, json) in [
+        (
+            erasures::REQUEST_FIELD,
+            serde_json::to_string(&erasure.request),
+        ),
+        (
+            erasures::CONFIRMATION_FIELD,
+            serde_json::to_string(&confirmed),
+        ),
+    ] {
+        fields.insert(field.to_string(), field_string(&json.map_err(map_db)?));
     }
-    Ok(())
+    record_core_capture_tx(
+        &tx,
+        org_id,
+        crate::sync::core_registry::CoreSyncResourceKind::Organization,
+        org_id.to_string(),
+        crate::sync::runtime::SqlWriteAction::Update,
+        fields,
+        Some(confirmed_by.to_string()),
+    )?;
+    crate::db::repository::log_audit_tx(
+        &tx,
+        Some(confirmed_by),
+        None,
+        "bus.org.database_cleared",
+        Some(org_id),
+        Some(&format!(
+            "request={} database={target_id}",
+            erasure.request.request_id
+        )),
+        None,
+        None,
+    )
+    .map_err(map_db)?;
+    tx.commit().map_err(map_db)?;
+    drop(conn);
+    crate::bus::erasure::wake();
+    Ok(true)
 }
 
 /// Ends what this node has cached about a user's rights in an organization. Call
@@ -565,7 +734,7 @@ pub fn add_membership(
     // structured errors instead of bare FK constraint failures.
     let org_exists: Option<i64> = tx
         .query_row(
-            "SELECT 1 FROM organizations WHERE org_id = ?1",
+            "SELECT 1 FROM organizations WHERE org_id = ?1 AND status != 'deleted'",
             params![org_id],
             |r| r.get(0),
         )
@@ -612,6 +781,7 @@ pub fn remove_membership(pool: &DbPool, org_id: &str, user_id: &str) -> Result<b
     Ok(removed)
 }
 
+/// The organizations `user_id` can act in. A deleted one gives nobody a context.
 pub fn list_memberships_for_user(
     pool: &DbPool,
     user_id: &str,
@@ -625,7 +795,7 @@ pub fn list_memberships_for_user(
              FROM org_memberships m \
              JOIN organizations o ON o.org_id = m.org_id \
              JOIN roles r ON r.role_id = m.role_id \
-             WHERE m.user_id = ?1 \
+             WHERE m.user_id = ?1 AND o.status != 'deleted' \
              ORDER BY o.created_at ASC, o.org_id ASC",
         )
         .map_err(map_db)?;
@@ -782,97 +952,158 @@ mod tests {
         (dir, pool)
     }
 
-    /// SUM/tentabus/DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`: a
-    /// running TentaBus instance's topic for this org must actually be gone
-    /// once `delete_organization` returns - proves `purge_org` now has a
-    /// real caller instead of the documented zero.
-    struct TestBusInstanceGuard(crate::bus::instance::BusInstanceId);
-    impl Drop for TestBusInstanceGuard {
-        fn drop(&mut self) {
-            crate::bus::stop_instance(&self.0);
-        }
+    fn org(pool: &DbPool, name: &str) -> String {
+        create_organization(pool, name, &name.to_lowercase(), None, None, None, None)
+            .unwrap()
+            .org_id
     }
 
-    struct AllowAllTestAuthorizer;
-    impl crate::bus::BusAuthorizer for AllowAllTestAuthorizer {
-        fn authorize(
-            &self,
-            _ctx: &crate::bus::BusCallContext,
-            _action: crate::bus::BusAction,
-            _topic: &str,
-        ) -> std::result::Result<(), crate::bus::BusServiceError> {
-            Ok(())
+    fn sql(pool: &DbPool, statement: &str, params: &[&dyn rusqlite::ToSql]) {
+        pool.write().unwrap().execute(statement, params).unwrap();
+    }
+
+    /// Refused as `expected`, and nothing about the organization changed.
+    fn assert_refused(pool: &DbPool, org_id: &str, expected: &[OrgDeletionBlocker]) {
+        match delete_organization(pool, org_id, None) {
+            Err(OrgError::DeletionBlocked(found)) => assert_eq!(found, expected),
+            other => panic!("not refused: {other:?}"),
         }
-        fn authorize_group(
-            &self,
-            _ctx: &crate::bus::BusCallContext,
-            _action: crate::bus::BusAction,
-            _topic: &str,
-            _group: &str,
-        ) -> std::result::Result<(), crate::bus::BusServiceError> {
-            Ok(())
-        }
-        fn generation(&self) -> u64 {
-            0
-        }
+        assert_eq!(
+            get_organization(pool, org_id).unwrap().unwrap().status,
+            "active"
+        );
+        assert!(
+            crate::db::repository::erasures::org_erasure_get(pool, org_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Buckets and keys never go as a side effect of deleting an organization:
+    /// the administrator removes the instance of S3 first, by its own rules.
+    #[test]
+    fn an_organization_with_anything_of_s3_is_not_deleted() {
+        let (_d, pool) = open_pool();
+        let (hospital, other) = (org(&pool, "Szpital"), org(&pool, "Inna"));
+        sql(
+            &pool,
+            "INSERT INTO addons (addon_id, package_id, name, version, display_name) \
+             VALUES ('s3-00000001', 's3', 's3', '0.0.0', 'Obrazy DICOM')",
+            &[],
+        );
+        sql(
+            &pool,
+            "INSERT INTO addon_config (addon_id, key, value) VALUES ('s3-00000001', ?1, ?2)",
+            &[&crate::db::repository::s3::S3_ORG_KEY, &hospital],
+        );
+        let instance = OrgDeletionBlocker::S3Instance {
+            instance_id: "s3-00000001".to_string(),
+            name: "Obrazy DICOM".to_string(),
+        };
+        assert_refused(&pool, &hospital, &[instance]);
+
+        // Uninstalled, with its encryption keys kept.
+        sql(
+            &pool,
+            "DELETE FROM addons WHERE addon_id = 's3-00000001'",
+            &[],
+        );
+        sql(
+            &pool,
+            "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
+             VALUES ('s3-00000001', ?1, 1)",
+            &[&hospital],
+        );
+        sql(
+            &pool,
+            "INSERT INTO s3_instance_keys (instance_id, kind, key_id, encrypted_key, created_at) \
+             VALUES ('s3-00000001', 'kek', 'k1', 'sealed', 1)",
+            &[],
+        );
+        let kept = OrgDeletionBlocker::S3KeptKeys {
+            instance_id: "s3-00000001".to_string(),
+        };
+        assert_refused(&pool, &hospital, &[kept]);
+
+        // Nothing of S3 is of the other one, and none of it goes with it.
+        assert!(delete_organization(&pool, &other, None).unwrap());
+        let keys: i64 = pool
+            .read()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM s3_instance_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(keys, 1);
+
+        sql(&pool, "DELETE FROM s3_instance_keys", &[]);
+        assert!(delete_organization(&pool, &hospital, None).unwrap());
     }
 
     #[test]
-    fn delete_organization_purges_bus_data_on_every_running_instance() {
+    fn the_default_organization_and_the_one_with_the_statistics_bridge_stay() {
         let (_d, pool) = open_pool();
-        let org = create_organization(&pool, "BusOrg", "busorg", None, None, None, None).unwrap();
-
-        let bus_tmp = TempDir::new().expect("bus tempdir");
-        let instance_id =
-            crate::bus::instance::BusInstanceId::parse("tentabus-eeeeeeee").expect("instance id");
-        let local_conn = rusqlite::Connection::open_in_memory().expect("local db");
-        crate::bus::db::migrate(&local_conn).expect("migrate local db");
-        let local_db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(local_conn));
-        let svc = crate::bus::init_instance(crate::bus::BusInitConfig {
-            instance_id: instance_id.clone(),
-            bus_dir: bus_tmp.path().join("bus"),
-            db: pool.clone(),
-            local_db,
-            authorizer: std::sync::Arc::new(AllowAllTestAuthorizer),
-            retention_interval: None,
-            dedup_expected_rate_per_sec: 1_000,
-            partition_handle_lru: None,
-            publish_ack_timeout: std::time::Duration::from_secs(5),
-            settings_cipher: Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]))),
-        })
-        .expect("start test bus instance");
-        let _guard = TestBusInstanceGuard(instance_id.clone());
-
-        let call_ctx = crate::bus::BusCallContext {
-            instance_id: instance_id.clone(),
-            org_id: org.org_id.clone(),
-            actor: Some("test-actor".to_string()),
-            actor_kind: crate::auth::actor::ActorKind::User,
-            correlation_id: None,
-            origin: "test".to_string(),
+        let hospital = org(&pool, "Szpital");
+        assert_refused(
+            &pool,
+            super::super::DEFAULT_ORG_ID,
+            &[OrgDeletionBlocker::DefaultOrganization],
+        );
+        let bridge = crate::metrics::traffic::PgBridgeRef {
+            instance_id: "tentabus-00000001".to_string(),
+            org_id: hospital.clone(),
+            bridge_id: "b-1".to_string(),
         };
-        svc.create_topic(
-            &call_ctx,
-            "orders.created",
-            crate::bus::topics::TopicOptions::default(),
+        crate::db::repository::set_setting(
+            &pool,
+            crate::metrics::traffic::settings::PG_BRIDGE_KEY,
+            &bridge.to_json(),
         )
-        .expect("create topic");
-        assert_eq!(
-            crate::db::repository::bus_topic_list(&pool, instance_id.as_str(), &org.org_id)
-                .unwrap()
-                .len(),
-            1,
-            "topic must exist before the org is deleted"
-        );
+        .unwrap();
+        match organization_deletion_blockers(&pool, &hospital)
+            .unwrap()
+            .as_slice()
+        {
+            [OrgDeletionBlocker::StatisticsBridge { bridge_id, .. }] => {
+                assert_eq!(bridge_id, "b-1")
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(delete_organization(&pool, &hospital, None).is_err());
+    }
 
-        assert!(delete_organization(&pool, &org.org_id).unwrap());
-
+    #[test]
+    fn a_deleted_organization_is_out_of_use_for_good() {
+        let (_d, pool) = open_pool();
+        let hospital = org(&pool, "Szpital");
+        let user = crate::db::repository::create_user_account(
+            &pool,
+            "anna",
+            "hash",
+            "Anna",
+            "anna@example.test",
+        )
+        .unwrap();
+        let role = list_roles(&pool).unwrap().remove(0).role_id;
+        add_membership(&pool, &hospital, &user, &role, "test").unwrap();
+        let edit = |status: &str| OrgPatch {
+            status: Some(status.to_string()),
+            ..Default::default()
+        };
         assert!(
-            crate::db::repository::bus_topic_list(&pool, instance_id.as_str(), &org.org_id)
-                .unwrap()
-                .is_empty(),
-            "delete_organization must purge this instance's topic rows for the org"
+            matches!(
+                update_organization(&pool, &hospital, &edit("deleted")),
+                Err(OrgError::DeletedByEdit)
+            ),
+            "deleting has its own way in"
         );
+
+        assert!(delete_organization(&pool, &hospital, None).unwrap());
+        assert!(!delete_organization(&pool, &hospital, None).unwrap());
+        assert!(!update_organization(&pool, &hospital, &edit("active")).unwrap());
+        assert!(add_membership(&pool, &hospital, &user, &role, "test").is_err());
+        assert!(list_memberships_for_user(&pool, &user)
+            .unwrap()
+            .iter()
+            .all(|(org, _)| org.org_id != hospital));
     }
 
     #[test]

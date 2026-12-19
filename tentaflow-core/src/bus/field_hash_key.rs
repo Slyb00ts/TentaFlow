@@ -410,7 +410,8 @@ impl FieldHashKeys {
     /// (or when none is held, or the held one cannot be decrypted),
     /// re-encrypted with this node's cipher. Reports whether it was stored.
     /// `outranks` is a total order, so two nodes that exchange keys keep the
-    /// same one.
+    /// same one. The key of a deleted organization is left alone: a node that
+    /// has not cleared it yet still sends it.
     pub fn adopt(&self, incoming: &FieldHashKeyVersion) -> Result<bool, BusServiceError> {
         self.adopt_at(incoming, super::now_ms())
     }
@@ -422,6 +423,11 @@ impl FieldHashKeys {
         now_ms: i64,
     ) -> Result<bool, BusServiceError> {
         let org_id = incoming.org_id.as_str();
+        if repository::erasures::org_is_deleted(&self.db, org_id)
+            .map_err(|e| db_error(org_id, "cannot read the organization", e))?
+        {
+            return Ok(false);
+        }
         let key = FieldHashKey::from_hex(&incoming.key_hex)
             .ok_or_else(|| db_error(org_id, "incoming key is malformed", "refused"))?;
         if !(1..=MAX_KEY_VERSION).contains(&incoming.key_version) {

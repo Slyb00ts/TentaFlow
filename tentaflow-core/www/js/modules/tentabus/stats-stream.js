@@ -160,7 +160,12 @@ export function createStatsStream({ instanceId, subscribe, onOverview, onLive, o
         }
         settle();
       },
-      onEnd: (body) => { if (current()) fail(new Error(`transport closed: ${body?.reason ?? 'stream ended'}`)); },
+      onEnd: (body) => {
+        if (!current()) return;
+        // A refusal can end the stream too ("AuthRequired: org context required"): it keeps its code.
+        if (body?.code) fail(Object.assign(new Error(body.message || 'statistics stream refused'), { code: body.code }));
+        else fail(new Error(`transport closed: ${body?.reason ?? 'stream ended'}`));
+      },
       onError: (body) => {
         if (current()) fail(Object.assign(new Error(body?.message || 'statistics stream refused'), { code: body?.code }));
       },

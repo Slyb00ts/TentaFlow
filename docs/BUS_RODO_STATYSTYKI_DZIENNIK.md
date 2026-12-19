@@ -199,10 +199,99 @@ Dane osoby w **treści** wiadomości da się znaleźć zapytaniem po `payload`
 `payload_state` równym `masked` albo `full`. Wiersze z `payload_state = none`
 nie mają treści, więc nie zawierają danych z treści.
 
+### Usunięcie topiku
+
+Usunięcie topiku usuwa go na **każdym nodzie, bez restartu**: zatrzymuje jego
+partycje i czytających, kasuje katalog z wiadomościami, grupy odbiorców, miejsca
+czytania, klucze rozpoznawania powtórzeń oraz wiersze statystyk tego topiku.
+Node, który był wyłączony, robi to sam po powrocie.
+
+- Topik utworzony ponownie pod tą samą nazwą zaczyna pusty. Node, który wraca po
+  przerwie, usuwa dane starego topiku i zostawia dane nowego. Ponowione żądanie
+  usunięcia (np. po zerwanym połączeniu z konsolą) nie usuwa nowego topiku.
+- **Zostają:** wiersze topiku w dzienniku komunikatów (znikają z retencją albo z
+  organizacją), wpisy audytu oraz sama nazwa topiku w znaczniku usunięcia, dzięki
+  któremu wracający node wie, co usunąć.
+- **Statystyki nie są dzielone między kolejne topiki o tej samej nazwie.** Minuta,
+  w której topik usunięto i utworzono ponownie, zostaje cała, razem z tym, co
+  policzył w niej jeszcze stary topik. Wiersz tej godziny node liczy od nowa z
+  minut, które zostały w jego pliku.
+- We wspólnej historii w PostgreSQL node usuwa swoje wiersze starego topiku, a z
+  wierszy innych nodów tylko te, których minuta lub godzina skończyła się przed
+  usunięciem: inny node mógł już utworzyć topik ponownie. Wiersz godziny, w której
+  topik powstał ponownie, może tam zostać z liczbami obu topików.
+  Chwile z różnych nodów porównuje się wprost, więc zegary serwerów muszą być
+  zgodne (NTP). Gdy różnią się o kilka minut, o tyle może się przesunąć granica.
+- Ze wspólnej historii statystyk w PostgreSQL wiersze znikają tylko w trybie
+  `managed`. W trybie `external` konto mostka nie ma prawa `DELETE`, więc znikają
+  z retencją, którą prowadzi administrator bazy.
+
+### Usunięcie organizacji
+
+Robi to administrator platformy na stronie „Organizacje” (grupa „Zarządzanie”).
+Przed usunięciem strona pokazuje, co ma każdy node, a potwierdzeniem jest
+przepisanie nazwy. **Tego nie da się cofnąć.**
+
+1. Organizacja dostaje stan „usunięta”. Od tej chwili na każdym nodzie, do
+   którego stan dotarł, nie da się do niej publikować, czytać z niej ani utworzyć
+   topiku, także automatycznie.
+2. Każdy node usuwa swoje dane: topiki, grupy odbiorców, mostki i katalogi
+   wiadomości wszystkich instancji TentaBus (także wyłączonych), wiersze i pliki
+   dziennika SQLite, statystyki, klucz skrótów pól tej organizacji, a na końcu
+   wiersze w PostgreSQL w trybie `managed`. Node, który był wyłączony, robi to po
+   powrocie.
+3. W trybie `external` strona pokazuje skrypt SQL dla administratora bazy i czeka
+   na potwierdzenie, że został wykonany. Skrypt usuwa tylko wiersze tej
+   organizacji i można go uruchomić kilka razy. TentaFlow nie sprawdza tej bazy:
+   opiera się na potwierdzeniu, które trafia do audytu.
+   - Skrypt i potwierdzenie są dostępne dopiero wtedy, gdy **każdy** node klastra
+     zgłosił, że przestał zapisywać dane tej organizacji. Wiersz dopisany po
+     wykonaniu skryptu zostałby w bazie na zawsze. Do tego czasu strona podaje
+     nazwę serwera, na który czeka. Serwer usunięty z klastra już się nie liczy:
+     jeśli nadal działa i ma dostęp do bazy, najpierw go wyłącz. Jeśli taki
+     serwer po potwierdzeniu wróci do klastra, uruchom skrypt jeszcze raz.
+   - Gdy organizacja miała dziennik w PostgreSQL, node zgłasza koniec zapisów
+     dopiero po około pół minuty: tyle baza może jeszcze kończyć ostatni zapis.
+   - Każda baza to osobny wiersz i osobne potwierdzenie, także gdy dwa nody w
+     czasie podziału sieci zapisywały statystyki do dwóch różnych baz.
+
+Liczba „co najmniej” na stronie i w audycie znaczy, że usunięto tyle lub więcej:
+część danych nie dała się odczytać albo serwer zatrzymał się między usunięciem
+danych a zapisaniem ich liczby.
+
+Nieudany krok jest ponawiany sam, w odstępach od 5 sekund do godziny; stan i
+powód widać na stronie, a Zabbix dostaje alarm (patrz „Monitorowanie” w
+`docs/BUS_MOSTKI.md`).
+
+**Usunięcie jest odrzucane, dopóki:**
+
+- organizacja jest organizacją domyślną (tej nie można usunąć wcale);
+- ma instancję aplikacji S3, jej pliki, klucze dostępu albo zachowane klucze
+  szyfrowania po odinstalowanej instancji. Danych ani kluczy S3 TentaFlow nigdy
+  nie usuwa razem z organizacją: najpierw trzeba świadomie usunąć instancję;
+- jej mostek przechowuje wspólną historię statystyk całej platformy;
+- którykolwiek node ma wersję bez tej funkcji, bo nie usunąłby swoich danych.
+
+**Co zostaje po usunięciu organizacji:**
+
+- wpisy audytu: kto i kiedy zlecił usunięcie oraz co usunął każdy node (liczby,
+  bez treści);
+- konta użytkowników (tracą tylko dostęp do tej organizacji) i nazwa organizacji
+  na liście „Usunięte”;
+- puste tabele i schemat w PostgreSQL - usuwane są wiersze, nie tabele;
+- wiersze w bazie mostka, który usunięto **przed** organizacją: po usunięciu
+  mostka TentaFlow nie zna już tej bazy. Usuń je tak jak w „Całkowite usunięcie”;
+- kopie zapasowe i systemy, do których wiadomości już dotarły.
+
+Polecenie `tentaflow-cli org delete <id> --confirm-name "<nazwa>"` robi to samo na
+pojedynczym nodzie. Na nodzie sparowanym z innymi jest odrzucane, bo tylko strona
+„Organizacje” pyta pozostałe nody, czy umieją usunąć swoje dane.
+
 ### Całkowite usunięcie
 
 - **Usunięcie mostka dziennika nie usuwa tabeli w PostgreSQL ani pliku
-  SQLite.** Żaden kod TentaFlow ich nie kasuje. Po usunięciu mostka:
+  SQLite.** Robi to dopiero usunięcie całej organizacji (wyżej), i tylko dla
+  mostków, które jeszcze wtedy istnieją. Po usunięciu samego mostka:
   - PostgreSQL: `DROP TABLE <schemat>.<tabela> CASCADE` (usuwa też widok
     `<tabela>_json` i partycje); jeśli schemat należał tylko do dziennika,
     `DROP SCHEMA`;

@@ -12,7 +12,7 @@ use clap::Subcommand;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use tentaflow_core::db;
+use tentaflow_core::db::{self, repository};
 use tentaflow_core::services::org::{repo, OrgError, DEFAULT_ORG_ID, DEFAULT_ORG_SLUG};
 use tentaflow_core::services::rbac::PermissionMatrix;
 
@@ -91,12 +91,17 @@ pub enum OrgCommand {
         #[arg(long, default_value = "tentaflow.db")]
         db: PathBuf,
     },
-    /// Soft-delete an org (status -> 'deleted'). `--force` skips the
+    /// Delete an org with all its data. There is no way back, so
+    /// `--confirm-name` has to repeat the name of the org. `--force` skips the
     /// membership-empty check; without it the CLI refuses to delete an org
     /// that still has at least one member (exit 2, the same code as a slug
-    /// conflict - both are "you tried to mutate but state says no").
+    /// conflict - both are "you tried to mutate but state says no"). On a node
+    /// paired with others it is refused: only the page "Organizations" can ask
+    /// them whether they are able to clear their data.
     Delete {
         org_id: String,
+        #[arg(long)]
+        confirm_name: String,
         #[arg(long, default_value_t = false)]
         force: bool,
         #[arg(long, default_value = "tentaflow.db")]
@@ -138,9 +143,10 @@ pub fn run(cmd: OrgCommand) -> ExitCode {
         OrgCommand::Members { org_id, db } => run_members(&org_id, &db),
         OrgCommand::Delete {
             org_id,
+            confirm_name,
             force,
             db,
-        } => run_delete(&org_id, force, &db),
+        } => run_delete(&org_id, &confirm_name, force, &db),
     }
 }
 
@@ -416,7 +422,7 @@ fn run_members(org_id: &str, db_path: &Path) -> ExitCode {
     }
 }
 
-fn run_delete(org_id: &str, force: bool, db_path: &Path) -> ExitCode {
+fn run_delete(org_id: &str, confirm_name: &str, force: bool, db_path: &Path) -> ExitCode {
     if org_id == DEFAULT_ORG_ID {
         eprintln!("Error: cannot delete the default seed org");
         return ExitCode::from(2);
@@ -425,6 +431,39 @@ fn run_delete(org_id: &str, force: bool, db_path: &Path) -> ExitCode {
         Ok(p) => p,
         Err(c) => return c,
     };
+    match repo::get_organization(&pool, org_id) {
+        Ok(Some(org)) if org.name == confirm_name => {}
+        Ok(Some(org)) => {
+            eprintln!(
+                "Error: org '{org_id}' is named '{}', not '{confirm_name}'; nothing was deleted",
+                org.name
+            );
+            return ExitCode::from(2);
+        }
+        Ok(None) => {
+            eprintln!("Error: org '{org_id}' not found");
+            return ExitCode::from(1);
+        }
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    match repository::list_trusted_nodes(&pool) {
+        Ok(nodes) if nodes.is_empty() => {}
+        Ok(nodes) => {
+            eprintln!(
+                "Error: this node is paired with {} other(s); delete the org on the page \
+                 \"Organizations\", which checks that each of them can clear its data",
+                nodes.len()
+            );
+            return ExitCode::from(2);
+        }
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return ExitCode::from(1);
+        }
+    }
     if !force {
         let members = match repo::list_memberships_for_org(&pool, org_id) {
             Ok(v) => v,
@@ -435,21 +474,22 @@ fn run_delete(org_id: &str, force: bool, db_path: &Path) -> ExitCode {
         };
         if !members.is_empty() {
             eprintln!(
-                "Error: org '{org_id}' still has {} member(s); pass --force to soft-delete",
+                "Error: org '{org_id}' still has {} member(s); pass --force to delete it anyway",
                 members.len()
             );
             return ExitCode::from(2);
         }
     }
-    // Soft-delete (status='deleted'); flush the permission cache so any
-    // in-process resolver does not keep handing out the org_id past delete.
-    let result = repo::delete_organization(&pool, org_id);
+    let result = repo::delete_organization(&pool, org_id, None);
     // Per-(user, org) cache entries cannot be enumerated cheaply so flush
     // everything; the cost is a re-lookup on the next request per user.
     PermissionMatrix::global().invalidate_all();
     match result {
         Ok(true) => {
-            println!("OK: org '{org_id}' soft-deleted (status='deleted')");
+            println!(
+                "OK: org '{org_id}' is deleted. The server removes its data while it runs or at \
+                 its next start. Progress: the page \"Organizations\"."
+            );
             ExitCode::SUCCESS
         }
         Ok(false) => {

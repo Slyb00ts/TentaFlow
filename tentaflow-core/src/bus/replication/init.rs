@@ -43,7 +43,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tentaflow_protocol::environment::NodeEnvironment;
 
@@ -56,10 +56,11 @@ use crate::bus::replication::glue::{
 };
 use crate::bus::replication::leader::LeaderConfig;
 use crate::bus::replication::manager::{
-    IrohTransport, ReplicationManager, ReplicationManagerConfig, Transport,
+    AssignmentStore, IrohTransport, ReplicationManager, ReplicationManagerConfig, Transport,
 };
 use crate::bus::replication::metrics::LeaderMetrics;
 use crate::bus::replication::router;
+use crate::bus::replication::seam::{self, Instant};
 use crate::bus::replication::{election, manager as manager_mod};
 use crate::bus::ReplicationCoordinator;
 use crate::db::DbPool;
@@ -131,6 +132,35 @@ fn fire_pre_wiring_hook(id: &BusInstanceId) {
     let hook = PRE_WIRING_HOOK.lock().clone();
     if let Some(hook) = hook {
         hook(id);
+    }
+}
+
+/// Test-only fault: the next `n` reads of an instance's assignments at the
+/// start of `init` fail, as a transient SQLite error would.
+#[cfg(test)]
+static INITIAL_READ_FAULTS: parking_lot::Mutex<Option<std::collections::HashMap<String, u32>>> =
+    parking_lot::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn fail_initial_assignment_reads(instance_id: &BusInstanceId, times: u32) {
+    INITIAL_READ_FAULTS
+        .lock()
+        .get_or_insert_with(Default::default)
+        .insert(instance_id.as_str().to_string(), times);
+}
+
+#[cfg(test)]
+fn take_initial_read_fault(instance_id: &BusInstanceId) -> bool {
+    let mut faults = INITIAL_READ_FAULTS.lock();
+    match faults
+        .as_mut()
+        .and_then(|f| f.get_mut(instance_id.as_str()))
+    {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -267,6 +297,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     // no lease watchdog, no mesh-disconnect loop, no assignment poll, and
     // `set_replication`/`set_assignment_store` never called, that the
     // ledger's lease machinery has no way to supervise or reap.
+    #[cfg(test)]
+    if take_initial_read_fault(&cfg.instance_id) {
+        anyhow::bail!("injected failure reading the partition assignments");
+    }
     let initial = ledger_store.list_for_node(&instance_id, &cfg.local_node_id)?;
 
     router::register(&cfg.mesh, cfg.instance_id.clone(), Arc::clone(&manager)).await;
@@ -284,9 +318,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     manager.seed_connected_peers(&cfg.mesh.connected_peers().await);
     spawn_assignment_poll_loop(
         Arc::clone(&manager),
-        Arc::clone(&ledger_store),
+        ledger_store.clone(),
         instance_id,
         cfg.local_node_id.clone(),
+        super::assignment::subscribe_rows_applied(),
     );
     spawn_leader_spread_loop(Arc::clone(&manager), Arc::downgrade(&svc));
     spawn_leader_return_loop(Arc::clone(&manager), Arc::downgrade(&svc));
@@ -358,8 +393,11 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
             // A live krytyk pass on M2 found the registry never got its
             // first row on a real cluster even after the `local_node_id`
             // bootstrap fix landed, because this call was simply missing.
-            svc.set_replication(Arc::clone(&manager) as Arc<dyn ReplicationCoordinator>);
+            // The store first (W2): a topic created between the two calls
+            // finds the store whenever it finds the coordinator, so its
+            // placement is never proposed into nothing.
             svc.set_assignment_store(ledger_store.clone());
+            svc.set_replication(Arc::clone(&manager) as Arc<dyn ReplicationCoordinator>);
         }
         drop(registered);
         same_engine
@@ -385,6 +423,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
             cfg.instance_id
         );
     }
+    // W2: partitions that got no assignment while the store and the
+    // coordinator were missing (added or created meanwhile, or a failed
+    // proposal) are placed now, from their topic's own placement.
+    svc.place_unplaced_topics();
 
     Ok(manager)
 }
@@ -448,13 +490,13 @@ pub fn stop(manager: &Arc<ReplicationManager>) {
 /// every partition this node follows for an expired leader lease and
 /// starts an election for it (`ReplicationManager::check_leases`'s own
 /// doc). Ends when `manager.shutdown_token()` is cancelled.
-fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) {
+pub(super) fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) {
     let shutdown = manager.shutdown_token();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::select! {
+            seam::fair_select! {
                 _ = shutdown.cancelled() => return,
                 _ = ticker.tick() => {
                     // "Is the role this node holds still valid?": a leader a
@@ -462,7 +504,9 @@ fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) 
                     // that no quorum has acknowledged for a whole lease.
                     manager.check_stale_leadership().await;
                     manager.check_quorum_leases().await;
+                    manager.check_leader_logs();
                     manager.check_alone_rules().await;
+                    manager.publish_lost_rows().await;
                     // A follower whose leader stopped refreshing the lease
                     // elects. Each election runs in a task of its own
                     // (`check_leases` only starts them), so one that waits
@@ -731,7 +775,7 @@ async fn next_poll(
     ticker: &mut tokio::time::Interval,
     applied: &mut tokio::sync::watch::Receiver<u64>,
 ) {
-    tokio::select! {
+    seam::fair_select! {
         _ = ticker.tick() => {}
         _ = applied.changed() => {}
     }
@@ -751,11 +795,12 @@ async fn next_poll(
 /// `ReplicationManager::await_local_assignment` for that partition, so a
 /// row this loop materializes is acted on immediately rather than at the
 /// parked stream's next re-read tick.
-fn spawn_assignment_poll_loop(
+pub(super) fn spawn_assignment_poll_loop(
     manager: Arc<ReplicationManager>,
-    store: Arc<SqliteLedgerAssignmentStore>,
+    store: Arc<dyn AssignmentStore>,
     instance_id: String,
     local_node_id: String,
+    mut applied: tokio::sync::watch::Receiver<u64>,
 ) {
     let shutdown = manager.shutdown_token();
     tokio::spawn(async move {
@@ -763,12 +808,11 @@ fn spawn_assignment_poll_loop(
         let mut unlisted = UnlistedPartitions::default();
         let mut ticker = tokio::time::interval(ASSIGNMENT_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut applied = super::assignment::subscribe_rows_applied();
         loop {
-            tokio::select! {
+            seam::fair_select! {
                 _ = shutdown.cancelled() => return,
                 _ = next_poll(&mut ticker, &mut applied) => {
-                    let rows = tokio::task::block_in_place(|| store.list_for_node(&instance_id, &local_node_id));
+                    let rows = seam::block_in_place(|| store.list_for_node(&instance_id, &local_node_id));
                     let rows: Vec<PartitionAssignment> = match rows {
                         Ok(rows) => rows,
                         Err(e) => {

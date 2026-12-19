@@ -483,6 +483,8 @@ tentaflow-sdk-spec = { workspace = true }
 
 [dev-dependencies]
 wat = { workspace = true }
+# The protocol simulation stops a partition's disk between two durable steps.
+tentaflow-bus = { workspace = true, features = ["crash-points"] }
 rusqlite = { workspace = true, features = ["bundled", "blob"] }
 wasmtime = { workspace = true }
 tempfile = { workspace = true }

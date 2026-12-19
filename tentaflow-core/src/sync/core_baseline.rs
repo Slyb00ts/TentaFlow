@@ -2190,7 +2190,9 @@ fn upsert_donor_rows(
              ON CONFLICT(org_id) DO UPDATE SET \
                 name = excluded.name, slug = excluded.slug, \
                 contact_email = excluded.contact_email, dpo_contact = excluded.dpo_contact, \
-                retention_policy_json = excluded.retention_policy_json, status = excluded.status",
+                retention_policy_json = excluded.retention_policy_json, \
+                status = CASE WHEN organizations.status = 'deleted' THEN 'deleted' \
+                              ELSE excluded.status END",
             params![
                 o.org_id,
                 o.name,
@@ -2730,9 +2732,11 @@ fn drop_foreign_org_rows(
         params![donor_org_id],
     )
     .map_err(map_err)?;
+    // The default organization's policies stay: an organization without core
+    // policies of its own replicates by them, the donor's included.
     tx.execute(
-        "DELETE FROM sync_policies WHERE org_id <> ?1",
-        params![donor_org_id],
+        "DELETE FROM sync_policies WHERE org_id <> ?1 AND org_id <> ?2",
+        params![donor_org_id, DEFAULT_ORG_ID],
     )
     .map_err(map_err)?;
     Ok(())

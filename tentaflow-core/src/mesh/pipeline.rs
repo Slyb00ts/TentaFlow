@@ -59,6 +59,7 @@ fn record_discovered_peer(
 }
 
 /// Konfiguracja mesh pipeline
+#[derive(Clone)]
 pub struct MeshPipelineConfig {
     /// Identyfikator tego noda
     pub node_id: String,

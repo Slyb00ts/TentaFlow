@@ -231,7 +231,16 @@ impl tentaflow_core::bus::replication::manager::ReplAudit for NoopAudit {
         _epoch: u32,
     ) {
     }
-    fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {}
+    fn copy_removed(
+        &self,
+        _org: &str,
+        _topic: &str,
+        _partition: u32,
+        _node_id: &str,
+        _epoch: u32,
+        _copies: usize,
+    ) {
+    }
 }
 
 /// In-memory `Transport`: `open_stream(peer)` opens a `tokio::io::duplex`,

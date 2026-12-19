@@ -1000,6 +1000,39 @@ pub(crate) fn bump_every_sync_permission_epoch_with_conn(
     Ok(())
 }
 
+/// Set once `bump_permission_epochs_once_for_core_policy_fallback` has run here.
+const CORE_POLICY_FALLBACK_EPOCHS_KEY: &str = "sync.core_policy_fallback_epochs_bumped";
+
+/// Once per node, at start: moves the permission epoch of every organization.
+///
+/// Before an organization without core sync policies of its own fell back to
+/// those of the default organization (`get_effective_sync_policy_with_conn`),
+/// its core operations had no target. A peer that pulled the chain holds them
+/// as redacted placeholders, and nothing sends them again: the authority-side
+/// backfill looks only at organizations whose epoch moved. Moving every epoch
+/// once makes it check every operation against today's targets and send it in
+/// full, and the receiver upgrades its placeholder. The marker keeps the next
+/// start from doing it again. Answers whether the epochs moved.
+pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let done: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+        |row| row.get(0),
+    )?;
+    if done {
+        return Ok(false);
+    }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
 fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     let value = conn
@@ -16343,7 +16376,55 @@ pub fn list_sync_targets_for_resource(
     }
 }
 
+/// The policy of the organization itself wins. `ensure_default_core_sync_policies`
+/// seeds the core policies for the default organization only, so a core resource
+/// of another organization that has no policy of its own for it (enabled or not)
+/// takes the default organization's one: an organization made in the console then
+/// reaches the same nodes as the default one. Sender (`list_sync_targets_for_resource`)
+/// and receiver (`peer_target_allowed`) both decide here, so they agree without
+/// any rows of their own.
 fn get_effective_sync_policy_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+    resource_id: &str,
+) -> Result<Option<SyncPolicy>> {
+    if let Some(policy) =
+        enabled_org_sync_policy_with_conn(conn, org_id, addon_id, resource_type, resource_id)?
+    {
+        return Ok(Some(policy));
+    }
+    if addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+        || org_id == crate::services::org::DEFAULT_ORG_ID
+    {
+        return Ok(None);
+    }
+    let has_disabled_own: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sync_policies \
+             WHERE org_id = ?1 \
+               AND addon_id = ?2 \
+               AND (resource_type = ?3 OR resource_type = '') \
+               AND (resource_id = ?4 OR resource_id = ''))",
+        )?
+        .query_row(
+            rusqlite::params![org_id, addon_id, resource_type, resource_id],
+            |row| row.get(0),
+        )?;
+    if has_disabled_own {
+        return Ok(None);
+    }
+    enabled_org_sync_policy_with_conn(
+        conn,
+        crate::services::org::DEFAULT_ORG_ID,
+        addon_id,
+        resource_type,
+        resource_id,
+    )
+}
+
+fn enabled_org_sync_policy_with_conn(
     conn: &rusqlite::Connection,
     org_id: &str,
     addon_id: &str,
@@ -25902,6 +25983,13 @@ pub struct DbBusTopic {
     /// update; `None` for a topic created before v176.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// `majority` | `available` (migration v238, `topics::AckGuarantee`).
+    /// `None` only in a row from a peer on a build before v238, which must
+    /// leave the stored value alone (`core_materializer::apply_bus_topic`):
+    /// that build cannot change it, and a new topic from it gets the column
+    /// default, `majority`.
+    #[serde(default)]
+    pub ack_guarantee: Option<String>,
 }
 
 fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
@@ -25933,6 +26021,7 @@ fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
         generation: row.get::<_, i64>(24)? as u64,
         description: Some(row.get(25)?),
         created_by: row.get(26)?,
+        ack_guarantee: Some(row.get(27)?),
     })
 }
 
@@ -25940,7 +26029,12 @@ const BUS_TOPIC_COLUMNS: &str = "instance_id, org_id, name, partitions, retentio
     retention_bytes, cleanup_policy, delivery, idempotency_key, dedup_window_ms, \
     max_delivery_attempts, retry_backoff_ms, schema_id, validation, content_type, \
     replication_factor, acks, durability, max_inline_bytes, compression, environment, \
-    created_at_ms, updated_at_ms, durability_class, generation, description, created_by";
+    created_at_ms, updated_at_ms, durability_class, generation, description, created_by, \
+    ack_guarantee";
+
+/// The field of a topic's Delete with the instant of the delete, in milliseconds
+/// (`bus_topic_erasures.deleted_at_ms`). A build that does not know it ignores it.
+pub const TOPIC_DELETED_AT_FIELD: &str = "deleted_at_ms";
 
 /// Builds the `core.bus_topic` capture for one `bus_topics` row: the composite
 /// resource id and the one-field `row_json` payload. Split out of
@@ -26007,12 +26101,24 @@ pub(crate) fn bus_topic_write_capture(
 /// this process has no sync runtime (sync disabled, or a unit test that only
 /// opened a DB) - a single-node broker is a supported configuration, so a
 /// missing ledger is not a failed write.
+///
+/// A Delete says when the topic was deleted: a node that was off may be told of
+/// it much later than that (`announce_bus_topic_delete`), and what the others
+/// counted since is not the deleted topic's.
 pub(crate) fn publish_bus_topic_capture(
     pool: &DbPool,
     row: &DbBusTopic,
     action: crate::sync::runtime::SqlWriteAction,
 ) -> Result<Option<crate::sync::ledger::OperationId>> {
-    let capture = bus_topic_write_capture(row, action)?;
+    let mut capture = bus_topic_write_capture(row, action)?;
+    if matches!(action, crate::sync::runtime::SqlWriteAction::Delete) {
+        if let Some(at) = erasures::topic_deleted_at(pool, row)? {
+            capture.changed_fields.insert(
+                TOPIC_DELETED_AT_FIELD.to_string(),
+                crate::sync::ledger::FieldValue::I64(at),
+            );
+        }
+    }
     let resource_id = capture.resource_id.clone();
     let hlc = capture.hlc.clone();
     let Some(recorded) = crate::sync::runtime::record_core_capture(capture)? else {
@@ -26022,9 +26128,13 @@ pub(crate) fn publish_bus_topic_capture(
         crate::sync::core_registry::CoreSyncResourceKind::BusTopic,
     );
     let conn = acquire(pool)?;
+    // Not when a later incarnation has the name by now (a delete that is told
+    // late, `announce_bus_topic_delete`): its own ops are ordered by the stamp,
+    // and one made elsewhere before this instant would be refused here alone.
     conn.execute(
         "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM bus_topics \
+             WHERE instance_id = ?6 AND org_id = ?7 AND name = ?8 AND generation > ?9) \
          ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
          hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
         rusqlite::params![
@@ -26033,6 +26143,10 @@ pub(crate) fn publish_bus_topic_capture(
             hlc.wall_time_ms,
             hlc.logical as i64,
             hlc.node_id,
+            row.instance_id,
+            row.org_id,
+            row.name,
+            row.generation as i64,
         ],
     )?;
     // The op id is returned for the round-trip test
@@ -26075,6 +26189,11 @@ pub fn bus_dlq_topic_create(pool: &DbPool, row: &DbBusTopic, source: &str) -> Re
     Ok(bus_topic_insert(pool, row, Some(source))?.is_some())
 }
 
+/// The organization is deleted: nothing of it is written any more.
+#[derive(Debug, thiserror::Error)]
+#[error("organization {0} is deleted")]
+pub struct OrganizationDeleted(pub String);
+
 /// `None` when `parent` is named and missing (nothing written).
 fn bus_topic_insert(
     pool: &DbPool,
@@ -26082,6 +26201,10 @@ fn bus_topic_insert(
     parent: Option<&str>,
 ) -> Result<Option<RemovedTopicRules>> {
     let created = with_writer_tx(pool, |tx| {
+        // Asked in the transaction that inserts: the status may have turned
+        // `deleted` after the caller last looked, and a topic created behind it
+        // would outlive the organization.
+        erasures::refuse_if_deleted_tx(tx, &row.org_id)?;
         if let Some(parent) = parent {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM bus_topics \
@@ -26097,7 +26220,7 @@ fn bus_topic_insert(
             &format!(
                 "INSERT INTO bus_topics ({BUS_TOPIC_COLUMNS}) VALUES \
                  (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
-                  ?23,?24,?25,?26,?27)"
+                  ?23,?24,?25,?26,?27,COALESCE(?28,'majority'))"
             ),
             rusqlite::params![
                 row.instance_id,
@@ -26127,6 +26250,7 @@ fn bus_topic_insert(
                 row.generation as i64,
                 row.description.as_deref().unwrap_or_default(),
                 row.created_by,
+                row.ack_guarantee,
             ],
         )?;
         let removed = delete_topic_rules_tx(tx, &row.instance_id, &row.org_id, &row.name)?;
@@ -26221,7 +26345,8 @@ pub fn bus_topic_update_checked(
          max_delivery_attempts=?11, retry_backoff_ms=?12, schema_id=?13, validation=?14, \
          content_type=?15, replication_factor=?16, acks=?17, durability=?18, \
          max_inline_bytes=?19, compression=?20, environment=?21, updated_at_ms=?22, \
-         durability_class=?23, description=COALESCE(?24, description) \
+         durability_class=?23, description=COALESCE(?24, description), \
+         ack_guarantee=COALESCE(?26, ack_guarantee) \
          WHERE instance_id=?1 AND org_id=?2 AND name=?3 \
            AND NOT (?25 = 1 \
              AND EXISTS (SELECT 1 FROM bus_schema_subjects s \
@@ -26260,6 +26385,7 @@ pub fn bus_topic_update_checked(
             row.durability_class,
             row.description,
             i64::from(refuse_binary_under_rules),
+            row.ack_guarantee,
         ],
     )?;
     if changed == 0 && refuse_binary_under_rules {
@@ -26299,17 +26425,33 @@ pub fn bus_topic_get(
     .map_err(Into::into)
 }
 
-/// Deletes one topic row and publishes the matching `core.bus_topic` Delete
-/// op. The row is read first because `apply_bus_topic` decodes `row_json`
-/// before it dispatches on the action - the payload it needs in order to
-/// re-derive the composite key it deletes by. A row that is already gone
+/// One incarnation `bus_topic_delete` removed, with what went with it.
+#[derive(Debug)]
+pub struct DeletedTopic {
+    pub name: String,
+    pub generation: u64,
+    pub deleted_at_ms: i64,
+    pub assignments: usize,
+    pub rules: RemovedTopicRules,
+}
+
+/// The topic has another incarnation than the one that was to be deleted.
+#[derive(Debug, thiserror::Error)]
+#[error("topic '{0}' was created again since")]
+pub struct TopicCreatedAgain(pub String);
+
+/// Deletes a topic with its dead-letter topic (`__dlq.<name>`) and publishes the
+/// matching `core.bus_topic` Delete ops. The rows are read first because
+/// `apply_bus_topic` decodes `row_json` before it dispatches on the action - the
+/// payload it needs in order to re-derive the composite key it deletes by. A row
+/// that is already gone
 /// (the caller checked, then lost the race) deletes zero rows and publishes
 /// nothing: there is nothing left for a peer to agree with us about.
 ///
 /// The local `DELETE` commits unconditionally before the capture is
-/// attempted, and a capture failure is logged rather than propagated -
-/// same house style as the bulk `bus_partition_assignments_delete_by_
-/// instance` below ("already deleted locally"). Once the local row is
+/// attempted, and a capture failure is logged rather than propagated: the
+/// delete leaves a note that the others are still to be told, and the erasure
+/// worker tells them (`announce_bus_topic_delete`). Once the local row is
 /// gone there is no state left to roll the delete back from, so returning
 /// `Err` here would misreport a delete that already succeeded as a failed
 /// call; the caller would see an error for an operation it cannot retry
@@ -26324,61 +26466,135 @@ pub fn bus_topic_get(
 /// the name (and therefore has seen the topic's Delete) writes its new rules
 /// with a later HLC than every cleanup op.
 ///
-/// Returns what went with the topic (nothing when the row was already gone),
-/// for the caller's audit row - the replicated removals carry no actor.
+/// `expected` is the incarnation the caller saw: a request that comes again after
+/// the topic was made again deletes nothing (`TopicCreatedAgain`), not even the
+/// dead-letter topic. `None` deletes whatever has the name.
+///
+/// The name is free from here on, so everything keyed by it alone goes in the
+/// one transaction: a topic made again right after finds no placement and no
+/// dead-letter topic of the deleted one, and nothing has to look for them later.
+///
+/// Returns what was removed, the dead-letter topic first (nothing when the row
+/// was already gone): the caller clears its data by these incarnations and writes
+/// the audit row - the replicated removals carry no actor.
 pub fn bus_topic_delete(
     pool: &DbPool,
     instance_id: &str,
     org_id: &str,
     name: &str,
-) -> Result<RemovedTopicRules> {
+    expected: Option<u64>,
+) -> Result<Vec<DeletedTopic>> {
+    // Before the transaction: taking a stamp writes it down.
+    let deleted_at_ms = crate::sync::runtime::core_hlc_now().wall_time_ms;
     // Row, delete, tombstone and the rules keyed by the topic land together
     // or not at all: a delete without the tombstone that orders it
     // (`core_materializer::bus_topic_op_wins`) would let an older
     // incarnation's late ops back in.
     let removed = with_writer_tx(pool, |tx| {
-        let row: Option<DbBusTopic> = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUS_TOPIC_COLUMNS} FROM bus_topics \
-                     WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3"
-                ),
-                rusqlite::params![instance_id, org_id, name],
-                map_bus_topic_row,
-            )
-            .optional()?;
-        let Some(row) = row else { return Ok(None) };
-        tx.execute(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3",
-            rusqlite::params![instance_id, org_id, name],
-        )?;
-        crate::sync::core_materializer::record_bus_topic_tombstone(
-            tx,
-            instance_id,
-            org_id,
-            name,
-            row.generation,
-        )
-        .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
-        let rules = delete_topic_rules_tx(tx, instance_id, org_id, name)?;
-        Ok(Some((row, rules)))
+        let Some(row) = topic_row_tx(tx, instance_id, org_id, name)? else {
+            return Ok(Vec::new());
+        };
+        if expected.is_some_and(|seen| seen != row.generation) {
+            return Err(anyhow::Error::new(TopicCreatedAgain(name.to_string())));
+        }
+        let dead_letters = if name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX) {
+            None
+        } else {
+            topic_row_tx(
+                tx,
+                instance_id,
+                org_id,
+                &crate::bus::dlq::dlq_topic_name(name),
+            )?
+        };
+        dead_letters
+            .into_iter()
+            .chain([row])
+            .map(|row| {
+                let deleted = delete_topic_row_tx(tx, &row, deleted_at_ms)?;
+                Ok((row, deleted))
+            })
+            .collect::<Result<Vec<_>>>()
     })?;
-    let Some((row, rules)) = removed else {
-        return Ok(RemovedTopicRules::default());
-    };
-    publish_removed_field_policies(pool, &rules.field_policies);
-    if rules.acl_entries > 0 {
-        crate::services::bus_authorizer::bump_acl_generation();
+    let mut deleted = Vec::with_capacity(removed.len());
+    for (row, gone) in removed {
+        publish_removed_field_policies(pool, &gone.rules.field_policies);
+        if gone.rules.acl_entries > 0 {
+            crate::services::bus_authorizer::bump_acl_generation();
+        }
+        if let Err(e) = announce_bus_topic_delete(pool, &row) {
+            tracing::warn!(
+                instance_id, org_id, topic = %row.name, error = %e,
+                "bus_topic_delete: the other nodes were not told of the delete; will retry"
+            );
+        }
+        deleted.push(gone);
     }
-    if let Err(e) =
-        publish_bus_topic_capture(pool, &row, crate::sync::runtime::SqlWriteAction::Delete)
-    {
-        tracing::warn!(
-            instance_id, org_id, topic = name, error = %e,
-            "bus_topic_delete: capture publish failed; already deleted locally"
-        );
-    }
-    Ok(rules)
+    Ok(deleted)
+}
+
+fn topic_row_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<DbBusTopic>> {
+    Ok(tx
+        .query_row(
+            &format!(
+                "SELECT {BUS_TOPIC_COLUMNS} FROM bus_topics \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3"
+            ),
+            rusqlite::params![instance_id, org_id, name],
+            map_bus_topic_row,
+        )
+        .optional()?)
+}
+
+/// The part of `bus_topic_delete` that is one topic.
+fn delete_topic_row_tx(
+    tx: &rusqlite::Transaction<'_>,
+    row: &DbBusTopic,
+    deleted_at_ms: i64,
+) -> Result<DeletedTopic> {
+    let key = rusqlite::params![row.instance_id, row.org_id, row.name];
+    tx.execute(
+        "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3",
+        key,
+    )?;
+    crate::sync::core_materializer::record_bus_topic_tombstone(
+        tx,
+        &row.instance_id,
+        &row.org_id,
+        &row.name,
+        row.generation,
+        deleted_at_ms,
+    )
+    .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
+    erasures::topic_erasure_announce_tx(tx, row)?;
+    // Direct-SQL cleanup, bypassing the ledger: the other nodes drop the
+    // placements when they apply the topic's Delete.
+    let assignments = tx.execute(
+        "DELETE FROM bus_partition_assignments \
+         WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3",
+        key,
+    )?;
+    Ok(DeletedTopic {
+        name: row.name.clone(),
+        generation: row.generation,
+        deleted_at_ms,
+        assignments,
+        rules: delete_topic_rules_tx(tx, &row.instance_id, &row.org_id, &row.name)?,
+    })
+}
+
+/// Tells the other nodes of the delete of `row` and notes that they were told.
+/// `bus::erasure` does it again while the note is missing: a node that stopped
+/// between the delete and this would leave the topic on every other one. Telling
+/// them twice is harmless, a delete names the incarnation it removes.
+pub(crate) fn announce_bus_topic_delete(pool: &DbPool, row: &DbBusTopic) -> Result<()> {
+    publish_bus_topic_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)?;
+    erasures::topic_erasure_announced(pool, row)
 }
 
 /// Backs `bus::topics::list_topics`, which nothing calls yet - kept for the
@@ -26547,6 +26763,47 @@ pub fn bus_group_list_all(pool: &DbPool) -> Result<Vec<DbBusGroup>> {
     Ok(rows)
 }
 
+/// Deletes the topic rows of an instance (of one org of it), each with the
+/// tombstone that orders its delete - without it a late op of a deleted topic
+/// would bring the row back here - and the mark that its data is still to go.
+fn delete_topics_returning(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: Option<&str>,
+) -> Result<Vec<DbBusTopic>> {
+    let deleted_at_ms = crate::sync::runtime::core_hlc_now().wall_time_ms;
+    with_writer_tx(pool, |tx| {
+        let rows = tx
+            .prepare(&format!(
+                "DELETE FROM bus_topics WHERE instance_id = ?1 AND (?2 IS NULL OR org_id = ?2) \
+                 RETURNING {BUS_TOPIC_COLUMNS}"
+            ))?
+            .query_map(rusqlite::params![instance_id, org_id], map_bus_topic_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in &rows {
+            crate::sync::core_materializer::record_bus_topic_tombstone(
+                tx,
+                instance_id,
+                &row.org_id,
+                &row.name,
+                row.generation,
+                deleted_at_ms,
+            )
+            .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
+            resource_permissions::delete_resource_tx(
+                tx,
+                "topic",
+                &crate::services::bus_authorizer::topic_acl_resource_id(
+                    instance_id,
+                    &row.org_id,
+                    &row.name,
+                ),
+            )?;
+        }
+        Ok(rows)
+    })
+}
+
 /// Deletes every `bus_topics` row for `(instance_id, org_id)`, returning how
 /// many rows were removed. Part of the RODO/GDPR org-deletion path (review
 /// M1 coordinator decision #9): does not touch anything on disk under
@@ -26574,17 +26831,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
     // re-`acquire`s the same non-reentrant writer mutex this function's own
     // `conn` would still be holding otherwise), so captures are published
     // for exactly the rows this call actually deleted.
-    let rows = {
-        let conn = acquire(pool)?;
-        let mut stmt = conn.prepare(&format!(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 \
-             RETURNING {BUS_TOPIC_COLUMNS}"
-        ))?;
-        let rows = stmt
-            .query_map(rusqlite::params![instance_id, org_id], map_bus_topic_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        rows
-    };
+    let rows = delete_topics_returning(pool, instance_id, Some(org_id))?;
     for row in &rows {
         // Best-effort, same convention as every other capture call in this
         // purge path (`bus::purge_org`'s `reassign` calls, `bus_assignment_
@@ -26612,16 +26859,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
 /// uninstall must remove all of it, not just whatever happens to sit under
 /// `DEFAULT_ORG_ID`. Returns how many topics were removed.
 pub fn bus_topics_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result<usize> {
-    let rows = {
-        let conn = acquire(pool)?;
-        let mut stmt = conn.prepare(&format!(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 RETURNING {BUS_TOPIC_COLUMNS}"
-        ))?;
-        let rows = stmt
-            .query_map(rusqlite::params![instance_id], map_bus_topic_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        rows
-    };
+    let rows = delete_topics_returning(pool, instance_id, None)?;
     for row in &rows {
         if let Err(e) =
             publish_bus_topic_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)
@@ -26990,24 +27228,6 @@ pub fn bus_assignment_upsert(pool: &DbPool, row: &DbBusPartitionAssignment) -> R
     Ok(())
 }
 
-/// Direct-SQL cleanup, bypassing the ledger - see this section's header
-/// comment (same exception `bus_topics_delete_by_org` documents). Returns
-/// how many rows were removed.
-pub fn bus_assignment_delete_by_topic(
-    pool: &DbPool,
-    instance_id: &str,
-    org_id: &str,
-    topic: &str,
-) -> Result<usize> {
-    let conn = acquire(pool)?;
-    let count = conn.execute(
-        "DELETE FROM bus_partition_assignments \
-         WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3",
-        rusqlite::params![instance_id, org_id, topic],
-    )?;
-    Ok(count)
-}
-
 /// Direct-SQL cleanup, bypassing the ledger - RODO/GDPR org-deletion path,
 /// same exception as `bus_topics_delete_by_org`/`bus_groups_delete_by_org`.
 /// `instance_id`-scoped, same reasoning as `bus_topics_delete_by_org`.
@@ -27176,6 +27396,7 @@ pub struct DbBusFieldPolicy {
 }
 
 pub mod bus_bridges;
+pub mod erasures;
 pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
@@ -27766,13 +27987,15 @@ pub fn bus_field_hash_key_list(pool: &DbPool) -> Result<Vec<DbBusFieldHashKey>> 
 /// with the read of the stored row `decide` is shown - so two writers (a
 /// rotation, an adoption from a peer, a lazy creation on a read) cannot both
 /// decide against the same stored key. `decide` returns `None` to leave the
-/// row alone. Reports the row that was written.
+/// row alone. Reports the row that was written. Refused for a deleted
+/// organization, whose key goes with its data.
 pub fn bus_field_hash_key_write(
     pool: &DbPool,
     org_id: &str,
     decide: impl FnOnce(Option<&DbBusFieldHashKey>) -> Result<Option<DbBusFieldHashKey>>,
 ) -> Result<Option<DbBusFieldHashKey>> {
     with_writer_tx(pool, |tx| {
+        erasures::refuse_if_deleted_tx(tx, org_id)?;
         let current = tx
             .query_row(
                 &format!(
@@ -27888,6 +28111,7 @@ fn map_bus_quota_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusQuota> {
 /// every column except the PK is overwritten.
 pub fn bus_quota_set(pool: &DbPool, row: &DbBusQuota) -> Result<()> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     conn.execute(
         &format!(
             "INSERT INTO bus_org_quotas ({BUS_QUOTA_COLUMNS}) VALUES \
@@ -28102,6 +28326,7 @@ pub(crate) fn publish_bus_schema_subject_capture(
 /// created it, and its row, deprecations included, must not be overwritten.
 pub fn bus_schema_subject_insert(pool: &DbPool, row: &DbBusSchemaSubject) -> Result<bool> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     clear_bus_schema_subject_tombstone(
         &conn,
         &row.instance_id,
@@ -28564,6 +28789,8 @@ pub fn bus_schema_version_insert(
     row: &DbBusSchemaVersion,
 ) -> std::result::Result<(), BusSchemaVersionInsertError> {
     let conn = acquire(pool).map_err(BusSchemaVersionInsertError::Other)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)
+        .map_err(BusSchemaVersionInsertError::Other)?;
     let insert_result = conn.execute(
         &format!(
             "INSERT INTO bus_schema_versions ({BUS_SCHEMA_VERSION_COLUMNS}) VALUES \
@@ -28940,6 +29167,7 @@ pub mod bus_test_support {
                 generation INTEGER NOT NULL DEFAULT 0,
                 description TEXT NOT NULL DEFAULT '',
                 created_by TEXT,
+                ack_guarantee TEXT NOT NULL DEFAULT 'majority',
                 PRIMARY KEY (instance_id, org_id, name)
             );
             CREATE TABLE IF NOT EXISTS bus_groups (
@@ -29097,6 +29325,7 @@ mod bus_repository_tests {
             generation: 0,
             description: Some(String::new()),
             created_by: None,
+            ack_guarantee: None,
         }
     }
 
@@ -29308,6 +29537,55 @@ mod bus_repository_tests {
              (before this fix, the watermark never moved past `after_create` at all: \
              after_create={after_create:?} after_delete={after_delete:?})"
         );
+    }
+
+    /// A node that stops between a delete and telling the others finds the note
+    /// of it later. By then the name may belong to a new topic, whose own order
+    /// the late delete must not move.
+    #[test]
+    fn a_delete_nobody_was_told_of_is_told_later_and_leaves_a_later_topic_alone() {
+        let _guard = locked_ledger_fixture();
+        let node = fresh_db();
+        let (org, name) = ("org-late", "orders.deleted-untold");
+        let removed = DbBusTopic {
+            generation: 10,
+            ..topic_row(T1, org, name)
+        };
+        let told = || resource_watermark(&node, "core.bus_topic", &[T1, org, name]);
+        let note = || {
+            erasures::topic_erasures_due(&node, T1, i64::MAX)
+                .unwrap()
+                .remove(0)
+                .announce_json
+        };
+        let stopped_before_telling =
+            || erasures::topic_erasure_announce_tx(&acquire(&node).unwrap(), &removed).unwrap();
+        bus_topic_create(&node, &removed).unwrap();
+        bus_topic_delete(&node, T1, org, name, None).unwrap();
+        assert_eq!(note(), None, "the others were told at once");
+
+        stopped_before_telling();
+        let left: DbBusTopic = serde_json::from_str(&note().unwrap()).unwrap();
+        assert_eq!(left.generation, 10);
+        let before = told();
+        announce_bus_topic_delete(&node, &left).unwrap();
+        assert!(told() > before);
+        assert_eq!(note(), None);
+
+        bus_topic_create(
+            &node,
+            &DbBusTopic {
+                generation: 20,
+                ..topic_row(T1, org, name)
+            },
+        )
+        .unwrap();
+        stopped_before_telling();
+        let before = told();
+        announce_bus_topic_delete(&node, &left).unwrap();
+        assert_eq!(told(), before);
+        assert_eq!(note(), None);
+        assert!(bus_topic_get(&node, T1, org, name).unwrap().is_some());
     }
 
     /// The `core_resource_versions` HLC watermark for one resource, if a

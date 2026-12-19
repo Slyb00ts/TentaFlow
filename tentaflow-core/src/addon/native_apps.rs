@@ -56,37 +56,62 @@ pub struct NativeAppContext<'a> {
 /// rest of the scoped tables.
 pub const NODE_STATUS_KEY_PREFIX: &str = "__node_status/";
 
+/// The row under this node's key.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct NodeStatus {
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    /// The node has not been "ready" for the instance yet, so the app left no
+    /// data here. A failure alone does not say so: a node that ran for months
+    /// records the same "init_error".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_ready: bool,
+}
+
 /// Records THIS node's reconcile outcome for a native instance
 /// ("ready" | "unsupported" | "init_error"). Best-effort: a status write must
 /// never fail the reconcile that produced it.
 pub fn record_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str, detail: &str) {
-    let value = serde_json::json!({ "status": status, "detail": detail }).to_string();
-    if let Err(e) = crate::db::repository::upsert_addon_config_value(
-        db,
-        addon_id,
-        &local_node_status_key(),
-        &value,
-        false,
-        None,
-    ) {
+    // A row that cannot be read is no evidence of anything.
+    let not_ready_before = read_node_status(db, addon_id).is_ok_and(|before| {
+        before.is_none_or(|row| row.never_ready || row.status == "unsupported")
+    });
+    let row = NodeStatus {
+        status: status.to_owned(),
+        detail: detail.to_owned(),
+        never_ready: status != "ready" && not_ready_before,
+    };
+    let recorded = serde_json::to_string(&row)
+        .map_err(anyhow::Error::from)
+        .and_then(|value| {
+            crate::db::repository::upsert_addon_config_value(
+                db,
+                addon_id,
+                &local_node_status_key(),
+                &value,
+                false,
+                None,
+            )
+        });
+    if let Err(e) = recorded {
         tracing::warn!("native app '{addon_id}': node status write failed: {e}");
     }
 }
 
 /// The status THIS node recorded for `addon_id`, if any.
 pub fn node_status(db: &crate::db::DbPool, addon_id: &str) -> Option<String> {
+    Some(read_node_status(db, addon_id).ok()??.status)
+}
+
+/// The whole row of [`node_status`], and a failed read told from a missing one.
+pub fn read_node_status(db: &crate::db::DbPool, addon_id: &str) -> Result<Option<NodeStatus>> {
     let key = local_node_status_key();
-    crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)
-        .unwrap_or_default()
+    crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)?
         .into_iter()
         .find(|(rest, _, _)| rest.is_empty())
-        .and_then(|(_, value, _)| {
-            serde_json::from_str::<serde_json::Value>(&value)
-                .ok()?
-                .get("status")?
-                .as_str()
-                .map(str::to_owned)
-        })
+        .map(|(_, value, _)| serde_json::from_str(&value).map_err(Into::into))
+        .transpose()
 }
 
 /// Drops THIS node's status row of `addon_id` when it records `status`; any

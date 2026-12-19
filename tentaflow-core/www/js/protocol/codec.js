@@ -4222,10 +4222,11 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name }. */
+  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name, generation? } - the topic of that name the administrator saw. */
   busTopicDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''));
+    const generation = payload.generation ? String(payload.generation) : null;
+    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''), generation);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
@@ -4499,6 +4500,24 @@ export const encode = {
     const body = requests.encodeBusReplicaListRequest(
       encode._busInstanceId(payload),
       payload.topic == null ? undefined : String(payload.topic),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::ReassignRequest (Admin - "Uzupełnij kopie"). payload: { topic, partition,
+   * replicas, expectedLeaderEpoch }: the new replica set of one partition, sent to its leading
+   * node (only it may add members), and the leader epoch the plan was made against (the node
+   * refuses a plan made before the copies changed, and any that drops a copy).
+   */
+  busReassignRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusReassignRequest(
+      encode._busInstanceId(payload),
+      String(payload.topic ?? ''),
+      payload.partition == null ? undefined : Number(payload.partition),
+      (payload.replicas || []).map(String),
+      payload.expectedLeaderEpoch == null ? undefined : Number(payload.expectedLeaderEpoch),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7275,6 +7294,42 @@ export const encode = {
   iamListOrganizationsRequest(correlationId, _payload, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListOrganizationsRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationsOverview) - the page "Organizacje", deleted ones included (admin). */
+  iamOrganizationsOverviewRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationsOverviewRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqCreateOrganization). */
+  iamCreateOrganizationRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamCreateOrganizationRequest(String(p.name ?? ''));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationDeletionPreview) - what every server holds of it. */
+  iamOrganizationDeletionPreviewRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationDeletionPreviewRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqDeleteOrganization); `confirmName` is the name as it was typed. */
+  iamDeleteOrganizationRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamDeleteOrganizationRequest(String(p.orgId), String(p.confirmName ?? ''));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationDeletionProgress). */
+  iamOrganizationDeletionProgressRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationDeletionProgressRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqConfirmDatabaseCleared) - the script was run on that database. */
+  iamConfirmDatabaseClearedRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamConfirmDatabaseClearedRequest(String(p.orgId), String(p.targetId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamCreateGroupRequest(correlationId, p, sequence = 1) {

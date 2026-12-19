@@ -181,6 +181,12 @@ pub struct ExportedMetrics {
     pub flow_latency_p95_us: u64,
     /// How many times a group of statistics keys began to spill into `__other`.
     pub traffic_stats_overflowed_total: u64,
+    /// Deleted organizations and topics whose data the last attempt left on
+    /// this node.
+    pub erasures_failing: u64,
+    /// Databases with rows of a deleted organization that wait for the word of
+    /// their administrator.
+    pub erasure_databases_waiting: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
     // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
@@ -338,6 +344,7 @@ pub fn collect(
 
     let bus_instances = collect_bus_metrics(db);
     let sla = collect_sla_metrics(db);
+    let erasures = crate::services::org::erasure::alarms(db).unwrap_or_default();
     // Best-effort like every source here: an event log that is not open yet
     // reports an empty backlog rather than failing the scrape.
     let addon_audit_outbox_backlog = crate::events::db::pool()
@@ -392,6 +399,8 @@ pub fn collect(
             None,
         ),
         traffic_stats_overflowed_total: crate::metrics::traffic::recorder().overflowed_total(),
+        erasures_failing: erasures.failing,
+        erasure_databases_waiting: erasures.waiting_for_confirmation,
         bus_instances,
         s3_instances: collect_s3_metrics(),
     }
@@ -465,6 +474,14 @@ pub(crate) struct BusMetricsRollup {
     /// when it timed none.
     publish_latency_p95_us: u64,
     consume_latency_p95_us: u64,
+    /// R1: partitions this node leads that hold fewer copies than their topic
+    /// is configured with (placed while nodes were out of reach).
+    under_replicated_partitions: u64,
+    /// B1/B2: `1` while this instance's replicated partitions are refused
+    /// because its mesh is configured and its coordinator is not installed
+    /// (the mesh or the replication start failed and is retried, or is still
+    /// coming up), else `0`.
+    replication_unavailable: u64,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -528,6 +545,7 @@ pub(crate) fn collect_instance_bus_metrics(
             &[TrafficKind::Consume, TrafficKind::Fetch],
             Some(svc.instance_id()),
         ),
+        replication_unavailable: u64::from(svc.awaits_replication()),
         ..Default::default()
     };
 
@@ -548,9 +566,33 @@ pub(crate) fn collect_instance_bus_metrics(
         // exist.
         let mut hw_by_org_topic = HighWatermarksByOrgTopic::new();
 
+        let mut under_replicated = 0u64;
+        let local_node_id = coordinator.local_node_id();
         for org in &orgs {
             let snapshot = coordinator.snapshot(org, None);
+            let topics =
+                crate::bus::topics::list_topics(db, svc.instance_id(), org).unwrap_or_default();
+            if counts_unplaced(&snapshot.nodes, &local_node_id) {
+                for cfg in &topics {
+                    under_replicated += svc
+                        .unplaced_partitions(org, cfg)
+                        .map_or(0, |unplaced| unplaced.len() as u64);
+                }
+            }
+            let configured: std::collections::HashMap<String, u32> = topics
+                .into_iter()
+                .map(|cfg| (cfg.name, cfg.replication_factor))
+                .collect();
             for p in &snapshot.partitions {
+                // Counted where the partition is led, so a sum across the
+                // nodes counts it once.
+                if led_here(p, &snapshot.nodes)
+                    && configured
+                        .get(&p.topic)
+                        .is_some_and(|rf| p.replicas.len() < *rf as usize)
+                {
+                    under_replicated += 1;
+                }
                 let isr_len = p.isr.len() as u64;
                 isr_min = Some(isr_min.map_or(isr_len, |m| m.min(isr_len)));
                 leader_epoch_max = leader_epoch_max.max(p.leader_epoch as u64);
@@ -579,6 +621,7 @@ pub(crate) fn collect_instance_bus_metrics(
             }
         }
 
+        rollup.under_replicated_partitions = under_replicated;
         rollup.isr_size_min = isr_min.unwrap_or(0);
         rollup.isr_shrink_total = coordinator.isr_shrink_total();
         rollup.leader_epoch_max = leader_epoch_max;
@@ -613,6 +656,19 @@ fn led_here(
         .leader_node_id
         .as_deref()
         .is_some_and(|leader| nodes.iter().any(|n| n.is_local && n.node_id == leader))
+}
+
+/// Whether this node counts the partitions with no assignment row, which no
+/// node leads: the reachable node with the lowest id does, so a sum across
+/// the nodes counts each once. A node that sees no other counts them.
+fn counts_unplaced(nodes: &[crate::bus::ReplicaNodeInfo], local_node_id: &str) -> bool {
+    nodes
+        .iter()
+        .filter(|n| n.reachable || n.node_id == local_node_id)
+        .map(|n| n.node_id.as_str())
+        .chain(std::iter::once(local_node_id))
+        .min()
+        == Some(local_node_id)
 }
 
 /// `org -> topic -> [(partition, high_watermark)]`. Nested by exactly the
@@ -1080,6 +1136,12 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         "tentaflow_traffic_stats_overflowed_total",
         m.traffic_stats_overflowed_total,
     );
+    push_int(&mut lines, "tentaflow_erasures_failing", m.erasures_failing);
+    push_int(
+        &mut lines,
+        "tentaflow_erasure_databases_waiting",
+        m.erasure_databases_waiting,
+    );
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
@@ -1195,6 +1257,18 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             "tentaflow_bus_consume_latency_p95_us",
             instance,
             rollup.consume_latency_p95_us,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_under_replicated_partitions",
+            instance,
+            rollup.under_replicated_partitions,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_replication_unavailable",
+            instance,
+            rollup.replication_unavailable,
         );
         // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
         for (name, value) in bridge_metric_values(&rollup.bridges) {
@@ -1458,6 +1532,38 @@ mod tests {
         );
     }
 
+    /// Round 3, blocker 2: a partition with no assignment row has no leader
+    /// to count it, so the reachable node with the lowest id does, once,
+    /// and a node that is out of reach does not hold the count back.
+    #[test]
+    fn the_lowest_reachable_node_counts_the_partitions_nobody_leads() {
+        let node = |id: &str, reachable: bool| crate::bus::ReplicaNodeInfo {
+            node_id: id.to_string(),
+            label: id.to_string(),
+            environment: tentaflow_protocol::environment::NodeEnvironment::Prod,
+            is_local: false,
+            reachable,
+            last_heartbeat_ms_ago: None,
+            leader_count: 0,
+            follower_count: 0,
+            isr_count: 0,
+        };
+        let nodes = [node("a", true), node("b", true), node("c", true)];
+        let counting: Vec<&str> = ["a", "b", "c"]
+            .into_iter()
+            .filter(|local| counts_unplaced(&nodes, local))
+            .collect();
+        assert_eq!(counting, ["a"]);
+
+        let a_down = [node("a", false), node("b", true), node("c", true)];
+        assert!(counts_unplaced(&a_down, "b"));
+        assert!(!counts_unplaced(&a_down, "c"));
+        assert!(
+            counts_unplaced(&[], "z"),
+            "a node that sees no other counts them"
+        );
+    }
+
     /// One scraped line: the metric name, its labels, the value.
     fn sample(line: &str) -> (&str, std::collections::BTreeMap<&str, &str>, &str) {
         let (key, value) = line.rsplit_once(' ').expect("key value");
@@ -1576,6 +1682,8 @@ mod tests {
             collab_control_overflow_total: 0,
             flow_latency_p95_us: 0,
             traffic_stats_overflowed_total: 0,
+            erasures_failing: 0,
+            erasure_databases_waiting: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so

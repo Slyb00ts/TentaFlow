@@ -11,7 +11,7 @@
 // rows for a short range and hour rows for a long one, and adds the minute still
 // being counted in memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -164,6 +164,63 @@ pub const MAX_PENDING_MINUTES: usize = 5;
 
 /// Counters drained from the recorder, by the minute they belong to.
 type Drained = Vec<(i64, Vec<(StatsKey, CellSample)>)>;
+
+/// The statistics of a deleted topic: what was counted under its name before the
+/// topic that has the name now was made. The numbers are not split by topic
+/// incarnation, so the bucket in which the name changed hands holds both topics
+/// and stays with the one that has the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopicRows<'a> {
+    pub instance_id: &'a str,
+    pub org_id: &'a str,
+    pub topic: &'a str,
+    /// When the topic that has the name now was made; `None` when this node
+    /// knows of none, so it never counted one and all its own rows go.
+    pub before_ms: Option<i64>,
+    /// When the topic was deleted. In the history the nodes share, this bounds
+    /// what goes of the others' rows while `before_ms` is `None`: one of them may
+    /// have made the topic again already and be counting it.
+    pub deleted_at_ms: i64,
+}
+
+impl TopicRows<'_> {
+    /// Whether the key counts calls of the topic itself.
+    fn counts(&self, key: &StatsKey) -> bool {
+        matches!(
+            key.kind,
+            TrafficKind::Publish | TrafficKind::Consume | TrafficKind::Fetch
+        ) && key.org_id == self.org_id
+            && key.instance_id == self.instance_id
+            && key.subject.split(super::SUBJECT_SEP).next() == Some(self.topic)
+    }
+
+    /// The subject of a flow or step row bound to the topic, without the
+    /// binding: who may read the topic that has the name now must not see the
+    /// runs that read the deleted one. An unbound row is shown to an
+    /// administrator who reads every topic only.
+    pub(super) fn unbound<'s>(&self, kind: TrafficKind, subject: &'s str) -> Option<&'s str> {
+        let unbound = super::without_binding(kind, subject)?;
+        let binding = &subject[unbound.len() + super::SUBJECT_SEP.len_utf8()..];
+        super::binding_refs(binding)?
+            .iter()
+            .any(|(instance, topic)| instance == self.instance_id && topic == self.topic)
+            .then_some(unbound)
+    }
+
+    /// Whether the minute ended before the topic that has the name now was made.
+    fn covers(&self, minute_ms: i64) -> bool {
+        self.before_ms
+            .is_none_or(|before| minute_ms + MINUTE_MS <= before)
+    }
+
+    /// The last bucket of `step_ms` that goes from the shared history: `(of the
+    /// rows this node wrote, of the rows any node wrote)`.
+    pub(super) fn last_shared_buckets(&self, step_ms: i64) -> (i64, i64) {
+        let own = self.before_ms.map_or(i64::MAX, |before| before - step_ms);
+        let any = self.before_ms.unwrap_or(self.deleted_at_ms) - step_ms;
+        (own, any)
+    }
+}
 
 /// What [`StatsStore::dump_recorder`] did.
 #[derive(Debug, Default)]
@@ -372,6 +429,117 @@ fn existing_row(
     .optional()
 }
 
+/// Removes from `table` the rows of a deleted topic and takes it out of the
+/// binding of the flow and step rows that name it.
+fn erase_topic_rows(conn: &Connection, table: &str, rows: &TopicRows<'_>) -> Result<u64> {
+    // The end of what goes: minutes that ended before the name changed hands.
+    let before = rows
+        .before_ms
+        .map_or(i64::MAX, |before| floor(before, MINUTE_MS));
+    const OF_THE_TOPIC: &str = "org_id = ?1 AND instance_id = ?2 \
+         AND kind IN ('publish', 'consume', 'fetch') \
+         AND (subject = ?3 OR substr(subject, 1, length(?3) + 1) = ?3 || char(31))";
+    // The hour in which the name changed hands holds both topics in one row.
+    // Its minutes tell them apart, as far as the file still has them.
+    let shared_hour = (table == "traffic_hour")
+        .then(|| floor(before, HOUR_MS))
+        .filter(|hour| rows.before_ms.is_some() && *hour < before);
+    let mut shared: Vec<RowKey> = Vec::new();
+    if let Some(hour) = shared_hour {
+        shared = conn
+            .prepare(&format!(
+                "SELECT kind, subject, node_id FROM {table} WHERE {OF_THE_TOPIC} AND bucket_ms = ?4"
+            ))?
+            .query_map(
+                params![rows.org_id, rows.instance_id, rows.topic, hour],
+                |r| {
+                    Ok(RowKey {
+                        org_id: rows.org_id.to_string(),
+                        instance_id: rows.instance_id.to_string(),
+                        kind: r.get(0)?,
+                        subject: r.get(1)?,
+                        node_id: r.get(2)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    let mut erased = conn.execute(
+        &format!("DELETE FROM {table} WHERE {OF_THE_TOPIC} AND bucket_ms < ?4"),
+        params![rows.org_id, rows.instance_id, rows.topic, before],
+    )?;
+    for (key, hour) in shared.iter().zip(shared_hour.iter().cycle()) {
+        let mut acc = Acc::default();
+        let mut left = 0;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {SELECT_VALUES} FROM traffic_minute WHERE org_id = ?1 AND instance_id = ?2 \
+             AND kind = ?3 AND subject = ?4 AND node_id = ?5 AND bucket_ms >= ?6 AND bucket_ms < ?7"
+        ))?;
+        let mut minutes = stmt.query(params![
+            key.org_id,
+            key.instance_id,
+            key.kind,
+            key.subject,
+            key.node_id,
+            hour,
+            hour + HOUR_MS
+        ])?;
+        while let Some(row) = minutes.next()? {
+            acc.add_stored(&StoredRow::read(row, 0)?);
+            left += 1;
+        }
+        if left > 0 {
+            write_row(conn, table, key, *hour, acc)?;
+            erased = erased.saturating_sub(1);
+        }
+    }
+    let bound: Vec<(String, String)> = conn
+        .prepare(&format!(
+            "SELECT DISTINCT kind, subject FROM {table} \
+             WHERE org_id = ?1 AND kind IN ('flow', 'step') AND bucket_ms < ?2"
+        ))?
+        .query_map(params![rows.org_id, before], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (kind, subject) in bound {
+        let Some(unbound) = TrafficKind::parse(&kind).and_then(|kind| rows.unbound(kind, &subject))
+        else {
+            continue;
+        };
+        let moved: Vec<(String, String, i64, StoredRow)> = conn
+            .prepare_cached(&format!(
+                "SELECT instance_id, node_id, bucket_ms, {SELECT_VALUES} FROM {table} \
+                 WHERE org_id = ?1 AND kind = ?2 AND subject = ?3 AND bucket_ms < ?4"
+            ))?
+            .query_map(params![rows.org_id, kind, subject, before], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, StoredRow::read(r, 3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (instance_id, node_id, bucket_ms, row) in moved {
+            let key = RowKey {
+                org_id: rows.org_id.to_string(),
+                instance_id,
+                kind: kind.clone(),
+                subject: unbound.to_string(),
+                node_id,
+            };
+            let mut acc = Acc::default();
+            acc.add_stored(&row);
+            if let Some(held) = existing_row(conn, table, &key, bucket_ms)? {
+                acc.add_stored(&held);
+            }
+            write_row(conn, table, &key, bucket_ms, acc)?;
+        }
+        conn.execute(
+            &format!(
+                "DELETE FROM {table} \
+                 WHERE org_id = ?1 AND kind = ?2 AND subject = ?3 AND bucket_ms < ?4"
+            ),
+            params![rows.org_id, kind, subject, before],
+        )?;
+    }
+    Ok(erased as u64)
+}
+
 /// What a round of maintenance did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Maintenance {
@@ -406,6 +574,12 @@ pub struct StatsStore {
     gate: RwLock<()>,
     /// Drained minutes whose write failed; every read counts them too.
     pending: Mutex<Drained>,
+    /// Organizations that are deleted: what their flows still count is not kept.
+    deleted_orgs: Mutex<HashSet<String>>,
+    /// Held while a batch of rows goes to the shared history (from its read out
+    /// of the file to its mark) and while rows are erased there, so a batch read
+    /// before an erasure cannot bring the rows back after it.
+    shipping: tokio::sync::Mutex<()>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -437,6 +611,8 @@ impl StatsStore {
             last_maintenance_hour: Mutex::new(None),
             gate: RwLock::new(()),
             pending: Mutex::new(Vec::new()),
+            deleted_orgs: Mutex::new(HashSet::new()),
+            shipping: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             hooks: Hooks::default(),
         }
@@ -559,7 +735,13 @@ impl StatsStore {
     /// up on. Done under the gate, so no read sees a call twice or not at all.
     pub fn dump_recorder(&self, recorder: &TrafficRecorder, bucket_ms: i64) -> DumpOutcome {
         let _moving = self.gate.write();
-        let drained = recorder.drain();
+        let mut drained = recorder.drain();
+        {
+            let deleted = self.deleted_orgs.lock();
+            if !deleted.is_empty() {
+                drained.retain(|(key, _)| !deleted.contains(&key.org_id));
+            }
+        }
         #[cfg(test)]
         run_hook(&self.hooks.after_drain);
         let mut pending = self.pending.lock();
@@ -584,6 +766,113 @@ impl StatsStore {
             }
         }
         outcome
+    }
+
+    /// Which organizations are deleted, as the node knows it now.
+    pub fn set_deleted_orgs(&self, orgs: Vec<String>) {
+        *self.deleted_orgs.lock() = orgs.into_iter().collect();
+    }
+
+    /// Keeps batches of rows from being sent to the shared history until the
+    /// guard is dropped.
+    pub async fn hold_shipping(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.shipping.lock().await
+    }
+
+    /// Removes the statistics of a deleted topic from this node: the minute in
+    /// `recorder`, the minutes not yet written and the file. Rows of the topic
+    /// that has the name now stay. Safe to repeat.
+    pub fn erase_topic(
+        &self,
+        recorder: &TrafficRecorder,
+        rows: &TopicRows<'_>,
+        now_ms: i64,
+    ) -> Result<u64> {
+        let _moving = self.gate.write();
+        let this_minute = floor(now_ms, MINUTE_MS);
+        let split = |samples: Vec<(StatsKey, CellSample)>| -> Vec<(StatsKey, CellSample)> {
+            samples
+                .into_iter()
+                .filter(|(key, _)| !rows.counts(key))
+                .map(|(mut key, sample)| {
+                    if key.org_id == rows.org_id {
+                        if let Some(unbound) = rows.unbound(key.kind, &key.subject) {
+                            key.subject = unbound.to_string();
+                        }
+                    }
+                    (key, sample)
+                })
+                .collect()
+        };
+        {
+            let mut pending = self.pending.lock();
+            for (minute, samples) in pending.iter_mut() {
+                if rows.covers(*minute) {
+                    *samples = split(std::mem::take(samples));
+                }
+            }
+            if rows.covers(this_minute) {
+                let taken = recorder.take_where(|key| {
+                    key.org_id == rows.org_id
+                        && (rows.counts(key) || rows.unbound(key.kind, &key.subject).is_some())
+                });
+                let kept = split(taken);
+                if !kept.is_empty() {
+                    pending.push((this_minute, kept));
+                }
+            }
+        }
+        let erased = self.with_conn(false, |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut erased = 0;
+            for table in ["traffic_minute", "traffic_hour"] {
+                erased += erase_topic_rows(&tx, table, rows)?;
+            }
+            tx.commit()?;
+            Ok(erased)
+        })?;
+        Ok(erased.unwrap_or(0))
+    }
+
+    /// Removes everything counted for `org_id` from this node, on every
+    /// instance, and keeps nothing it still counts. Safe to repeat.
+    pub fn erase_org(&self, recorder: &TrafficRecorder, org_id: &str) -> Result<u64> {
+        let _moving = self.gate.write();
+        self.deleted_orgs.lock().insert(org_id.to_string());
+        recorder.take_where(|key| key.org_id == org_id);
+        for (_, samples) in self.pending.lock().iter_mut() {
+            samples.retain(|(key, _)| key.org_id != org_id);
+        }
+        let erased = self.with_conn(false, |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut erased = 0;
+            for table in ["traffic_minute", "traffic_hour"] {
+                erased += tx.execute(
+                    &format!("DELETE FROM {table} WHERE org_id = ?1"),
+                    params![org_id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(erased as u64)
+        })?;
+        Ok(erased.unwrap_or(0))
+    }
+
+    /// How many rows of the file belong to `org_id`.
+    pub fn org_rows(&self, org_id: &str) -> Result<u64> {
+        Ok(self
+            .with_conn(false, |conn| {
+                let mut rows = 0;
+                for table in ["traffic_minute", "traffic_hour"] {
+                    rows += conn.query_row(
+                        &format!("SELECT COUNT(*) FROM {table} WHERE org_id = ?1"),
+                        params![org_id],
+                        |r| r.get::<_, i64>(0),
+                    )?;
+                }
+                Ok(to_u64(rows))
+            })?
+            .unwrap_or(0))
     }
 
     /// Whether drained minutes are still waiting to be written.
@@ -1897,5 +2186,152 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM traffic_minute", [], |r| r.get(0))
             .unwrap();
         assert_eq!(kept, 2);
+    }
+
+    /// The rows left in the file and in memory: `(organization, instance,
+    /// subject, minute after H)`.
+    fn left(store: &StatsStore) -> Vec<(String, String, String, i64)> {
+        let conn = Connection::open(store.path()).unwrap();
+        let rows = conn
+            .prepare(
+                "SELECT org_id, instance_id, subject, (bucket_ms - ?1) / 60000 \
+                 FROM traffic_minute ORDER BY 1, 2, 3, 4",
+            )
+            .unwrap()
+            .query_map([H], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        rows
+    }
+
+    #[test]
+    fn the_rows_of_a_deleted_topic_go_and_those_of_its_namesakes_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let rec = TrafficRecorder::standalone();
+        let group = format!("t{}lab", super::super::SUBJECT_SEP);
+        let count = |minute: i64| {
+            for (org, instance, kind, subject) in [
+                (ORG, "inst", TrafficKind::Publish, "t"),
+                (ORG, "inst", TrafficKind::Consume, group.as_str()),
+                (ORG, "inst", TrafficKind::Publish, "t-2"),
+                (ORG, "inst-2", TrafficKind::Publish, "t"),
+                ("org-a-2", "inst", TrafficKind::Publish, "t"),
+            ] {
+                rec.cell(kind, instance, org, subject)
+                    .record_call(1, 1, Some(1), false);
+            }
+            store.dump(&rec.drain(), H + minute * MINUTE_MS).unwrap();
+        };
+        count(0);
+        count(5);
+        let others = |minute: i64| {
+            [
+                ("org-a", "inst", "t-2"),
+                ("org-a", "inst-2", "t"),
+                ("org-a-2", "inst", "t"),
+            ]
+            .map(|(org, instance, subject)| {
+                (
+                    org.to_string(),
+                    instance.to_string(),
+                    subject.to_string(),
+                    minute,
+                )
+            })
+        };
+        let rows = |before_ms| TopicRows {
+            instance_id: "inst",
+            org_id: ORG,
+            topic: "t",
+            before_ms,
+            deleted_at_ms: H + 2 * MINUTE_MS,
+        };
+
+        // Created again in minute 3: what was counted since is the new topic's.
+        let made_again = Some(H + 3 * MINUTE_MS);
+        assert_eq!(
+            store
+                .erase_topic(&rec, &rows(made_again), H + 6 * MINUTE_MS)
+                .unwrap(),
+            2
+        );
+        let mut expected: Vec<_> = others(0).into_iter().chain(others(5)).collect();
+        expected.push((ORG.into(), "inst".into(), "t".into(), 5));
+        expected.push((ORG.into(), "inst".into(), group.clone(), 5));
+        expected.sort();
+        assert_eq!(left(&store), expected);
+
+        // Deleted for good, with a minute still in memory.
+        rec.cell(TrafficKind::Publish, "inst", ORG, "t")
+            .record_call(1, 1, Some(1), false);
+        store
+            .erase_topic(&rec, &rows(None), H + 6 * MINUTE_MS)
+            .unwrap();
+        store.dump_recorder(&rec, H + 6 * MINUTE_MS);
+        let mut expected: Vec<_> = others(0).into_iter().chain(others(5)).collect();
+        expected.sort();
+        assert_eq!(left(&store), expected);
+    }
+
+    /// Deleted and made again within a minute: what is counted of that minute is
+    /// both topics', and the one that has the name keeps it, whether it is still
+    /// in memory or written down.
+    #[test]
+    fn the_minute_in_which_a_topic_was_made_again_stays() {
+        for dumped in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = store(&dir);
+            let rec = TrafficRecorder::standalone();
+            let count = || {
+                rec.cell(TrafficKind::Publish, "inst", ORG, "t")
+                    .record_call(1, 1, Some(1), false);
+            };
+            count();
+            store.dump(&rec.drain(), H + 2 * MINUTE_MS).unwrap();
+            let minute = H + 3 * MINUTE_MS;
+            count();
+            if dumped {
+                store.dump(&rec.drain(), minute).unwrap();
+            }
+            let rows = TopicRows {
+                instance_id: "inst",
+                org_id: ORG,
+                topic: "t",
+                before_ms: Some(minute + 20_000),
+                deleted_at_ms: minute + 10_000,
+            };
+            store.erase_topic(&rec, &rows, minute + 30_000).unwrap();
+            store.dump_recorder(&rec, minute);
+            assert_eq!(
+                left(&store),
+                [(ORG.to_string(), "inst".to_string(), "t".to_string(), 3)],
+                "written down: {dumped}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deleted_organization_is_not_counted_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let rec = TrafficRecorder::standalone();
+        let count = |org: &str| {
+            rec.cell(TrafficKind::Publish, "inst", org, "t")
+                .record_call(1, 1, Some(1), false);
+        };
+        count(ORG);
+        count("org-a-2");
+        store.dump_recorder(&rec, H);
+        count(ORG);
+        assert_eq!(store.org_rows(ORG).unwrap(), 1);
+        store.erase_org(&rec, ORG).unwrap();
+        // A call that was on its way when the organization was deleted.
+        count(ORG);
+        count("org-a-2");
+        store.dump_recorder(&rec, H + MINUTE_MS);
+        assert_eq!(store.org_rows(ORG).unwrap(), 0);
+        assert_eq!(store.org_rows("org-a-2").unwrap(), 2);
     }
 }

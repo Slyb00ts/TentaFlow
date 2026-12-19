@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN, MAGIC_COMPACTED, MAGIC_V1};
+use crate::disk;
 use crate::error::{BusError, Result};
 
 pub fn log_path(dir: &Path, base_offset: u64) -> PathBuf {
@@ -86,7 +87,9 @@ fn exists(path: &Path) -> Result<bool> {
 fn rename(from: &Path, to: &Path) -> Result<()> {
     #[cfg(test)]
     let fault = faults::before(dir_of(from), faults::Op::Rename { from, to })?;
-    std::fs::rename(from, to).map_err(|e| BusError::io(from, e))?;
+    disk::step(to)
+        .and_then(|()| std::fs::rename(from, to))
+        .map_err(|e| BusError::io(from, e))?;
     #[cfg(test)]
     faults::after(fault);
     Ok(())
@@ -311,7 +314,27 @@ pub(crate) fn delete_segment_files(dir: &Path, base_offset: u64) -> Result<()> {
     let log = log_path(dir, base_offset);
     #[cfg(test)]
     faults::before(dir, faults::Op::RemoveLog(&log))?;
-    std::fs::remove_file(&log).map_err(|e| BusError::io(&log, e))
+    disk::step(&log)
+        .and_then(|()| std::fs::remove_file(&log))
+        .map_err(|e| BusError::io(&log, e))
+}
+
+/// Removes the files of a segment that could not be started, `why` being the
+/// error. A log file that was there before the attempt is history and stays.
+/// Durable, so that a later cut below `base_offset` is not followed, after a
+/// crash, by an empty segment it no longer leads into.
+pub(crate) fn remove_unstarted(dir: &Path, base_offset: u64, why: &BusError) -> Result<()> {
+    let found = std::io::ErrorKind::AlreadyExists;
+    let was_there = matches!(why, BusError::Io { source, .. } if source.kind() == found);
+    let log = log_path(dir, base_offset);
+    if was_there || !exists(&log)? {
+        return Ok(());
+    }
+    disk::step(&log).map_err(|e| BusError::io(&log, e))?;
+    remove_if_present(&offset_index_path(dir, base_offset))?;
+    remove_if_present(&time_index_path(dir, base_offset))?;
+    remove_if_present(&log)?;
+    fsync_dir(dir)
 }
 
 /// Brings every interrupted segment rewrite in `dir` to one end before the
@@ -498,9 +521,7 @@ pub(crate) fn fsync_dir(dir: &Path) -> Result<()> {
 /// counter) gets the same Windows behavior as a segment roll.
 #[cfg(not(windows))]
 pub(crate) fn sync_dir_entries(dir: &Path) -> Result<()> {
-    File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| BusError::io(dir, e))
+    disk::sync(dir, || File::open(dir)?.sync_all()).map_err(|e| BusError::io(dir, e))
 }
 
 /// Windows has no documented way to flush a directory's entries: a
@@ -999,9 +1020,9 @@ fn save_cut_tail(
     let mut side: Option<(PathBuf, File)> = None;
     let saved = copy_and_search(&regions, &mut search, &mut side).and_then(|()| {
         if let Some((side_path, side_file)) = &side {
-            side_file
-                .set_len(len - pos)
-                .and_then(|()| side_file.sync_all())
+            disk::step(side_path)
+                .and_then(|()| side_file.set_len(len - pos))
+                .and_then(|()| disk::sync(side_path, || side_file.sync_all()))
                 .map_err(|e| BusError::io(side_path, e))?;
             fsync_dir(dir)?;
         }
@@ -1232,6 +1253,7 @@ impl Segment {
     pub fn create_new(dir: &Path, base_offset: u64, prealloc_bytes: u64) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| BusError::io(dir, e))?;
         let path = log_path(dir, base_offset);
+        disk::step(&path).map_err(|e| BusError::io(&path, e))?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1415,8 +1437,10 @@ impl Segment {
                 });
             }
             let saved = save_cut_tail(dir, &file, &path, pos, full_len, expected_offset)?;
-            file.set_len(pos).map_err(|e| BusError::io(&path, e))?;
-            file.sync_all().map_err(|e| BusError::io(&path, e))?;
+            disk::step(&path)
+                .and_then(|()| file.set_len(pos))
+                .and_then(|()| disk::sync(&path, || file.sync_all()))
+                .map_err(|e| BusError::io(&path, e))?;
             fsync_dir(dir)?;
             let cut_bytes = full_len - pos;
             let cut = RecoveryReport {
@@ -1500,38 +1524,32 @@ impl Segment {
     /// file via a positional write. Returns the byte offset it landed at.
     pub fn append(&mut self, batch: &[u8]) -> Result<u64> {
         let pos = self.len;
-        pwrite_all(&self.file, pos, batch).map_err(|e| BusError::io(&self.path, e))?;
+        disk::step(&self.path)
+            .and_then(|()| pwrite_all(&self.file, pos, batch))
+            .map_err(|e| BusError::io(&self.path, e))?;
         self.len += batch.len() as u64;
         self.batch_count += 1;
         Ok(pos)
     }
 
-    /// Reverts the segment's logical bookkeeping (`len`, `batch_count`) to
-    /// `len`, which must be a value this segment's `len()` held at some
-    /// earlier point, and `batch_count` back by `batches_rolled_back`. Used
-    /// whenever bytes were physically written but a subsequent step failed
-    /// to make them durable/indexed, so the offset(s) for those bytes were
-    /// never published: a single failed index append rolls back exactly one
-    /// batch (`append_one`'s own error branches), while a group-commit fsync
-    /// failure rolls back every batch this group appended to the segment
-    /// that is *currently* active (`process_group`) in one call. Either
-    /// way, the next append lands at exactly `len` again and
-    /// physically overwrites the orphaned bytes. Does not touch the file
-    /// itself: the orphaned bytes stay on disk past the new logical `len`,
-    /// invisible to any reader (which never reads past a published segment
-    /// length) and self-healing on the next crash-recovery scan even if a
-    /// crash lands in the narrow window before the retry overwrites them.
+    /// Takes the last `batches` batches back, down to `len`, which must be a
+    /// value this segment's `len()` held before they were appended. Used
+    /// whenever batches were written but a later step failed to index them or
+    /// make them durable, so their offsets were never published: one batch for
+    /// a failed index append (`append_one`), all the group put on the active
+    /// segment for a failed group fsync (`process_group`).
     ///
-    /// Invariant this exists to preserve: a batch must never be simultaneously
-    /// (a) reported to its producer as failed and (b) recoverable as valid
-    /// log content after a restart. Failing to roll back `len` here after a
-    /// reported failure is exactly how that invariant breaks - bytes stay
-    /// "published" via the segment's logical length even though the caller
-    /// was told they did not land.
-    pub(crate) fn rollback_len(&mut self, len: u64, batches_rolled_back: u32) {
+    /// Off the disk too, durably, before this returns: a whole batch left past
+    /// the log end would come back at the next open as log content its
+    /// producer was told had failed - and by then under whatever epoch the
+    /// table (`epochs.rs`) names at that offset, which a later leader's claim
+    /// or first record may have changed.
+    pub(crate) fn take_back(&mut self, len: u64, batches: u32) -> Result<()> {
         debug_assert!(len <= self.len);
         self.len = len;
-        self.batch_count = self.batch_count.saturating_sub(batches_rolled_back);
+        self.batch_count = self.batch_count.saturating_sub(batches);
+        self.truncate_to_len()?;
+        self.fsync()
     }
 
     /// Truncates the file down to the segment's logical length, discarding
@@ -1541,8 +1559,8 @@ impl Segment {
     /// disk space, applied without leaking that preallocated cost past
     /// the segment's own lifetime.
     pub fn truncate_to_len(&self) -> Result<()> {
-        self.file
-            .set_len(self.len)
+        disk::step(&self.path)
+            .and_then(|()| self.file.set_len(self.len))
             .map_err(|e| BusError::io(&self.path, e))
     }
 
@@ -1553,8 +1571,8 @@ impl Segment {
     /// restart's crash recovery will see), so it is not left to the next
     /// group's fsync policy to cover.
     pub fn truncate_to_boundary(&mut self, boundary: &TruncateBoundary) -> Result<()> {
-        self.file
-            .set_len(boundary.new_len)
+        disk::step(&self.path)
+            .and_then(|()| self.file.set_len(boundary.new_len))
             .map_err(|e| BusError::io(&self.path, e))?;
         self.len = boundary.new_len;
         self.batch_count = boundary.new_batch_count;
@@ -1564,9 +1582,7 @@ impl Segment {
     /// `fdatasync`-equivalent durability for the segment's data - the
     /// portable floor every platform supports.
     pub fn fsync(&self) -> Result<()> {
-        self.file
-            .sync_data()
-            .map_err(|e| BusError::io(&self.path, e))
+        disk::sync(&self.path, || self.file.sync_data()).map_err(|e| BusError::io(&self.path, e))
     }
 
     /// Stronger durability barrier on macOS/iOS: `fcntl(F_FULLFSYNC)` forces
@@ -1580,6 +1596,9 @@ impl Segment {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub fn fsync_full(&self) -> Result<()> {
         use std::os::unix::io::AsRawFd;
+        if disk::is_simulated(&self.path) {
+            return Ok(());
+        }
         let fd = self.file.as_raw_fd();
         // SAFETY: `fd` is a valid, open file descriptor owned by `self.file`
         // for the duration of this call; `F_FULLFSYNC` takes no argument

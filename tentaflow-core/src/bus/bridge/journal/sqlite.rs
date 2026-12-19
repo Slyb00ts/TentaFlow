@@ -110,6 +110,143 @@ fn valid_file_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// What [`erase_org`] removed, or would.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OrgJournals {
+    pub files: u64,
+    pub rows: u64,
+}
+
+/// The journal files of this node that hold rows of `org_id`: `(path, its rows,
+/// rows of others)`. Found by their rows, not by the bridges: a bridge deleted
+/// earlier left its file.
+fn files_of_org(
+    data_dir: &Path,
+    org_id: &str,
+) -> Result<Vec<(PathBuf, u64, u64)>, JournalFileError> {
+    let entries = match std::fs::read_dir(data_dir.join("bus-log")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(JournalFileError::new(&data_dir.join("bus-log"), e)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|e| JournalFileError::new(&data_dir.join("bus-log"), e))?
+            .path();
+        let is_journal = path.extension().is_some_and(|ext| ext == "db")
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(valid_file_id);
+        if !is_journal {
+            continue;
+        }
+        let count = || -> rusqlite::Result<(u64, u64)> {
+            let conn = Connection::open_with_flags(
+                &path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            conn.busy_timeout(Duration::from_secs(5))?;
+            let has_table: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_log')",
+                [],
+                |r| r.get(0),
+            )?;
+            if !has_table {
+                return Ok((0, 0));
+            }
+            conn.query_row(
+                "SELECT COALESCE(SUM(org_id = ?1), 0), COALESCE(SUM(org_id != ?1), 0) \
+                 FROM message_log",
+                params![org_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?.max(0) as u64,
+                        r.get::<_, i64>(1)?.max(0) as u64,
+                    ))
+                },
+            )
+        };
+        let (own, others) = count().map_err(|e| JournalFileError::new(&path, e))?;
+        if own > 0 {
+            found.push((path, own, others));
+        }
+    }
+    Ok(found)
+}
+
+/// A journal file that could not be read or removed.
+#[derive(Debug, thiserror::Error)]
+#[error("the journal file {file}: {reason}")]
+pub struct JournalFileError {
+    file: String,
+    reason: String,
+}
+
+impl JournalFileError {
+    fn new(path: &Path, reason: impl std::fmt::Display) -> Self {
+        Self {
+            file: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            reason: reason.to_string(),
+        }
+    }
+}
+
+/// How much the journals of this node hold of `org_id`.
+pub fn org_journals(data_dir: &Path, org_id: &str) -> Result<OrgJournals, JournalFileError> {
+    let files = files_of_org(data_dir, org_id)?;
+    Ok(OrgJournals {
+        files: files.len() as u64,
+        rows: files.iter().map(|(_, own, _)| own).sum(),
+    })
+}
+
+/// Removes what the journals of this node hold of a deleted organization: the
+/// file as a whole, or only the rows when the file has rows of another one too.
+/// Safe to repeat. Call it once no bridge of the organization writes any more.
+pub fn erase_org(data_dir: &Path, org_id: &str) -> Result<OrgJournals, JournalFileError> {
+    let mut erased = OrgJournals::default();
+    for (path, own, others) in files_of_org(data_dir, org_id)? {
+        if others > 0 {
+            let delete = || -> rusqlite::Result<()> {
+                let conn = Connection::open(&path)?;
+                conn.busy_timeout(Duration::from_secs(5))?;
+                // The pages are overwritten, not only given back.
+                conn.execute_batch("PRAGMA secure_delete = ON;")?;
+                while conn.execute(
+                    "DELETE FROM message_log WHERE rowid IN \
+                     (SELECT rowid FROM message_log WHERE org_id = ?1 LIMIT ?2)",
+                    params![org_id, DELETE_BATCH],
+                )? > 0
+                {}
+                conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            };
+            delete().map_err(|e| JournalFileError::new(&path, e))?;
+        } else {
+            // The file with the rows goes last, so one that stopped in between
+            // is found again by them.
+            for suffix in ["-wal", "-shm", ""] {
+                let mut name = path.clone().into_os_string();
+                name.push(suffix);
+                match std::fs::remove_file(&name) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(JournalFileError::new(&path, e))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        erased.files += 1;
+        erased.rows += own;
+    }
+    Ok(erased)
+}
+
 /// The directory of the journal files: 0700, also when it was there before
 /// with another mode.
 fn make_dir(dir: &Path) -> std::io::Result<()> {

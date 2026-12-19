@@ -1452,7 +1452,13 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "legal_documents_author_as_text",
             MigrationStep::RustSelfManaged(legal_documents_author_as_text),
         ),
-        (238, "s3_cluster", MigrationStep::Rust(s3_cluster)),
+        (
+            238,
+            "bus_topic_ack_guarantee",
+            MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
+        ),
+        (239, "erasure_jobs", MigrationStep::Sql(ERASURE_JOBS)),
+        (240, "s3_cluster", MigrationStep::Rust(s3_cluster)),
     ]
 }
 
@@ -2996,6 +3002,92 @@ ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
     CHECK(compliance_archive IN (0,1));
 "#;
 
+/// v238 - what a publish to a TentaBus topic needs beyond its `acks` level
+/// (owner decision R3, 17.12.2026). `majority`: success only once a majority
+/// of every replica the topic is configured with holds the record, never
+/// fewer because the in-sync set shrank - the default for every topic,
+/// existing ones included. `available`: the earlier rule, where at two
+/// replicas a lone leader may acknowledge (a write that can be lost when the
+/// nodes reconnect after a network split).
+const BUS_TOPIC_ACK_GUARANTEE: &str = r#"
+ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
+    CHECK(ack_guarantee IN ('majority','available'));
+"#;
+
+/// v239 - what this node still has to erase (TB-08 F5). Every table is local
+/// and never replicated: each node clears its own data and keeps its own
+/// account of it.
+///
+/// `bus_topic_erasures`: deleted topic incarnations whose log, groups, keys and
+/// statistics are still here. Written in the transaction that removes the topic
+/// row, whoever removed it, and keyed by the removed generation, so a topic
+/// created again under the name is never mistaken for the deleted one. `deleted_at_ms`
+/// is when the topic was deleted, whenever this node heard of it: rows other
+/// nodes counted later in the shared statistics may be of a newer topic.
+/// `announce_json` is the removed row while the other nodes are still to be told
+/// of the delete, so a node that stops between the two tells them later.
+///
+/// `org_erasures`: one row per deleted organization, written with the status
+/// `deleted`. It stays after the work is done as the node's account of it.
+/// `writes_ended`: nothing here writes rows of the organization any more.
+/// `counting` is set while a step removes data (a `target_id` of the table below,
+/// or empty for what the node keeps itself) and cleared with the count of it, so
+/// a step cut off in between is known not to have been counted.
+///
+/// `org_erasure_databases`: the PostgreSQL databases this node may have written
+/// rows of the organization to, copied (secrets still sealed) before the
+/// bridges that name them are removed.
+const ERASURE_JOBS: &str = r#"
+CREATE TABLE IF NOT EXISTS bus_topic_erasures (
+    instance_id        TEXT NOT NULL,
+    org_id             TEXT NOT NULL,
+    topic              TEXT NOT NULL,
+    generation         INTEGER NOT NULL,
+    deleted_at_ms      INTEGER NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    announce_json      TEXT,
+    local_done         INTEGER NOT NULL DEFAULT 0,
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    PRIMARY KEY (instance_id, org_id, topic)
+);
+CREATE TABLE IF NOT EXISTS org_erasures (
+    org_id             TEXT PRIMARY KEY NOT NULL,
+    org_name           TEXT NOT NULL,
+    request_id         TEXT NOT NULL,
+    requested_by       TEXT,
+    requested_on_node  TEXT NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    state              TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (state IN ('pending', 'done')),
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    removed_json       TEXT NOT NULL DEFAULT '{}',
+    writes_ended       INTEGER NOT NULL DEFAULT 0,
+    counting           TEXT,
+    finished_at_ms     INTEGER
+);
+CREATE TABLE IF NOT EXISTS org_erasure_databases (
+    org_id          TEXT NOT NULL,
+    target_id       TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('journal', 'statistics')),
+    managed         INTEGER NOT NULL CHECK (managed IN (0, 1)),
+    label           TEXT NOT NULL,
+    bridge_json     TEXT NOT NULL,
+    secrets_json    TEXT NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (state IN ('pending', 'done', 'confirmed')),
+    rows_deleted    INTEGER NOT NULL DEFAULT 0,
+    rows_at_least   INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT,
+    confirmed_by    TEXT,
+    confirmed_at_ms INTEGER,
+    PRIMARY KEY (org_id, target_id)
+);
+"#;
+
 /// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
 /// sections 7.5 and 7.6, S3-6): `kek` wraps the data keys of SSE-S3 objects,
 /// `sts` signs the session credentials of STS AssumeRole. Local like
@@ -3053,7 +3145,7 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
     WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
 "#;
 
-/// v238 - the cluster mode of an S3 instance (SUM/lakehouse/
+/// v240 - the cluster mode of an S3 instance (SUM/lakehouse/
 /// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N36, N39).
 /// `token`: the listing token key, shared by the hosts of an instance.
 /// `registered_at` orders two registrations of one bucket name made apart;
@@ -16582,7 +16674,9 @@ mod tests {
                 (235, "addon_reply_erasure".into()),
                 (236, "org_membership_backfill".into()),
                 (237, "legal_documents_author_as_text".into()),
-                (238, "s3_cluster".into()),
+                (238, "bus_topic_ack_guarantee".into()),
+                (239, "erasure_jobs".into()),
+                (240, "s3_cluster".into()),
             ]
         );
         conn.execute(
@@ -16714,7 +16808,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 238);
+        assert_eq!(head, 240);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16735,7 +16829,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 59);
+        assert_eq!(applied_after_179.len(), 61);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16785,7 +16879,9 @@ mod tests {
         assert_eq!(applied_after_179[55], "addon_reply_erasure");
         assert_eq!(applied_after_179[56], "org_membership_backfill");
         assert_eq!(applied_after_179[57], "legal_documents_author_as_text");
-        assert_eq!(applied_after_179[58], "s3_cluster");
+        assert_eq!(applied_after_179[58], "bus_topic_ack_guarantee");
+        assert_eq!(applied_after_179[59], "erasure_jobs");
+        assert_eq!(applied_after_179[60], "s3_cluster");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

@@ -290,9 +290,11 @@ async fn send_pairing_bootstrap(
 }
 
 /// SSRF / hostile-network guard for raw IPs given by the client. Rejects
-/// loopback, unspecified, IPv4 link-local, IPv6 link-local. Mirrors the logic
-/// in `mesh_connect`.
-fn is_safe_remote_ip(ip: IpAddr) -> bool {
+/// loopback, unspecified, IPv4 link-local, IPv6 link-local. Also used by
+/// `mesh_connect`. An IPv4 address written as IPv6 (`::ffff:127.0.0.1`) is
+/// judged as the IPv4 address it is, or it would pass as a plain IPv6 one.
+pub(crate) fn is_safe_remote_ip(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
     if ip.is_loopback() || ip.is_unspecified() {
         return false;
     }
@@ -1039,6 +1041,38 @@ pub fn retrust(security: &Arc<MeshSecurity>, node_id: &str) -> Result<(), AdminE
         AdminError::new(AdminErrorKind::Internal, "internal mesh error")
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod remote_ip_guard_tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv4_address_written_as_ipv6_is_judged_as_ipv4() {
+        for refused in [
+            "[::ffff:127.0.0.1]:7000",
+            "[::ffff:0.0.0.0]:7000",
+            "[::ffff:169.254.1.1]:7000",
+            "127.0.0.1:7000",
+            "[::1]:7000",
+            "[fe80::1]:7000",
+        ] {
+            let addr: SocketAddr = refused.parse().unwrap();
+            assert!(!is_safe_remote_ip(addr.ip()), "{refused} must be refused");
+            assert!(
+                validate_remote_addresses(&[refused.to_string()]).is_err(),
+                "{refused} must be refused"
+            );
+        }
+        for allowed in [
+            "[::ffff:192.168.1.20]:7000",
+            "192.168.1.20:7000",
+            "[2001:db8::1]:7000",
+        ] {
+            let addr: SocketAddr = allowed.parse().unwrap();
+            assert!(is_safe_remote_ip(addr.ip()), "{allowed} must pass");
+        }
+    }
 }
 
 #[cfg(test)]

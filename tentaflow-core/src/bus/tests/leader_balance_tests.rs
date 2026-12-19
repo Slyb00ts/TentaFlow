@@ -182,13 +182,14 @@ impl ReplicationCoordinator for ScriptedCoordinator {
     fn preflight(&self, _: &str, _: &str, _: u32, _: topics::Acks) -> Result<u32, ReplError> {
         Ok(1)
     }
-    fn await_acks(
+    fn await_acks_rule(
         &self,
         _: &str,
         _: &str,
         _: u32,
         _: u64,
-        _: topics::Acks,
+        _: topics::WriteRule,
+        _: WriteTerm,
         _: Duration,
     ) -> Result<AckOutcome, ReplError> {
         Ok(AckOutcome {
@@ -199,8 +200,8 @@ impl ReplicationCoordinator for ScriptedCoordinator {
     }
     fn note_offset_commit(&self, _: &str, _: &str, _: &str, _: u32, _: u64, _: u32) {}
     fn note_dlq_handled(&self, _: &str, _: &str, _: u32, _: u64) {}
-    fn evict_node_from_replica_sets(&self, _: &str, _: &'static str) -> Result<u32, ReplError> {
-        Ok(0)
+    fn leave_replica_sets(&self, _: Duration) -> Result<Departure, ReplError> {
+        Ok(Departure::default())
     }
     fn transfer_leader(
         &self,
@@ -300,7 +301,14 @@ impl ReplicationCoordinator for ScriptedCoordinator {
         }
         Ok(())
     }
-    fn reassign(&self, _: &str, _: &str, _: Option<u32>, _: &[String]) -> Result<u32, ReplError> {
+    fn add_replicas(
+        &self,
+        _: &str,
+        _: &str,
+        _: u32,
+        _: u32,
+        _: &[String],
+    ) -> Result<u32, ReplError> {
         Ok(0)
     }
     fn reorder_replicas(

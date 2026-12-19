@@ -40,7 +40,12 @@
 //   * journals of two tables and the statistics that make one schema at once
 //     all open it, under the advisory lock of the schema, and the connection
 //     test of a journal names a table that takes a name of the statistics
-//     (TB-08 #22 and #2).
+//     (TB-08 #22 and #2);
+//   * the rows of a deleted topic and of a deleted organization go, also by the
+//     script for the administrator of the database, and those of a namesake, of
+//     another organization and of the topic made again stay, also when the node
+//     that clears them has heard of the delete alone; rows another node moves
+//     into a new partition meanwhile go too (TB-08 F5).
 //   The server cut off for two minutes is `traffic_stats_pg_chaos.rs`.
 //
 //   scripts/bus-bridge-gates.sh          (BRIDGE_PROTOCOLS=postgres BRIDGE_STAGES=tests)
@@ -62,7 +67,9 @@ use tentaflow_core::bus::bridge::status::BridgeSnapshot;
 use tentaflow_core::metrics::traffic::cluster::{
     run, ClusterAnswer, ClusterQuery, HistorySource, LocalStats, PeerFailure, PeerLink,
 };
-use tentaflow_core::metrics::traffic::pg::{external_script, PgHistory};
+use tentaflow_core::metrics::traffic::pg::{
+    count_org, erase_org, erase_org_script, erase_topic, external_script, PgHistory,
+};
 use tentaflow_core::metrics::traffic::query::{
     HistoryBounds, Retention, SeriesKey, TrafficQuery, TrafficResult, TrafficSource, HOUR_MS,
     MINUTE_MS,
@@ -71,7 +78,7 @@ use tentaflow_core::metrics::traffic::recorder::{recorder, TrafficKind};
 use tentaflow_core::metrics::traffic::settings::TrafficSettings;
 use tentaflow_core::metrics::traffic::ship::{SharedHistory, Shipper};
 use tentaflow_core::metrics::traffic::status::{ShipState, ShipStatus};
-use tentaflow_core::metrics::traffic::store::{now_ms, StatsStore};
+use tentaflow_core::metrics::traffic::store::{now_ms, StatsStore, TopicRows};
 use tentaflow_core::metrics::traffic::{flow_binding, subject};
 use tokio_util::sync::CancellationToken;
 
@@ -2761,4 +2768,313 @@ async fn journals_and_statistics_that_make_one_schema_at_once_all_open_it() {
         )
         .await;
     }
+}
+
+/// What every deletion below must leave alone: the same rows under an
+/// organization, and under a topic, whose name only starts like the deleted one.
+async fn copy_rows(
+    admin: &tentaflow_core::pg::PgConnection,
+    schema: &str,
+    table: &str,
+    changed: &str,
+    which: &str,
+) {
+    pg::exec(
+        admin,
+        &format!(
+            "INSERT INTO \"{schema}\".\"{table}\" \
+             SELECT (jsonb_populate_record(t, '{changed}'::jsonb)).* \
+             FROM \"{schema}\".\"{table}\" t WHERE {which}"
+        ),
+    )
+    .await;
+}
+
+async fn rows_where(
+    admin: &tentaflow_core::pg::PgConnection,
+    schema: &str,
+    table: &str,
+    which: &str,
+) -> i64 {
+    pg::scalar(
+        admin,
+        &format!("SELECT count(*) FROM \"{schema}\".\"{table}\" WHERE {which}"),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_statistics_of_a_deleted_topic_and_organization_go_and_those_of_namesakes_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = pg::unique_schema();
+    let addr = pg::server_addr();
+    let now = now_ms();
+    let first = now.div_euclid(MINUTE_MS) * MINUTE_MS - 30 * MINUTE_MS;
+    let target = target(addr, &schema);
+    let tables = ["traffic_minute", "traffic_hour"];
+
+    // Nothing was ever written there: nothing to delete, and nothing is made.
+    assert_eq!(erase_org(&target, &tables, ORG).await.expect("empty"), 0);
+
+    let store = node(&dir, "node-a");
+    for m in 0..5 {
+        dump_minute(&store, first + m * MINUTE_MS, 2);
+    }
+    shipper(&store, addr, &schema)
+        .ship_once(now)
+        .await
+        .expect("ship");
+    let admin = pg::admin().await;
+    let table = "traffic_minute";
+    copy_rows(
+        &admin,
+        &schema,
+        table,
+        r#"{"subject":"stats.ab"}"#,
+        "subject = 'stats.a'",
+    )
+    .await;
+    copy_rows(
+        &admin,
+        &schema,
+        table,
+        r#"{"org_id":"org-stats-2"}"#,
+        "org_id = 'org-stats'",
+    )
+    .await;
+
+    // The topic was made again in the fourth minute: what it counted since stays.
+    let deleted = TopicRows {
+        instance_id: "inst",
+        org_id: ORG,
+        topic: "stats.a",
+        before_ms: Some(first + 3 * MINUTE_MS),
+        deleted_at_ms: first + 2 * MINUTE_MS + 1,
+    };
+    let node_id = store.node_id();
+    assert_eq!(
+        erase_topic(&target, &deleted, node_id)
+            .await
+            .expect("topic"),
+        3
+    );
+    assert_eq!(
+        erase_topic(&target, &deleted, node_id)
+            .await
+            .expect("repeated"),
+        0
+    );
+    let of = |org: &str, topic: &str| format!("org_id = '{org}' AND subject = '{topic}'");
+    for (org, topic, left) in [
+        (ORG, "stats.a", 2),
+        (ORG, "stats.ab", 5),
+        (ORG, "stats.b", 5),
+        ("org-stats-2", "stats.a", 5),
+    ] {
+        assert_eq!(
+            rows_where(&admin, &schema, table, &of(org, topic)).await,
+            left,
+            "{org} {topic}"
+        );
+    }
+
+    let mine = rows_where(&admin, &schema, table, "org_id = 'org-stats'").await as u64;
+    let others = rows_where(&admin, &schema, table, "org_id = 'org-stats-2'").await;
+    assert_eq!(others, 4 * 5);
+    assert_eq!(count_org(&target, &tables, ORG).await.expect("count"), mine);
+    assert_eq!(erase_org(&target, &tables, ORG).await.expect("org"), mine);
+    assert_eq!(erase_org(&target, &tables, ORG).await.expect("repeated"), 0);
+    assert_eq!(
+        rows_where(&admin, &schema, table, "org_id = 'org-stats-2'").await,
+        others
+    );
+
+    // The script for the administrator of a database does the same.
+    pg::exec(&admin, &erase_org_script(&schema, &tables, "org-stats-2")).await;
+    assert_eq!(rows_where(&admin, &schema, table, "true").await, 0);
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+}
+
+/// Node B has heard of the delete of a topic and not that node A has made it
+/// again. It clears what it wrote itself, and of A's rows only the minutes that
+/// ended before the delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn a_node_that_knows_only_the_delete_leaves_what_another_counted_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = pg::unique_schema();
+    let addr = pg::server_addr();
+    let now = now_ms();
+    let first = now.div_euclid(MINUTE_MS) * MINUTE_MS - 30 * MINUTE_MS;
+    let target = target(addr, &schema);
+    for name in ["node-a", "node-b"] {
+        let store = node(&dir, name);
+        for m in 0..6 {
+            dump_minute(&store, first + m * MINUTE_MS, 2);
+        }
+        shipper(&store, addr, &schema)
+            .ship_once(now)
+            .await
+            .expect("ship");
+    }
+    let admin = pg::admin().await;
+
+    let deleted = TopicRows {
+        instance_id: "inst",
+        org_id: ORG,
+        topic: "stats.a",
+        before_ms: None,
+        deleted_at_ms: first + 2 * MINUTE_MS + 20_000,
+    };
+    erase_topic(&target, &deleted, "node-b")
+        .await
+        .expect("topic");
+    let of = |node: &str| format!("subject = 'stats.a' AND node_id = '{node}'");
+    let left = |node: &str, from: i64| format!("{} AND bucket_ms >= {from}", of(node));
+    for (which, rows) in [
+        (of("node-b"), 0),
+        (of("node-a"), 4),
+        (left("node-a", first + 2 * MINUTE_MS), 4),
+        ("subject = 'stats.b'".to_string(), 12),
+    ] {
+        assert_eq!(
+            rows_where(&admin, &schema, "traffic_minute", &which).await,
+            rows,
+            "{which}"
+        );
+    }
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+}
+
+/// Another node makes a partition and moves rows out of the DEFAULT one into it
+/// after the deletion has read which partitions there are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn rows_moved_to_a_new_partition_during_the_delete_go_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = pg::unique_schema();
+    let addr = pg::server_addr();
+    let now = now_ms();
+    let day = now.div_euclid(DAY_MS) - 1;
+    let store = node(&dir, "node-a");
+    for m in 0..5 {
+        dump_minute(&store, (day * DAY_MS) + HOUR_MS * 12 + m * MINUTE_MS, 1);
+    }
+    shipper(&store, addr, &schema)
+        .ship_once(now)
+        .await
+        .expect("ship");
+    let mover = pg::admin().await;
+    let table = format!("\"{schema}\".traffic_minute");
+    let part = format!("\"{schema}\".traffic_minute_p{}", stamp(day));
+    let default = format!("\"{schema}\".traffic_minute_default");
+    // The rows of the day are in the DEFAULT partition, as after a pause in
+    // making partitions.
+    pg::exec(
+        &mover,
+        &format!(
+            "CREATE TEMP TABLE held AS SELECT * FROM {table}; \
+             DROP TABLE {part}; INSERT INTO {table} SELECT * FROM held"
+        ),
+    )
+    .await;
+    let all = 5 * TOPICS.len() as i64;
+    assert_eq!(
+        rows_in(&mover, &schema, "traffic_minute_default").await,
+        all
+    );
+
+    pg::exec(
+        &mover,
+        &format!("BEGIN; LOCK TABLE {default} IN SHARE ROW EXCLUSIVE MODE"),
+    )
+    .await;
+    let target = target(addr, &schema);
+    let erasing = tokio::spawn(async move { erase_org(&target, &["traffic_minute"], ORG).await });
+    // It has the list of the partitions once it waits for the first of them.
+    let watcher = pg::admin().await;
+    let waiting = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'tentaflow-erasure' \
+         AND wait_event_type = 'Lock' AND query LIKE '%{schema}%'"
+    );
+    let mut tries = 0;
+    while pg::scalar(&watcher, &waiting).await == 0 {
+        tries += 1;
+        assert!(tries < 200, "the deletion never reached the table");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (from, to) = (day * DAY_MS, (day + 1) * DAY_MS);
+    pg::exec(
+        &mover,
+        &format!(
+            "CREATE TABLE {part} (LIKE {table} INCLUDING DEFAULTS); \
+             WITH moved AS (DELETE FROM {default} RETURNING *) INSERT INTO {part} SELECT * FROM moved; \
+             ALTER TABLE {table} ATTACH PARTITION {part} FOR VALUES FROM ({from}) TO ({to}); \
+             COMMIT"
+        ),
+    )
+    .await;
+
+    let erased = erasing.await.unwrap().expect("erase");
+    assert_eq!(rows_in(&mover, &schema, "traffic_minute").await, 0);
+    assert_eq!(erased, all as u64);
+    pg::exec(
+        &mover,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_journal_of_a_deleted_organization_goes_and_that_of_another_stays() {
+    let schema = pg::unique_schema();
+    let addr = pg::server_addr();
+    let spec = pg::spec(addr, &schema, "message_log", 30);
+    let settings = pg::settings_of(&spec).postgres.expect("postgres settings");
+    let driver = PostgresDriver::open(&spec, settings, 30, true)
+        .await
+        .unwrap_or_else(|e| panic!("open the journal: {e}"));
+    let now = pg::now_ms();
+    let batch = (0..6)
+        .map(|n| {
+            let mut message = pg::message(n, now + n as i64, br#"{"id":1}"#);
+            if n >= 4 {
+                let record = message.record.as_mut().expect("a journal record");
+                let mut origin = (*record.origin).clone();
+                origin.org_id = "org-default-2".to_string();
+                record.origin = Arc::new(origin);
+            }
+            message
+        })
+        .collect::<Vec<_>>();
+    let sent = driver.send(&pg::route(), batch).await.expect("send");
+    assert!(sent.iter().all(|o| *o == SendOutcome::Delivered));
+
+    let target = target(addr, &schema);
+    let tables = ["message_log"];
+    assert_eq!(count_org(&target, &tables, "org-default").await.unwrap(), 4);
+    assert_eq!(erase_org(&target, &tables, "org-default").await.unwrap(), 4);
+    assert_eq!(erase_org(&target, &tables, "org-default").await.unwrap(), 0);
+    assert_eq!(
+        count_org(&target, &tables, "org-default-2").await.unwrap(),
+        2
+    );
+
+    driver.close().await;
+    let admin = pg::admin().await;
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
 }

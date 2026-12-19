@@ -429,6 +429,7 @@ fn rest_error(e: &BusServiceError) -> RestError {
         // org, the same class as an ACL one, not a malformed request.
         // Package K: data hiding with no topic-wide rule refuses a key.
         BusServiceError::PermissionDenied { .. }
+        | BusServiceError::OrganizationDeleted { .. }
         | BusServiceError::AutocreateDisabled { .. }
         | BusServiceError::KeyNeedsTopicWideRule { .. } => {
             RestError::new(StatusCode::FORBIDDEN, "permission_error", e.to_string())
@@ -463,6 +464,18 @@ fn rest_error(e: &BusServiceError) -> RestError {
         BusServiceError::GroupPaused { .. } => {
             RestError::new(StatusCode::CONFLICT, "bus_group_paused", e.to_string())
         }
+        // Nothing was written; a retry is refused the same way until the
+        // node runs with a mesh (or the topic keeps one copy).
+        BusServiceError::ReplicationNeedsMesh { .. } => RestError::new(
+            StatusCode::CONFLICT,
+            "bus_replication_needs_mesh",
+            e.to_string(),
+        ),
+        BusServiceError::DlqGuaranteeFixed { .. } => RestError::new(
+            StatusCode::CONFLICT,
+            "bus_dlq_guarantee_fixed",
+            e.to_string(),
+        ),
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)

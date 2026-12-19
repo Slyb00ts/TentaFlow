@@ -481,9 +481,12 @@ Tu tylko to, co dotyczy statystyk i dziennika.
   `bridges_running`, `bridges_failing`, wysyłka i odbiór (wiadomości, bajty),
   `delivery_errors`, `reconnects`, `dlq`, `loop_dropped`,
   `out_lag_max`, `out_lag_seconds_max`, `in_inflight_bytes`.
-- **Jedyny dostarczany trigger** to prototyp „TentaBus {#BUS_INSTANCE}: bridge
+- **Trigger mostków** to prototyp „TentaBus {#BUS_INSTANCE}: bridge
   not running for more than {$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}” (wysoki):
   `min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR})>0`.
+- **Triggery usuwania danych** (na hoście): `tentaflow_erasures_failing` i
+  `tentaflow_erasure_databases_waiting`, opisane w
+  [Monitorowanie (Zabbix)](BUS_MOSTKI.md#monitorowanie-zabbix).
 - **Makra:** `{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}` (domyślnie `5m`; przy
   dzienniku ustaw na hoście `1m`: pozycje są czytane raz na minutę, więc krótszy
   czas to jedna próbka), `{$TENTAFLOW.METRICS.URL}`, `{$TENTAFLOW.METRICS.TOKEN}`.

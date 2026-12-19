@@ -48,6 +48,9 @@ pub use error::{map_error, map_sqlstate};
 /// answer of the server (SQLSTATE 57014) normally arrives first.
 const QUERY_GRACE: Duration = Duration::from_secs(2);
 
+/// The time limit of a statement unless the connection sets its own.
+pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// What `connect` needs. `hosts` are the addresses `addr_guard` approved.
 pub struct PgConnectOptions {
     pub hosts: Vec<ResolvedHost>,
@@ -95,7 +98,7 @@ impl PgConnectOptions {
             allow_unencrypted: false,
             application_name: "tentaflow".to_string(),
             connect_timeout: Duration::from_secs(10),
-            query_timeout: Duration::from_secs(30),
+            query_timeout: QUERY_TIMEOUT,
             lock_timeout: None,
             read_only: false,
             require_read_write: false,
@@ -156,6 +159,83 @@ impl Drop for PgConnection {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// The most rows one statement of [`delete_matching`] removes.
+const DELETE_BATCH_ROWS: usize = 5_000;
+
+/// How many times [`delete_matching`] goes through the partitions. A second time
+/// is for rows moved between them during the first; more than a few means that
+/// somebody keeps writing.
+const DELETE_PASSES: usize = 5;
+
+/// Deletes the rows of `table` that match `condition` (SQL over the columns of
+/// the table, `$n` from `params`) in batches, so a large table never makes one
+/// statement that outlives the time limit or holds its locks for long. A table
+/// (or a partition) that does not exist holds nothing. Returns how many rows
+/// went; safe to repeat, and to run on several nodes at once.
+///
+/// Partition by partition: `ctid` names a row within one of them only. Another
+/// node may move rows into a partition made after the list of them was read
+/// (`metrics::traffic::pg`, out of the default one), so the whole table is asked
+/// at the end and the partitions are gone through again while it has any.
+pub async fn delete_matching(
+    conn: &PgConnection,
+    schema: &str,
+    table: &str,
+    condition: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> Result<u64, DriverError> {
+    let quoted = |schema: &str, table: &str| {
+        format!(
+            "\"{}\".\"{}\"",
+            schema.replace('"', "\"\""),
+            table.replace('"', "\"\"")
+        )
+    };
+    let root = quoted(schema, table);
+    let left = format!("SELECT EXISTS(SELECT 1 FROM {root} WHERE {condition})");
+    let mut deleted = 0;
+    for _ in 0..DELETE_PASSES {
+        let leaves: Vec<String> = conn
+            .timed(conn.client().query(
+                "SELECT n.nspname::text, c.relname::text \
+                 FROM pg_partition_tree(to_regclass($1::text)) t \
+                 JOIN pg_class c ON c.oid = t.relid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE t.isleaf ORDER BY c.relname",
+                &[&root],
+            ))
+            .await?
+            .iter()
+            .map(|row| quoted(row.get(0), row.get(1)))
+            .collect();
+        for leaf in leaves {
+            let sql = format!(
+                "DELETE FROM {leaf} WHERE ctid = ANY(ARRAY(\
+                 SELECT ctid FROM {leaf} WHERE {condition} LIMIT {DELETE_BATCH_ROWS}))"
+            );
+            loop {
+                match conn.timed(conn.client().execute(&sql, params)).await {
+                    Ok(0) => break,
+                    Ok(rows) => deleted += rows,
+                    // The retention dropped the partition meanwhile.
+                    Err(e) if e.code == "table_missing" => break,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        match conn.timed(conn.client().query_one(&left, params)).await {
+            Ok(row) if !row.get::<_, bool>(0) => return Ok(deleted),
+            Ok(_) => {}
+            Err(e) if e.code == "table_missing" => return Ok(deleted),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(DriverError::transient(
+        "rows_left",
+        "rows to delete keep coming back to the table",
+    ))
 }
 
 /// Opens a connection to the first approved address that takes it. Of several

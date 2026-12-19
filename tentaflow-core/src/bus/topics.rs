@@ -18,6 +18,7 @@ use crate::db::repository::{self, DbBusTopic};
 use crate::db::DbPool;
 
 use super::payload_format::PayloadFormat;
+use super::replication::election;
 use super::schema_registry::SchemaType;
 use super::BusServiceError;
 
@@ -216,7 +217,8 @@ pub const MAX_ORG_ID_LEN: usize = 64;
 /// `..` is additionally checked explicitly because it is expressible using
 /// only allowed characters (two literal dots) and, as a whole path
 /// segment, is exactly what would let `bus_dir.join(org_id)` escape
-/// `bus_dir`.
+/// `bus_dir`. A single `.` is `bus_dir` itself: purging it would remove the data
+/// of every organization.
 pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
     let bytes = org_id.as_bytes();
     if bytes.is_empty() || bytes.len() > MAX_ORG_ID_LEN {
@@ -230,9 +232,9 @@ pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
              directories such as '_meta')"
         )));
     }
-    if org_id == ".." || org_id.contains("..") {
+    if org_id == "." || org_id.contains("..") {
         return Err(BusServiceError::InvalidArgument(format!(
-            "invalid org_id '{org_id}': must not contain '..'"
+            "invalid org_id '{org_id}': must not be '.' or contain '..'"
         )));
     }
     if bytes.iter().any(|&b| !is_name_char(b)) {
@@ -248,6 +250,9 @@ pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
 pub const DEFAULT_PARTITIONS: u32 = 8;
 pub const MIN_PARTITIONS: u32 = 1;
 pub const MAX_PARTITIONS: u32 = 256;
+/// The most copies a topic may ask for; a larger `replication_factor` is
+/// taken as this many.
+pub const MAX_REPLICATION_FACTOR: u32 = 7;
 pub const DEFAULT_RETENTION_MS: i64 = 7 * 24 * 3_600_000;
 pub const DEFAULT_RETENTION_BYTES_PER_PARTITION: i64 = 10 * 1024 * 1024 * 1024;
 pub const DEFAULT_DEDUP_WINDOW_MS: i64 = 24 * 3_600_000;
@@ -568,6 +573,16 @@ pub enum Acks {
     All,
 }
 
+/// How much of a partition's copies an `acks` level waits for, weakest
+/// first: what an update of a dead-letter topic may not lower.
+fn acks_strength(acks: Acks) -> u8 {
+    match acks {
+        Acks::Leader => 0,
+        Acks::Quorum => 1,
+        Acks::All => 2,
+    }
+}
+
 impl Acks {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -594,6 +609,95 @@ impl Acks {
         } else {
             Acks::Leader
         }
+    }
+}
+
+/// What a publish needs beyond its `acks` level before it is reported as a
+/// success (owner decision R3, 17.12.2026, after review finding B4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AckGuarantee {
+    /// Success only once a majority of EVERY replica the topic is configured
+    /// with holds the record (the larger of its replication factor and its
+    /// partition's replica set), never fewer because the in-sync set shrank.
+    /// With one of two nodes down a write is refused as retryable ("not
+    /// enough replicas"); three nodes keep writing with one down. Nothing
+    /// acknowledged is lost when the nodes reconnect after a network split.
+    /// The default of every topic, dead-letter topics included.
+    #[default]
+    Majority,
+    /// The earlier availability rule: the in-sync set as it stands decides,
+    /// and at two replicas a lone leader may acknowledge. A write
+    /// acknowledged that way is lost if the other node took the partition
+    /// over meanwhile and the two reconnect. Chosen per topic, deliberately.
+    Available,
+}
+
+impl AckGuarantee {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AckGuarantee::Majority => "majority",
+            AckGuarantee::Available => "available",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "majority" => Some(AckGuarantee::Majority),
+            "available" => Some(AckGuarantee::Available),
+            _ => None,
+        }
+    }
+}
+
+/// Everything a publish's success depends on for one topic: its `acks`
+/// level, its `AckGuarantee` and the replication factor it is configured
+/// with (`TopicConfig::write_rule`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteRule {
+    pub acks: Acks,
+    pub guarantee: AckGuarantee,
+    pub configured_rf: u32,
+}
+
+impl WriteRule {
+    /// `acks` alone, under the earlier availability rule: what a caller that
+    /// knows nothing of the guarantee asks for.
+    pub fn available(acks: Acks) -> Self {
+        Self {
+            acks,
+            guarantee: AckGuarantee::Available,
+            configured_rf: 0,
+        }
+    }
+
+    /// The copies a publish needs whatever its `acks` level, for a partition
+    /// whose replica set has `replicas` members: under `Majority` a majority
+    /// of the larger of that set and the configured replication factor (a
+    /// set placed short of it counts at its configured size), `0` under
+    /// `Available`.
+    pub fn copies_floor(&self, replicas: usize) -> u32 {
+        match self.guarantee {
+            AckGuarantee::Available => 0,
+            AckGuarantee::Majority => {
+                let configured = replicas.max(self.configured_rf as usize).max(1);
+                (configured / 2 + 1) as u32
+            }
+        }
+    }
+
+    /// The in-sync copies a leader of a partition holding all
+    /// `configured_rf` copies needs before it admits a write: what its `acks`
+    /// level asks (`acks=quorum` a majority at every RF, the other levels
+    /// the copies a leader may act with, `availability_quorum`), never fewer
+    /// than `copies_floor`. The admission of a write makes the same count
+    /// (`ReplicationManager::preflight_rule`). A node with no mesh holds one
+    /// copy, so it refuses a write that needs two or more.
+    pub fn copies_required(&self) -> u32 {
+        let rf = self.configured_rf.max(1) as usize;
+        let acks = match self.acks {
+            Acks::Quorum => election::min_isr_required(rf),
+            Acks::Leader | Acks::All => election::availability_quorum(rf),
+        };
+        (acks as u32).max(self.copies_floor(rf))
     }
 }
 
@@ -820,6 +924,8 @@ pub struct TopicConfig {
     /// replication at all, so every batch's `high_watermark` already equals
     /// `log_end_offset` regardless of this value.
     pub acks: Acks,
+    /// R3: what a publish needs beyond `acks` (`AckGuarantee`).
+    pub ack_guarantee: AckGuarantee,
     pub durability: DurabilityPolicy,
     /// `Some(class)` when `durability` was last set by resolving that class
     /// (`DurabilityClass::resolve`) IN THIS PROCESS; `None` when
@@ -876,6 +982,8 @@ pub struct TopicOptions {
     pub content_type: Option<String>,
     pub replication_factor: Option<u32>,
     pub acks: Option<Acks>,
+    /// R3: `None` keeps the stored value on update, `Majority` on create.
+    pub ack_guarantee: Option<AckGuarantee>,
     /// Advanced override: an explicit policy always wins over
     /// `durability_class` below when both are set (owner decision B).
     pub durability: Option<DurabilityPolicy>,
@@ -927,7 +1035,10 @@ impl TopicConfig {
                 ),
             });
         }
-        let replication_factor = opts.replication_factor.unwrap_or(1).clamp(1, 7);
+        let replication_factor = opts
+            .replication_factor
+            .unwrap_or(1)
+            .clamp(1, MAX_REPLICATION_FACTOR);
         // Owner decision B: an explicit `durability` always wins (and, v143,
         // leaves `durability_class` unset - no class was resolved to reach
         // it); otherwise resolve `durability_class` (defaulting to
@@ -966,6 +1077,7 @@ impl TopicConfig {
             acks: opts
                 .acks
                 .unwrap_or(Acks::default_for_rf(replication_factor)),
+            ack_guarantee: opts.ack_guarantee.unwrap_or_default(),
             durability,
             durability_class,
             max_inline_bytes: opts.max_inline_bytes.unwrap_or(DEFAULT_MAX_INLINE_BYTES),
@@ -1039,7 +1151,10 @@ impl TopicConfig {
             self.content_type = v;
         }
         if let Some(v) = opts.replication_factor {
-            self.replication_factor = v.clamp(1, 7);
+            self.replication_factor = v.clamp(1, MAX_REPLICATION_FACTOR);
+        }
+        if let Some(v) = opts.ack_guarantee {
+            self.ack_guarantee = v;
         }
         if let Some(v) = opts.acks {
             self.acks = v;
@@ -1123,6 +1238,15 @@ impl TopicConfig {
     pub fn durability_explicit(&self) -> bool {
         self.durability_class.is_none()
     }
+
+    /// What a publish to this topic needs (`WriteRule`).
+    pub fn write_rule(&self) -> WriteRule {
+        WriteRule {
+            acks: self.acks,
+            guarantee: self.ack_guarantee,
+            configured_rf: self.replication_factor,
+        }
+    }
 }
 
 impl From<&TopicConfig> for DbBusTopic {
@@ -1145,6 +1269,7 @@ impl From<&TopicConfig> for DbBusTopic {
             content_type: c.content_type.clone(),
             replication_factor: c.replication_factor,
             acks: c.acks.as_str().to_string(),
+            ack_guarantee: Some(c.ack_guarantee.as_str().to_string()),
             durability: c.durability.to_wire_string(),
             max_inline_bytes: c.max_inline_bytes as i64,
             compression: c.compression.as_str().to_string(),
@@ -1168,6 +1293,20 @@ impl TryFrom<DbBusTopic> for TopicConfig {
             field,
             value: value.to_string(),
         };
+        let ack_guarantee = row
+            .ack_guarantee
+            .as_deref()
+            .map(|s| AckGuarantee::parse(s).ok_or_else(|| bad("ack_guarantee", s)))
+            .transpose()?
+            .unwrap_or_default();
+        // R3: a dead-letter topic acknowledges a write only on a majority of
+        // its copies, whatever its row says: a row weakened before
+        // `update_topic` refused that is not followed.
+        let ack_guarantee = if row.name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX) {
+            AckGuarantee::Majority
+        } else {
+            ack_guarantee
+        };
         Ok(TopicConfig {
             instance_id: row.instance_id,
             name: row.name.clone(),
@@ -1189,6 +1328,7 @@ impl TryFrom<DbBusTopic> for TopicConfig {
             content_type: row.content_type,
             replication_factor: row.replication_factor,
             acks: Acks::parse(&row.acks).ok_or_else(|| bad("acks", &row.acks))?,
+            ack_guarantee,
             durability: DurabilityPolicy::parse(&row.durability)
                 .ok_or_else(|| bad("durability", &row.durability))?,
             // NULL in the row means `durability` was an explicit override;
@@ -1229,6 +1369,85 @@ pub fn partition_dir(
     partition: u32,
 ) -> std::path::PathBuf {
     topic_dir(bus_dir, org_id, topic).join(format!("p{partition:04}"))
+}
+
+/// `true` for a topic the broker keeps for itself: `__bus.bridge-status` and the
+/// dead letter queues (`__dlq.*`). The console neither counts nor shows one as a
+/// topic of the organization. Leader balancing asks it of the topic a dead letter
+/// queue belongs to, so there only `__bus.bridge-status` stays where it was made.
+pub fn is_internal(topic: &str) -> bool {
+    topic.starts_with("__")
+}
+
+/// What the log directory of an organization holds on this node.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrgLogOnDisk {
+    pub topics: std::collections::BTreeSet<String>,
+    /// Partitions of the topics of the organization: those of a topic the
+    /// broker keeps for itself (`is_internal`) are not counted, their bytes are.
+    pub partitions: u32,
+    /// Length of the segment files.
+    pub bytes: u64,
+    /// Something there could not be read: it holds at least what is counted.
+    pub at_least: bool,
+}
+
+/// Read from the files, without opening a partition: the rows say how many
+/// partitions a topic has, not how many have a copy on this node, and a
+/// partition opened only to be measured would lock out a producer for a moment.
+pub fn org_log_on_disk(bus_dir: &std::path::Path, org_id: &str) -> OrgLogOnDisk {
+    let unread = std::cell::Cell::new(false);
+    // What is not there (any more) holds nothing; what cannot be read is unknown.
+    let known = |found: std::io::Result<std::fs::Metadata>| match found {
+        Ok(found) => Some(found),
+        Err(e) => {
+            unread.set(unread.get() || e.kind() != std::io::ErrorKind::NotFound);
+            None
+        }
+    };
+    let entries = |path: &std::path::Path| {
+        let mut found = Vec::new();
+        let listed = std::fs::read_dir(path).and_then(|entries| {
+            for entry in entries {
+                found.push(entry?);
+            }
+            Ok(())
+        });
+        if listed.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            unread.set(true);
+        }
+        found
+    };
+    let directories = |path: &std::path::Path| {
+        entries(path)
+            .into_iter()
+            .filter(|entry| known(entry.metadata()).is_some_and(|found| found.is_dir()))
+            .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+            .collect::<Vec<_>>()
+    };
+    let mut held = OrgLogOnDisk::default();
+    for (topic, topic_path) in directories(&bus_dir.join(org_id)) {
+        for (name, path) in directories(&topic_path) {
+            let is_partition = name
+                .strip_prefix('p')
+                .is_some_and(|n| n.parse::<u32>().is_ok());
+            if !is_partition {
+                continue;
+            }
+            if !is_internal(&topic) {
+                held.partitions += 1;
+            }
+            held.bytes += entries(&path)
+                .into_iter()
+                .filter(|file| file.path().extension().is_some_and(|ext| ext == "log"))
+                .filter_map(|file| known(file.metadata()))
+                .map(|found| found.len())
+                .sum::<u64>();
+        }
+        held.topics.insert(topic);
+    }
+    held.at_least = unread.get();
+    held
 }
 
 // ---- SUM/tentabus/PLAN-F3.md §3: schema binding guards -----------------
@@ -1496,9 +1715,21 @@ pub fn update_topic(
     let mut cfg = TopicConfig::try_from(row)?;
     let old_content_type = cfg.content_type.clone();
     let old_schema_id = cfg.schema_id.clone();
+    let old_acks = cfg.acks;
     let schema_id_touched = opts.schema_id.is_some();
     let validation_touched = opts.validation.is_some();
     cfg.apply_options(opts)?;
+    // R3: a dead-letter topic is made to acknowledge only on a majority of
+    // its copies (`dlq::dlq_topic_options`): a dead letter is the only copy
+    // left of a message its consumer gave up on. Nothing may weaken that.
+    if name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX)
+        && (cfg.ack_guarantee != AckGuarantee::Majority
+            || acks_strength(cfg.acks) < acks_strength(old_acks))
+    {
+        return Err(BusServiceError::DlqGuaranteeFixed {
+            topic: name.to_string(),
+        });
+    }
     // SUM/tentabus/POLITYKI-POL-FORMATY.md (F0): a field policy is
     // validated/projected against the payload format `content_type`
     // resolves to (`bus::field_policies`/`bus::payload_format`) - changing
@@ -1620,20 +1851,29 @@ pub fn update_topic(
     Ok(cfg)
 }
 
-/// Deletes the topic row with its access entries and data-hiding rules;
-/// returns what went with it.
+/// Deletes the topic row, and that of its dead-letter topic, with their access
+/// entries, data-hiding rules and placements; returns the incarnations that went
+/// (`repository::bus_topic_delete`).
 pub fn delete_topic(
     db: &DbPool,
     instance_id: &str,
     org_id: &str,
     name: &str,
-) -> Result<repository::RemovedTopicRules, BusServiceError> {
-    if repository::bus_topic_get(db, instance_id, org_id, name)?.is_none() {
+    expected: Option<u64>,
+) -> Result<Vec<repository::DeletedTopic>, BusServiceError> {
+    let deleted =
+        repository::bus_topic_delete(db, instance_id, org_id, name, expected).map_err(|e| {
+            match e.downcast::<repository::TopicCreatedAgain>() {
+                Ok(again) => BusServiceError::TopicCreatedAgain { name: again.0 },
+                Err(e) => e.into(),
+            }
+        })?;
+    if deleted.is_empty() {
         return Err(BusServiceError::TopicNotFound {
             name: name.to_string(),
         });
     }
-    Ok(repository::bus_topic_delete(db, instance_id, org_id, name)?)
+    Ok(deleted)
 }
 
 pub fn list_topics(
@@ -1769,6 +2009,186 @@ mod tests {
         );
     }
 
+    // ---- R3: the write guarantee ---------
+
+    #[test]
+    fn the_copies_floor_is_a_majority_of_the_configured_copies_under_majority_only() {
+        let majority = |configured_rf| WriteRule {
+            acks: Acks::Leader,
+            guarantee: AckGuarantee::Majority,
+            configured_rf,
+        };
+        assert_eq!(majority(1).copies_floor(1), 1);
+        assert_eq!(majority(2).copies_floor(2), 2);
+        assert_eq!(majority(3).copies_floor(3), 2);
+        assert_eq!(majority(5).copies_floor(5), 3);
+        // A partition placed on fewer nodes counts at its configured size; a
+        // larger set (copies being added) at its own.
+        assert_eq!(majority(2).copies_floor(1), 2);
+        assert_eq!(majority(3).copies_floor(1), 2);
+        assert_eq!(majority(2).copies_floor(3), 2);
+        assert_eq!(majority(3).copies_floor(4), 3);
+        for replicas in 0..6 {
+            assert_eq!(WriteRule::available(Acks::All).copies_floor(replicas), 0);
+        }
+    }
+
+    /// Round 3, blocker 4: a dead-letter topic acknowledges only on a
+    /// majority of its copies. An update that would switch it to
+    /// `available` or lower its `acks` is refused and changes nothing; one
+    /// that raises `acks` goes through. A row weakened before this build
+    /// refused it is read with the majority all the same.
+    #[test]
+    fn the_guarantee_of_a_dead_letter_topic_cannot_be_weakened() {
+        let db = delivery_test_db();
+        let (source, _) = create_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "orders",
+            TopicOptions {
+                replication_factor: Some(2),
+                ..Default::default()
+            },
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create the source");
+        let dlq = create_internal_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "__dlq.orders",
+            crate::bus::dlq::dlq_topic_options(&source),
+            NodeEnvironment::Prod,
+            1_500,
+        )
+        .expect("create the dead-letter topic");
+        assert_eq!(dlq.ack_guarantee, AckGuarantee::Majority);
+        let update = |opts: TopicOptions| {
+            update_topic(
+                &db,
+                "tentabus-00000001",
+                "org-1",
+                "__dlq.orders",
+                opts,
+                2_000,
+            )
+        };
+        let raised = update(TopicOptions {
+            acks: Some(Acks::All),
+            ..Default::default()
+        })
+        .expect("a stronger acks level is no weakening");
+        assert_eq!(raised.acks, Acks::All);
+        for weaker in [
+            TopicOptions {
+                ack_guarantee: Some(AckGuarantee::Available),
+                acks: Some(Acks::All),
+                ..Default::default()
+            },
+            TopicOptions {
+                acks: Some(Acks::Leader),
+                ..Default::default()
+            },
+        ] {
+            let refused = update(weaker).expect_err("weakens the dead-letter topic");
+            assert!(
+                matches!(&refused, BusServiceError::DlqGuaranteeFixed { topic } if topic == "__dlq.orders"),
+                "{refused:?}"
+            );
+        }
+        let kept = get_topic(&db, "tentabus-00000001", "org-1", "__dlq.orders")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(
+            (kept.ack_guarantee, kept.acks),
+            (AckGuarantee::Majority, Acks::All)
+        );
+
+        // A row an older build let weaken.
+        let mut row = DbBusTopic::from(&kept);
+        row.ack_guarantee = Some("available".to_string());
+        repository::bus_topic_update(&db, &row).expect("weaken the stored row");
+        let read = get_topic(&db, "tentabus-00000001", "org-1", "__dlq.orders")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(read.ack_guarantee, AckGuarantee::Majority);
+        assert_eq!(read.write_rule().copies_floor(2), 2);
+        // A source topic's own choice is still its own.
+        let mut row = DbBusTopic::from(&source);
+        row.ack_guarantee = Some("available".to_string());
+        assert_eq!(
+            TopicConfig::try_from(row).expect("parse").ack_guarantee,
+            AckGuarantee::Available
+        );
+    }
+
+    /// A topic is created with `majority` unless told otherwise, keeps its
+    /// guarantee when an update leaves it out, and its write rule carries it
+    /// with the configured replication factor.
+    #[test]
+    fn the_write_guarantee_defaults_to_majority_and_survives_an_unrelated_update() {
+        let db = delivery_test_db();
+        let (created, _) = create_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                replication_factor: Some(3),
+                ..Default::default()
+            },
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create");
+        assert_eq!(created.ack_guarantee, AckGuarantee::Majority);
+        let available = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                ack_guarantee: Some(AckGuarantee::Available),
+                ..Default::default()
+            },
+            2_000,
+        )
+        .expect("switch to available");
+        assert_eq!(available.ack_guarantee, AckGuarantee::Available);
+        let kept = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                partitions: Some(created.partitions + 1),
+                ..Default::default()
+            },
+            3_000,
+        )
+        .expect("unrelated edit");
+        assert_eq!(kept.ack_guarantee, AckGuarantee::Available);
+        let loaded = get_topic(&db, "tentabus-00000001", "org-1", "hl7.adt")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(
+            loaded.write_rule(),
+            WriteRule {
+                acks: loaded.acks,
+                guarantee: AckGuarantee::Available,
+                configured_rf: 3,
+            }
+        );
+        let mut row = DbBusTopic::from(&loaded);
+        row.ack_guarantee = Some("sometimes".to_string());
+        assert!(
+            TopicConfig::try_from(row).is_err(),
+            "an unknown guarantee is a corrupt row, never a silent default"
+        );
+    }
+
     // ---- validate_org_id --------------------
 
     #[test]
@@ -1787,6 +2207,10 @@ mod tests {
         assert!(validate_org_id("../x").is_err(), "traversal via '/'");
         assert!(validate_org_id("/abs").is_err(), "absolute path");
         assert!(validate_org_id("..").is_err(), "bare parent-dir component");
+        assert!(
+            validate_org_id(".").is_err(),
+            "the bus directory itself: the data of every organization"
+        );
         assert!(
             validate_org_id("org/../other").is_err(),
             "traversal embedded past the first segment"

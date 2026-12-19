@@ -68,8 +68,8 @@ use tentaflow_protocol::{
     BusHeaderWire, BusLagSampleWire, BusLeaderBlockerWire, BusLeaderLoadWire,
     BusLeaderMoveResultWire, BusLeaderMoveWire, BusMessagePreviewWire, BusMessagesBrowseResultWire,
     BusOffsetResetMode, BusPartitionInfoWire, BusPartitionOffsetWire, BusPartitionReplicaWire,
-    BusPayload, BusQuotaWire, BusReplicaLagWire, BusReplicaNodeWire, BusSchemaSubjectWire,
-    BusSchemaVersionWire, BusSubjectWire, BusTopicAccessWire,
+    BusPayload, BusQuotaWire, BusReplicaLagWire, BusReplicaNodeWire, BusReplicationStatusWire,
+    BusSchemaSubjectWire, BusSchemaVersionWire, BusSubjectWire, BusTopicAccessWire,
     BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
     BusTopicSummaryWire, MessageBody, ProtocolError, ProtocolErrorCode,
 };
@@ -325,6 +325,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::TopicNotFound { name } => {
             ProtocolError::not_found(format!("bus.topic_not_found: '{name}'"))
         }
+        BusServiceError::OrganizationDeleted { org_id } => ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            format!("bus.organization_deleted: '{org_id}'"),
+        ),
         BusServiceError::PermissionDenied { action, topic } => ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             format!("bus.permission_denied: {action} on '{topic}'"),
@@ -454,6 +458,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             ProtocolErrorCode::Conflict,
             format!("bus.topic_used_by_bridge: '{topic}' by '{bridge}'"),
         ),
+        BusServiceError::TopicCreatedAgain { name } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!("bus.topic_created_again: '{name}'"),
+        ),
         BusServiceError::DlqRecordHandled {
             topic,
             partition,
@@ -546,6 +554,21 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::NotEnoughReplicas { isr, required } => ProtocolError::new(
             ProtocolErrorCode::NotAvailable,
             format!("bus.not_enough_replicas: isr={isr} required={required}"),
+        ),
+        // Not a passing state: the node has no mesh until it is configured.
+        BusServiceError::ReplicationNeedsMesh { topic, copies } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replication_needs_mesh: '{topic}' needs {copies} copies and this node runs \
+                 without a mesh, so it holds one"
+            ),
+        ),
+        BusServiceError::DlqGuaranteeFixed { topic } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.dlq_guarantee_fixed: '{topic}' acknowledges a write only on a majority of \
+                 its copies"
+            ),
         ),
         BusServiceError::AckTimeout { acked, required } => ProtocolError::new(
             ProtocolErrorCode::NotAvailable,
@@ -738,6 +761,73 @@ fn map_repl_error(e: ReplError) -> ProtocolError {
                  leadership cannot move to it"
             ),
         ),
+        ReplError::ReplicaPlanStale {
+            topic,
+            partition,
+            expected_epoch,
+            leader_epoch,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_plan_stale: the copies of '{topic}'/{partition} changed since the \
+                 plan was made (planned at leader epoch {expected_epoch}, now {leader_epoch}); \
+                 refresh and plan again"
+            ),
+        ),
+        ReplError::ReplicaRemovalUnsupported {
+            topic,
+            partition,
+            node_id,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_removal_unsupported: the change would remove the copy of \
+                 '{topic}'/{partition} on '{node_id}'; copies are only ever added"
+            ),
+        ),
+        ReplError::ReplicaAddTooMany {
+            topic,
+            partition,
+            max_copies,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_too_many: copies of '{topic}'/{partition} are added one at a \
+                 time, so it can have at most {max_copies} copies now"
+            ),
+        ),
+        ReplError::ReplicaAddCopiesNotReady {
+            topic,
+            partition,
+            ready,
+            needed,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_copies_not_ready: only {ready} of the {needed} present copies \
+                 of '{topic}'/{partition} needed to add one are reachable and caught up; nothing \
+                 was changed, bring them back and try again"
+            ),
+        ),
+        ReplError::ReplicaAddNodeOutdated {
+            topic,
+            partition,
+            node_id,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_node_outdated: '{node_id}' holds a copy of \
+                 '{topic}'/{partition} and runs a version that cannot take part in changing the \
+                 copies; upgrade it first"
+            ),
+        ),
+        ReplError::ReplicaAddUnconfirmed { topic, partition } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_unconfirmed: adding a copy of '{topic}'/{partition} was not \
+                 confirmed; refresh and check its copies before trying again"
+            ),
+        ),
         ReplError::Internal(msg) => {
             ProtocolError::internal(format!("bus.replication_internal_error: {msg}"))
         }
@@ -788,6 +878,11 @@ fn topic_options_from_wire(w: BusTopicOptionsWire) -> Result<topics::TopicOption
         content_type: w.content_type,
         replication_factor: w.replication_factor,
         acks: parse_opt("acks", w.acks, topics::Acks::parse)?,
+        ack_guarantee: parse_opt(
+            "ack_guarantee",
+            w.ack_guarantee,
+            topics::AckGuarantee::parse,
+        )?,
         durability: parse_opt(
             "durability",
             durability_wire,
@@ -826,6 +921,7 @@ async fn topic_to_wire(
 
 fn topic_config_to_wire(cfg: &topics::TopicConfig, labels: &SubjectLabels) -> BusTopicConfigWire {
     BusTopicConfigWire {
+        generation: cfg.generation.to_string(),
         description: cfg.description.clone(),
         created_by: cfg.created_by.clone(),
         created_by_label: cfg.created_by.as_deref().and_then(|a| labels.actor(a)),
@@ -844,6 +940,7 @@ fn topic_config_to_wire(cfg: &topics::TopicConfig, labels: &SubjectLabels) -> Bu
         content_type: cfg.content_type.clone(),
         replication_factor: cfg.replication_factor,
         acks: cfg.acks.as_str().to_string(),
+        ack_guarantee: cfg.ack_guarantee.as_str().to_string(),
         durability: cfg.durability.to_wire_string(),
         durability_class: cfg.durability_class().as_str().to_string(),
         durability_explicit: cfg.durability_explicit(),
@@ -872,6 +969,7 @@ fn topic_config_to_summary_wire(cfg: &topics::TopicConfig) -> BusTopicSummaryWir
         durability_explicit: cfg.durability_explicit(),
         content_type: cfg.content_type.clone(),
         schema_id: cfg.schema_id.clone(),
+        generation: cfg.generation.to_string(),
     }
 }
 
@@ -1536,8 +1634,8 @@ pub async fn bus_dispatch(
         BusPayload::TopicUpdateRequest { name, options } => {
             topic_update_v1(ctx, instance_id, name.clone(), options.clone()).await?
         }
-        BusPayload::TopicDeleteRequest { name } => {
-            topic_delete_v1(ctx, instance_id, name.clone()).await?
+        BusPayload::TopicDeleteRequest { name, generation } => {
+            topic_delete_v1(ctx, instance_id, name.clone(), generation.as_deref()).await?
         }
         BusPayload::TopicDetailRequest { name } => {
             topic_detail_v1(ctx, instance_id, name.clone()).await?
@@ -1746,6 +1844,7 @@ pub async fn bus_dispatch(
             topic,
             partition,
             replicas,
+            expected_leader_epoch,
         } => {
             replica_reassign_v1(
                 ctx,
@@ -1753,6 +1852,7 @@ pub async fn bus_dispatch(
                 topic.clone(),
                 *partition,
                 replicas.clone(),
+                *expected_leader_epoch,
             )
             .await?
         }
@@ -2421,11 +2521,20 @@ async fn topic_delete_v1(
     ctx: &HandlerContext,
     instance_id: &str,
     name: String,
+    generation: Option<&str>,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_admin(ctx, instance_id)?;
+    let expected = generation
+        .map(str::parse::<u64>)
+        .transpose()
+        .map_err(|_| ProtocolError::bad_request("bus.invalid_argument: generation"))?;
     let bctx = bus_ctx(&g);
     let svc = g.svc.clone();
-    run_blocking(move || svc.delete_topic(&bctx, &name).map_err(map_bus_error)).await?;
+    run_blocking(move || {
+        svc.delete_topic(&bctx, &name, expected)
+            .map_err(map_bus_error)
+    })
+    .await?;
     Ok(BusPayload::TopicDeleteResponse)
 }
 
@@ -5419,7 +5528,55 @@ fn unavailable_reason_str(r: UnavailableReason) -> &'static str {
     }
 }
 
-fn partition_replica_wire(p: &PartitionReplicaInfo) -> BusPartitionReplicaWire {
+/// Whether bus replication runs on this node for the engine `svc`: the
+/// coordinator is installed (`up`), the configured mesh did not start
+/// (`mesh_failed`, B1), the mesh runs and this instance's replication did not
+/// start (`init_failed`, B2), it is still coming up (`starting`), or no mesh
+/// is configured (`standalone`).
+fn replication_status_wire(svc: &bus::BusService) -> BusReplicationStatusWire {
+    use crate::bus::replication::router::{self, MeshState};
+    if svc.replication().is_some() {
+        return BusReplicationStatusWire {
+            state: "up".to_string(),
+            ..Default::default()
+        };
+    }
+    let failed =
+        |state: &str, attempts: u32, last_error: &str, since_ms: i64| BusReplicationStatusWire {
+            state: state.to_string(),
+            failed_attempts: attempts,
+            last_error: last_error.to_string(),
+            failed_since_ms: since_ms,
+        };
+    match router::mesh_state() {
+        MeshState::Standalone => BusReplicationStatusWire {
+            state: "standalone".to_string(),
+            ..Default::default()
+        },
+        MeshState::Failed {
+            attempts,
+            last_error,
+            since_ms,
+        } => failed("mesh_failed", attempts, &last_error, since_ms),
+        MeshState::Starting | MeshState::Up => {
+            let init_failure = crate::bus::instance::BusInstanceId::parse(svc.instance_id())
+                .ok()
+                .and_then(|id| crate::bus::native::replication_init_failure(&id));
+            match init_failure {
+                Some(f) => failed("init_failed", f.attempts, &f.last_error, f.since_ms),
+                None => BusReplicationStatusWire {
+                    state: "starting".to_string(),
+                    ..Default::default()
+                },
+            }
+        }
+    }
+}
+
+fn partition_replica_wire(
+    p: &PartitionReplicaInfo,
+    configured_replicas: u32,
+) -> BusPartitionReplicaWire {
     BusPartitionReplicaWire {
         partition: p.partition,
         leader_node_id: p.leader_node_id.clone(),
@@ -5433,6 +5590,7 @@ fn partition_replica_wire(p: &PartitionReplicaInfo) -> BusPartitionReplicaWire {
             .unavailable_reason
             .map(|r| unavailable_reason_str(r).to_string()),
         preferred_leader_node_id: p.replicas.first().cloned(),
+        configured_replicas,
     }
 }
 
@@ -5701,16 +5859,73 @@ async fn replica_list_v1(
                     ..replica_node_wire(n)
                 })
                 .collect();
-            let partitions: Vec<BusPartitionReplicaWire> = snapshot
+            // R1: the replication factor each topic is configured with, so a
+            // partition placed on fewer nodes shows as short of copies.
+            let mut configured: std::collections::HashMap<String, u32> =
+                std::collections::HashMap::new();
+            let mut partitions: Vec<BusPartitionReplicaWire> = snapshot
                 .partitions
                 .iter()
                 .filter(|p| svc.topic_access(&bctx_for_snapshot, &p.topic).0)
-                .map(partition_replica_wire)
+                .map(|p| {
+                    let rf = *configured.entry(p.topic.clone()).or_insert_with(|| {
+                        topics::get_topic(
+                            &db_for_snapshot,
+                            svc.instance_id(),
+                            &org_id_for_snapshot,
+                            &p.topic,
+                        )
+                        .ok()
+                        .flatten()
+                        .map(|cfg| cfg.replication_factor)
+                        .unwrap_or(0)
+                    });
+                    partition_replica_wire(p, rf)
+                })
                 .collect();
+            // A partition with no assignment row has no copy and no leader
+            // anywhere: listed with none, so it shows as short of copies.
+            if let Some(name) = topic_for_snapshot.as_deref() {
+                let cfg = topics::get_topic(
+                    &db_for_snapshot,
+                    svc.instance_id(),
+                    &org_id_for_snapshot,
+                    name,
+                )
+                .map_err(map_bus_error)?;
+                let unplaced = cfg
+                    .as_ref()
+                    .and_then(|cfg| svc.unplaced_partitions(&org_id_for_snapshot, cfg))
+                    .unwrap_or_default();
+                for partition in unplaced {
+                    if partitions.iter().any(|p| p.partition == partition) {
+                        continue;
+                    }
+                    partitions.push(BusPartitionReplicaWire {
+                        partition,
+                        leader_node_id: None,
+                        leader_epoch: 0,
+                        replicas: Vec::new(),
+                        isr: Vec::new(),
+                        lagging: Vec::new(),
+                        high_watermark: 0,
+                        log_end_offset: 0,
+                        unavailable_reason: Some(
+                            unavailable_reason_str(UnavailableReason::NoAssignment).to_string(),
+                        ),
+                        preferred_leader_node_id: None,
+                        configured_replicas: cfg.as_ref().map_or(0, |c| c.replication_factor),
+                    });
+                }
+                partitions.sort_by_key(|p| p.partition);
+            }
             return Ok((nodes, partitions));
         }
         // Honest RF=1 fallback (module doc above): this node is the sole
-        // replica for every partition of every topic in scope.
+        // replica for every partition of every topic in scope - unless its
+        // coordinator is still awaited (a configured mesh that is not up):
+        // then nothing is led here, and every partition says why (B1).
+        let awaiting = svc.awaits_replication();
         let env = crate::services::environment::get_node_environment(&db_for_snapshot);
         let topics_in_scope: Vec<topics::TopicConfig> = match &topic_for_snapshot {
             Some(name) => topics::get_topic(
@@ -5745,15 +5960,19 @@ async fn replica_list_v1(
                     .map_err(map_bus_error)?;
                 partitions_wire.push(BusPartitionReplicaWire {
                     partition,
-                    leader_node_id: Some(local_node_id_for_snapshot.clone()),
+                    leader_node_id: (!awaiting).then(|| local_node_id_for_snapshot.clone()),
                     leader_epoch: 0,
                     replicas: vec![local_node_id_for_snapshot.clone()],
                     isr: vec![local_node_id_for_snapshot.clone()],
                     lagging: Vec::new(),
                     high_watermark: stats.high_watermark,
                     log_end_offset: stats.high_watermark,
-                    unavailable_reason: None,
+                    unavailable_reason: awaiting.then(|| "replication_not_started".to_string()),
                     preferred_leader_node_id: Some(local_node_id_for_snapshot.clone()),
+                    // What the topic is configured with, mesh or not: a
+                    // node alone holds one copy of a topic that wants more,
+                    // and the view says so (its writes are refused).
+                    configured_replicas: cfg.replication_factor,
                 });
             }
         }
@@ -5767,7 +5986,8 @@ async fn replica_list_v1(
             is_local: true,
             reachable: true,
             last_heartbeat_ms_ago: Some(0),
-            leader_count: partition_count,
+            // Nothing is led here while the coordinator is awaited.
+            leader_count: if awaiting { 0 } else { partition_count },
             follower_count: 0,
             isr_count: partition_count,
             forward_capable: true,
@@ -5797,24 +6017,32 @@ async fn replica_list_v1(
         .await?
     };
 
+    let replication = Some(replication_status_wire(&g.svc));
     Ok(BusPayload::ReplicaListResponse {
         nodes,
         partitions,
         failovers,
+        replication,
     })
 }
 
-/// Admin-triggered replica-set change for one partition, or (`partition:
-/// None`) every partition of the topic. `gate_admin` (§4.3: "moves data
-/// between nodes") - same double-lock tier every other destructive bus
-/// mutation runs at, and PLAN-M2 §1f's own `// Admin` annotation on this
-/// wire request.
+/// Admin-triggered addition of copies to one partition ("Uzupełnij kopie").
+/// `gate_admin` (§4.3: "moves data between nodes") - same double-lock tier
+/// every other destructive bus mutation runs at, and PLAN-M2 §1f's own
+/// `// Admin` annotation on this wire request.
+///
+/// Only adds: a list that drops a current copy is refused, since a copy
+/// removed before the new ones hold the acknowledged writes could leave a
+/// majority without them. The plan names the leader epoch it was made
+/// against and is refused when the copies changed since. The change is
+/// audited before it is made; with no audit row there is no change.
 async fn replica_reassign_v1(
     ctx: &HandlerContext,
     instance_id: &str,
     topic: String,
     partition: Option<u32>,
     replicas: Vec<String>,
+    expected_leader_epoch: Option<u32>,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_admin(ctx, instance_id)?;
     let org_id = g.org_id.clone();
@@ -5827,6 +6055,16 @@ async fn replica_reassign_v1(
             "bus.invalid_argument: replicas must not be empty",
         ));
     }
+    let Some(partition) = partition else {
+        return Err(ProtocolError::bad_request(
+            "bus.invalid_argument: copies are added to one partition at a time",
+        ));
+    };
+    let Some(expected_leader_epoch) = expected_leader_epoch else {
+        return Err(ProtocolError::bad_request(
+            "bus.invalid_argument: expected_leader_epoch is required; refresh and plan again",
+        ));
+    };
 
     let topic_for_check = topic.clone();
     let org_id_for_check = org_id.clone();
@@ -5860,47 +6098,70 @@ async fn replica_reassign_v1(
         ));
     }
 
-    let topic_for_call = topic.clone();
-    let org_id_for_call = org_id.clone();
-    let replicas_for_call = replicas.clone();
-    let svc = g.svc.clone();
-    let applied = run_blocking(move || -> Result<u32, ProtocolError> {
-        let svc = svc;
-        let coordinator = svc.replication().ok_or_else(|| {
-            ProtocolError::new(
-                ProtocolErrorCode::NotAvailable,
-                "bus.replication_disabled: no replication coordinator installed on this node",
-            )
-        })?;
-        coordinator
-            .reassign(
-                &org_id_for_call,
-                &topic_for_call,
-                partition,
-                &replicas_for_call,
-            )
-            .map_err(map_repl_error)
+    let Some(coordinator) = g.svc.replication() else {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::NotAvailable,
+            "bus.replication_disabled: no replication coordinator installed on this node",
+        ));
+    };
+    let detail = format!(
+        "partition={partition} expected_leader_epoch={expected_leader_epoch} replicas={}",
+        replicas.join(","),
+    );
+    let applied = run_blocking(move || {
+        audited_replica_change(
+            &db,
+            &user_id,
+            &local_node_id,
+            &topic,
+            partition,
+            &detail,
+            || {
+                coordinator
+                    .add_replicas(&org_id, &topic, partition, expected_leader_epoch, &replicas)
+                    .map_err(map_repl_error)
+            },
+        )
     })
     .await?;
 
-    let _ = repository::log_audit(
-        &db,
-        Some(&user_id),
+    Ok(BusPayload::ReassignResponse { applied })
+}
+
+/// Writes the audit row of a change to a partition's copies, then makes the
+/// change through `apply`. With no audit row there is no change: a copy set
+/// changed without a record of who asked for it could not be traced back.
+fn audited_replica_change(
+    db: &crate::db::DbPool,
+    user_id: &str,
+    node_id: &str,
+    topic: &str,
+    partition: u32,
+    detail: &str,
+    apply: impl FnOnce() -> Result<u32, ProtocolError>,
+) -> Result<u32, ProtocolError> {
+    repository::log_audit(
+        db,
+        Some(user_id),
         None,
         "bus.replica.reassign",
-        Some(&topic),
-        Some(&format!(
-            "partition={} replicas={} applied={applied}",
-            partition
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| "*".to_string()),
-            replicas.join(","),
-        )),
+        Some(topic),
+        Some(detail),
         None,
-        Some(&local_node_id),
-    );
-
-    Ok(BusPayload::ReassignResponse { applied })
+        Some(node_id),
+    )
+    .map_err(|e| {
+        tracing::error!(
+            topic = %topic,
+            partition,
+            error = %e,
+            "the change of a partition's copies could not be audited; nothing was changed"
+        );
+        ProtocolError::internal(
+            "bus.replica_audit_failed: the change could not be audited, so it was not made",
+        )
+    })?;
+    apply()
 }
 
 /// Admin-triggered leader transfer for one partition (M03/M06 "Przenieś
@@ -7340,6 +7601,58 @@ mod tests {
             6,
             "each unprocessed message went back exactly once"
         );
+    }
+
+    /// "Uzupełnij kopie" records who asked before it changes a partition's
+    /// copies: when the audit row cannot be written, the change is not made.
+    #[test]
+    fn a_copy_change_that_cannot_be_audited_is_not_made() {
+        let open = |refuse_audit: bool| -> DbPool {
+            let conn = rusqlite::Connection::open_in_memory().expect("open db");
+            crate::db::migrations::run(&conn).expect("run migrations");
+            if refuse_audit {
+                conn.execute_batch(
+                    "CREATE TRIGGER refuse_audit BEFORE INSERT ON audit_log \
+                     BEGIN SELECT RAISE(ABORT, 'audit store unavailable'); END;",
+                )
+                .expect("trigger");
+            }
+            std::sync::Arc::new(crate::db::Db::from_connection(conn))
+        };
+        let audit_rows = |db: &DbPool| -> i64 {
+            db.write()
+                .expect("db")
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = 'bus.replica.reassign'",
+                    [],
+                    |r| r.get(0),
+                )
+                .expect("count")
+        };
+        let detail = "partition=0 expected_leader_epoch=4 replicas=A,B,C";
+        let mut changes = 0;
+
+        let refused = open(true);
+        let err = audited_replica_change(&refused, "user-1", "A", "orders", 0, detail, || {
+            changes += 1;
+            Ok(1)
+        })
+        .expect_err("no audit row, no change");
+        assert!(
+            err.message.contains("bus.replica_audit_failed"),
+            "{}",
+            err.message
+        );
+        assert_eq!(changes, 0, "the copies changed without an audit row");
+
+        let audited = open(false);
+        let applied = audited_replica_change(&audited, "user-1", "A", "orders", 0, detail, || {
+            changes += 1;
+            Ok(1)
+        })
+        .expect("an audited change");
+        assert_eq!((applied, changes), (1, 1));
+        assert_eq!(audit_rows(&audited), 1);
     }
 
     #[tokio::test]

@@ -832,6 +832,66 @@
                     </master_item>
                 </item>
                 <item>
+                    <uuid>ba603a68745e417297eadaae1faaa4c0</uuid>
+                    <name>Deletions that failed on this node</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_erasures_failing</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_erasures_failing</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>59f7a2134b1d41a2baccba2b55c28ff1</uuid>
+                            <expression>last(/TentaFlow Node/tentaflow_erasures_failing)&gt;0</expression>
+                            <name>TentaFlow: data of a deleted organization or topic is still on the node</name>
+                            <priority>HIGH</priority>
+                            <description>The node could not remove the data of a deleted organization or topic. It tries again by itself, with pauses that grow to an hour. The console says what failed: Organizacje, the deleted organization; a deleted topic is in the node log. A database that cannot be reached is the usual cause.</description>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <uuid>4d876b2b09ec478a8f1a6525c218f10a</uuid>
+                    <name>Databases waiting to be cleared by their administrator</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_erasure_databases_waiting</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_erasure_databases_waiting</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>e0ecf213913f456ab764ede8c9146aa3</uuid>
+                            <expression>min(/TentaFlow Node/tentaflow_erasure_databases_waiting,1d)&gt;0</expression>
+                            <name>TentaFlow: rows of a deleted organization wait for the administrator of a database</name>
+                            <priority>WARNING</priority>
+                            <description>A deleted organization has rows in a PostgreSQL database the nodes may not delete from. The console has the script for its administrator: Organizacje, the deleted organization. The deletion is complete when somebody confirms there that the script was run.</description>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
                     <uuid>91d5bf0d66b74c9f9fc0caebcdd80854</uuid>
                     <name>Addon audit rows waiting for the audit log</name>
                     <type>DEPENDENT</type>
@@ -1539,6 +1599,66 @@
                             </master_item>
                         </item_prototype>
                         <item_prototype>
+                            <uuid>308a675f60f343f4af634702fe3f86e4</uuid>
+                            <name>{#BUS_INSTANCE}: Bus partitions with fewer copies than configured</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_under_replicated_partitions[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_under_replicated_partitions{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                            <trigger_prototypes>
+                                <trigger_prototype>
+                                    <uuid>e728022516ec4708b196753852c2f7d2</uuid>
+                                    <expression>last(/TentaFlow Node/tentaflow_bus_under_replicated_partitions[{#BUS_INSTANCE}])&gt;0</expression>
+                                    <name>TentaBus {#BUS_INSTANCE}: partitions with fewer copies than configured</name>
+                                    <priority>HIGH</priority>
+                                    <description>Partitions this node leads hold fewer copies than their topic is configured with: the topic was placed while nodes were out of reach. A partition with no assignment at all (no copy, no leader) is counted too, by the reachable node with the lowest id. With the default write guarantee (a majority of all configured copies) writes to them may be refused until copies are added. Fix: in the console, open the topic, Partycje i kopie, &quot;Uzupełnij kopie&quot;; a partition with no assignment is placed by saving the topic's settings on the node that should lead it.</description>
+                                </trigger_prototype>
+                            </trigger_prototypes>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>ce2d1243a1c3403b8d5f70b66d50e6ad</uuid>
+                            <name>{#BUS_INSTANCE}: Bus replication not running</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_replication_unavailable[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_replication_unavailable{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                            <trigger_prototypes>
+                                <trigger_prototype>
+                                    <uuid>e67e0fc3148c4f68a659bd00f1d4407c</uuid>
+                                    <expression>min(/TentaFlow Node/tentaflow_bus_replication_unavailable[{#BUS_INSTANCE}],{$TENTAFLOW.BUS.REPLICATION_DOWN_FOR})&gt;0</expression>
+                                    <name>TentaBus {#BUS_INSTANCE}: replication not running for more than {$TENTAFLOW.BUS.REPLICATION_DOWN_FOR}</name>
+                                    <priority>HIGH</priority>
+                                    <description>The mesh of this node is configured but bus replication of the instance {#BUS_INSTANCE} does not run: the mesh or the replication start failed and is retried with a capped backoff. Until it runs, every partition of the instance on this node refuses reads and writes. The node log and the console (Przegląd) say why.</description>
+                                </trigger_prototype>
+                            </trigger_prototypes>
+                        </item_prototype>
+                        <item_prototype>
                             <uuid>3792b57bc3b0457c89d9973511df2c5d</uuid>
                             <name>{#BUS_INSTANCE}: Bus ISR shrink events (total)</name>
                             <type>DEPENDENT</type>
@@ -1955,6 +2075,11 @@
                     <macro>{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}</macro>
                     <value>5m</value>
                     <description>How long a bridge must not run before the trigger of its bus instance fires (a Zabbix time suffix). The items are read once a minute, so less than 1m means at most one sample. A message journal whose database goes away for a few minutes needs it shorter than the default.</description>
+                </macro>
+                <macro>
+                    <macro>{$TENTAFLOW.BUS.REPLICATION_DOWN_FOR}</macro>
+                    <value>3m</value>
+                    <description>How long bus replication of an instance may not run on a node whose mesh is configured before its trigger fires (a Zabbix time suffix). A node that starts normally runs it within seconds.</description>
                 </macro>
                 <macro>
                     <macro>{$TENTAFLOW.METRICS.URL}</macro>

@@ -462,6 +462,9 @@ pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
         ),
         E::InvalidArgument(m) => with("bus.invalid_argument", vec![m.clone()], vec![]),
         E::TopicNotFound { name } => with("bus.topic_not_found", vec![name.clone()], vec![]),
+        E::OrganizationDeleted { org_id } => {
+            with("bus.organization_deleted", vec![org_id.clone()], vec![])
+        }
         E::NotLeader {
             leader_node_id,
             leader_epoch,
@@ -644,6 +647,7 @@ fn refusal_from_wire(e: &ForwardError) -> BusServiceError {
         },
         "bus.invalid_argument" => E::InvalidArgument(text(e, 0)),
         "bus.topic_not_found" => E::TopicNotFound { name: text(e, 0) },
+        "bus.organization_deleted" => E::OrganizationDeleted { org_id: text(e, 0) },
         "bus.not_leader" => E::NotLeader {
             leader_node_id: e.texts.first().cloned(),
             leader_epoch: number(e, 0) as u32,

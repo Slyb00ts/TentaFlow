@@ -110,6 +110,13 @@ impl Dumper {
     fn round(&mut self, bucket_ms: i64, closes: bool, now_ms: i64) {
         apply_enabled(&self.pool);
         self.store.set_settings(TrafficSettings::load(&self.pool));
+        // A list that cannot be read now leaves the last one in force.
+        match crate::db::repository::erasures::deleted_org_ids(&self.pool) {
+            Ok(orgs) => self.store.set_deleted_orgs(orgs),
+            Err(e) => {
+                warn!(error = %e, "traffic statistics: the deleted organizations cannot be read")
+            }
+        }
         let outcome = self.store.dump_recorder(recorder(), bucket_ms);
         for (minute, rows) in outcome.dropped {
             warn!(

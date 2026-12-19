@@ -10,6 +10,10 @@
 
 .tb-root { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .tb-root [hidden] { display: none !important; }
+/* A body that holds several cards (the organizations page) keeps them apart like the root does. */
+.tb-root > .stack { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+/* An empty notice slot of the organizations page adds no second gap under the header. */
+.tb-root[data-role="orgs"] > [data-role="notice"]:empty { display: none; }
 
 /* =============================================================================
    U0 shell (PLAN-UI-20260923, mockups tentabus-20260923 T01/T11/T12): the
@@ -282,6 +286,10 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-window .tb-impact-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--tf-text-2); }
 .tb-window .tb-impact-list li { display: flex; align-items: flex-start; gap: 8px; }
 .tb-window .tb-impact-list .icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--tf-danger); margin-top: 2px; }
+/* The partitions to fill keep their bullets inside the window. */
+.tb-window .tb-fill-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--tf-text-2); }
+.tb-window .tb-fill-progress { display: block; font-size: 12.5px; color: var(--tf-text-3); }
+.tb-window .tb-fill-progress:empty { display: none; }
 .tb-window .tb-kept-box {
   margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--tf-border-hover);
   border-radius: var(--tf-radius-sm); font-size: 12.5px; color: var(--tf-text-2);
@@ -431,8 +439,8 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 [data-tb-view-slot="replication"], [data-tb-view-slot="groups"] { display: flex; flex-direction: column; gap: 16px; }
 [data-tb-view-slot="replication"][hidden], [data-tb-view-slot="groups"][hidden] { display: none; }
 
-/* The "Zmień …" and "Przenieś prowadzenie" windows */
-.tb-change-window .stack, .tb-transfer-window .stack, .tb-move-window .stack { display: flex; flex-direction: column; gap: 14px; }
+/* The "Zmień …", "Przenieś prowadzenie" and "Uzupełnij kopie" windows */
+.tb-change-window .stack, .tb-transfer-window .stack, .tb-move-window .stack, .tb-fill-window .stack { display: flex; flex-direction: column; gap: 14px; }
 .tb-window .tb-will-happen { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; border-radius: var(--tf-radius-sm); background: rgba(96, 165, 250, 0.07); border: 1px solid rgba(96, 165, 250, 0.3); font-size: 12.5px; color: var(--tf-text-2); line-height: 1.55; }
 .tb-window .tb-will-happen .icon { color: var(--tf-info); width: 16px; height: 16px; margin-top: 1px; flex-shrink: 0; }
 .tb-window .tb-will-happen b { color: var(--tf-text); }

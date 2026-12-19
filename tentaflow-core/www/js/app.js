@@ -42,6 +42,7 @@ import RulesScreen from '/js/modules/rules.js';
 import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
 import AccessKeysScreen from '/js/modules/access-keys.js';
+import OrganizationsScreen from '/js/modules/organizations.js';
 import SettingsScreen from '/js/modules/settings.js';
 import AuditScreen from '/js/modules/audit.js';
 import EventsScreen from '/js/modules/events.js';
@@ -158,6 +159,7 @@ const ADMIN_NAV = [
       { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
       { id: 'addons', labelKey: 'nav.addons', icon: 'puzzle' },
       { id: 'users', labelKey: 'nav.users', icon: 'users' },
+      { id: 'organizations', labelKey: 'nav.organizations', icon: 'globe' },
       { id: 'access-keys', labelKey: 'nav.access_keys', icon: 'key' },
       { id: 'audit', labelKey: 'nav.audit', icon: 'audit' },
       { id: 'events', labelKey: 'nav.events', icon: 'clock-glance', userVisible: true },
@@ -718,6 +720,7 @@ async function renderApp() {
   Router.register('s3', S3Screen);
   Router.register('users', UsersScreen);
   Router.register('access-keys', AccessKeysScreen);
+  Router.register('organizations', OrganizationsScreen);
   Router.register('roles-catalog', RolesCatalogScreen);
   Router.register('org-structure', OrgStructureScreen);
   Router.register('rules', RulesScreen);

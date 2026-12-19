@@ -66,6 +66,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bus::replication::frames::ReplHello;
 use crate::db::repository::DbBusPartitionAssignment;
 use crate::db::DbPool;
 use crate::sync::ledger::OperationId;
@@ -289,6 +290,27 @@ impl PartitionAssignment {
         Ok(())
     }
 
+    /// The slot map of the row `hello`'s leader serves, for a copy that holds
+    /// this older row and takes the leader's set over ahead of the ledger. A
+    /// peer that sends no slots gets them completed from this row, the way
+    /// the change that added its nodes did.
+    pub fn slots_of(&self, hello: &ReplHello) -> BTreeMap<String, u32> {
+        let in_range = |slot: &u32| *slot < crate::bus::replication::election::EPOCH_SLOTS;
+        if !hello.epoch_slots.is_empty() && hello.epoch_slots.values().all(in_range) {
+            return hello.epoch_slots.clone();
+        }
+        let held = self.resolved_epoch_slots();
+        let mut row = PartitionAssignment {
+            leader_node_id: hello.leader_node_id.clone(),
+            replicas: hello.replicas.clone(),
+            ..self.clone()
+        };
+        match row.claim_epoch_slots(held.clone()) {
+            Ok(()) => row.epoch_slots,
+            Err(EpochSlotsExhausted) => held,
+        }
+    }
+
     /// `bus_partition_assignments.environment` has no equivalent field on
     /// this frozen ledger type: `environment` is derived transitively from
     /// the topic's own row at materialization time
@@ -314,6 +336,20 @@ impl PartitionAssignment {
             updated_at_ms: self.updated_at_ms,
             topic_generation: self.topic_generation,
             epoch_slots: self.epoch_slots.clone(),
+        }
+    }
+}
+
+/// Whether a row naming `incoming` (epoch, leader) replaces the stored one
+/// naming `stored`, when it is also the later of the two in the ledger's
+/// clock: a higher epoch does; within one epoch the lower node id does, and
+/// the same leader's own later row. The one admission rule, for the
+/// materializer and for whatever stands in for it.
+pub(crate) fn claim_admitted(stored: Option<(u32, &str)>, incoming: (u32, &str)) -> bool {
+    match stored {
+        None => true,
+        Some((epoch, leader)) => {
+            incoming.0 > epoch || (incoming.0 == epoch && incoming.1 <= leader)
         }
     }
 }
@@ -451,10 +487,15 @@ impl SqliteLedgerAssignmentStore {
             crate::sync::ledger::FieldValue::String(assignment_json),
         );
 
-        let hlc = crate::sync::runtime::core_hlc_now();
+        let kind = crate::sync::core_registry::CoreSyncResourceKind::BusPartitionAssignment;
+        let hlc = crate::sync::core_materializer::stamp_above_stored(
+            &self.pool,
+            crate::sync::core_registry::descriptor_for_kind(kind).resource_type,
+            &resource_id,
+        )?;
         let epoch = crate::sync::runtime::core_epoch();
         let capture = crate::sync::core_capture::CoreWriteCapture::new(
-            crate::sync::core_registry::CoreSyncResourceKind::BusPartitionAssignment,
+            kind,
             assignment.org_id.clone(),
             resource_id,
             // System/election-driven, not a row-level partial update - the
@@ -576,6 +617,50 @@ mod tests {
             full.claim_epoch_slots(full.epoch_slots.clone()),
             Err(EpochSlotsExhausted)
         );
+    }
+
+    /// A copy that follows a grown set ahead of its ledger row takes the slots
+    /// with it, the joiner's included: elected, it proposes them again, and a
+    /// joiner without one could never stand.
+    #[test]
+    fn a_set_taken_from_a_hello_brings_every_members_slot() {
+        let mut row = test_assignment(0);
+        row.replicas = vec!["b".to_string(), "c".to_string()];
+        row.leader_node_id = "b".to_string();
+        let mut hello = ReplHello {
+            instance_id: row.instance_id.clone(),
+            org_id: row.org_id.clone(),
+            topic: row.topic.clone(),
+            partition: 0,
+            leader_node_id: "b".to_string(),
+            leader_epoch: 2,
+            replicas: vec!["b".to_string(), "c".to_string(), "a".to_string()],
+            environment: tentaflow_protocol::environment::NodeEnvironment::Prod,
+            topic_generation: Some(row.topic_generation),
+            bus_features: 0,
+            epoch_slots: BTreeMap::from([
+                ("b".to_string(), 0),
+                ("c".to_string(), 1),
+                ("left".to_string(), 2),
+                ("a".to_string(), 3),
+            ]),
+        };
+        assert_eq!(row.slots_of(&hello), hello.epoch_slots);
+
+        hello.epoch_slots.clear();
+        let completed = BTreeMap::from([
+            ("b".to_string(), 0),
+            ("c".to_string(), 1),
+            ("a".to_string(), 2),
+        ]);
+        assert_eq!(
+            row.slots_of(&hello),
+            completed,
+            "a peer that sends none leaves nobody without a slot"
+        );
+
+        hello.epoch_slots = BTreeMap::from([("a".to_string(), u32::MAX)]);
+        assert_eq!(row.slots_of(&hello), completed, "a slot that cannot be");
     }
 
     fn test_assignment(partition: u32) -> PartitionAssignment {

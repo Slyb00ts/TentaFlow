@@ -1859,6 +1859,15 @@ Wskaźniki chwilowe:
 - `tentaflow_bus_bridge_in_inflight_bytes` - bajty trzymane przez trasy
   „z zewnątrz” między odczytem z serwera a zapisem do busa.
 
+Usuwanie danych (na hoście, z wyzwalaczami w szablonie):
+
+- `tentaflow_erasures_failing` - ile usuniętych organizacji i topików ma na tym
+  nodzie dane, których nie udało się jeszcze usunąć. Wyzwalacz (wysoki) zapala się,
+  gdy wartość jest większa od zera; node ponawia próby sam.
+- `tentaflow_erasure_databases_waiting` - ile baz PostgreSQL w trybie `external`
+  czeka na potwierdzenie, że administrator bazy wykonał skrypt. Wyzwalacz
+  (ostrzeżenie) zapala się po dobie.
+
 Wszystkie wartości są lokalne dla noda: opisują trasy, które ten node obsługuje.
 Node, który nie prowadzi partycji trasy, nie zwiększa jej liczników. Obraz całej
 siatki to suma po nodach, którą Zabbix liczy per host.
