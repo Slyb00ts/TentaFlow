@@ -1393,8 +1393,9 @@ mod tests {
     }
 
     /// Regression (TB-08 S4): an organization with one topic and a bridge was
-    /// listed with two topics. The topic the broker keeps for the state of the
-    /// bridge is not one of them, though its data goes with the rest.
+    /// listed with two topics, and its partitions with one too many. The topic
+    /// the broker keeps for the state of the bridge is not one of them, though
+    /// its data goes with the rest.
     #[test]
     fn a_topic_the_broker_keeps_for_itself_is_not_a_topic_of_the_organization() {
         let _home = locked_test_home();
@@ -1415,11 +1416,18 @@ mod tests {
             std::fs::write(partition.join("00000000000000000000.log"), vec![1u8; bytes]).unwrap();
         }
         let held = org_footprint(&db, addon_id, "org-1").unwrap();
-        assert_eq!((held.topics, held.bytes), (1, 110));
+        assert_eq!((held.topics, held.partitions, held.bytes), (1, 1, 110));
         let report = with_engine(&db, addon_id, |engine| engine.purge_org("org-1"))
             .unwrap()
             .unwrap();
-        assert_eq!((report.topics_deleted, report.bytes_deleted), (1, 110));
+        assert_eq!(
+            (
+                report.topics_deleted,
+                report.partitions_deleted,
+                report.bytes_deleted
+            ),
+            (1, 1, 110)
+        );
     }
 
     /// The data of a deleted topic is on an instance that does not open: nobody

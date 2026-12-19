@@ -1383,6 +1383,8 @@ pub fn is_internal(topic: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrgLogOnDisk {
     pub topics: std::collections::BTreeSet<String>,
+    /// Partitions of the topics of the organization: those of a topic the
+    /// broker keeps for itself (`is_internal`) are not counted, their bytes are.
     pub partitions: u32,
     /// Length of the segment files.
     pub bytes: u64,
@@ -1432,7 +1434,9 @@ pub fn org_log_on_disk(bus_dir: &std::path::Path, org_id: &str) -> OrgLogOnDisk 
             if !is_partition {
                 continue;
             }
-            held.partitions += 1;
+            if !is_internal(&topic) {
+                held.partitions += 1;
+            }
             held.bytes += entries(&path)
                 .into_iter()
                 .filter(|file| file.path().extension().is_some_and(|ext| ext == "log"))
