@@ -59,6 +59,32 @@ async fn a_row_known_from_another_copy_alone_is_written_once_to_the_own_ledger()
     assert_eq!((writes(&b), writes(&a)), (1, 0));
 }
 
+/// The operation with the row is made, and the database of B does not take the
+/// row itself. After a restart B would go by the old one, so it is not done.
+#[tokio::test]
+async fn a_row_that_did_not_reach_the_database_is_written_again() {
+    let base = row_of(&["A", "B", "C"]);
+    let row = without_c(&base);
+    // A leads, so that B does not stand for an election meanwhile.
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    connect(&[&a, &b]);
+    for fx in [&a, &b] {
+        fx.manager.apply_assignment(row.clone()).await;
+    }
+    let store = Arc::clone(&b.assignments);
+    let old = base.clone();
+    *b.assignments.on_propose.lock() = Some(Box::new(move || store.seed(old)));
+
+    b.manager.record_in_ledger(&row);
+    assert_eq!(b.assignments.stored(&orders()), Some(base));
+
+    tick_until(&b, "B writes the row again", || {
+        b.assignments.stored(&orders()) == Some(row.clone())
+    })
+    .await;
+    assert_eq!(writes(&b), 2);
+}
+
 /// What the ledger holds stays when it is the same row or a later one, of a
 /// later incarnation of the topic, or nothing at all: a deleted topic.
 #[tokio::test]

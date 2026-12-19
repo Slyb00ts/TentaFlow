@@ -99,9 +99,7 @@ impl ReplicationManager {
     /// Writes `row` to this node's ledger if that still holds an earlier one.
     pub(super) fn record_in_ledger(&self, row: &PartitionAssignment) {
         let outcome = match self.epoch_in_ledger(row) {
-            Ok(Some(epoch)) if epoch < row.leader_epoch => {
-                self.assignments.propose(row.clone()).map(|_| true)
-            }
+            Ok(Some(epoch)) if epoch < row.leader_epoch => self.write_to_ledger(row).map(|()| true),
             Ok(Some(_)) => Ok(false),
             Ok(None) => return,
             Err(e) => Err(e),
@@ -128,6 +126,20 @@ impl ReplicationManager {
                 "replication: a placement learned from another copy could not be recorded; it is \
                  tried again"
             ),
+        }
+    }
+
+    /// The operation counts as made also when its row could not be stored here
+    /// (`SqliteLedgerAssignmentStore::propose`), and what this node finds after a
+    /// restart is the row.
+    fn write_to_ledger(&self, row: &PartitionAssignment) -> Result<(), ReplError> {
+        self.assignments.propose(row.clone())?;
+        match self.epoch_in_ledger(row)? {
+            Some(epoch) if epoch < row.leader_epoch => Err(ReplError::Internal(format!(
+                "the row stored here is still of epoch {epoch}"
+            ))),
+            // Stored, or the topic was deleted meanwhile.
+            _ => Ok(()),
         }
     }
 
