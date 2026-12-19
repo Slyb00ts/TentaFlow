@@ -855,6 +855,7 @@ export const requests = {
   encodeS3ObjectDeleteRequest: (requestJson) => encodeJson('S3Body', 'ObjectDeleteRequest', requestJson),
   encodeS3ObjectRestoreRequest: (requestJson) => encodeJson('S3Body', 'ObjectRestoreRequest', requestJson),
   encodeS3ObjectPurgeRequest: (requestJson) => encodeJson('S3Body', 'ObjectPurgeRequest', requestJson),
+  encodeS3ObjectPurgeStatusRequest: (requestJson) => encodeJson('S3Body', 'ObjectPurgeStatusRequest', requestJson),
   encodeS3ObjectRetentionSetRequest: (requestJson) => encodeJson('S3Body', 'ObjectRetentionSetRequest', requestJson),
   encodeS3ObjectLegalHoldSetRequest: (requestJson) => encodeJson('S3Body', 'ObjectLegalHoldSetRequest', requestJson),
   encodeS3ObjectTagsSetRequest: (requestJson) => encodeJson('S3Body', 'ObjectTagsSetRequest', requestJson),
@@ -868,6 +869,7 @@ export const requests = {
   encodeS3BucketTagsSetRequest: (requestJson) => encodeJson('S3Body', 'BucketTagsSetRequest', requestJson),
   encodeS3BucketAccessGetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessGetRequest', requestJson),
   encodeS3BucketAccessSetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessSetRequest', requestJson),
+  encodeS3SubjectFindRequest: (requestJson) => encodeJson('S3Body', 'SubjectFindRequest', requestJson),
 
   encodeTentaNasElasticCapabilitiesRequest: (requestJson) => encodeJson('TentaNasBody', 'ElasticCapabilitiesRequest', requestJson),
   encodeTentaNasElasticArrayPlanRequest: (requestJson) => encodeJson('TentaNasBody', 'ElasticArrayPlanRequest', requestJson),

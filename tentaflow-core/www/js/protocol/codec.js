@@ -11554,6 +11554,10 @@ export const encode = {
   s3ObjectPurgeRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectPurgeRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::ObjectPurgeStatusRequest
+  s3ObjectPurgeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPurgeStatusRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::ObjectRetentionSetRequest
   s3ObjectRetentionSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectRetentionSetRequest, payload, correlationId, sequence);
@@ -11607,6 +11611,10 @@ export const encode = {
   // wire: S3Body::BucketAccessSetRequest
   s3BucketAccessSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SubjectFindRequest
+  s3SubjectFindRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SubjectFindRequest, payload, correlationId, sequence);
   },
 
   // ===========================================================================
