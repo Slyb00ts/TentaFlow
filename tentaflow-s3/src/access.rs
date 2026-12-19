@@ -363,6 +363,34 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
     Ok(())
 }
 
+/// Whose share of the uploads from other nodes a request takes (audits N2,
+/// R4): that of the person or service behind the caller's key, which all
+/// of their keys share, or for an unsigned caller that of its address. And
+/// the link it came through, which has a smaller part of its owner's share:
+/// every use of one URL, by anybody, is the same link.
+fn upload_share(
+    principal: Option<&Principal>,
+    ip: Option<std::net::IpAddr>,
+    query: Option<&str>,
+) -> (String, Option<String>) {
+    let Some(p) = principal else {
+        return (ip.map(anonymous_permit_key).unwrap_or_default(), None);
+    };
+    let owner = match p.owner_id.as_str() {
+        "" | crate::platform::ANONYMOUS_OWNER => format!("access:{}", p.access_key),
+        owner => format!("owner:{owner}"),
+    };
+    let link = query_pairs(query)
+        .find(|(k, _)| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "x-amz-signature" | "signature"
+            )
+        })
+        .map(|(_, signature)| format!("link:{signature}"));
+    (owner, link)
+}
+
 /// Does the query sign the request, or try to?
 pub(crate) fn is_signed_link(query: Option<&str>) -> bool {
     query_pairs(query).any(|(k, _)| {
@@ -569,9 +597,10 @@ impl S3Access for PlatformAccess {
                 cx.extensions_mut().insert(permit?);
             }
         }
-        // An upload passed on by another node, in the share of its key.
+        // An upload passed on by another node, in the share of its owner.
         if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {
-            let Some(place) = places.enter(permit_key.as_deref().unwrap_or("")).await else {
+            let (owner, link) = upload_share(caller.principal.as_ref(), conn.ip, query.as_deref());
+            let Some(place) = places.enter(&owner, link.as_deref()).await else {
                 tracing::warn!("s3: no place for one more upload from another node");
                 return Err(Unserved::SlowDown.answer());
             };
@@ -662,6 +691,42 @@ mod tests {
 
     fn code(r: S3Result<Principal>) -> s3s::S3ErrorCode {
         r.expect_err("session accepted").code().clone()
+    }
+
+    /// Audit R4: the uploads of all the keys of one owner count against one
+    /// share, and those through one link against a part of it as well; an
+    /// unsigned caller has the share of its address.
+    #[test]
+    fn uploads_count_against_the_owner_and_the_link() {
+        let key = |access: &str, owner: &str| Principal {
+            access_key: access.into(),
+            owner_id: owner.into(),
+            ..Principal::anonymous()
+        };
+        let ip = Some("10.0.0.1".parse().unwrap());
+        let (owner, link) = upload_share(Some(&key("AK1", "user:7")), ip, None);
+        assert_eq!(link, None);
+        let other = upload_share(Some(&key("AK2", "user:7")), None, Some("prefix=x"));
+        assert_eq!(
+            other,
+            (owner.clone(), None),
+            "another key of the same person"
+        );
+        assert_ne!(upload_share(Some(&key("AK1", "user:8")), ip, None).0, owner);
+        let v4 = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK1%2Fx&X-Amz-Signature=abc";
+        let by_link = upload_share(Some(&key("AK1", "user:7")), ip, Some(v4));
+        assert_eq!(by_link, (owner.clone(), Some("link:abc".to_string())));
+        let v2 = "AWSAccessKeyId=AK1&Expires=1&Signature=de%2Bf";
+        let by_link = upload_share(Some(&key("AK1", "user:7")), ip, Some(v2));
+        assert_eq!(by_link.1.as_deref(), Some("link:de+f"));
+        assert_eq!(
+            upload_share(None, ip, Some(v4)),
+            ("anon:10.0.0.1".to_string(), None)
+        );
+        assert_eq!(
+            upload_share(Some(&key("AK9", "")), ip, None).0,
+            "access:AK9"
+        );
     }
 
     /// W5: every way a session ends, with the time injected.

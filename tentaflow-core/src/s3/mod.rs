@@ -425,8 +425,10 @@ pub struct Running {
     guests: cluster::Guests,
     /// Places for the uploads other nodes pass on to this instance.
     uploads: Arc<tokio::sync::Semaphore>,
-    /// The share of them each key has.
-    upload_keys: Arc<tentaflow_s3::relay::KeyShares>,
+    /// The share of them each owner has, over all their keys and links.
+    upload_owners: Arc<tentaflow_s3::relay::KeyShares>,
+    /// The part of it each link has.
+    upload_links: Arc<tentaflow_s3::relay::KeyShares>,
     pub platform: Arc<platform::CorePlatform>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
@@ -982,7 +984,8 @@ fn start_locked(
         service,
         guests: cluster::Guests::default(),
         uploads: Arc::new(tokio::sync::Semaphore::new(cluster::UPLOADS)),
-        upload_keys: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_KEY),
+        upload_owners: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_OWNER),
+        upload_links: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_LINK),
         platform,
         log,
         endpoint,

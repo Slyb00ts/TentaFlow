@@ -18,7 +18,8 @@
 //!
 //! The other direction, the uploads a node takes from the others, is bounded
 //! by [`UploadPlaces`], given after the signature and the rights were
-//! checked; one key has a share of them only ([`KeyShares`], audit N2).
+//! checked; one owner, and one link of theirs, has a share of them only
+//! ([`KeyShares`], audits N2 and R4).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -356,40 +357,59 @@ impl hyper::body::Body for Carried {
 #[derive(Debug, Clone)]
 pub struct UploadPlaces {
     places: Arc<Semaphore>,
-    keys: Arc<KeyShares>,
+    owners: Arc<KeyShares>,
+    links: Arc<KeyShares>,
     wait: Duration,
 }
 
 /// A place of [`UploadPlaces`], in the extensions of the request that has it.
 #[derive(Debug, Clone)]
 pub(crate) struct UploadPlace {
-    _held: Arc<(KeyShare, OwnedSemaphorePermit)>,
+    _held: Arc<(KeyShare, Option<KeyShare>, OwnedSemaphorePermit)>,
 }
 
 impl UploadPlaces {
-    /// `keys`: the shares of the same instance's places.
-    pub fn new(places: Arc<Semaphore>, keys: Arc<KeyShares>, wait: Duration) -> Self {
-        Self { places, keys, wait }
+    /// `owners`: the shares of the same instance's places per owner,
+    /// `links`: what one link of an owner may have of its share.
+    pub fn new(
+        places: Arc<Semaphore>,
+        owners: Arc<KeyShares>,
+        links: Arc<KeyShares>,
+        wait: Duration,
+    ) -> Self {
+        Self {
+            places,
+            owners,
+            links,
+            wait,
+        }
     }
 
-    /// A place for an upload of `key` (the caller's key, or the address of an
-    /// unsigned caller). `None` = none came free in time.
-    pub(crate) async fn enter(&self, key: &str) -> Option<UploadPlace> {
+    /// A place for an upload of `owner` (who the caller's key acts as: the
+    /// person behind all their keys, or the address of an unsigned caller),
+    /// through `link` when the request is a link of theirs. `None` = none
+    /// came free in time.
+    pub(crate) async fn enter(&self, owner: &str, link: Option<&str>) -> Option<UploadPlace> {
         let until = Instant::now() + self.wait;
-        // The key's share first: a key that has all of it waits without
-        // holding a place of the others.
-        let share = self.keys.enter(key, until).await?;
+        // The shares first, the narrowest one first: a link or an owner that
+        // has all of theirs waits without holding a place of the others, nor
+        // a share of its owner.
+        let link = match link {
+            Some(link) => Some(self.links.enter(link, until).await?),
+            None => None,
+        };
+        let share = self.owners.enter(owner, until).await?;
         let place = self.places.clone().acquire_owned();
         let held = tokio::time::timeout_at(until, place).await.ok()?.ok()?;
         Some(UploadPlace {
-            _held: Arc::new((share, held)),
+            _held: Arc::new((share, link, held)),
         })
     }
 }
 
-/// How many of an instance's uploads from other nodes each key has at a time
-/// (audit N2): at most `most`, fewer than all, so that one key cannot take
-/// every place from the others.
+/// How many of an instance's uploads from other nodes one owner (or one link)
+/// has at a time (audits N2, R4): at most `most`, fewer than all, so that
+/// one of them cannot take every place from the others.
 #[derive(Debug)]
 pub struct KeyShares {
     most: usize,
@@ -397,7 +417,8 @@ pub struct KeyShares {
     freed: Notify,
 }
 
-/// One upload of a key, counted in its [`KeyShares`] while it lives.
+/// One upload of an owner or a link, counted in its [`KeyShares`] while it
+/// lives.
 #[derive(Debug)]
 struct KeyShare {
     shares: Arc<KeyShares>,
@@ -413,7 +434,7 @@ impl KeyShares {
         })
     }
 
-    /// `None`: the key had all of its share until `until`.
+    /// `None`: the owner or link had all of its share until `until`.
     async fn enter(self: &Arc<Self>, key: &str, until: Instant) -> Option<KeyShare> {
         loop {
             // Listening before looking: a share given back in between is
@@ -1014,36 +1035,51 @@ mod tests {
         assert!(waiting.await.unwrap());
     }
 
-    /// Audit N2: one key has no more than its share of an instance's uploads,
-    /// and waits for one of its own without holding a place of the others.
-    /// Its next upload gets the share that one of its uploads gives back.
+    /// Audits N2 and R4: one owner has no more than its share of an
+    /// instance's uploads, whatever keys or links they come through, and one
+    /// link of theirs a smaller share of it. Who has all of theirs waits
+    /// without holding a place of the others; the next upload gets the share
+    /// that one of its own gives back.
     #[tokio::test(start_paused = true)]
-    async fn one_key_has_no_more_than_its_share_of_the_uploads() {
-        let all = Arc::new(Semaphore::new(4));
-        let keys = KeyShares::new(2);
+    async fn one_owner_has_no_more_than_its_share_of_the_uploads() {
+        let all = Arc::new(Semaphore::new(6));
+        let owners = KeyShares::new(3);
+        let links = KeyShares::new(1);
         let wait = Duration::from_secs(10);
-        let places = UploadPlaces::new(all.clone(), keys.clone(), wait);
-        let first = places.enter("k").await.unwrap();
-        let second = places.enter("k").await.unwrap();
+        let places = UploadPlaces::new(all.clone(), owners.clone(), links.clone(), wait);
+        let link = places.enter("user:1", Some("link:a")).await.unwrap();
         let began = Instant::now();
         assert!(
-            places.enter("k").await.is_none(),
-            "a third upload of one key"
+            places.enter("user:1", Some("link:a")).await.is_none(),
+            "a second upload through one link"
         );
         assert_eq!(began.elapsed(), wait);
-        let other = places.enter("other").await.unwrap();
+        let first = places.enter("user:1", None).await.unwrap();
+        let second = places.enter("user:1", Some("link:b")).await.unwrap();
+        assert!(
+            places.enter("user:1", None).await.is_none(),
+            "a fourth upload of one owner, by another of their keys"
+        );
+        let other = places.enter("user:2", None).await.unwrap();
         let third = tokio::spawn({
             let places = places.clone();
-            async move { places.enter("k").await.is_some() }
+            async move { places.enter("user:1", None).await.is_some() }
         });
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(!third.is_finished());
-        assert_eq!(all.available_permits(), 1, "a key that waits took a place");
+        assert_eq!(
+            all.available_permits(),
+            2,
+            "an owner that waits took a place"
+        );
         drop(first);
         assert!(third.await.unwrap());
-        assert_eq!(keys.keys(), 2);
-        drop((second, other));
-        assert_eq!((all.available_permits(), keys.keys()), (4, 0));
+        assert_eq!((owners.keys(), links.keys()), (2, 2));
+        drop((link, second, other));
+        assert_eq!(
+            (all.available_permits(), owners.keys(), links.keys()),
+            (6, 0, 0)
+        );
     }
 
     /// A body as it arrives: `pieces` of `len` bytes.

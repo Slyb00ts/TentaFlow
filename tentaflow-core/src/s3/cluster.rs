@@ -45,9 +45,10 @@
 //       gets through. The home says every few seconds that it is still
 //       working; an entry that hears nothing gives up, so a long operation is
 //       not cut and a dead one does not hold the client. The uploads an
-//       instance takes from all nodes share one budget, of which one key has
-//       a quarter, and one that brings less than 64 KiB in a minute is
-//       dropped (audit N2).
+//       instance takes from all nodes share one budget, of which one owner
+//       (all their keys and links) has a quarter and one link a few, and
+//       one that brings less than 64 KiB in a minute is dropped (audits N2,
+//       R4).
 //
 //       Also here: the free space a host offers for a new bucket, and the
 //       claim of a bucket name, which keeps two hosts that see each other
@@ -118,8 +119,12 @@ const LONGEST_REPORT: usize = 16 * 1024 * 1024;
 const CONNECTIONS: usize = 4;
 /// Uploads of other nodes one instance takes at a time, over all connections.
 pub const UPLOADS: usize = 128;
-/// Of them, the uploads of one key (audit N2).
-pub const UPLOADS_PER_KEY: usize = UPLOADS / 4;
+/// Of them, the uploads of one owner, through all their keys and links
+/// (audits N2, R4).
+pub const UPLOADS_PER_OWNER: usize = UPLOADS / 4;
+/// Of those, the uploads through one link (audit R4): anybody who has it
+/// may use it.
+pub const UPLOADS_PER_LINK: usize = 4;
 /// Bytes of answers of other nodes this node holds whole at a time, over all
 /// instances and connections (audit N1): the documents of 16 answers to
 /// requests with a body, or thousands of short answers.
@@ -1008,7 +1013,8 @@ struct Home {
     service: S3Service,
     engine: Arc<Engine>,
     uploads: Arc<tokio::sync::Semaphore>,
-    upload_keys: Arc<KeyShares>,
+    upload_owners: Arc<KeyShares>,
+    upload_links: Arc<KeyShares>,
     cut: tokio::sync::watch::Receiver<bool>,
     guest: Guest,
 }
@@ -1097,7 +1103,8 @@ async fn serve_stream(
                 service: run.service.clone(),
                 engine: run.engine.clone(),
                 uploads: run.uploads.clone(),
-                upload_keys: run.upload_keys.clone(),
+                upload_owners: run.upload_owners.clone(),
+                upload_links: run.upload_links.clone(),
                 cut: run.guests.cut.subscribe(),
                 guest,
             };
@@ -1176,7 +1183,12 @@ async fn serve_request(
     };
     req.extensions_mut().insert(visit.clone());
     if head.has_body {
-        let places = UploadPlaces::new(home.uploads, home.upload_keys, limits.upload_wait);
+        let places = UploadPlaces::new(
+            home.uploads,
+            home.upload_owners,
+            home.upload_links,
+            limits.upload_wait,
+        );
         req.extensions_mut().insert(places);
     }
     let conn = ConnInfo {
