@@ -234,3 +234,13 @@ test('a server without the time of its overview is older than the page: the stre
   assert.equal(m.opened.length, opened, 'not asked again: it would count every repeated overview');
   assert.deepEqual(m.seen.errors, [STREAM_OUTDATED]);
 });
+
+test('a refusal that ends the stream keeps its code', () => {
+  // Regression (TB-08): a user whose organization was deleted read "the connection was interrupted".
+  const refused = mount();
+  refused.opened.at(-1).handlers.onEnd({ _variant: 'Error', code: 'AuthRequired', message: 'org context required' });
+  assert.deepEqual(refused.seen.errors, ['AuthRequired']);
+  const closed = mount();
+  closed.opened.at(-1).handlers.onEnd({ reason: 'socket closed' });
+  assert.deepEqual(closed.seen.errors, ['stream'], 'a closed connection stays one');
+});

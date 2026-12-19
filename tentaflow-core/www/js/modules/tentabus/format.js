@@ -234,7 +234,8 @@ export function loadErrorKind(err) {
   const code = String(err?.code || '');
   if (code === 'stats_stream_outdated') return 'outdated';
   const message = String(err?.message || err || '');
-  if (code === 'PolicyDenied' || code === 'AuthRequired' || /\bbus\.permission_denied\b|PolicyDenied/.test(message)) return 'denied';
+  // The binary client carries the code only in the message ("protocol error AuthRequired: org context required").
+  if (code === 'PolicyDenied' || code === 'AuthRequired' || /\bbus\.permission_denied\b|PolicyDenied|AuthRequired/.test(message)) return 'denied';
   if (code === 'AppUnavailable' || /AppUnavailable/.test(message)) return 'unavailable';
   if (/timed out/i.test(message)) return 'timeout';
   return 'lost';
