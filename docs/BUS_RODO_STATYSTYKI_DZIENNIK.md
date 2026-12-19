@@ -220,6 +220,8 @@ Node, który był wyłączony, robi to sam po powrocie.
   wierszy innych nodów tylko te, których minuta lub godzina skończyła się przed
   usunięciem: inny node mógł już utworzyć topik ponownie. Wiersz godziny, w której
   topik powstał ponownie, może tam zostać z liczbami obu topików.
+  Chwile z różnych nodów porównuje się wprost, więc zegary serwerów muszą być
+  zgodne (NTP). Gdy różnią się o kilka minut, o tyle może się przesunąć granica.
 - Ze wspólnej historii statystyk w PostgreSQL wiersze znikają tylko w trybie
   `managed`. W trybie `external` konto mostka nie ma prawa `DELETE`, więc znikają
   z retencją, którą prowadzi administrator bazy.
@@ -235,8 +237,9 @@ przepisanie nazwy. **Tego nie da się cofnąć.**
    topiku, także automatycznie.
 2. Każdy node usuwa swoje dane: topiki, grupy odbiorców, mostki i katalogi
    wiadomości wszystkich instancji TentaBus (także wyłączonych), wiersze i pliki
-   dziennika SQLite, statystyki, a na końcu wiersze w PostgreSQL w trybie
-   `managed`. Node, który był wyłączony, robi to po powrocie.
+   dziennika SQLite, statystyki, klucz skrótów pól tej organizacji, a na końcu
+   wiersze w PostgreSQL w trybie `managed`. Node, który był wyłączony, robi to po
+   powrocie.
 3. W trybie `external` strona pokazuje skrypt SQL dla administratora bazy i czeka
    na potwierdzenie, że został wykonany. Skrypt usuwa tylko wiersze tej
    organizacji i można go uruchomić kilka razy. TentaFlow nie sprawdza tej bazy:
@@ -245,7 +248,10 @@ przepisanie nazwy. **Tego nie da się cofnąć.**
      zgłosił, że przestał zapisywać dane tej organizacji. Wiersz dopisany po
      wykonaniu skryptu zostałby w bazie na zawsze. Do tego czasu strona podaje
      nazwę serwera, na który czeka. Serwer usunięty z klastra już się nie liczy:
-     jeśli nadal działa i ma dostęp do bazy, najpierw go wyłącz.
+     jeśli nadal działa i ma dostęp do bazy, najpierw go wyłącz. Jeśli taki
+     serwer po potwierdzeniu wróci do klastra, uruchom skrypt jeszcze raz.
+   - Gdy organizacja miała dziennik w PostgreSQL, node zgłasza koniec zapisów
+     dopiero po około pół minuty: tyle baza może jeszcze kończyć ostatni zapis.
    - Każda baza to osobny wiersz i osobne potwierdzenie, także gdy dwa nody w
      czasie podziału sieci zapisywały statystyki do dwóch różnych baz.
 

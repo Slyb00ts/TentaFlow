@@ -401,6 +401,7 @@ impl BridgeSupervisor {
                 guard = this.instance_lock.clone().lock_owned() => guard,
                 _ = this.cancel.cancelled() => return,
             };
+            this.forget_deleted_bridges().await;
             while !this.cancel.is_cancelled() {
                 this.reconcile_once().await;
                 this.housekeeping().await;
@@ -1813,6 +1814,18 @@ impl BridgeSupervisor {
                 ),
             }
         }
+    }
+
+    /// The rows of bridges deleted while nothing ran here, or while the process
+    /// that was writing them ended.
+    async fn forget_deleted_bridges(&self) {
+        let svc = self.svc.clone();
+        let _ = blocking(move || {
+            if let Err(e) = status::forget_deleted(svc.db(), svc.instance_id(), svc.local_db()) {
+                tracing::warn!(error = %e, "bridges: local rows of deleted bridges not removed");
+            }
+        })
+        .await;
     }
 
     /// Local state rows (on change) and the per-minute samples.

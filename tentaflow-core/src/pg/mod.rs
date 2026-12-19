@@ -48,6 +48,9 @@ pub use error::{map_error, map_sqlstate};
 /// answer of the server (SQLSTATE 57014) normally arrives first.
 const QUERY_GRACE: Duration = Duration::from_secs(2);
 
+/// The time limit of a statement unless the connection sets its own.
+pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// What `connect` needs. `hosts` are the addresses `addr_guard` approved.
 pub struct PgConnectOptions {
     pub hosts: Vec<ResolvedHost>,
@@ -95,7 +98,7 @@ impl PgConnectOptions {
             allow_unencrypted: false,
             application_name: "tentaflow".to_string(),
             connect_timeout: Duration::from_secs(10),
-            query_timeout: Duration::from_secs(30),
+            query_timeout: QUERY_TIMEOUT,
             lock_timeout: None,
             read_only: false,
             require_read_write: false,

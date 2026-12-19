@@ -89,6 +89,31 @@ pub(crate) struct TopicRemains {
     pub before_ms: Option<i64>,
 }
 
+/// The statistics of the deleted topic that still go, asked right before they do:
+/// the topic may have been made again since its log was cleared, and what is
+/// counted for the new one stays. `None`: the deleted incarnation is back.
+pub(crate) fn statistics_left<'a>(
+    db: &DbPool,
+    instance_id: &'a str,
+    remains: &'a TopicRemains,
+) -> anyhow::Result<Option<TopicRows<'a>>> {
+    let mark = &remains.mark;
+    let row = crate::db::repository::bus_topic_get(db, instance_id, &mark.org_id, &mark.topic)?
+        .map(|row| row.generation);
+    let before_ms = match fate(mark.generation, row, 0) {
+        Fate::InForce => return Ok(None),
+        Fate::ReplacedBy(generation) => Some(made_at_ms(generation)),
+        Fate::Gone => remains.before_ms,
+    };
+    Ok(Some(TopicRows {
+        instance_id,
+        org_id: &mark.org_id,
+        topic: &mark.topic,
+        before_ms,
+        deleted_at_ms: mark.deleted_at_ms,
+    }))
+}
+
 /// What the removal of a deleted incarnation found on this node.
 #[derive(Debug, Default)]
 struct Cleared {
@@ -230,16 +255,17 @@ impl BusService {
             Fate::ReplacedBy(generation) => Some(made_at_ms(generation)),
             Fate::Gone => None,
         };
+        let remains = TopicRemains {
+            mark: mark.clone(),
+            before_ms,
+        };
         if !mark.local_done {
+            #[cfg(test)]
+            test_hooks::reach("topic_log_erased", org_id, topic);
             if let Some(store) = traffic::service::store() {
-                let rows = TopicRows {
-                    instance_id: &self.instance_id,
-                    org_id,
-                    topic,
-                    before_ms,
-                    deleted_at_ms: mark.deleted_at_ms,
-                };
-                store.erase_topic(traffic::recorder(), &rows, now_ms)?;
+                if let Some(rows) = statistics_left(&self.db, &self.instance_id, &remains)? {
+                    store.erase_topic(traffic::recorder(), &rows, now_ms)?;
+                }
             }
             let held = erasures::topic_erasure_local_done(
                 &self.db,
@@ -253,10 +279,7 @@ impl BusService {
                 return Ok(None);
             }
         }
-        Ok(Some(TopicRemains {
-            mark: mark.clone(),
-            before_ms,
-        }))
+        Ok(Some(remains))
     }
 
     fn fate_of(&self, mark: &TopicErasure) -> Result<Fate, BusServiceError> {

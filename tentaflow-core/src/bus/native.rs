@@ -921,7 +921,7 @@ pub struct OrgFootprint {
     pub partitions: u64,
     pub bytes: u64,
     pub groups: u64,
-    /// `OrgLogOnDisk::at_least`.
+    /// Something could not be read, so there may be more.
     pub at_least: bool,
 }
 
@@ -936,7 +936,7 @@ pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFoo
     let (mut on_disk, groups) = match running {
         Some(service) => (
             crate::bus::topics::org_log_on_disk(service.bus_dir(), org_id),
-            crate::db::repository::bus_group_list(service.local_db(), org_id)?.len() as u64,
+            Some(crate::db::repository::bus_group_list(service.local_db(), org_id)?.len() as u32),
         ),
         None => {
             let ctx = NativeAppContext {
@@ -951,7 +951,7 @@ pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFoo
             };
             (
                 crate::bus::topics::org_log_on_disk(&ctx.data_dir.join("log"), org_id),
-                u64::from(count_bus_groups(&ctx, Some(org_id))),
+                count_bus_groups(&ctx, Some(org_id)),
             )
         }
     };
@@ -960,8 +960,8 @@ pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFoo
         topics: on_disk.topics.len() as u64,
         partitions: u64::from(on_disk.partitions),
         bytes: on_disk.bytes,
-        groups,
-        at_least: on_disk.at_least,
+        groups: u64::from(groups.unwrap_or(0)),
+        at_least: on_disk.at_least || groups.is_none(),
     })
 }
 
@@ -1000,13 +1000,14 @@ fn count_core_rows(db: &DbPool, table: &str, instance_id: &str) -> Result<u32> {
 /// exists on disk; a missing row, an unparseable manifest, no declared
 /// `db_file`, or a missing file all fold into the same honest "0 groups",
 /// not an error - `native_teardown_plan` must keep working for a disabled,
-/// or even never-fully-provisioned, instance.
-fn count_bus_groups(ctx: &NativeAppContext, org_id: Option<&str>) -> u32 {
+/// or even never-fully-provisioned, instance. `None`: the file is there and
+/// cannot be read.
+fn count_bus_groups(ctx: &NativeAppContext, org_id: Option<&str>) -> Option<u32> {
     let Some(db_path) = resolve_content_db_path(ctx) else {
-        return 0;
+        return Some(0);
     };
     if !db_path.is_file() {
-        return 0;
+        return Some(0);
     }
     let conn = match rusqlite::Connection::open_with_flags(
         &db_path,
@@ -1015,11 +1016,11 @@ fn count_bus_groups(ctx: &NativeAppContext, org_id: Option<&str>) -> u32 {
         Ok(c) => c,
         Err(e) => {
             tracing::debug!(
-                "native_teardown_plan '{}': tentabus.db exists but could not be opened \
-                 read-only, reporting 0 consumer groups: {e}",
+                "'{}': tentabus.db exists but could not be opened read-only, its consumer \
+                 groups are not known: {e}",
                 ctx.addon_id
             );
-            return 0;
+            return None;
         }
     };
     conn.query_row(
@@ -1028,7 +1029,7 @@ fn count_bus_groups(ctx: &NativeAppContext, org_id: Option<&str>) -> u32 {
         |row| row.get::<_, i64>(0),
     )
     .map(|n| n as u32)
-    .unwrap_or(0)
+    .ok()
 }
 
 /// The on-disk path `open_db`/`app_db::open` would resolve for this
@@ -1094,7 +1095,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
         ctx.db,
         &acl_prefix,
     )?;
-    let groups = count_bus_groups(ctx, None);
+    let groups = count_bus_groups(ctx, None).unwrap_or(0);
     let bridges = count_core_rows(ctx.db, "bus_bridges", ctx.addon_id)?;
 
     let description = format!(
@@ -1366,6 +1367,23 @@ mod tests {
             at_least: false,
         };
         assert_eq!(org_footprint(&db, addon_id, "org-1").unwrap(), held);
+
+        // Its groups are in a file nobody can read: there may be more than that.
+        let manifest = crate::addon::native_apps::test_support::fixture_manifest_toml(false);
+        let manifest = crate::addon::lifecycle::parse_manifest_toml(&manifest).unwrap();
+        let groups = dir
+            .parent()
+            .unwrap()
+            .join(manifest.native.unwrap().db_file.unwrap());
+        std::fs::write(&groups, b"not a database").unwrap();
+        assert_eq!(
+            org_footprint(&db, addon_id, "org-1").unwrap(),
+            OrgFootprint {
+                at_least: true,
+                ..held
+            }
+        );
+        std::fs::remove_file(&groups).unwrap();
 
         let report = with_engine(&db, addon_id, |engine| engine.purge_org("org-1"))
             .unwrap()

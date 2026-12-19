@@ -678,6 +678,41 @@ async fn the_worker_finishes_a_deleted_topic_after_a_restart() {
     );
 }
 
+/// Between the log and the statistics of the deleted topic there is time for a
+/// new one: what is counted for it stays.
+#[test]
+fn a_topic_made_again_before_the_statistics_go_keeps_its_own() {
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    node.create_topic(&running.bus, &org, "orders.created");
+    node.publish(&running.bus, &org, "orders.created", "one")
+        .unwrap();
+    node.delete_topic(&running.bus, &org, "orders.created");
+    {
+        let (node, bus, org) = (node.clone(), running.bus.clone(), org.clone());
+        topics::test_hooks::at(
+            "topic_log_erased",
+            &org.clone(),
+            "orders.created",
+            move || {
+                node.create_topic(&bus, &org, "orders.created");
+                count_traffic(node.instance.as_str(), &org, "orders.created");
+            },
+        );
+    }
+    let left = running.bus.erase_deleted_topics(crate::bus::now_ms());
+    assert!(traffic_rows(&org) >= 1);
+    // The shared history is cleared by a later step, which asks again as well.
+    assert_eq!(left.len(), 1);
+    let rows = topics::statistics_left(&node.pool, node.instance.as_str(), &left[0])
+        .unwrap()
+        .unwrap();
+    assert!(rows.before_ms.is_some());
+}
+
 /// A placement of the one partition of `topic`.
 fn place(node: &Node, org: &str, topic: &str) {
     repository::bus_assignment_upsert(
@@ -1212,6 +1247,91 @@ async fn a_crash_between_a_bridge_and_its_history_leaves_no_history() {
     );
 }
 
+/// A state of a bridge, as its supervisor stores it.
+fn store_state(bus: &BusService, bridge_id: &str) {
+    crate::bus::bridge::status::write_state(bus.local_db(), bridge_id, "r-1", Some(1), None)
+        .unwrap();
+}
+
+fn has_state(bus: &BusService, bridge_id: &str) -> bool {
+    crate::bus::bridge::status::read_state(bus.local_db(), bridge_id, "r-1")
+        .unwrap()
+        .is_some()
+}
+
+/// The purge of one organization, while another one gets a bridge on the same
+/// instance.
+#[test]
+fn a_bridge_created_during_a_purge_keeps_its_history() {
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    store_state(&running.bus, "b-gone");
+    {
+        let (node, bus) = (node.clone(), running.bus.clone());
+        topics::test_hooks::at(
+            "bridge_history_listed",
+            running.bus.instance_id(),
+            "",
+            move || {
+                add_external_bridge(&node, DEFAULT_ORG_ID, "b-new", "db.example.test");
+                store_state(&bus, "b-new");
+            },
+        );
+    }
+    running.bus.purge_org(&org).unwrap();
+    assert!(!has_state(&running.bus, "b-gone"));
+    assert!(has_state(&running.bus, "b-new"));
+}
+
+/// The process ended between a late write of the history of a bridge and its
+/// removal, after the account of the organization was closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_removes_the_history_of_a_bridge_that_is_gone() {
+    let node = Node::new(&unique_instance());
+    let running = node.start();
+    store_state(&running.bus, "b-gone");
+    let started = crate::bus::bridge::supervisor::start_for_instance(running.bus.clone(), None);
+    for _ in 0..100 {
+        if !has_state(&running.bus, "b-gone") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    crate::bus::bridge::supervisor::stop_instance(node.instance.as_str());
+    assert!(started, "the supervisor was running before the test");
+    assert!(!has_state(&running.bus, "b-gone"));
+}
+
+/// The server goes on with an `INSERT` whose bridge was stopped. Nobody is told
+/// that the writes have ended before that can be over.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_insert_of_a_journal_is_waited_for() {
+    let node = Arc::new(Node::new(&unique_instance()));
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let _running = node.start();
+    add_external_journal(&node, &org);
+    delete_organization(&node.pool, &org, None).unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let job = node.erasure(&org).unwrap();
+    let started = std::time::Instant::now();
+    {
+        let (node, seen, org) = (node.clone(), seen.clone(), org.clone());
+        topics::test_hooks::at("org_writes_ended", &org.clone(), "", move || {
+            *seen.lock().unwrap() =
+                Some((started.elapsed(), node.erasure(&org).unwrap().writes_ended));
+        });
+    }
+    node.eraser().run(Step::WritesEnded, &job).await.unwrap();
+    let (waited, told) = seen.lock().unwrap().take().expect("it was reached");
+    assert!(waited >= LAST_INSERT && !told);
+    assert!(node.erasure(&org).unwrap().writes_ended);
+}
+
 /// Requests that were under way when the organization was deleted write nothing
 /// behind the back of the worker.
 #[tokio::test(flavor = "multi_thread")]
@@ -1287,6 +1407,49 @@ async fn a_bridge_created_late_is_refused_and_leaves_no_key() {
             .is_empty()
     );
     assert_eq!(keys(&node), before);
+}
+
+/// The key of the hashed fields travels outside the ledger, so a node that was
+/// off still offers it after the others have cleared the organization.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_of_the_hashed_fields_goes_and_is_not_taken_back() {
+    use crate::bus::field_hash_key::FieldHashKeys;
+    let (a, b, org) = two_nodes_with_org();
+    let keys = |node: &Node| {
+        FieldHashKeys::new(node.pool.clone(), Arc::new(SettingsCipher::new(&[7u8; 32])))
+    };
+    let held = |node: &Node, org: &str| {
+        repository::bus_field_hash_key_get(&node.pool, org)
+            .unwrap()
+            .is_some()
+    };
+    keys(&a).get_or_create(&org).unwrap();
+    keys(&a).get_or_create(DEFAULT_ORG_ID).unwrap();
+    for key in keys(&a).export().unwrap() {
+        assert!(keys(&b).adopt(&key).unwrap());
+    }
+
+    assert!(delete_organization(&a.pool, &org, None).unwrap());
+    {
+        let _running = a.start();
+        a.eraser().round(crate::bus::now_ms()).await;
+    }
+    assert!(a.erasure(&org).unwrap().done);
+    assert!(!held(&a, &org));
+    assert!(held(&a, DEFAULT_ORG_ID));
+
+    // `b` has not heard of it and shares what it holds.
+    for key in keys(&b).export().unwrap() {
+        assert!(!keys(&a).adopt(&key).unwrap());
+    }
+    assert!(keys(&a).get_or_create(&org).is_err());
+    assert!(!held(&a, &org));
+
+    deliver(&a, &b);
+    let _running = b.start();
+    b.eraser().round(crate::bus::now_ms()).await;
+    assert!(!held(&b, &org));
+    assert!(held(&b, DEFAULT_ORG_ID));
 }
 
 /// One topic has only its directory here, deleted a moment ago; the other only
@@ -1502,9 +1665,13 @@ fn add_external_journal(node: &Node, org: &str) {
     add_external_bridge(node, org, "b-1", "db.example.test");
 }
 
-fn add_external_bridge(node: &Node, org: &str, bridge_id: &str, host: &str) {
+fn add_external_bridge(node: &Node, org: &str, bridge_id: &str, hosts: &str) {
+    let hosts: Vec<String> = hosts
+        .split(' ')
+        .map(|host| format!("{host}:5432"))
+        .collect();
     let endpoint = serde_json::json!({
-        "backend": "postgres", "hosts": [format!("{host}:5432")], "database": "audit",
+        "backend": "postgres", "hosts": hosts, "database": "audit",
         "schema": "szpital", "table": "message_log", "schema_mode": "external",
         "retention_days": 30,
     });
@@ -1531,6 +1698,27 @@ fn add_external_bridge(node: &Node, org: &str, bridge_id: &str, host: &str) {
 
 fn databases_of(node: &Node, org: &str) -> Vec<erasures::OrgErasureDatabase> {
     erasures::org_erasure_databases(&node.pool, org).unwrap()
+}
+
+/// The first host that answers is written to, so the order says which database it
+/// is.
+#[test]
+fn two_orders_of_the_hosts_are_two_databases() {
+    let instance = unique_instance();
+    let ids: Vec<String> = [
+        "q.example.test p.example.test",
+        "p.example.test q.example.test",
+    ]
+    .iter()
+    .map(|hosts| {
+        let node = Node::new(&instance);
+        insert_org(&node, "o-1", "Szpital");
+        add_external_bridge(&node, "o-1", "b-1", hosts);
+        delete_organization(&node.pool, "o-1", None).unwrap();
+        databases_of(&node, "o-1").remove(0).target_id
+    })
+    .collect();
+    assert_ne!(ids[0], ids[1]);
 }
 
 /// Split, two nodes kept the statistics in two databases under the one setting.

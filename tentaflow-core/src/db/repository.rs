@@ -27718,13 +27718,15 @@ pub fn bus_field_hash_key_list(pool: &DbPool) -> Result<Vec<DbBusFieldHashKey>> 
 /// with the read of the stored row `decide` is shown - so two writers (a
 /// rotation, an adoption from a peer, a lazy creation on a read) cannot both
 /// decide against the same stored key. `decide` returns `None` to leave the
-/// row alone. Reports the row that was written.
+/// row alone. Reports the row that was written. Refused for a deleted
+/// organization, whose key goes with its data.
 pub fn bus_field_hash_key_write(
     pool: &DbPool,
     org_id: &str,
     decide: impl FnOnce(Option<&DbBusFieldHashKey>) -> Result<Option<DbBusFieldHashKey>>,
 ) -> Result<Option<DbBusFieldHashKey>> {
     with_writer_tx(pool, |tx| {
+        erasures::refuse_if_deleted_tx(tx, org_id)?;
         let current = tx
             .query_row(
                 &format!(
