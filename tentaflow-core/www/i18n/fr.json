@@ -22707,6 +22707,7 @@
       "kept": "{n} {n|version reste, car elle est protégée|versions restent, car elles sont protégées}.",
       "kept_until": "{n} {n|version reste, car elle est protégée|versions restent, car elles sont protégées} jusqu’au {day}.",
       "kept_hold": "{n} {n|version reste|versions restent} à cause d’un blocage juridique.",
+      "kept_other": "{n} {n|version reste|versions restent}.",
       "bypass": "Supprimer aussi ce que protège l’interdiction de supprimer",
       "done": "Fichier {name} supprimé définitivement.",
       "running": "Le fichier {name} est en cours de suppression ; cela se termine tout seul.",
@@ -22716,6 +22717,7 @@
       "left": "{n} {n|version est restée, car elle est protégée|versions sont restées, car elles sont protégées}.",
       "left_until": "{n} {n|version est restée, car elle est protégée|versions sont restées, car elles sont protégées} jusqu’au {day}.",
       "left_hold": "{n} {n|version est restée|versions sont restées} à cause d’un blocage juridique.",
+      "left_other": "{n} {n|version est restée|versions sont restées}.",
       "done_part": "{n} {n|version|versions} du fichier {name} {n|a disparu|ont disparu} définitivement.",
       "done_none": "Rien du fichier {name} n’a été supprimé.",
       "done_version": "Une version du fichier {name} est supprimée définitivement.",
@@ -23154,6 +23156,7 @@
       "object_changed": "Quelqu’un a remplacé ou supprimé ce fichier entre-temps, donc rien n’a été fait. Vérifiez ce qu’il y a ici maintenant.",
       "plan_changed": "Les versions de ce fichier ont changé entre-temps, donc rien n’a été supprimé. Vérifiez ce qui disparaîtra maintenant et confirmez à nouveau.",
       "policy_readable": "Les règles d’accès de ce bucket fonctionnent déjà, donc rien n’a été supprimé.",
+      "work_unknown": "On ne sait pas comment ce travail s’est terminé. Actualisez la page et vérifiez ce qu’il reste.",
       "cleanup_changed": "Quelqu’un a modifié entre-temps le nettoyage de ce bucket. Vérifiez les modifications et enregistrez à nouveau.",
       "tags_changed": "Quelqu’un a modifié les étiquettes entre-temps. Vérifiez les modifications et enregistrez à nouveau.",
       "cors_changed": "Quelqu’un a modifié l’accès depuis des pages web entre-temps. Vérifiez les modifications et enregistrez à nouveau."

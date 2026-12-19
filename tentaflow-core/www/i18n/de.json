@@ -22707,6 +22707,7 @@
       "kept": "{n} {n|Version bleibt, weil sie geschützt ist|Versionen bleiben, weil sie geschützt sind}.",
       "kept_until": "{n} {n|Version bleibt, weil sie geschützt ist|Versionen bleiben, weil sie geschützt sind} bis {day}.",
       "kept_hold": "{n} {n|Version bleibt|Versionen bleiben} wegen einer rechtlichen Sperre.",
+      "kept_other": "{n} {n|Version bleibt|Versionen bleiben}.",
       "bypass": "Auch löschen, was das Löschverbot schützt",
       "done": "Datei {name} endgültig gelöscht.",
       "running": "Die Datei {name} wird gelöscht; das endet von selbst.",
@@ -22716,6 +22717,7 @@
       "left": "{n} {n|Version ist geblieben, weil sie geschützt ist|Versionen sind geblieben, weil sie geschützt sind}.",
       "left_until": "{n} {n|Version ist geblieben, weil sie geschützt ist|Versionen sind geblieben, weil sie geschützt sind}, bis {day}.",
       "left_hold": "{n} {n|Version ist|Versionen sind} wegen einer rechtlichen Sperre geblieben.",
+      "left_other": "{n} {n|Version ist|Versionen sind} geblieben.",
       "done_part": "{n} {n|Version|Versionen} der Datei {name} {n|ist|sind} endgültig gelöscht.",
       "done_none": "Von der Datei {name} wurde nichts gelöscht.",
       "done_version": "Eine Version der Datei {name} ist endgültig gelöscht.",
@@ -23154,6 +23156,7 @@
       "object_changed": "Jemand hat diese Datei inzwischen ersetzt oder gelöscht, deshalb wurde nichts mit ihr gemacht. Prüfen Sie, was jetzt hier ist.",
       "plan_changed": "Die Versionen dieser Datei haben sich inzwischen geändert, deshalb wurde nichts gelöscht. Prüfen Sie, was jetzt verschwindet, und bestätigen Sie noch einmal.",
       "policy_readable": "Die Zugriffsregeln dieses Buckets funktionieren wieder, deshalb wurde nichts entfernt.",
+      "work_unknown": "Es ist nicht bekannt, wie dieser Vorgang ausging. Laden Sie die Seite neu und prüfen Sie, was übrig ist.",
       "cleanup_changed": "Jemand hat das Aufräumen dieses Buckets inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
       "tags_changed": "Jemand hat die Etiketten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
       "cors_changed": "Jemand hat den Zugriff von Webseiten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal."

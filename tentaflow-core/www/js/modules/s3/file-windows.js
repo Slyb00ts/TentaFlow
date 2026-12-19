@@ -1,7 +1,7 @@
 // ===== File: modules/s3/file-windows.js - link, protection and deletion of one file =====
 
 import { T, endOfDay, fmtDay, fmtWhen, isoDay } from '/js/modules/s3/format.js';
-import { reasonCode } from '/js/modules/s3/errors.js';
+import { errorText, reasonCode } from '/js/modules/s3/errors.js';
 import { restoreDays } from '/js/modules/s3/cleanup-model.js';
 import { allowedAt, guardOf } from '/js/modules/s3/rights.js';
 import { btn, cancelBtn, check, closeBtn, common, copyText, dateField, hint, input, openWindow, retype, retyped, seg, setting, spacer, text, toggle } from '/js/modules/s3/ui.js';
@@ -164,13 +164,22 @@ export function openDelete({ ctx, api, bucket, key, name, entry, onDone, onMet }
   });
 }
 
-/** How many versions stay and why: "2 wersje zostaną, bo są chronione do 18.12.2027." */
+const PROTECTED = ['retention', 'legal_hold', 'lock_unreadable'];
+
+/**
+ * How many versions stay and why: "2 wersje zostaną, bo są chronione do
+ * 18.12.2027." One that stays for another reason, such as a missing right, is
+ * counted apart, with that reason.
+ */
 function keptText(answer, tense) {
-  const n = Number(answer.keptTotal);
-  if (!n) return '';
+  const others = answer.kept.filter((k) => !PROTECTED.includes(k.reason.code));
+  const n = Number(answer.keptTotal) - others.length;
   const until = Math.max(0, ...answer.kept.map((k) => Number(k.reason.params?.until_ms || 0)));
   const hold = answer.kept.some((k) => k.reason.code === 'legal_hold');
-  return T(`purge.${tense}${hold ? '_hold' : until ? '_until' : ''}`, { n, day: until ? fmtDay(until) : '' });
+  return [
+    n > 0 && T(`purge.${tense}${hold ? '_hold' : until ? '_until' : ''}`, { n, day: until ? fmtDay(until) : '' }),
+    others.length > 0 && `${T(`purge.${tense}_other`, { n: others.length })} ${errorText(others[0])}`,
+  ].filter(Boolean).join(' ');
 }
 
 /**
@@ -225,9 +234,10 @@ export async function openPurge({ ctx, api, bucket, key, name, versionIds, onDon
       try {
         const now = await api.ask('ObjectPurgeStatus', { bucket: bucket.name, key, work: answer.work });
         if (w.open) (now.done ? finish : follow)(w, now);
-      } catch {
-        // The work may be over or still going on; the page shows what is left when the window closes.
-        closing = T('purge.unknown', { name });
+      } catch (err) {
+        // The work may be over or still going on, unless it was refused at its start;
+        // the page shows what is left when the window closes.
+        closing = reasonCode(err) === 'plan_changed' ? errorText(err) : T('purge.unknown', { name });
         if (w.open) w.content(text(closing));
       }
     }, LOOK_MS);

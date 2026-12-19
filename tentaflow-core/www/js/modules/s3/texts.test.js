@@ -36,7 +36,7 @@ test('every text the screens ask for is there, and none is left that they do not
   const asked = new Set([...src.matchAll(/'([a-z_]+(?:\.[a-z_]+)?)'/g)].map((m) => m[1]).filter((k) => texts.pl.has(k)));
   // Names put together from a value: each with every value it can have.
   const built = {
-    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'off'], purge: ['kept', 'kept_until', 'kept_hold', 'left', 'left_until', 'left_hold'],
+    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'off'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
     who: ['user', 'group', 'key', 'other', ...['user', 'group', 'key'].flatMap((t) => [`tab_${t}`, `pick_${t}`, `no_${t}`])],
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],

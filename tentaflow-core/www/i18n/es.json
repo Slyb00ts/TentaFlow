@@ -22707,6 +22707,7 @@
       "kept": "{n} {n|versión se queda porque está protegida|versiones se quedan porque están protegidas}.",
       "kept_until": "{n} {n|versión se queda porque está protegida|versiones se quedan porque están protegidas} hasta el {day}.",
       "kept_hold": "{n} {n|versión se queda|versiones se quedan} por una retención legal.",
+      "kept_other": "{n} {n|versión se queda|versiones se quedan}.",
       "bypass": "Eliminar también lo que protege la prohibición de eliminar",
       "done": "Archivo {name} eliminado para siempre.",
       "running": "El archivo {name} se está eliminando; terminará solo.",
@@ -22716,6 +22717,7 @@
       "left": "{n} {n|versión ha quedado, porque está protegida|versiones han quedado, porque están protegidas}.",
       "left_until": "{n} {n|versión ha quedado, porque está protegida|versiones han quedado, porque están protegidas} hasta el {day}.",
       "left_hold": "{n} {n|versión ha|versiones han} quedado por un bloqueo legal.",
+      "left_other": "{n} {n|versión ha|versiones han} quedado.",
       "done_part": "{n} {n|versión|versiones} del archivo {name} {n|ha desaparecido|han desaparecido} para siempre.",
       "done_none": "No se ha eliminado nada del archivo {name}.",
       "done_version": "Una versión del archivo {name} se ha eliminado para siempre.",
@@ -23154,6 +23156,7 @@
       "object_changed": "Alguien ha sustituido o eliminado este archivo mientras tanto, así que no se ha hecho nada con él. Comprueba qué hay aquí ahora.",
       "plan_changed": "Las versiones de este archivo han cambiado mientras tanto, así que no se ha eliminado nada. Comprueba qué desaparecerá ahora y confirma otra vez.",
       "policy_readable": "Las reglas de acceso de este bucket ya funcionan, así que no se ha eliminado nada.",
+      "work_unknown": "No se sabe cómo terminó este trabajo. Actualiza la página y comprueba qué queda.",
       "cleanup_changed": "Alguien ha cambiado mientras tanto la limpieza de este bucket. Revisa los cambios y guarda otra vez.",
       "tags_changed": "Alguien ha cambiado las etiquetas mientras tanto. Revisa los cambios y guarda otra vez.",
       "cors_changed": "Alguien ha cambiado el acceso desde páginas web mientras tanto. Revisa los cambios y guarda otra vez."

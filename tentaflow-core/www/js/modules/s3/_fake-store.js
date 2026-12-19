@@ -59,7 +59,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
     const all = versionsOf(b, key);
     const chosen = all.filter((v) => !versionIds.length || versionIds.includes(v.versionId));
-    const guarded = (v) => v.hold || (v.until > Date.now() && !bypassGovernance);
+    const guarded = (v) => v.foreign || v.hold || (v.until > Date.now() && !bypassGovernance);
     const kept = chosen.filter((v) => !v.marker && guarded(v));
     const go = chosen.filter((v) => !v.marker && !guarded(v));
     const markers = kept.length ? [] : chosen.filter((v) => v.marker);
@@ -70,7 +70,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
       const left = all.filter((v) => !go.includes(v) && !markers.includes(v));
       if (left.length) b.files.set(key, left); else b.files.delete(key);
     }
-    return { done: true, removed: go.length, markers: markers.length, keptTotal: kept.length, plan: now, work: null, kept: kept.map((v) => ({ versionId: v.versionId, reason: v.hold ? { code: 'legal_hold', params: {} } : { code: 'retention', params: { mode: 'GOVERNANCE', until_ms: String(v.until) } } })) };
+    return { done: true, removed: go.length, markers: markers.length, keptTotal: kept.length, plan: now, work: null, kept: kept.map((v) => ({ versionId: v.versionId, reason: v.foreign ? { code: 'access_denied', params: {} } : v.hold ? { code: 'legal_hold', params: {} } : { code: 'retention', params: { mode: 'GOVERNANCE', until_ms: String(v.until) } } })) };
   }
 
   const answers = {
@@ -178,7 +178,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
       return { ...answer, done: false, removed: 0, work: 'w1' };
     },
     s3ObjectPurgeStatusRequest({ work }) {
-      if (!works.has(work)) throw refuse('no_such_work');
+      if (store.slowPurge === 'refused') throw refuse('plan_changed');
+      if (!works.has(work)) throw refuse('work_unknown');
       return works.get(work);
     },
     s3ObjectTagsSetRequest({ bucket, key, versionId, expectedEtag, tags }) {

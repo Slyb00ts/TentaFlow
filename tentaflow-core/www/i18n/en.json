@@ -22707,6 +22707,7 @@
       "kept": "{n} {n|version stays, because it is protected|versions stay, because they are protected}.",
       "kept_until": "{n} {n|version stays, because it is protected|versions stay, because they are protected} until {day}.",
       "kept_hold": "{n} {n|version stays|versions stay}, because of a legal hold.",
+      "kept_other": "{n} {n|version stays|versions stay}.",
       "bypass": "Also delete what the ban on deletion protects",
       "done": "File {name} deleted for good.",
       "running": "File {name} is being deleted; this finishes by itself.",
@@ -22716,6 +22717,7 @@
       "left": "{n} {n|version has stayed, because it is protected|versions have stayed, because they are protected}.",
       "left_until": "{n} {n|version has stayed, because it is protected|versions have stayed, because they are protected} until {day}.",
       "left_hold": "{n} {n|version has|versions have} stayed because of a legal hold.",
+      "left_other": "{n} {n|version has|versions have} stayed.",
       "done_part": "{n} {n|version|versions} of the file {name} {n|is|are} gone for good.",
       "done_none": "Nothing of the file {name} was deleted.",
       "done_version": "One version of the file {name} is deleted for good.",
@@ -23154,6 +23156,7 @@
       "object_changed": "Somebody replaced or deleted this file in the meantime, so nothing was done to it. Check what is here now.",
       "plan_changed": "The versions of this file have changed in the meantime, so nothing was deleted. Check what will go now and confirm again.",
       "policy_readable": "The access rules of this bucket work again, so nothing was removed.",
+      "work_unknown": "It is not known how this work ended. Refresh the page and check what is left.",
       "cleanup_changed": "Somebody changed the cleanup of this bucket in the meantime. Check the changes and save again.",
       "tags_changed": "Somebody changed the labels in the meantime. Check the changes and save again.",
       "cors_changed": "Somebody changed the access from web pages in the meantime. Check the changes and save again."

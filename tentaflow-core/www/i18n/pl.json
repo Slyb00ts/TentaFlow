@@ -22707,6 +22707,7 @@
       "kept": "{n} {n|wersja zostanie, bo jest chroniona|wersje zostaną, bo są chronione|wersji zostanie, bo są chronione}.",
       "kept_until": "{n} {n|wersja zostanie, bo jest chroniona|wersje zostaną, bo są chronione|wersji zostanie, bo są chronione} do {day}.",
       "kept_hold": "{n} {n|wersja zostanie|wersje zostaną|wersji zostanie}, bo jest blokada prawna.",
+      "kept_other": "{n} {n|wersja zostanie|wersje zostaną|wersji zostanie}.",
       "bypass": "Usuń też to, co jest chronione zakazem usuwania",
       "done": "Plik {name} usunięty na stałe.",
       "running": "Usuwanie pliku {name} trwa i skończy się samo.",
@@ -22716,6 +22717,7 @@
       "left": "{n} {n|wersja została, bo jest chroniona|wersje zostały, bo są chronione|wersji zostało, bo są chronione}.",
       "left_until": "{n} {n|wersja została, bo jest chroniona|wersje zostały, bo są chronione|wersji zostało, bo są chronione} do {day}.",
       "left_hold": "{n} {n|wersja została|wersje zostały|wersji zostało}, bo jest blokada prawna.",
+      "left_other": "{n} {n|wersja została|wersje zostały|wersji zostało}.",
       "done_part": "Z pliku {name} {n|zniknęła na stałe|zniknęły na stałe|zniknęło na stałe} {n} {n|wersja|wersje|wersji}.",
       "done_none": "Z pliku {name} nic nie zostało usunięte.",
       "done_version": "Jedna wersja pliku {name} usunięta na stałe.",
@@ -23154,6 +23156,7 @@
       "object_changed": "Ktoś podmienił albo usunął ten plik w międzyczasie, więc nic z nim nie zrobiono. Sprawdź, co jest tu teraz.",
       "plan_changed": "Wersje tego pliku zmieniły się w międzyczasie, więc nic nie usunięto. Sprawdź, co zniknie teraz, i potwierdź jeszcze raz.",
       "policy_readable": "Reguły dostępu do tego bucketu już działają, więc nic nie zostało usunięte.",
+      "work_unknown": "Nie wiadomo, jak skończyła się ta praca. Odśwież stronę i sprawdź, co zostało.",
       "cleanup_changed": "Ktoś zmienił w międzyczasie sprzątanie tego bucketu. Sprawdź zmiany i zapisz jeszcze raz.",
       "tags_changed": "Ktoś zmienił etykiety w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz.",
       "cors_changed": "Ktoś zmienił dostęp ze stron WWW w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz."

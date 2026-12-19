@@ -141,6 +141,32 @@ test('B4: a long deletion for good is followed to its end, and one that was lost
   }
 });
 
+test('B4: a version that stays for want of a right is not called protected', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'held', { hold: true });
+  store.put('b', KEY, 'free');
+  store.put('b', KEY, 'current', { foreign: true });
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('purge');
+  assert.match(said(), /1 wersja zostanie, bo jest blokada prawna\. 1 wersja zostanie\. Nie masz do tego prawa/);
+});
+
+test('B4: a long deletion that the server refused at its start took nothing away, and that is said', async () => {
+  store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'one');
+  store.mark('b', KEY);
+  store.slowPurge = 'refused';
+  await openScreen({ bucket: 'b', key: KEY });
+  await click('purge');
+  await type('retype', 'wynik.txt');
+  const late = store.hold('s3ObjectPurgeStatusRequest');
+  await click('purge');
+  await late.release();
+  assert.match(said(), /więc nic nie usunięto/);
+  assert.deepEqual(toasts, []);
+});
+
 test('B5: a link and a download lead to the version on the screen', async () => {
   store.bucket('b', { versioning: 'enabled' });
   const seen = store.put('b', KEY, 'one');

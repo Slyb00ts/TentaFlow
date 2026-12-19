@@ -12,7 +12,7 @@ export const REASONS = [
   'no_such_user', 'no_such_access_key', 'no_such_node', 'object_deleted', 'nothing_to_restore', 'delete_is_permanent',
   'confirm_required', 'legal_hold', 'retention', 'lock_unreadable', 'lock_off', 'lock_stays', 'lock_needs_versions',
   'versions_off', 'archive_only', 'customer_key', 'quota_exceeded', 'too_many', 'link_too_long', 'access_changed',
-  'object_changed', 'plan_changed', 'policy_readable', 'cleanup_changed', 'tags_changed', 'cors_changed',
+  'object_changed', 'plan_changed', 'work_unknown', 'policy_readable', 'cleanup_changed', 'tags_changed', 'cors_changed',
   'settings_unreadable', 'policy_invalid', 'invalid', 'bucket_name_taken', 'bucket_name_invalid', 'bucket_not_empty',
   'bucket_state', 'refused_by_settings', 'past_project_end', 'not_in_project', 'key_inactive', 'key_changed',
   'writes_paused', 'busy', 'not_running', 'node_unreachable', 'bucket_unreachable', 'internal',
