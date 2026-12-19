@@ -100,13 +100,15 @@ export const REPLICATION_DOWN_STATES = ['mesh_failed', 'init_failed'];
  * (`__`) topics left out. A partition with no assignment at all comes with no
  * copy and no leader. A partition from a node that does not report the
  * configured count (`configuredReplicas` 0 or missing) is never short: an
- * unknown is not a shortage.
+ * unknown is not a shortage. Neither is a partition of a node whose own
+ * replication has not started (`seesOnlyItself`): it knows only its own copy.
  */
 export function shortOfCopies(perTopic) {
   const out = [];
   for (const { topic, partitions } of perTopic || []) {
     if (String(topic || '').startsWith('__')) continue;
     const short = (partitions || [])
+      .filter((p) => p.unavailableReason !== 'replication_not_started')
       .filter((p) => Number(p.configuredReplicas) > 0 && (p.replicas || []).length < Number(p.configuredReplicas))
       .map((p) => ({
         partition: Number(p.partition),
@@ -119,6 +121,15 @@ export function shortOfCopies(perTopic) {
     if (short.length) out.push({ topic, partitions: short });
   }
   return out.sort((a, b) => a.topic.localeCompare(b.topic));
+}
+
+/**
+ * Whether this node reports partitions it cannot serve because its own
+ * replication has not started (its mesh is not up): it then sees only itself
+ * and its own copies, not the other nodes.
+ */
+export function seesOnlyItself(perTopic) {
+  return (perTopic || []).some(({ partitions }) => (partitions || []).some((p) => p.unavailableReason === 'replication_not_started'));
 }
 
 /**

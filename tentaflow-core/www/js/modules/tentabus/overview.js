@@ -15,7 +15,7 @@ import { I18n } from '/js/i18n.js';
 import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, setClass } from '/js/lib/dom-patch.js';
 import { overviewTile, problemBridges, stateLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { T, fmtCount, fmtBytes, fmtSince, fmtLagSeconds, contentTypeLabel, consumerLabel } from '/js/modules/tentabus/format.js';
-import { computeAlerts, delayedGroups } from '/js/modules/tentabus/alerts.js';
+import { computeAlerts, delayedGroups, seesOnlyItself } from '/js/modules/tentabus/alerts.js';
 import { overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
 import '/js/components/tf-stat-card.js';
 import '/js/components/tf-button.js';
@@ -467,7 +467,9 @@ function paintNodes(body, nodes, replicaTopics) {
     patchHtml(host, `<div class="muted">${escapeHtml(I18n.t('common.loading'))}</div>`);
     return;
   }
-  setText(body.querySelector('[data-role="nodes-sub"]'), rows.length === 1 ? T('overview.nodes_sub_single') : T('overview.nodes_sub'));
+  // A node cut off from the others lists itself alone: it does not say the instance has one node.
+  const sub = seesOnlyItself(replicaTopics) ? 'overview.nodes_sub_cut_off' : rows.length === 1 ? 'overview.nodes_sub_single' : 'overview.nodes_sub';
+  setText(body.querySelector('[data-role="nodes-sub"]'), T(sub));
   patchKeyedList(host, rows.map((r) => ({ key: r.nodeId, html: nodeRowSkeleton(r.nodeId, r.label, r.title) })));
   rows.forEach((r, i) => {
     const row = host.children[i];

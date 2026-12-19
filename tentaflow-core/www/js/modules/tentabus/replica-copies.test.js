@@ -23,6 +23,7 @@ const { shortOfCopies, computeAlerts } = await import('./alerts.js');
 const { fillPlan, openFillCopies, runFill } = await import('./partitions.js');
 const { shortCopiesHtml } = await import('./topic-detail.js');
 const { drawOverview } = await import('./overview.js');
+const { drawReplication } = await import('./replication.js');
 const { T } = await import('./format.js');
 
 const norm = (s) => String(s).replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -377,4 +378,51 @@ test('the notice after filling the copies names the topic in a whole sentence', 
     '3 partycje topiku zlecenia-rtg dostały nowe kopie. Liczą się do potwierdzeń, gdy dogonią node prowadzący.',
   );
   assert.match(T('partitions.filled_text', { count: '1', n: 1, topic: 'orders' }), /^1 partycja topiku orders dostała nowe kopie\./);
+});
+
+test('a node whose replication has not started raises no copies alert and says it sees only itself', () => {
+  // Regression (TB-08): Serwer B with its mesh down showed every topic as short of copies
+  // and said the instance had one node, while the other node held the second copies.
+  const cut = (partition) => ({ partition, leaderNodeId: null, leaderEpoch: 0, replicas: ['B'], isr: ['B'], unavailableReason: 'replication_not_started', configuredReplicas: 2 });
+  const perTopicB = [{ topic: 'skany-rtg', partitions: [cut(0), cut(1)] }];
+  const replication = { state: 'mesh_failed', failedAttempts: 5, lastError: 'bind failed', failedSinceMs: NOW - 60_000 };
+  const nodes = [{ nodeId: 'B', label: 'Serwer B', reachable: true, isLocal: true }];
+  assert.deepEqual(shortOfCopies(perTopicB), []);
+  assert.deepEqual(computeAlerts({ replicaTopics: perTopicB, replication, nowMs: NOW }).map((a) => a.kind), ['replication-down']);
+
+  const body = document.createElement('div');
+  document.body.appendChild(body);
+  drawOverview(body, {
+    view: () => ({
+      stats: { topics: [{ topic: 'skany-rtg', msgsInPerSec: 0 }], groups: [] },
+      error: null,
+      errorKind: null,
+      topicList: [{ name: 'skany-rtg', partitions: 2 }],
+      nodes,
+      replicaTopics: perTopicB,
+      replication,
+      replicaLags: [],
+      lagSeries: new Map(),
+      instanceLabel: 'i1',
+      stale: false,
+      ratePoints: [],
+      nodesMissing: [],
+      bridges: null,
+      nowMs: NOW,
+    }),
+    go: () => {},
+  });
+  assert.equal(norm(body.querySelector('[data-role="nodes-sub"]').textContent), T('overview.nodes_sub_cut_off'));
+  assert.match(norm(body.querySelector('[data-role="alerts"]').textContent), /połączenie z innymi nodami nie wystartowało/);
+  assert.equal(body.querySelector('[data-alert^="short:"]'), null);
+  body.remove();
+
+  const tab = document.createElement('div');
+  document.body.appendChild(tab);
+  const view = { nodes, replicaTopics: perTopicB, topics: [{ name: 'skany-rtg', partitions: 2 }], failovers: [], canAdmin: true, platformAdmin: true, nowMs: NOW };
+  drawReplication(tab, { view: () => view, go: () => {} });
+  assert.equal(norm(tab.querySelector('[data-role="nodes-sub"]').textContent), T('replication.nodes_sub_cut_off'));
+  drawReplication(tab, { view: () => ({ ...view, replicaTopics: [{ topic: 'skany-rtg', partitions: [part(0, ['B'], 1), part(1, ['B'], 1)] }] }), go: () => {} });
+  assert.equal(norm(tab.querySelector('[data-role="nodes-sub"]').textContent), T('replication.nodes_sub_single'));
+  tab.remove();
 });
