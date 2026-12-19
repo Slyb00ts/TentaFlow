@@ -22617,6 +22617,7 @@
       "places": "In this bucket you have access to these places:",
       "write_only": "You can send files here, but you do not see the list of them.",
       "no_right": "You have no access to the files in this bucket. Ask its owner for it.",
+      "no_right_manage": "You have no access to the files in this bucket. You can add it for yourself in the Access tab.",
       "path": "Folder path"
     },
     "pager": {
@@ -22758,6 +22759,7 @@
       "col_where": "Where",
       "now": "Now: {level}.",
       "now_because": "Now: {level}, because {why}.",
+      "now_settings": "Can also change the settings of the bucket and who has access.",
       "not_usable": "Cannot use this storage now: there is no right in the application, or the account is off.",
       "mixed": "Now: {what}. Choose one of the levels to make it simple.",
       "gone_only_remove": "This account or key is gone. You can only remove this entry.",
@@ -22826,6 +22828,7 @@
       "deny": "forbidden",
       "none": "no access",
       "write_only": "write only",
+      "settings_only": "settings and access, but not the files",
       "listing": "only the list of files",
       "rule": "a rule of its own",
       "denied": "forbidden: {list}"
@@ -22838,7 +22841,7 @@
     },
     "ground": {
       "owner": "this is the owner of the bucket",
-      "org_admin": "administers the whole platform",
+      "org_admin": "administers the data storage",
       "acl": "the access list says so",
       "acl_group": "belongs to the group {group}",
       "acl_deny": "the access list forbids it",

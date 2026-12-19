@@ -22617,6 +22617,7 @@
       "places": "In diesem Bucket haben Sie Zugriff auf diese Stellen:",
       "write_only": "Sie können hierher Dateien senden, sehen aber ihre Liste nicht.",
       "no_right": "Sie haben keinen Zugriff auf die Dateien in diesem Bucket. Bitten Sie den Eigentümer darum.",
+      "no_right_manage": "Sie haben keinen Zugriff auf die Dateien in diesem Bucket. Im Reiter „Zugriff“ können Sie ihn sich selbst geben.",
       "path": "Ordnerpfad"
     },
     "pager": {
@@ -22758,6 +22759,7 @@
       "col_where": "Wo",
       "now": "Jetzt: {level}.",
       "now_because": "Jetzt: {level}; Grund: {why}.",
+      "now_settings": "Kann auch die Einstellungen des Buckets und den Zugriff ändern.",
       "not_usable": "Kann diesen Speicher jetzt nicht nutzen: Es fehlt das Recht in der Anwendung, oder das Konto ist ausgeschaltet.",
       "mixed": "Jetzt: {what}. Wählen Sie eine der Stufen, um es zu vereinfachen.",
       "gone_only_remove": "Dieses Konto oder diesen Schlüssel gibt es nicht mehr. Sie können diesen Eintrag nur entfernen.",
@@ -22826,6 +22828,7 @@
       "deny": "verboten",
       "none": "kein Zugriff",
       "write_only": "nur Schreiben",
+      "settings_only": "Einstellungen und Zugriff, aber keine Dateien",
       "listing": "nur die Dateiliste",
       "rule": "eigene Regel",
       "denied": "verboten: {list}"
@@ -22838,7 +22841,7 @@
     },
     "ground": {
       "owner": "Eigentümer des Buckets",
-      "org_admin": "Administration der ganzen Plattform",
+      "org_admin": "Administration des Datenspeichers",
       "acl": "Eintrag in der Zugriffsliste",
       "acl_group": "Mitglied der Gruppe {group}",
       "acl_deny": "Verbot in der Zugriffsliste",

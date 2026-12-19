@@ -106,14 +106,25 @@ export function scopeLines({ read, write }) {
   return [r ? line(T('level.read'), r) : '', w ? line(T(r ? 'action.write' : 'level.write_only'), w) : ''].filter(Boolean);
 }
 
-/** "Teraz: czytanie i zapis, bo należy do grupy Zakład Radiologii." */
+const everywhere = (right) => right?.allowed === true && !right.except?.length;
+
+/**
+ * "Teraz: czytanie i zapis, bo należy do grupy Zakład Radiologii." Who
+ * administers a bucket does not see its files by that alone, so the two are
+ * said apart unless the person has both.
+ */
 export function nowText(rights) {
   const r = byAction(rights);
-  const lines = r.settings?.allowed ? [T('level.full')] : scopeLines(r);
-  const main = [r.settings, r.write, r.read].find((x) => x?.allowed);
+  const files = scopeLines(r);
+  const runs = r.settings?.allowed === true;
+  const all = runs && everywhere(r.read) && everywhere(r.write);
+  const said = (level, reason) => { const why = groundText(reason); return T(why ? 'access.now_because' : 'access.now', { level, why }); };
+  if (all) return said(T('level.full'), r.settings.reason);
+  if (runs && !files.length) return said(T('level.settings_only'), r.settings.reason);
+  const main = [r.write, r.read].find((x) => x?.allowed);
   // Rights to some folders only have no one reason; their absence elsewhere is not one.
-  const why = main || !lines.length ? groundText((main || r.read)?.reason) : '';
-  return T(why ? 'access.now_because' : 'access.now', { level: lines.join('; ') || T('level.none'), why });
+  const now = said(files.join('; ') || T('level.none'), main || !files.length ? (main || r.read)?.reason : null);
+  return runs ? `${now} ${T('access.now_settings')}` : now;
 }
 
 /** What a reader may do in a bucket of the list: "czytanie", "czytanie, folder badania/2026". */

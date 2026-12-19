@@ -22617,6 +22617,7 @@
       "places": "W tym buckecie masz dostęp do tych miejsc:",
       "write_only": "Możesz tu wysyłać pliki, ale nie zobaczysz ich listy.",
       "no_right": "Nie masz dostępu do plików w tym buckecie. Poproś o niego właściciela.",
+      "no_right_manage": "Nie masz dostępu do plików w tym buckecie. Możesz go sobie dodać w zakładce Dostęp.",
       "path": "Ścieżka folderu"
     },
     "pager": {
@@ -22758,6 +22759,7 @@
       "col_where": "Gdzie",
       "now": "Teraz: {level}.",
       "now_because": "Teraz: {level}, bo {why}.",
+      "now_settings": "Może też zmieniać ustawienia bucketu i dostęp.",
       "not_usable": "Teraz nie może używać tego magazynu: nie ma prawa w aplikacji albo konto jest wyłączone.",
       "mixed": "Teraz: {what}. Wybierz jeden z poziomów, żeby to uprościć.",
       "gone_only_remove": "Tego konta albo klucza już nie ma. Możesz tylko usunąć ten wpis.",
@@ -22826,6 +22828,7 @@
       "deny": "zabronione",
       "none": "brak dostępu",
       "write_only": "tylko zapis",
+      "settings_only": "zmiana ustawień i dostępu, bez plików",
       "listing": "tylko lista plików",
       "rule": "własna reguła",
       "denied": "zabronione: {list}"
@@ -22838,7 +22841,7 @@
     },
     "ground": {
       "owner": "to właściciel bucketu",
-      "org_admin": "administruje całą platformą",
+      "org_admin": "administruje magazynem danych",
       "acl": "ma taki wpis na liście dostępu",
       "acl_group": "należy do grupy {group}",
       "acl_deny": "lista dostępu tego zabrania",

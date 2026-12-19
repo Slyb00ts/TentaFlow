@@ -22617,6 +22617,7 @@
       "places": "Dans ce bucket, vous avez accès à ces emplacements :",
       "write_only": "Vous pouvez envoyer des fichiers ici, mais vous n’en voyez pas la liste.",
       "no_right": "Vous n’avez pas accès aux fichiers de ce bucket. Demandez-le à son propriétaire.",
+      "no_right_manage": "Vous n’avez pas accès aux fichiers de ce bucket. Vous pouvez vous le donner dans l’onglet Accès.",
       "path": "Chemin du dossier"
     },
     "pager": {
@@ -22758,6 +22759,7 @@
       "col_where": "Où",
       "now": "Actuellement : {level}.",
       "now_because": "Actuellement : {level}, car {why}.",
+      "now_settings": "Peut aussi modifier les paramètres du bucket et les accès.",
       "not_usable": "Ne peut pas utiliser ce stockage pour l’instant : pas de droit dans l’application, ou compte désactivé.",
       "mixed": "Actuellement : {what}. Choisissez un des niveaux pour simplifier.",
       "gone_only_remove": "Ce compte ou cette clé n’existe plus. Vous pouvez seulement retirer cette entrée.",
@@ -22826,6 +22828,7 @@
       "deny": "interdit",
       "none": "aucun accès",
       "write_only": "écriture seule",
+      "settings_only": "paramètres et accès, mais pas les fichiers",
       "listing": "seulement la liste des fichiers",
       "rule": "règle particulière",
       "denied": "interdit : {list}"
@@ -22838,7 +22841,7 @@
     },
     "ground": {
       "owner": "c’est le propriétaire du bucket",
-      "org_admin": "administre toute la plateforme",
+      "org_admin": "administre le stockage de données",
       "acl": "la liste d’accès le prévoit",
       "acl_group": "appartient au groupe {group}",
       "acl_deny": "la liste d’accès l’interdit",

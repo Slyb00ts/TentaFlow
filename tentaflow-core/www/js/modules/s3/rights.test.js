@@ -60,6 +60,15 @@ test('rights read as the sentence of the window and the column of the list', () 
   assert.equal(R.placeText({ read: right('read', false, { folders: ['gold/'] }), write: right('write', false) }), 'czytanie, folder gold');
 });
 
+test('who administers the store is not said to have the files too', () => {
+  const runs = right('settings', true, { reason: { code: 'org_admin', params: {} } });
+  const mine = { reason: { code: 'acl', params: { via: 'own' } } };
+  assert.equal(R.nowText([right('read', false), right('write', false), runs]), 'Teraz: zmiana ustawień i dostępu, bez plików, bo administruje magazynem danych.');
+  assert.equal(R.nowText([right('read', true, mine), right('write', false), runs]), 'Teraz: czytanie, bo ma taki wpis na liście dostępu. Może też zmieniać ustawienia bucketu i dostęp.');
+  assert.equal(R.nowText([right('read', true, mine), right('write', true, mine), right('settings', true, mine)]), 'Teraz: pełne prawa, bo ma taki wpis na liście dostępu.');
+  assert.match(R.nowText([right('read', true, { ...mine, except: ['tajne/'] }), right('write', true, mine), runs]), /^Teraz: czytanie, oprócz folderu tajne; zapis, bo/);
+});
+
 test('what is read in one place and written in another is said as two things, each with its whole way and what is left out of it', () => {
   const read = right('read', true, { except: ['tajne/'] });
   const write = right('write', false, { folders: ['badania/2026/'] });

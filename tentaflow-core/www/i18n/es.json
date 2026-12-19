@@ -22617,6 +22617,7 @@
       "places": "En este bucket tienes acceso a estos lugares:",
       "write_only": "Puedes enviar archivos aquí, pero no ves su lista.",
       "no_right": "No tienes acceso a los archivos de este bucket. Pídeselo a su propietario.",
+      "no_right_manage": "No tienes acceso a los archivos de este bucket. Puedes dártelo en la pestaña Acceso.",
       "path": "Ruta de la carpeta"
     },
     "pager": {
@@ -22758,6 +22759,7 @@
       "col_where": "Dónde",
       "now": "Ahora: {level}.",
       "now_because": "Ahora: {level}, porque {why}.",
+      "now_settings": "También puede cambiar los ajustes del bucket y el acceso.",
       "not_usable": "Ahora no puede usar este almacén: no tiene permiso en la aplicación o la cuenta está desactivada.",
       "mixed": "Ahora: {what}. Elige uno de los niveles para simplificarlo.",
       "gone_only_remove": "Esta cuenta o clave ya no existe. Solo puedes eliminar esta entrada.",
@@ -22826,6 +22828,7 @@
       "deny": "prohibido",
       "none": "sin acceso",
       "write_only": "solo escritura",
+      "settings_only": "ajustes y acceso, pero no los archivos",
       "listing": "solo la lista de archivos",
       "rule": "regla propia",
       "denied": "prohibido: {list}"
@@ -22838,7 +22841,7 @@
     },
     "ground": {
       "owner": "es el propietario del bucket",
-      "org_admin": "administra toda la plataforma",
+      "org_admin": "administra el almacén de datos",
       "acl": "así figura en la lista de acceso",
       "acl_group": "pertenece al grupo {group}",
       "acl_deny": "la lista de acceso lo prohíbe",

@@ -60,7 +60,7 @@ export function filesSection(ctx, view, first, page) {
   function drawPlaces() {
     const places = placesOf(bucket.rights.read);
     if (places.length === 1 && !prefix && places[0].endsWith('/')) { ctx.go({ bucket: bucket.name, prefix: places[0] }, { replace: true }); return; }
-    ctx.draw('places', () => `<div class="s3p-bar">${text(places.length ? T('files.places') : T(canSend() ? 'files.write_only' : 'files.no_right'))}<span class="s3p-space"></span>${canSend() ? sendButton() : ''}</div>${canSend() ? picker() : ''}<div class="s3p-sends" data-role="sends"></div>${places.length ? columns() : ''}`);
+    ctx.draw('places', () => `<div class="s3p-bar">${text(places.length ? T('files.places') : T(canSend() ? 'files.write_only' : bucket.manage ? 'files.no_right_manage' : 'files.no_right'))}<span class="s3p-space"></span>${canSend() ? sendButton() : ''}</div>${canSend() ? picker() : ''}<div class="s3p-sends" data-role="sends"></div>${places.length ? columns() : ''}`);
     if (places.length) setRowsIfChanged(at('files'), places.map((p) => (p.endsWith('/') ? folderRow(p, p.slice(0, -1)) : { name: `<div class="s3p-file">${ico(fileIcon(p))}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, key: p }))}">${esc(p)}</a></div>`, size: '', time: '' })));
     wire();
   }
