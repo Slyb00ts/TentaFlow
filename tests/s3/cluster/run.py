@@ -15,7 +15,8 @@ stage proves, against real processes and real connections:
               address, entry node) and the audit on the home node
   console     the console of one node works on a bucket another one keeps:
               files, links, settings, who may use it, rights and keys; the
-              home decides and audits
+              home decides and audits, and refuses what was decided on another
+              state of the file
   broken      the client gone, the entry node killed or the home node killed
               in the middle of a body: never a visible half object, never a
               short download that looks complete
@@ -47,6 +48,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -379,9 +381,17 @@ def console(cl):
     # deleted for good.
     key, data = "konsola/wynik badania.pdf", blob(3 * MB, 21)
 
-    def link(via, operation):
+    def link(via, operation, **conditions):
         return ask(via, "ObjectPresignRequest", key=key, operation=operation, version_id=None, upload_id=None,
-                   part_numbers=[], content_type=None, download_name=None, ttl_secs=600, origin=None)["links"][0]
+                   part_numbers=[], content_type=None, download_name=None, ttl_secs=600, origin=None,
+                   **conditions)["links"][0]
+
+    def too_late(condition):
+        try:
+            follow(condition, b"late")
+        except urllib.error.HTTPError as e:
+            return e.code == 412
+        return False
     follow(link(a, "upload"), data)
     check(follow(link(c, "download")) == data, "the file differs")
     ask(a, "ObjectTagsSetRequest", key=key, version_id=None, tags=[{"name": "stan", "value": "nowy"}])
@@ -392,12 +402,42 @@ def console(cl):
     check(not listed(a) and listed(a, "latest")[key]["deleted"], "a deleted file")
     ask(a, "ObjectRestoreRequest", key=key, version_id=None)
     check(follow(link(a, "download")) == data, "the file brought back differs")
-    text = refused(lambda: ask(a, "ObjectPurgeRequest", key=key, version_ids=[], bypass_governance=False,
-                               dry_run=False, confirm="wynik"))
+
+    def purge(via, confirm, **fields):
+        return ask(via, "ObjectPurgeRequest", key=key, version_ids=[], bypass_governance=False,
+                   dry_run=confirm is None, confirm=confirm or "", **fields)
+    text = refused(lambda: purge(a, "wynik"))
     check("confirm_required" in text, text)
-    r = ask(a, "ObjectPurgeRequest", key=key, version_ids=[], bypass_governance=False, dry_run=False,
-            confirm="wynik badania.pdf")
-    check(r["removed"] >= 1 and not r["kept"] and not listed(c, "latest"), f"deleted for good: {r}")
+
+    # Two people at two nodes: what one decided on does not fall on what the
+    # other has made of it since.
+    seen, plan = listed(a)[key], purge(a, None)["plan"]
+    check(too_late(link(c, "upload", only_new=True)), "a link for a new file replaced one")
+    replace = [link(via, "upload", expected_etag=seen["etag"]) for via in (a, c)]
+    follow(replace[1], data[::-1])
+    check(too_late(replace[0]), "a link replaced a file nobody had seen")
+    r = ask(a, "ObjectDeleteRequest", keys=[key], permanent=False,
+            expected=[{"key": key, "version_id": seen["version_id"], "etag": seen["etag"]}])["results"]
+    check(r[0]["error"]["code"] == "object_changed", f"delete of a replaced file: {r}")
+    text = refused(lambda: ask(a, "ObjectTagsSetRequest", key=key, version_id=None, tags=[],
+                               expected_etag=seen["etag"]))
+    check("object_changed" in text, text)
+    text = refused(lambda: purge(a, "wynik badania.pdf", plan=plan))
+    check("plan_changed" in text, text)
+    check(listed(b)[key]["by_name"], "nobody wrote the file")
+    text = refused(lambda: ask(a, "ObjectPurgeStatusRequest", key=key, work="w"))
+    check("work_unknown" in text, text)
+    old = ask(a, "BucketConfigGetRequest")["config"]["cleanup_revision"]
+    ask(c, "BucketCleanupSetRequest", rules=[{**rule, "noncurrent_days": 60}], revision=old)
+    text = refused(lambda: ask(a, "BucketCleanupSetRequest", rules=[], revision=old))
+    check("cleanup_changed" in text, text)
+    text = refused(lambda: ask(a, "BucketPolicySetRequest", policy=None, only_if_unreadable=True))
+    check("policy_readable" in text, text)
+
+    told = purge(c, None)
+    r = purge(a, "wynik badania.pdf", plan=told["plan"])
+    check(r["removed"] == told["removed"] == 2 and not r["kept"] and not listed(c, "latest"),
+          f"deleted for good: {r}")
     sql = "SELECT action FROM audit_log WHERE action LIKE 's3.object.purge%' ORDER BY id"
     check([x for x, in b.query(sql)] == ["s3.object.purge", "s3.object.purge_done"], f"audit of b: {b.query(sql)}")
     check(not a.query(sql), "the entry audited a deletion of the home")
@@ -423,6 +463,10 @@ def console(cl):
     wait_for("the new key reads", lambda: reader.call("GET", "/on-b/list/0")[0] == 200, 60)
     took = time.time() - began
     check(reader.call("PUT", "/on-b/list/0", b"x")[0] == 403, "a reader's key writes")
+    # When it was last used, only the nodes it was used on know.
+    r = c.s3("KeyRightsRequest", {"instance_id": cl.inst, "access_key_ids": [k["key"]["access_key_id"]]})
+    used = r["keys"][0]["last_used_at_ms"]
+    check(used and used >= began * 1000 - 1000, f"last use of the key: {r}")
 
     # A space on the chosen node, and that node's certificate.
     r = a.s3("SpaceCreateRequest", {"instance_id": cl.inst, "spec": {
@@ -430,6 +474,19 @@ def console(cl):
         "owner_access_key_id": cl.key[0], "node_id": c.node_id, "object_lock": True,
         "default_retention": {"mode": "GOVERNANCE", "days": 1, "years": None}}})["bucket"]
     check(r["home_node"] == c.node_id and r["object_lock"], f"the space: {r}")
+
+    # The lists tell what only the home of a bucket knows.
+    r = a.s3("BucketListRequest", {"instance_id": cl.inst})
+    shown = {x["name"]: x for x in r["buckets"]}
+    check(not r["away"] and all(x["bytes"] is not None and x["used"] for x in shown.values()), f"buckets: {r}")
+    check(shown["on-b"]["bytes"] > 0 and shown["space-on-c"]["template"] == "other", f"buckets: {shown}")
+    r = a.s3("SharedBucketListRequest", {"instance_id": cl.inst})["buckets"]
+    r = next(x for x in r if x["name"] == "on-b")
+    check(r["admin"]["used"]["bytes"] == shown["on-b"]["used"]["bytes"], f"shared, to an administrator: {r}")
+    r = a.s3("HostListRequest", {"instance_id": cl.inst})["hosts"]
+    check(len(r) == 3 and all(h["free_bytes"] for h in r), f"free space: {r}")
+    r = c.s3("SubjectFindRequest", {"instance_id": cl.inst, "text": "adm"})["subjects"]
+    check(me in {s["subject_id"] for s in r}, f"found: {r}")
     shown = {n.name: a.s3("CertificateGetRequest", {"instance_id": cl.inst, "node_id": n.node_id})
              for n in cl.nodes}
     check(all(shown[n.name]["node_id"] == n.node_id for n in cl.nodes), f"certificates: {shown}")
@@ -547,6 +604,10 @@ def home_killed(cl):
         check("node_unreachable" in text and b.node_id in text, f"{variant} on a dead node: {text}")
     r = a.s3("SharedBucketListRequest", {"instance_id": cl.inst})
     check([n["node_id"] for n in r["away"]] == [b.node_id], f"shared buckets without b: {r}")
+    r = a.s3("BucketListRequest", {"instance_id": cl.inst})
+    shown = {x["name"]: x for x in r["buckets"]}
+    check([n["node_id"] for n in r["away"]] == [b.node_id] and shown["on-b"]["bytes"] is None
+          and shown["on-a"]["bytes"] is not None, f"buckets without b: {r}")
     status, _, _ = s3.call("GET", "/on-a")
     check(status == 200, f"a bucket of a while b is down: {status}")
     b.start()
