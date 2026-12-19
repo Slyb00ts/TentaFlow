@@ -12789,6 +12789,7 @@
       "not_enough_replicas": "Trop peu de copies synchronisées pour confirmer l’écriture comme l’exige le topic.",
       "ack_timeout": "Les copies n’ont pas confirmé l’écriture à temps - les messages sont déjà stockés sur le node principal.",
       "partition_unavailable": "La partition est temporairement indisponible.",
+      "replication_not_started": "Le topic ne peut pas être créé maintenant, car la réplication sur ce node ne fonctionne pas encore : le node ne s’est pas connecté aux autres nodes. Réessayez dans un instant. Si cela se reproduit, vérifiez la connexion entre les nodes.",
       "not_a_replica": "Ce nœud n'est pas une réplique de cette partition.",
       "replication_disabled": "La réplication n'est pas activée pour ce nœud/sujet.",
       "field_not_allowed": "Le message contient des champs que la politique de champs du sujet n'autorise pas.",

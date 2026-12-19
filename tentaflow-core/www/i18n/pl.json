@@ -12789,6 +12789,7 @@
       "not_enough_replicas": "Za mało zgodnych kopii, aby potwierdzić zapis zgodnie z ustawieniem topiku.",
       "ack_timeout": "Kopie nie potwierdziły zapisu w czasie - wiadomości są już zapisane na nodzie prowadzącym.",
       "partition_unavailable": "Partycja jest tymczasowo niedostępna.",
+      "replication_not_started": "Topiku nie można teraz utworzyć, bo replikacja na tym nodzie jeszcze nie działa: node nie połączył się z pozostałymi nodami. Spróbuj ponownie za chwilę. Jeśli to się powtarza, sprawdź połączenie między nodami.",
       "not_a_replica": "Ten node nie jest repliką tej partycji.",
       "replication_disabled": "Replikacja nie jest włączona dla tego noda/topiku.",
       "field_not_allowed": "Wiadomość zawiera pola niedozwolone przez zasady ukrywania danych topiku.",

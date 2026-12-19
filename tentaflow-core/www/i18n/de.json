@@ -12789,6 +12789,7 @@
       "not_enough_replicas": "Zu wenige synchrone Kopien, um das Schreiben wie vom Topic verlangt zu bestätigen.",
       "ack_timeout": "Die Kopien haben das Schreiben nicht rechtzeitig bestätigt - die Nachrichten sind bereits auf dem führenden Node gespeichert.",
       "partition_unavailable": "Die Partition ist vorübergehend nicht verfügbar.",
+      "replication_not_started": "Das Topic kann jetzt nicht erstellt werden, weil die Replikation auf diesem Node noch nicht läuft: Der Node hat sich nicht mit den anderen Nodes verbunden. Versuchen Sie es gleich noch einmal. Wenn es wieder passiert, prüfen Sie die Verbindung zwischen den Nodes.",
       "not_a_replica": "Dieser Knoten ist keine Replik dieser Partition.",
       "replication_disabled": "Die Replikation ist für diesen Knoten/dieses Topic nicht aktiviert.",
       "field_not_allowed": "Die Nachricht enthält Felder, die die Feldrichtlinie des Themas nicht zulässt.",

@@ -213,6 +213,11 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
           if (hintText !== 'tentabus.errors.not_leader_hint') return `${translated} ${hintText}`;
         }
       }
+      // A topic is not created while replication on this node has not started (its mesh did not come up).
+      if (code === 'partition_unavailable' && /replication on this node has not started/.test(message)) {
+        const waiting = translate('errors.replication_not_started');
+        if (waiting !== 'tentabus.errors.replication_not_started') return waiting;
+      }
       // A change of copies names the node whose version stops it.
       const outdated = code === 'replica_add_node_outdated' && /'([^']+)' holds a copy/.exec(message);
       if (outdated) return `${translated} ${translate('errors.replica_add_node_outdated_hint', { node: nodeName(outdated[1]) })}`;
