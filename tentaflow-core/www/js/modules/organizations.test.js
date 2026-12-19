@@ -209,5 +209,6 @@ test('a number that may be too low is never shown as exact', () => {
 test('a refusal is told in plain words', () => {
   assert.match(M.errorText(new Error("organizations.still_writing: 'serwer-b' has not stopped writing yet")), /^Nie wszystkie serwery przestały zapisywać/);
   assert.equal(M.errorText(new Error('organizations.name_taken: there is an organization of that name')), 'Jest już organizacja o tej nazwie.');
+  assert.equal(M.errorText(new Error('protocol error Conflict: organizations.name_taken: there is an organization of that name')), 'Jest już organizacja o tej nazwie.');
   assert.equal(M.errorText(new Error('request timed out')), 'request timed out');
 });

@@ -180,9 +180,12 @@ export function requestedText({ requestedBy, requestedAtMs }) {
 
 const ERRORS = ['not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting'];
 
-/** A refusal in plain words: the server starts its message with `organizations.<code>`. */
+/**
+ * A refusal in plain words: the server starts its message with
+ * `organizations.<code>`, and the client puts `protocol error <Code>: ` before it.
+ */
 export function errorText(err) {
   const message = String(err?.message || err || '');
-  const code = /^organizations\.([a-z_]+)/.exec(message)?.[1];
+  const code = /(?:^|: )organizations\.([a-z_]+)/.exec(message)?.[1];
   return ERRORS.includes(code) ? O(`errors.${code}`) : message;
 }
