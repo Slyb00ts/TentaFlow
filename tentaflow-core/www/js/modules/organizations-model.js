@@ -60,9 +60,9 @@ export function heldText(data) {
   return parts.length ? parts.join(', ') : O('held.nothing');
 }
 
-/** What the numbers of a row lack: the servers that did not answer. Empty when every one did. */
-export function unansweredText(org) {
-  const names = org.unanswered || [];
+/** What the numbers of the list lack: the servers that did not answer. Empty when every one did. */
+export function unansweredText(orgs) {
+  const names = [...new Set(orgs.flatMap((org) => org.unanswered || []))];
   return names.length ? O('held.unanswered', { n: names.length, names: names.join(', ') }) : '';
 }
 

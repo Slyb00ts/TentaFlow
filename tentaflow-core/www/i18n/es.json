@@ -15862,7 +15862,7 @@
         "journal_rows": "{count} {n|entrada|entradas|entradas} del registro de mensajes",
         "statistics_rows": "{count} {n|fila|filas|filas} de estadísticas",
         "rows": "{count} {n|fila|filas|filas}",
-        "unanswered": "Sin datos {n|del servidor|de los servidores|de los servidores} {names}: {n|está apagado o no responde|están apagados o no responden|están apagados o no responden}"
+        "unanswered": "Sin datos {n|del servidor|de los servidores|de los servidores} {names}: {n|está apagado o no responde|están apagados o no responden|están apagados o no responden}. Los topics y los datos de la tabla no incluyen lo que {n|guarda|guardan|guardan}."
       },
       "progress": {
         "title": "Eliminación de la organización {name}",

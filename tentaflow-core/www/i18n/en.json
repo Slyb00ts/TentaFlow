@@ -15862,7 +15862,7 @@
         "journal_rows": "{count} journal {n|entry|entries|entries}",
         "statistics_rows": "{count} statistics {n|row|rows|rows}",
         "rows": "{count} {n|row|rows|rows}",
-        "unanswered": "No data from {n|server|servers|servers} {names}: {n|it is off or does not answer|they are off or do not answer|they are off or do not answer}"
+        "unanswered": "No data from {n|server|servers|servers} {names}: {n|it is off or does not answer|they are off or do not answer|they are off or do not answer}. The topics and data in the table leave out what {n|it holds|they hold|they hold}."
       },
       "progress": {
         "title": "Deletion of organization {name}",

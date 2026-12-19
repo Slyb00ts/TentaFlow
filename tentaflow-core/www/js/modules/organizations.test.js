@@ -81,7 +81,13 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   const rows = cells(table(root, 'current'));
   assert.equal(rows.length, 3);
   assert.match(rows[0], /TentaFlow.*Domyślna · Utworzona 01\.12\.2026/);
-  assert.match(rows[1], /331 MB ?Brak danych z serwera serwer-b: jest wyłączony albo nie odpowiada.*Aktywna/);
+  assert.match(rows[1], /331 MB.*Aktywna/);
+  // Regression (TB-08 S3): said once above the list, not in a narrow column of every row.
+  assert.doesNotMatch(rows[1], /Brak danych/);
+  assert.equal(
+    norm(root.querySelector('[data-role="unanswered"] tf-alert').getAttribute('message')),
+    'Brak danych z serwera serwer-b: jest wyłączony albo nie odpowiada. Topiki i dane w tabeli nie obejmują tego, co jest na nim.',
+  );
   assert.match(rows[2], /Usuwanie: czeka na serwer serwer-b/);
   assert.deepEqual(cells(table(root, 'deleted')).map((r) => /Stara.*Usunięta/.test(r)), [true]);
   const [locked, remove, progress] = buttonsOf(table(root, 'current'));
@@ -107,6 +113,7 @@ test('a user who is not the administrator of the platform sees only that, also w
 test('the button that adds one shows once the list is there', async () => {
   const root = await open({}, { iamOrganizationsOverviewRequest: { orgs: [org('org-default', 'TentaFlow', { isDefault: true })] } });
   assert.equal(root.querySelector('[data-role="actions"]').hidden, false);
+  assert.equal(root.querySelector('[data-role="unanswered"]').hidden, true, 'every server answered');
 });
 
 test('deleting names the organization by its id and waits for the answer of the servers and for the retyped name', async () => {

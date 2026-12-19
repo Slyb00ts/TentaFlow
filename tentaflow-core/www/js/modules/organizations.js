@@ -138,7 +138,7 @@ function listRow(org) {
     name: `${title(org.name)}${sub(sublineOf(org))}`,
     members: Number(org.members),
     topics: fmtCount(Number(org.topics)),
-    bytes: `${escapeHtml(fmtBytes(Number(org.bytes)))}${sub(unansweredText(org))}`,
+    bytes: fmtBytes(Number(org.bytes)),
     nodes: escapeHtml(org.nodes.join(', ') || '-'),
     state: chip(stateOf(org.deletion)),
     _org: org,
@@ -173,12 +173,13 @@ function listActions(onDelete) {
 
 function listHtml() {
   return `
+    <div data-role="unanswered" hidden></div>
     <div class="section-card">
       <tf-table data-role="current">
         <tf-column key="name" label="${escapeAttr(O('col_org'))}" renderer="html" fill></tf-column>
         <tf-column key="members" label="${escapeAttr(O('col_users'))}" renderer="num" hide-below="900"></tf-column>
         <tf-column key="topics" label="${escapeAttr(O('col_topics'))}" renderer="num"></tf-column>
-        <tf-column key="bytes" label="${escapeAttr(O('col_data'))}" renderer="html" align="num"></tf-column>
+        <tf-column key="bytes" label="${escapeAttr(O('col_data'))}" align="num"></tf-column>
         <tf-column key="nodes" label="${escapeAttr(O('col_nodes'))}" renderer="html" hide-below="900"></tf-column>
         <tf-column key="state" label="${escapeAttr(O('col_state'))}" renderer="html"></tf-column>
       </tf-table>
@@ -205,6 +206,10 @@ function mountList(root) {
         }
       }
       const { current, deleted } = splitOrganizations(orgs);
+      const unanswered = unansweredText(orgs);
+      const note = body.querySelector('[data-role="unanswered"]');
+      note.hidden = !unanswered;
+      patchHtml(note, unanswered ? `<tf-alert tone="warning" message="${escapeAttr(unanswered)}"></tf-alert>` : '');
       setRowsIfChanged(body.querySelector('[data-role="current"]'), current.map(listRow));
       setRowsIfChanged(body.querySelector('[data-role="deleted"]'), deleted.map(listRow));
       body.querySelector('[data-role="deleted-card"]').hidden = deleted.length === 0;

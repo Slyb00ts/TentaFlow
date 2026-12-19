@@ -15862,7 +15862,7 @@
         "journal_rows": "{count} {n|wpis|wpisy|wpisów} dziennika",
         "statistics_rows": "{count} {n|wiersz|wiersze|wierszy} statystyk",
         "rows": "{count} {n|wiersz|wiersze|wierszy}",
-        "unanswered": "Brak danych z {n|serwera|serwerów|serwerów} {names}: {n|jest wyłączony albo nie odpowiada|są wyłączone albo nie odpowiadają|są wyłączone albo nie odpowiadają}"
+        "unanswered": "Brak danych z {n|serwera|serwerów|serwerów} {names}: {n|jest wyłączony albo nie odpowiada|są wyłączone albo nie odpowiadają|są wyłączone albo nie odpowiadają}. Topiki i dane w tabeli nie obejmują tego, co {n|jest na nim|jest na nich|jest na nich}."
       },
       "progress": {
         "title": "Usuwanie organizacji {name}",

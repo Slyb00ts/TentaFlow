@@ -15862,7 +15862,7 @@
         "journal_rows": "{count} {n|Journaleintrag|Journaleinträge|Journaleinträge}",
         "statistics_rows": "{count} {n|Statistikzeile|Statistikzeilen|Statistikzeilen}",
         "rows": "{count} {n|Zeile|Zeilen|Zeilen}",
-        "unanswered": "Keine Daten von {n|Server|Servern|Servern} {names}: {n|er ist ausgeschaltet oder antwortet nicht|sie sind ausgeschaltet oder antworten nicht|sie sind ausgeschaltet oder antworten nicht}"
+        "unanswered": "Keine Daten von {n|Server|Servern|Servern} {names}: {n|er ist ausgeschaltet oder antwortet nicht|sie sind ausgeschaltet oder antworten nicht|sie sind ausgeschaltet oder antworten nicht}. Topics und Daten in der Tabelle enthalten nicht, was auf {n|ihm|ihnen|ihnen} liegt."
       },
       "progress": {
         "title": "Löschung der Organisation {name}",
