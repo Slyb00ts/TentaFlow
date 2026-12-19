@@ -525,7 +525,8 @@ fn about<T>(
 }
 
 /// What a person or key may do with the files of a bucket; `None` when it is
-/// gone by now.
+/// gone by now, or when its settings do not read: nobody may use it then, and
+/// the lists still tell of the other buckets of its node.
 fn read_and_write(
     ctx: &HandlerContext,
     run: &app::Running,
@@ -533,10 +534,20 @@ fn read_and_write(
     row: &repo::DbS3Bucket,
     who: &Who,
 ) -> Result<Option<(S3Right, S3Right)>, ProtocolError> {
-    about(row, async {
+    let told = about(row, async {
         let a = Asked::new(ctx, run, instance_id, row, who).await?;
         Ok((a.read().await?, a.write().await?))
-    })
+    });
+    match told {
+        Err(e)
+            if e.reason
+                .as_ref()
+                .is_some_and(|r| r.code == "settings_unreadable") =>
+        {
+            Ok(None)
+        }
+        told => told,
+    }
 }
 
 /// The answers of every node that keeps buckets of the instance: `here` for

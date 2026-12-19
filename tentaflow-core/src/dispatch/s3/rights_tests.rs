@@ -584,6 +584,52 @@ async fn the_rights_of_a_key_in_every_bucket() {
     assert_eq!(why(ask(&other)), "role");
 }
 
+/// Nobody may use a bucket whose settings no longer read. The lists of a
+/// person and of a key leave it out and still tell of the other buckets of
+/// its node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bucket_whose_settings_do_not_read_leaves_the_others_listed() {
+    let l = Live::start("unreadable");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    for name in ["broken", "intact"] {
+        l.bucket(name, &owner, false).await;
+        l.acl(name, ("user", &reader), "read", "allow");
+    }
+    let (key, _) = l.key(&owner);
+    let key_buckets = || {
+        let asked = l.ask(
+            &owner,
+            S3Payload::KeyRightsRequest {
+                instance_id: l.inst.clone(),
+                access_key_ids: vec![key.clone()],
+            },
+        );
+        let S3Payload::KeyRightsResponse { keys, .. } = asked.unwrap() else {
+            panic!()
+        };
+        keys[0]
+            .buckets
+            .iter()
+            .map(|b| b.bucket.clone())
+            .collect::<Vec<_>>()
+    };
+    let shared = |user: &str| {
+        l.shared(user)
+            .into_iter()
+            .map(|b| b.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shared(&reader), ["broken", "intact"]);
+    assert_eq!(key_buckets(), ["broken", "intact"]);
+
+    l.in_bucket("broken", "UPDATE bucket_config SET policy = '{broken'")
+        .await;
+    assert_eq!(shared(&reader), ["intact"]);
+    assert_eq!(shared(&owner), ["intact"]);
+    assert_eq!(key_buckets(), ["intact"]);
+}
+
 /// A reader may know how to connect and which certificate to trust, and
 /// nothing else of the node; the file's private key stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
