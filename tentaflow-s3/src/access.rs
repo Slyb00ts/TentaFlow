@@ -597,12 +597,10 @@ fn list_prefix(op: &str, query: Option<&str>) -> Option<String> {
     ) {
         return None;
     }
-    let found = query
-        .unwrap_or("")
-        .split('&')
-        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
-        .find(|(k, _)| *k == "prefix")
-        .map(|(_, v)| percent_decode(v));
+    // The name decoded as well, as s3s reads it (audit N3).
+    let found = query_pairs(query)
+        .find(|(k, _)| k == "prefix")
+        .map(|(_, v)| v);
     Some(found.unwrap_or_default())
 }
 
@@ -776,5 +774,25 @@ mod tests {
         assert_eq!(k("2001:db8:1:2::1"), k("2001:db8:1:2:ffff:1:2:3"));
         assert_ne!(k("2001:db8:1:2::1"), k("2001:db8:1:3::1"));
         assert_eq!(k("::ffff:192.0.2.7"), "anon:192.0.2.7");
+    }
+
+    /// Audit N3: the prefix of a listing is the one s3s lists, also when its
+    /// name is encoded: `+` is a space, `%2B` a plus. The conditions of a
+    /// policy see the same.
+    #[test]
+    fn the_prefix_of_a_listing_is_read_as_s3s_reads_it() {
+        for (query, prefix) in [
+            ("prefix=a%2Fb+c", "a/b c"),
+            ("pre%66ix=a%2Fb+c", "a/b c"),
+            ("list-type=2&%70refix=x%2By", "x+y"),
+            ("prefixes=x", ""),
+            ("", ""),
+        ] {
+            let listed = list_prefix("ListObjectsV2", Some(query));
+            assert_eq!(listed.as_deref(), Some(prefix), "{query}");
+            let facts = request_facts("ListObjectsV2", &http::HeaderMap::new(), Some(query));
+            assert_eq!(facts.prefix.as_deref().unwrap_or(""), prefix, "{query}");
+        }
+        assert_eq!(list_prefix("GetObject", Some("prefix=a")), None);
     }
 }
