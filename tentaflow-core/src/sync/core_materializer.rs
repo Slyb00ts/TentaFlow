@@ -13135,16 +13135,18 @@ mod model_alias_tests {
             .into_iter()
             .find(|row| row.alias == "rag-embeddings")
             .expect("seeded platform alias");
+        // No further ahead than it takes: the clock every operation moves is
+        // the one of the whole process, other tests included.
+        let later = crate::sync::runtime::core_hlc_now().wall_time_ms + 1_000;
 
         assert_eq!(
-            apply_core_operation(&db, &upsert("rag-embeddings", "embed-model", i64::MAX / 2))
-                .unwrap(),
+            apply_core_operation(&db, &upsert("rag-embeddings", "embed-model", later)).unwrap(),
             1
         );
         assert_eq!(target_of(&db, "rag-embeddings").as_deref(), Some("embed-model"));
 
         assert_eq!(
-            apply_core_operation(&db, &delete("rag-embeddings", i64::MAX / 2 + 1)).unwrap(),
+            apply_core_operation(&db, &delete("rag-embeddings", later + 1)).unwrap(),
             0
         );
         assert!(target_of(&db, "rag-embeddings").is_some());
