@@ -15784,6 +15784,7 @@
       "subtitle": "Każda organizacja ma własne topiki, mostki, odbiorców i dziennik. Tę stronę widzi tylko administrator platformy.",
       "load_error": "Nie udało się wczytać organizacji",
       "refresh_error": "Nie udało się odświeżyć - widzisz ostatnie wczytane dane.",
+      "denied": "Tę stronę widzi tylko administrator platformy. Jeśli potrzebujesz zmiany w organizacjach, poproś go o nią.",
       "deleted_title": "Usunięte",
       "col_org": "Organizacja",
       "col_users": "Użytkownicy",

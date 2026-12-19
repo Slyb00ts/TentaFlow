@@ -15784,6 +15784,7 @@
       "subtitle": "Cada organización tiene sus propios tópicos, puentes, consumidores y registro de mensajes. Solo el administrador de la plataforma ve esta página.",
       "load_error": "No se pudieron cargar las organizaciones",
       "refresh_error": "No se pudo actualizar: ves los últimos datos cargados.",
+      "denied": "Solo el administrador de la plataforma ve esta página. Si necesita un cambio en una organización, pídaselo.",
       "deleted_title": "Eliminadas",
       "col_org": "Organización",
       "col_users": "Usuarios",

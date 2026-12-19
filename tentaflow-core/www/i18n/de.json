@@ -15784,6 +15784,7 @@
       "subtitle": "Jede Organisation hat eigene Topics, Brücken, Empfänger und ein eigenes Journal. Diese Seite sieht nur der Plattform-Administrator.",
       "load_error": "Organisationen konnten nicht geladen werden",
       "refresh_error": "Aktualisierung fehlgeschlagen - Sie sehen die zuletzt geladenen Daten.",
+      "denied": "Diese Seite sieht nur der Plattform-Administrator. Wenn Sie eine Änderung an einer Organisation brauchen, bitten Sie ihn darum.",
       "deleted_title": "Gelöscht",
       "col_org": "Organisation",
       "col_users": "Benutzer",

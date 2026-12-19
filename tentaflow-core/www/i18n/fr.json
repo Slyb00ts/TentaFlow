@@ -15784,6 +15784,7 @@
       "subtitle": "Chaque organisation a ses propres topics, ponts, consommateurs et journal. Seul l’administrateur de la plateforme voit cette page.",
       "load_error": "Impossible de charger les organisations",
       "refresh_error": "Actualisation impossible - vous voyez les dernières données chargées.",
+      "denied": "Seul l’administrateur de la plateforme voit cette page. Si vous avez besoin d’un changement dans une organisation, demandez-le-lui.",
       "deleted_title": "Supprimées",
       "col_org": "Organisation",
       "col_users": "Utilisateurs",

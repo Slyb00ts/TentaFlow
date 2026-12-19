@@ -15784,6 +15784,7 @@
       "subtitle": "Every organization has its own topics, bridges, consumers and journal. Only the platform administrator sees this page.",
       "load_error": "Could not load the organizations",
       "refresh_error": "Could not refresh - you see the data loaded last.",
+      "denied": "Only the platform administrator sees this page. If you need a change to an organization, ask them.",
       "deleted_title": "Deleted",
       "col_org": "Organization",
       "col_users": "Users",

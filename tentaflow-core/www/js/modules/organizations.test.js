@@ -92,6 +92,23 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   assert.deepEqual(moves, [['organizations', { org: 'org-3' }]]);
 });
 
+test('a user who is not the administrator of the platform sees only that, also with the address typed', async () => {
+  const denied = () => { throw new Error('protocol error PolicyDenied: IamOrganizationsOverviewRequest requires Admin session'); };
+  for (const params of [{}, { org: 'org-2' }]) {
+    const root = await open(params, { iamOrganizationsOverviewRequest: denied, iamOrganizationDeletionProgressRequest: denied });
+    const text = norm(root.textContent) + norm(root.querySelector('tf-empty-state')?.getAttribute('message'));
+    assert.match(text, /Tę stronę widzi tylko administrator platformy\./);
+    assert.doesNotMatch(text, /protocol error|PolicyDenied|Spróbuj ponownie/);
+    assert.equal(root.querySelector('[data-act="add"]'), null);
+    Screen.unmount();
+  }
+});
+
+test('the button that adds one shows once the list is there', async () => {
+  const root = await open({}, { iamOrganizationsOverviewRequest: { orgs: [org('org-default', 'TentaFlow', { isDefault: true })] } });
+  assert.equal(root.querySelector('[data-role="actions"]').hidden, false);
+});
+
 test('deleting names the organization by its id and waits for the answer of the servers and for the retyped name', async () => {
   let answer = null;
   const root = await open({}, {

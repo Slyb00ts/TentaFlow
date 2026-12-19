@@ -38,6 +38,8 @@ const loadingHtml = (text) => `<div class="tb-state"><tf-spinner size="sm"></tf-
 const title = (text) => `<span class="tf-table__cell-title">${escapeHtml(text)}</span>`;
 const sub = (text) => (text ? `<div class="tf-table__cell-sub">${escapeHtml(text)}</div>` : '');
 const openList = () => Router.navigate(ROUTE);
+/** The server refused the caller: only the administrator of the platform may see this page. */
+const isDenied = (err) => err?.code === 'PolicyDenied' || /^protocol error PolicyDenied:/.test(String(err?.message || ''));
 const openProgress = (orgId) => Router.navigate(ROUTE, { org: orgId });
 
 let refresher = null;
@@ -71,12 +73,18 @@ function keepFresh(root, { load, draw, intervalMs }) {
       const data = await load();
       if (!root.isConnected) return;
       notice.innerHTML = '';
+      root.querySelector('[data-role="actions"]')?.removeAttribute('hidden');
       const body = root.querySelector('[data-role="body"]');
       if (!drawn) body.innerHTML = '';
       drawn = true;
       if (draw(body, data) === false) refresher?.stop();
     } catch (err) {
       if (!root.isConnected) return;
+      if (isDenied(err)) {
+        refresher?.stop();
+        root.innerHTML = deniedHtml();
+        return;
+      }
       if (drawn) {
         patchHtml(notice, `<tf-alert tone="warning" message="${escapeAttr(O('refresh_error'))}"></tf-alert>`);
         return;
@@ -95,6 +103,17 @@ function keepFresh(root, { load, draw, intervalMs }) {
   return run;
 }
 
+/** What a user who is not the administrator of the platform sees, also when the address was typed. */
+function deniedHtml() {
+  return `
+    <div class="page-header">
+      <div><h1><svg class="icon icon-lg" aria-hidden="true"><use href="#i-globe"/></svg>${escapeHtml(O('title'))}</h1></div>
+    </div>
+    <div class="section-card" data-role="denied">
+      <tf-empty-state badge icon="lock" message="${escapeAttr(O('denied'))}"></tf-empty-state>
+    </div>`;
+}
+
 // -----------------------------------------------------------------------------
 // The list
 // -----------------------------------------------------------------------------
@@ -107,7 +126,7 @@ function listShellHtml() {
           <h1><svg class="icon icon-lg" aria-hidden="true"><use href="#i-globe"/></svg>${escapeHtml(O('title'))}</h1>
           <div class="sub">${escapeHtml(O('subtitle'))}</div>
         </div>
-        <div class="actions"><tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(O('add.button'))}</tf-button></div>
+        <div class="actions" data-role="actions" hidden><tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(O('add.button'))}</tf-button></div>
       </div>
       <div data-role="notice"></div>
       <div data-role="body">${loadingHtml(T('shell.loading'))}</div>
