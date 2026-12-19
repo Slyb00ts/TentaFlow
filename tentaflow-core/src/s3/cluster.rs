@@ -45,8 +45,9 @@
 //       gets through. The home says every few seconds that it is still
 //       working; an entry that hears nothing gives up, so a long operation is
 //       not cut and a dead one does not hold the client. The uploads an
-//       instance takes from all nodes share one budget, and one that brings
-//       nothing for a minute is dropped.
+//       instance takes from all nodes share one budget, of which one key has
+//       a quarter, and one that brings less than 64 KiB in a minute is
+//       dropped (audit N2).
 //
 //       Also here: the free space a host offers for a new bucket, and the
 //       claim of a bucket name, which keeps two hosts that see each other
@@ -71,7 +72,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
 use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, HomeNote, S3Service};
-use tentaflow_s3::relay::{Client, HeldAnswers, PlaceLimits, Places, UploadPlaces};
+use tentaflow_s3::relay::{Client, HeldAnswers, KeyShares, PlaceLimits, Places, UploadPlaces};
 use tentaflow_s3::server::{GuardedService, NotHome};
 use tentaflow_s3::store::Engine;
 
@@ -117,6 +118,8 @@ const LONGEST_REPORT: usize = 16 * 1024 * 1024;
 const CONNECTIONS: usize = 4;
 /// Uploads of other nodes one instance takes at a time, over all connections.
 pub const UPLOADS: usize = 128;
+/// Of them, the uploads of one key (audit N2).
+pub const UPLOADS_PER_KEY: usize = UPLOADS / 4;
 /// Bytes of answers of other nodes this node holds whole at a time, over all
 /// instances and connections (audit N1): the documents of 16 answers to
 /// requests with a body, or thousands of short answers.
@@ -155,8 +158,11 @@ struct Limits {
     working: Duration,
     /// How long an upload waits for its turn at the home.
     upload_wait: Duration,
-    /// How long an upload may bring nothing while the home waits for data.
+    /// How long an upload may bring too little while the home waits for
+    /// data...
     upload_stall: Duration,
+    /// ... and what is too little.
+    upload_least: u64,
 }
 
 const LIMITS: Limits = Limits {
@@ -164,6 +170,7 @@ const LIMITS: Limits = Limits {
     working: Duration::from_secs(10),
     upload_wait: Duration::from_secs(10),
     upload_stall: Duration::from_secs(60),
+    upload_least: 64 * 1024,
 };
 
 /// Transport settings of the connections this node dials.
@@ -442,19 +449,42 @@ struct StreamBody {
     stall: Option<Stall>,
 }
 
-/// Runs while the reader of a body waits for data.
+/// Runs while the reader of a body waits for data: in `limit` from when it
+/// began to wait at least `least` bytes must come. Single bytes now and then
+/// would keep an upload's place for good (audit N2).
 struct Stall {
     limit: Duration,
+    least: u64,
+    /// Bytes since the last wait that brought enough.
+    brought: u64,
     timer: Pin<Box<tokio::time::Sleep>>,
     waiting: bool,
 }
 
 impl Stall {
-    fn new(limit: Duration) -> Self {
+    fn new(limit: Duration, least: u64) -> Self {
         Self {
             limit,
+            least: least.max(1),
+            brought: 0,
             timer: Box::pin(tokio::time::sleep(limit)),
             waiting: false,
+        }
+    }
+
+    /// `n` bytes came: the wait is over once they are enough.
+    fn came(&mut self, n: u64) {
+        self.brought += n;
+        if self.brought >= self.least {
+            self.waiting = false;
+            self.brought = 0;
+        }
+    }
+
+    fn why(&self) -> String {
+        match self.brought {
+            0 => format!("no data for {:?}", self.limit),
+            n => format!("{n} bytes in {:?}, fewer than {}", self.limit, self.least),
         }
     }
 
@@ -508,10 +538,13 @@ impl HttpBody for StreamBody {
             this.buf = BytesMut::zeroed(READ_CHUNK);
         }
         match this.recv.poll_read(cx, &mut this.buf) {
-            Poll::Pending => match this.stall.as_mut().map(|s| (s.poll(cx), s.limit)) {
-                Some((Poll::Ready(()), limit)) => failed(this, format!("no data for {limit:?}")),
-                _ => Poll::Pending,
-            },
+            Poll::Pending => {
+                let stalled = this.stall.as_mut();
+                match stalled.and_then(|s| s.poll(cx).is_ready().then(|| s.why())) {
+                    Some(why) => failed(this, why),
+                    None => Poll::Pending,
+                }
+            }
             Poll::Ready(Err(e)) => failed(this, format!("the other node broke off: {e}")),
             Poll::Ready(Ok(0)) => {
                 if let Some(n) = this.length.filter(|n| *n != this.got) {
@@ -524,7 +557,7 @@ impl HttpBody for StreamBody {
             Poll::Ready(Ok(n)) => {
                 this.got += n as u64;
                 if let Some(stall) = &mut this.stall {
-                    stall.waiting = false;
+                    stall.came(n as u64);
                 }
                 if this.length.is_some_and(|l| this.got > l) {
                     return failed(this, "body longer than announced".into());
@@ -759,7 +792,7 @@ async fn pass_on(
                 send.finish();
                 place.carry(Body::http_body(body))
             } else {
-                body.stall = Some(Stall::new(limits.silence));
+                body.stall = Some(Stall::new(limits.silence, 1));
                 let whole = http_body_util::Limited::new(body, LONGEST_REPORT);
                 match held.read(whole).await.map_err(|e| anyhow!("{e}"))? {
                     Some(whole) => whole,
@@ -975,6 +1008,7 @@ struct Home {
     service: S3Service,
     engine: Arc<Engine>,
     uploads: Arc<tokio::sync::Semaphore>,
+    upload_keys: Arc<KeyShares>,
     cut: tokio::sync::watch::Receiver<bool>,
     guest: Guest,
 }
@@ -1063,6 +1097,7 @@ async fn serve_stream(
                 service: run.service.clone(),
                 engine: run.engine.clone(),
                 uploads: run.uploads.clone(),
+                upload_keys: run.upload_keys.clone(),
                 cut: run.guests.cut.subscribe(),
                 guest,
             };
@@ -1126,7 +1161,7 @@ async fn serve_request(
             .and_then(|v| v.parse().ok());
         let mut b = StreamBody::new(recv, length);
         b.wanted = Some(wanted.clone());
-        b.stall = Some(Stall::new(limits.upload_stall));
+        b.stall = Some(Stall::new(limits.upload_stall, limits.upload_least));
         Body::http_body(b)
     } else {
         go = Some(recv);
@@ -1141,7 +1176,7 @@ async fn serve_request(
     };
     req.extensions_mut().insert(visit.clone());
     if head.has_body {
-        let places = UploadPlaces::new(home.uploads, limits.upload_wait);
+        let places = UploadPlaces::new(home.uploads, home.upload_keys, limits.upload_wait);
         req.extensions_mut().insert(places);
     }
     let conn = ConnInfo {
@@ -1791,13 +1826,44 @@ mod tests {
                 });
                 let (_answer, recv) = to.accept_bi().await.unwrap();
                 let mut body = StreamBody::new(recv, None);
-                body.stall = Some(Stall::new(500 * MS));
+                body.stall = Some(Stall::new(500 * MS, 1));
                 body.collect().await.map(|b| b.to_bytes().len())
             }
         };
         assert_eq!(passed(10, 200 * MS).await.unwrap(), 10);
         let why = passed(2, 3000 * MS).await.unwrap_err().to_string();
         assert!(why.contains("no data for"), "{why}");
+    }
+
+    /// Audit N2: an upload that brings a byte now and then is given up like
+    /// one that brings nothing, so it does not keep its place for good; one
+    /// that brings enough while it is waited for goes on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_upload_that_brings_too_little_is_dropped() {
+        let (_nodes, from, to) = pair().await;
+        let passed = |piece: &'static [u8], pause: Duration| {
+            let (from, to) = (from.clone(), to.clone());
+            async move {
+                tokio::spawn(async move {
+                    let mut sender = Sender::new(from.open_bi().await.unwrap().0);
+                    for _ in 0..10 {
+                        let piece = Bytes::from_static(piece);
+                        if sender.stream.write_chunk(piece).await.is_err() {
+                            return;
+                        }
+                        tokio::time::sleep(pause).await;
+                    }
+                    sender.finish();
+                });
+                let (_answer, recv) = to.accept_bi().await.unwrap();
+                let mut body = StreamBody::new(recv, None);
+                body.stall = Some(Stall::new(500 * MS, 3));
+                body.collect().await.map(|b| b.to_bytes().len())
+            }
+        };
+        assert_eq!(passed(b"xyz", 200 * MS).await.unwrap(), 30);
+        let why = passed(b"x", 400 * MS).await.unwrap_err().to_string();
+        assert!(why.contains("fewer than 3"), "{why}");
     }
 
     /// Audit N1: the answers an entry reads whole hold no more of its memory

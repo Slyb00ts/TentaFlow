@@ -564,14 +564,14 @@ impl S3Access for PlatformAccess {
             (None, Some(ip)) => Some(anonymous_permit_key(ip)),
             (None, None) => None,
         };
-        if let Some(k) = permit_key {
-            if let Some(permit) = self.key_permit(&k) {
+        if let Some(k) = &permit_key {
+            if let Some(permit) = self.key_permit(k) {
                 cx.extensions_mut().insert(permit?);
             }
         }
-        // An upload passed on by another node.
+        // An upload passed on by another node, in the share of its key.
         if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {
-            let Some(place) = places.enter().await else {
+            let Some(place) = places.enter(permit_key.as_deref().unwrap_or("")).await else {
                 tracing::warn!("s3: no place for one more upload from another node");
                 return Err(Unserved::SlowDown.answer());
             };

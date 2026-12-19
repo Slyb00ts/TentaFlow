@@ -18,7 +18,7 @@
 //!
 //! The other direction, the uploads a node takes from the others, is bounded
 //! by [`UploadPlaces`], given after the signature and the rights were
-//! checked.
+//! checked; one key has a share of them only ([`KeyShares`], audit N2).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -356,27 +356,103 @@ impl hyper::body::Body for Carried {
 #[derive(Debug, Clone)]
 pub struct UploadPlaces {
     places: Arc<Semaphore>,
+    keys: Arc<KeyShares>,
     wait: Duration,
 }
 
 /// A place of [`UploadPlaces`], in the extensions of the request that has it.
 #[derive(Debug, Clone)]
 pub(crate) struct UploadPlace {
-    _held: Arc<OwnedSemaphorePermit>,
+    _held: Arc<(KeyShare, OwnedSemaphorePermit)>,
 }
 
 impl UploadPlaces {
-    pub fn new(places: Arc<Semaphore>, wait: Duration) -> Self {
-        Self { places, wait }
+    /// `keys`: the shares of the same instance's places.
+    pub fn new(places: Arc<Semaphore>, keys: Arc<KeyShares>, wait: Duration) -> Self {
+        Self { places, keys, wait }
     }
 
-    /// `None` = no place came free in time.
-    pub(crate) async fn enter(&self) -> Option<UploadPlace> {
+    /// A place for an upload of `key` (the caller's key, or the address of an
+    /// unsigned caller). `None` = none came free in time.
+    pub(crate) async fn enter(&self, key: &str) -> Option<UploadPlace> {
+        let until = Instant::now() + self.wait;
+        // The key's share first: a key that has all of it waits without
+        // holding a place of the others.
+        let share = self.keys.enter(key, until).await?;
         let place = self.places.clone().acquire_owned();
-        let held = tokio::time::timeout(self.wait, place).await.ok()?.ok()?;
+        let held = tokio::time::timeout_at(until, place).await.ok()?.ok()?;
         Some(UploadPlace {
-            _held: Arc::new(held),
+            _held: Arc::new((share, held)),
         })
+    }
+}
+
+/// How many of an instance's uploads from other nodes each key has at a time
+/// (audit N2): at most `most`, fewer than all, so that one key cannot take
+/// every place from the others.
+#[derive(Debug)]
+pub struct KeyShares {
+    most: usize,
+    held: Mutex<HashMap<String, usize>>,
+    freed: Notify,
+}
+
+/// One upload of a key, counted in its [`KeyShares`] while it lives.
+#[derive(Debug)]
+struct KeyShare {
+    shares: Arc<KeyShares>,
+    key: String,
+}
+
+impl KeyShares {
+    pub fn new(most: usize) -> Arc<Self> {
+        Arc::new(Self {
+            most: most.max(1),
+            held: Mutex::new(HashMap::new()),
+            freed: Notify::new(),
+        })
+    }
+
+    /// `None`: the key had all of its share until `until`.
+    async fn enter(self: &Arc<Self>, key: &str, until: Instant) -> Option<KeyShare> {
+        loop {
+            // Listening before looking: a share given back in between is
+            // not missed.
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            {
+                let mut held = self.held.lock();
+                let n = held.entry(key.to_string()).or_default();
+                if *n < self.most {
+                    *n += 1;
+                    return Some(KeyShare {
+                        shares: self.clone(),
+                        key: key.to_string(),
+                    });
+                }
+            }
+            tokio::time::timeout_at(until, freed).await.ok()?;
+        }
+    }
+
+    #[cfg(test)]
+    fn keys(&self) -> usize {
+        self.held.lock().len()
+    }
+}
+
+impl Drop for KeyShare {
+    fn drop(&mut self) {
+        let mut held = self.shares.held.lock();
+        if let Some(n) = held.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.key);
+            }
+        }
+        drop(held);
+        self.shares.freed.notify_waiters();
     }
 }
 
@@ -936,6 +1012,38 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1)).await;
         assert!(places.enter(1, client("10.0.0.2", None)).await.is_some());
         assert!(waiting.await.unwrap());
+    }
+
+    /// Audit N2: one key has no more than its share of an instance's uploads,
+    /// and waits for one of its own without holding a place of the others.
+    /// Its next upload gets the share that one of its uploads gives back.
+    #[tokio::test(start_paused = true)]
+    async fn one_key_has_no_more_than_its_share_of_the_uploads() {
+        let all = Arc::new(Semaphore::new(4));
+        let keys = KeyShares::new(2);
+        let wait = Duration::from_secs(10);
+        let places = UploadPlaces::new(all.clone(), keys.clone(), wait);
+        let first = places.enter("k").await.unwrap();
+        let second = places.enter("k").await.unwrap();
+        let began = Instant::now();
+        assert!(
+            places.enter("k").await.is_none(),
+            "a third upload of one key"
+        );
+        assert_eq!(began.elapsed(), wait);
+        let other = places.enter("other").await.unwrap();
+        let third = tokio::spawn({
+            let places = places.clone();
+            async move { places.enter("k").await.is_some() }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!third.is_finished());
+        assert_eq!(all.available_permits(), 1, "a key that waits took a place");
+        drop(first);
+        assert!(third.await.unwrap());
+        assert_eq!(keys.keys(), 2);
+        drop((second, other));
+        assert_eq!((all.available_permits(), keys.keys()), (4, 0));
     }
 
     /// A body as it arrives: `pieces` of `len` bytes.

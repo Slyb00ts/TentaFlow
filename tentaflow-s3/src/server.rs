@@ -1307,7 +1307,8 @@ mod tests {
         let vol = Volume::new().await;
         let engine = vol.open().unwrap();
         let all = Arc::new(Semaphore::new(1));
-        let places = crate::relay::UploadPlaces::new(all.clone(), Duration::from_millis(50));
+        let keys = crate::relay::KeyShares::new(1);
+        let places = crate::relay::UploadPlaces::new(all.clone(), keys, Duration::from_millis(50));
         let put = |signs: bool| {
             let mut request = signed("PUT", "/box/k", "kept");
             if !signs {
