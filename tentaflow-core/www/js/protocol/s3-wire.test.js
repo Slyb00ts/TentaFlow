@@ -92,6 +92,25 @@ test('every request of the console passes the schema encoder with all its fields
   }
 });
 
+test('a change of the project alone leaves the limit of a bucket out', { skip }, () => {
+  const { _variant, ...fields } = sent('s3BucketQuotaSetRequest', { ...inBucket, projectId: 'p1' });
+  assert.equal(_variant, 'S3Body.BucketQuotaSetRequest');
+  assert.deepEqual(fields, { ...inBucket, limits: null, projectId: 'p1' });
+});
+
+// The node a page talks to binds a request about a bucket to the id of the
+// bucket it found under the name before passing it on; the screens never send
+// this wrapper. A codec generated before that server knows no such variant.
+test('the codec speaks the protocol of a server that binds requests to a bucket id', { skip }, () => {
+  const request = { BucketQuotaSetRequest: { instance_id: instanceId, bucket: 'cmc-dicom', limits: null, project_id: 'p1' } };
+  const body = wasm.encodeBody('S3Body', 'BoundRequest', JSON.stringify({ bucket_id: 'b-1', request }));
+  assert.deepEqual(wasm.decodeMessageBody(body), {
+    _variant: 'S3Body.BoundRequest',
+    bucketId: 'b-1',
+    request: { BucketQuotaSetRequest: { ...inBucket, limits: null, projectId: 'p1' } },
+  });
+});
+
 test('no S3 request of the codec is left out of the check above', { skip }, () => {
   const known = Object.keys(codec.encode).filter((k) => /^s3[A-Z]/.test(k)).sort();
   assert.deepEqual(known, Object.keys(REQUESTS).sort());
