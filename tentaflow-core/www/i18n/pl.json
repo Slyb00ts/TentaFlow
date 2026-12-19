@@ -23069,6 +23069,7 @@
       "see": "Zobacz plik",
       "used": "Klucz został użyty o {time}.",
       "file_new": "W buckecie {bucket} pojawił się nowy plik {name} o {time}.",
+      "file_came": "Plik {name} doszedł do bucketu {bucket} o {time}.",
       "file_maybe": "Nie wiadomo, czy wysłał go ten program.",
       "waiting_read": "Pobierz w programie dowolny plik albo ich listę, a tu zobaczysz, czy klucz zadziałał."
     },

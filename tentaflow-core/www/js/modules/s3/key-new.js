@@ -18,6 +18,8 @@ import '/js/components/tf-tag-input.js';
 
 const LOOK_MS = 3000;
 const BUCKETS_SHOWN = 5;
+/** Folders opened in one look for the file of a program: it may well write into folders, and a large bucket has many. */
+const FOLDERS_A_LOOK = 12;
 
 /** The address programs use: of the node that holds the bucket, else of any that works. */
 export function addressFor(store, nodeId) {
@@ -242,7 +244,8 @@ function openUnsaved(ctx, { key, rotated, leave }) {
 /**
  * "Podłącz program": the values to type into it, and what has been seen since.
  * Two facts are watched and neither is taken for the other: the key was used,
- * and a new file is in the bucket. Who wrote that file is not known here.
+ * and a file came. A file of a program bears the name of its key; one sent
+ * with a person's key bears the person's, who may have sent it another way.
  */
 export function openConnect(ctx, { key, buckets, writes, all, store, later = false }) {
   const since = Date.now();
@@ -250,25 +253,35 @@ export function openConnect(ctx, { key, buckets, writes, all, store, later = fal
   const names = buckets || [];
   const home = all.find((b) => b.name === names[0])?.homeNode;
   const address = addressFor(store, home);
+  const program = key.kind === 'service';
   let timer = null;
   let seen = null;
 
   const line = (icon, cls, html) => `<div class="s3p-wait${cls}" role="status">${ico(icon)}<div>${html}</div></div>`;
   const waiting = (first) => line('clock', '', `${first ? `<b>${esc(T('connect.waiting'))}</b> ` : ''}${esc(T(!names.length ? 'connect.waiting_any' : writes ? 'connect.waiting_file' : 'connect.waiting_read'))}`);
 
-  /** The newest file sent since the window opened, by whomever. */
+  // The store's clock dates both the key and the file; this computer's may differ.
+  const ours = (o) => (program ? o.byName === key.name && Number(o.modifiedAtMs) >= Number(key.createdAtMs ?? 0) : Number(o.modifiedAtMs) >= since);
+  /** The newest file that came, `file`, and whether the buckets were looked through to the end, `whole`. */
   async function newest() {
+    let whole = true;
     for (const bucket of writes ? names.slice(0, BUCKETS_SHOWN) : []) {
-      const { objects } = await ctx.api.objects(bucket, { limit: 200 });
-      const file = objects.filter((o) => Number(o.modifiedAtMs) >= since).sort((a, b) => Number(b.modifiedAtMs) - Number(a.modifiedAtMs))[0];
-      if (file) return { bucket, key: file.key, at: Number(file.modifiedAtMs) };
+      const folders = [''];
+      for (let i = 0; i < folders.length && i < FOLDERS_A_LOOK; i += 1) {
+        const part = await ctx.api.objects(bucket, { prefix: folders[i] });
+        const file = part.objects.filter(ours).sort((a, b) => Number(b.modifiedAtMs) - Number(a.modifiedAtMs))[0];
+        if (file) return { file: { bucket, key: file.key, at: Number(file.modifiedAtMs) }, whole };
+        folders.push(...part.folders);
+        whole &&= !part.nextCursor;
+      }
+      whole &&= folders.length <= FOLDERS_A_LOOK;
     }
-    return null;
+    return { file: null, whole };
   }
 
   async function look(w) {
     try {
-      const [keys, rights, file] = await Promise.all([ctx.api.keys(), ctx.api.keyRights([key.accessKeyId]).catch(() => null), newest().catch(() => null)]);
+      const [keys, rights, { file, whole }] = await Promise.all([ctx.api.keys(), ctx.api.keyRights([key.accessKeyId]).catch(() => null), newest().catch(() => ({ file: null, whole: false }))]);
       if (!w.open) return;
       const used = Math.max(Number(keys.find((k) => k.accessKeyId === key.accessKeyId)?.lastUsedAtMs ?? 0), rights?.used.get(key.accessKeyId) ?? 0);
       const came = used > before;
@@ -276,8 +289,9 @@ export function openConnect(ctx, { key, buckets, writes, all, store, later = fal
       seen = file || seen;
       patchHtml(w.role('state'), [
         came ? line('check-circle', ' is-ok', `<b>${esc(T('connect.used', { time: fmtTime(used) }))}</b>`) : '',
-        seen ? line('file', '', `<b>${esc(T('connect.file_new', { bucket: seen.bucket, name: seen.key, time: fmtTime(seen.at) }))}</b> ${esc(T('connect.file_maybe'))}`) : '',
-        seen || (came && !(writes && names.length)) ? '' : waiting(!came),
+        seen ? line(program ? 'check-circle' : 'file', program ? ' is-ok' : '', `<b>${esc(T(program ? 'connect.file_came' : 'connect.file_new', { bucket: seen.bucket, name: seen.key, time: fmtTime(seen.at) }))}</b>${program ? '' : ` ${esc(T('connect.file_maybe'))}`}`) : '',
+        // A file that may stand where nobody has looked is not promised to show up here.
+        seen || (came && !(writes && names.length && whole)) ? '' : waiting(!came),
       ].join(''));
     } catch {
       // The next look may get through; the values above are right either way.

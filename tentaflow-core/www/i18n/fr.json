@@ -23069,6 +23069,7 @@
       "see": "Voir le fichier",
       "used": "La clé a été utilisée à {time}.",
       "file_new": "Un nouveau fichier {name} est apparu dans le bucket {bucket} à {time}.",
+      "file_came": "Le fichier {name} est arrivé dans le bucket {bucket} à {time}.",
       "file_maybe": "On ne sait pas si ce programme l’a envoyé.",
       "waiting_read": "Téléchargez dans le programme n’importe quel fichier ou leur liste, et vous verrez ici si la clé a fonctionné."
     },

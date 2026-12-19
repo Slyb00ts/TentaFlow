@@ -23069,6 +23069,7 @@
       "see": "See the file",
       "used": "The key was used at {time}.",
       "file_new": "A new file {name} appeared in the bucket {bucket} at {time}.",
+      "file_came": "The file {name} reached the bucket {bucket} at {time}.",
       "file_maybe": "It is not known whether this program sent it.",
       "waiting_read": "Download any file or their list in the program, and here you will see whether the key worked."
     },

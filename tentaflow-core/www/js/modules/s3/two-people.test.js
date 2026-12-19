@@ -36,6 +36,17 @@ test('B1: a name taken while a file was on its way is asked about, with whose fi
   assert.match(meanwhile, /Przerwij/);
 });
 
+test('a file sent under the name of a deleted one goes in without a question', async () => {
+  const b = store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', prefix: 'raporty/' });
+  await send({ 'wynik.txt': 'new' });
+  assert.doesNotMatch(page(), /Taki plik już tu jest/);
+  assert.deepEqual(store.files('b', KEY).map((v) => v.by || 'deleted'), ['Anna', 'Ewa Lis', 'Ewa Lis']);
+  assert.equal(b.files.get(KEY).length, 3, 'the older version stays');
+});
+
 test('B1: somebody who may only write does not replace a file they cannot see', async () => {
   store.bucket('b', { rights: { read: right(false), settings: right(false) } });
   store.put('b', 'plan.txt', 'theirs');
@@ -385,10 +396,35 @@ test('B13: a file of somebody else is not said to come from the program', async 
   store.keys[0].lastUsedAtMs = Date.now() + 1000;
   store.put('b', 'obcy.txt', 'x', { at: Date.now() + 1000 });
   await quiet(20);
-  assert.doesNotMatch(said(), /Program zapisał/);
   assert.match(said(), /Klucz został użyty o/);
-  assert.match(said(), /W buckecie b pojawił się nowy plik obcy\.txt/);
-  assert.match(said(), /Nie wiadomo, czy wysłał go ten program/);
+  assert.doesNotMatch(said(), /obcy\.txt/);
+  assert.match(said(), /Wyślij z programu dowolny plik/);
+});
+
+test('a file that a program puts into a folder is seen to have come', async () => {
+  store = createStore({ keys: [reader()] });
+  store.bucket('b');
+  store.put('b', 'badania/2026/stary.dcm', 'x', { by: 'pacs', at: 5 });
+  await openScreen({ access: 'TFREADER0001' });
+  await click('connect');
+  await quiet(20);
+  assert.match(said(), /Sprawdzam połączenie/, 'a file of an older key of the same name is not this one\'s');
+  store.put('b', 'badania/2026/nowy.dcm', 'x', { by: 'pacs', at: Date.now() + 1000 });
+  await quiet(20);
+  assert.match(said(), /Plik badania\/2026\/nowy\.dcm doszedł do bucketu b o/);
+  assert.doesNotMatch(said(), /Wyślij z programu|Nie wiadomo/);
+});
+
+test('in a bucket too large to look through, a used key is not followed by a promise to show the file', async () => {
+  store = createStore({ keys: [reader()] });
+  store.bucket('b');
+  for (let i = 0; i < 30; i += 1) store.put('b', `f${i}/x`, 'x');
+  await openScreen({ access: 'TFREADER0001' });
+  await click('connect');
+  store.keys[0].lastUsedAtMs = Date.now() + 1000;
+  await quiet(20);
+  assert.match(said(), /Klucz został użyty o/);
+  assert.doesNotMatch(said(), /a tu zobaczysz, czy doszedł/);
 });
 
 test('B13: a key that only reads is asked to read', async () => {
@@ -494,6 +530,24 @@ test('who wrote a file stands beside it, and a file of before that was kept says
   assert.match(page(), /3 B, dziś, [\d:]+, Ewa Lis/);
   assert.match(page(), /6 B, Jan Nowak/);
   assert.match(page(), /3 B(?!,)/, 'and no name is made up');
+});
+
+test('a deleted file says so to whoever may see its versions and to whoever may not', async () => {
+  const b = store.bucket('b', { versioning: 'enabled' });
+  store.put('b', KEY, 'old');
+  store.mark('b', KEY);
+  await openScreen({ bucket: 'b', key: KEY });
+  assert.match(page(), /Usunięto dziś/);
+  assert.ok(has('restore'));
+  b.versionsHidden = true;
+  await openScreen({ bucket: 'b', key: KEY });
+  assert.match(page(), /Ten plik jest usunięty/);
+});
+
+test('who administers a bucket and sees no files is told where to give themselves the access', async () => {
+  store.bucket('b', { rights: { read: right(false), write: right(false) } });
+  await openScreen({ bucket: 'b' });
+  assert.match(page(), /Możesz go sobie dodać w zakładce Dostęp/);
 });
 
 test('old versions count toward the room, and a bucket that holds only them is not called empty', async () => {

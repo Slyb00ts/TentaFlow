@@ -23069,6 +23069,7 @@
       "see": "Ver el archivo",
       "used": "La clave se usó a las {time}.",
       "file_new": "En el bucket {bucket} apareció un archivo nuevo, {name}, a las {time}.",
+      "file_came": "El archivo {name} llegó al bucket {bucket} a las {time}.",
       "file_maybe": "No se sabe si lo envió este programa.",
       "waiting_read": "Descarga en el programa cualquier archivo o la lista, y aquí verás si la clave ha funcionado."
     },
