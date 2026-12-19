@@ -937,6 +937,7 @@ where
                             isr_shrink_acked: false,
                             withheld: false,
                             placed: None,
+                            ledger_epoch: None,
                         };
                         write_frame(&mut writer, &ReplFrame::LeoReply(reply)).await?;
                     }

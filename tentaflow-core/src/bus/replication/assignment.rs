@@ -487,10 +487,15 @@ impl SqliteLedgerAssignmentStore {
             crate::sync::ledger::FieldValue::String(assignment_json),
         );
 
-        let hlc = crate::sync::runtime::core_hlc_now();
+        let kind = crate::sync::core_registry::CoreSyncResourceKind::BusPartitionAssignment;
+        let hlc = crate::sync::core_materializer::stamp_above_stored(
+            &self.pool,
+            crate::sync::core_registry::descriptor_for_kind(kind).resource_type,
+            &resource_id,
+        )?;
         let epoch = crate::sync::runtime::core_epoch();
         let capture = crate::sync::core_capture::CoreWriteCapture::new(
-            crate::sync::core_registry::CoreSyncResourceKind::BusPartitionAssignment,
+            kind,
             assignment.org_id.clone(),
             resource_id,
             // System/election-driven, not a row-level partial update - the

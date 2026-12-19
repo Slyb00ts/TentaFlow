@@ -33,6 +33,8 @@ struct Op {
 /// One node's copy; on disk, so it outlives the process.
 struct Copy {
     row: Option<(PartitionAssignment, HybridLogicalTimestamp)>,
+    /// The row it had when it was wiped.
+    wiped: Option<PartitionAssignment>,
     /// The latest clock seen.
     clock: (i64, u32),
     /// How far this node's wall clock is off.
@@ -44,6 +46,8 @@ struct Copy {
 pub(super) struct Ledger {
     ops: Mutex<Vec<Op>>,
     copies: Mutex<Vec<Copy>>,
+    /// The nodes nothing is brought to for now.
+    held: Mutex<BTreeSet<usize>>,
     /// Operations still on their way to some node.
     undelivered: AtomicUsize,
 }
@@ -62,14 +66,64 @@ impl Ledger {
                 (0..nodes)
                     .map(|_| Copy {
                         row: None,
+                        wiped: None,
                         clock: (0, 0),
                         skew_ms: roll(400) as i64 - 200,
                         applied: watch::channel(0).0,
                     })
                     .collect(),
             ),
+            held: Mutex::default(),
             undelivered: AtomicUsize::new(0),
         }
+    }
+
+    /// Brings nothing to `nodes` until the next call.
+    pub(super) fn hold(&self, nodes: &[usize]) {
+        *self.held.lock() = nodes.iter().copied().collect();
+    }
+
+    pub(super) fn set_skew(&self, node: usize, ms: i64) {
+        self.copies.lock()[node].skew_ms = ms;
+    }
+
+    /// The node changes its environment: what it held of the ledger is gone,
+    /// and with it every operation it had not passed on to anyone. Back in the
+    /// old environment, it is sent the rest again.
+    pub(super) fn wipe(&self, world: &Arc<World>, node: usize) {
+        {
+            let mut copies = self.copies.lock();
+            let copy = &mut copies[node];
+            copy.wiped = copy.row.take().map(|(row, _)| row);
+            copy.clock = (0, 0);
+        }
+        let mut again = Vec::new();
+        for (index, op) in self.ops.lock().iter_mut().enumerate() {
+            if op.has.remove(&node) && !op.has.is_empty() {
+                again.push(index);
+            }
+        }
+        for index in again {
+            self.undelivered.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(deliver(Arc::clone(world), index, node));
+        }
+    }
+
+    /// Who wrote the first row without `name`.
+    pub(super) fn left_out_by(&self, name: &str) -> Option<usize> {
+        let ops = self.ops.lock();
+        let without = |op: &&Op| op.row.replicas.iter().all(|node| node != name);
+        ops.iter().find(without).map(|op| op.origin)
+    }
+
+    /// The latest row any node has, or had when it left.
+    pub(super) fn latest(&self) -> Option<PartitionAssignment> {
+        let copies = self.copies.lock();
+        let rows = copies.iter().flat_map(|copy| {
+            let held = copy.row.as_ref().map(|(row, _)| row);
+            held.into_iter().chain(&copy.wiped)
+        });
+        rows.max_by_key(|row| row.leader_epoch).cloned()
     }
 
     pub(super) fn applied(&self, node: usize) -> watch::Receiver<u64> {
@@ -160,7 +214,13 @@ async fn deliver(world: Arc<World>, index: usize, to: usize) {
         let pause = if roll(8) == 0 { roll(3_000) } else { roll(60) };
         tokio::time::sleep(Duration::from_millis(1 + pause)).await;
         let sources = world.ledger.ops.lock()[index].has.clone();
-        let reached = sources.iter().any(|from| world.net.connected(*from, to));
+        if sources.is_empty() {
+            // Gone with its author: `Ledger::wipe`.
+            world.ledger.undelivered.fetch_sub(1, Ordering::SeqCst);
+            return;
+        }
+        let reached = !world.ledger.held.lock().contains(&to)
+            && sources.iter().any(|from| world.net.connected(*from, to));
         if reached && world.step(to, "the ledger") {
             break;
         }

@@ -215,9 +215,9 @@ async fn a_node_needed_to_finish_a_change_is_told_not_to_go() {
 
 /// B agreed to go on without C and has not received the row: should A fail
 /// now, B would wait for it, and C would be out of its reach. C goes once B
-/// runs the row.
+/// has the row.
 #[tokio::test]
-async fn a_node_goes_only_when_the_copies_that_stay_run_the_row_without_it() {
+async fn a_node_goes_only_when_the_copies_that_stay_have_the_row_without_it() {
     let base = row_of(&["A", "B", "C"]);
     let (a, b) = (copy("A", &base).await, copy("B", &base).await);
     let c = copy("C", &base).await;

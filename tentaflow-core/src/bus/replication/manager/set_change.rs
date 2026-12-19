@@ -187,7 +187,7 @@ struct Answers {
     placed: Option<PartitionAssignment>,
 }
 
-fn key_of(row: &PartitionAssignment) -> PartitionKey {
+pub(super) fn key_of(row: &PartitionAssignment) -> PartitionKey {
     (row.org_id.clone(), row.topic.clone(), row.partition)
 }
 
@@ -966,7 +966,7 @@ impl ReplicationManager {
         let from_peers = change.agreements_needed() - 1;
         let answers = self.ask_to_agree(&change, &peers, from_peers).await;
         if let Some(row) = answers.placed {
-            self.apply_assignment(row).await;
+            self.take_over_settled(row).await;
         } else if answers.agreed >= from_peers {
             // Last of all: until this node agrees too the count is short, and
             // a failure up to here leaves it free to stand on the old set.
@@ -980,7 +980,7 @@ impl ReplicationManager {
                         );
                     }
                 }
-                Answer::Placed(row) => self.apply_assignment(row).await,
+                Answer::Placed(row) => self.take_over_settled(row).await,
                 Answer::Refused { why, .. } => {
                     tracing::warn!(
                         org_id = %key.0, topic = %key.1, partition = key.2, reason = %why,
@@ -1083,7 +1083,7 @@ impl ReplicationManager {
         };
         match self.agree_to(&change, None).await {
             Answer::Agreed => {}
-            Answer::Placed(row) => return self.apply_assignment(row).await,
+            Answer::Placed(row) => return self.take_over_settled(row).await,
             Answer::Refused { .. } => return,
         }
         let others: Vec<String> = change
@@ -1097,7 +1097,7 @@ impl ReplicationManager {
         // knows more than the count says.
         let answers = self.ask_to_agree(&change, &others, others.len()).await;
         if let Some(row) = answers.placed {
-            return self.apply_assignment(row).await;
+            return self.take_over_settled(row).await;
         }
         if answers.agreed + 1 >= needed {
             tracing::warn!(

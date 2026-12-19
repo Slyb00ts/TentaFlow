@@ -3,14 +3,12 @@
 // runs over a few dozen of them, and a run that went another way - a link too
 // slow, another copy elected - counts for nothing but the invariants.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
 
 use super::{
-    chance, leave, open_stores, publish, read_log, reorder, roll, run_seed, scratch, Instant, Node,
-    Run, Scenario,
+    leave, open_stores, publish, reorder, roll, run_seed, scratch, Instant, Run, Scenario,
 };
 
 const A: usize = 0;
@@ -85,6 +83,35 @@ impl Run {
         self.wait(3_000).await
     }
 
+    /// The leader a dies while c is taken out of the set, and c, which agreed
+    /// to that like b, publishes the row without itself. Started again, b would
+    /// do so only later. Then c goes, once a and b know the row.
+    async fn c_publishes_the_row_without_it(&self, held: &[usize]) -> Option<()> {
+        let world = &self.world;
+        world.ledger.hold(held);
+        self.crash_after(&*world.node(A)?, roll(3));
+        let left = leave(world, world.node(C)?, Duration::from_secs(60));
+        self.until(30, || world.node(A).is_none()).await?;
+        world.crash(B, true);
+        self.wait(500 + roll(1_500)).await?;
+        world.start(B).await;
+        let author = || world.ledger.left_out_by(&world.names[C]);
+        self.until(30, || author().is_some()).await?;
+        (author() == Some(C)).then_some(())?;
+        world.start(A).await;
+        self.until(70, || left.is_finished()).await?;
+        (left.await.unwrap_or(None) == Some(true)).then_some(())?;
+        world.crash(C, true);
+        world.gone.lock().insert(C);
+        Some(())
+    }
+
+    async fn stop_the_two_that_stay(&self) -> Option<()> {
+        self.world.crash(A, true);
+        self.world.crash(B, true);
+        self.wait(3_000).await
+    }
+
     async fn written(&self, node: usize) -> Option<()> {
         let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until {
@@ -153,14 +180,46 @@ async fn the_second_copy_of_a_write_comes_back(run: &Run, a_dies: bool) -> Optio
     run.wait(2_000).await
 }
 
-/// Runs `scenario` over `count` seeds. None may break an invariant, and at
-/// least `least` must get to the end of it.
-fn play(scenario: Scenario, count: u64, least: u64) {
+/// The ledger of c is gone with it before it brought the row without c to
+/// anyone: a and b have that one from c itself. They stop together, and are the
+/// whole set.
+async fn the_author_of_a_row_goes_with_its_ledger(run: &Run) -> Option<()> {
+    let world = &run.world;
+    run.settled().await?;
+    run.c_publishes_the_row_without_it(&[A, B]).await?;
+    world.ledger.wipe(world, C);
+    world.ledger.hold(&[]);
+    run.stop_the_two_that_stay().await
+}
+
+/// The ledger brings the row without c, and a and b refuse it: the last one of
+/// a is stamped by a clock far ahead, which c had not seen.
+async fn a_row_is_refused_for_its_clock(run: &Run) -> Option<()> {
+    let world = &run.world;
+    world.ledger.set_skew(A, 30_000);
+    run.settled().await?;
+    world.ledger.hold(&[C]);
+    let order = ["a", "c", "b"].map(str::to_string).to_vec();
+    let of_b = || world.ledger.row(B).map(|row| row.replicas);
+    reorder(world, world.node(A)?, run.leads(A), order.clone());
+    run.until(30, || of_b().as_ref() == Some(&order)).await?;
+    run.c_publishes_the_row_without_it(&[C]).await?;
+    run.wait(5_000).await?;
+    run.stop_the_two_that_stay().await
+}
+
+const SEEDS: u64 = 60;
+/// How many of them must get to the end of a scenario: more than half do, and
+/// one that nobody plays any more would pass for ever.
+const PLAYED: u64 = 20;
+
+/// Runs `scenario` over `SEEDS` seeds. None may break an invariant.
+fn play(scenario: Scenario) {
     let store_dir = tempfile::tempdir_in(scratch()).expect("a directory for the stores");
     let stores = open_stores(store_dir.path());
     let mut played = 0;
     let mut broken = Vec::new();
-    for seed in 1..=count {
+    for seed in 1..=SEEDS {
         let outcome = run_seed(seed, &stores, Some(scenario));
         played += u64::from(outcome.played);
         if let Some(what) = outcome.broken {
@@ -170,33 +229,35 @@ fn play(scenario: Scenario, count: u64, least: u64) {
             broken.push(format!("seed {seed}: {what}"));
         }
     }
-    eprintln!("{played} of {count} seeds played to the end");
+    eprintln!("{played} of {SEEDS} seeds played to the end");
     assert!(
         broken.is_empty(),
-        "{} of {count} seeds broke an invariant:\n{}",
+        "{} of {SEEDS} seeds broke an invariant:\n{}",
         broken.len(),
         broken.join("\n")
     );
     assert!(
-        played >= least,
-        "only {played} of {count} seeds got to the end"
+        played >= PLAYED,
+        "only {played} of {SEEDS} seeds got to the end"
     );
 }
 
 #[test]
 fn a_copy_back_from_a_term_nobody_heard_of_keeps_an_acknowledged_write() {
-    play(
-        |run| the_second_copy_of_a_write_comes_back(run, false).boxed_local(),
-        60,
-        1,
-    );
+    play(|run| the_second_copy_of_a_write_comes_back(run, false).boxed_local());
 }
 
 #[test]
 fn a_leader_that_dies_right_after_it_cut_a_copy_takes_no_write_with_it() {
-    play(
-        |run| the_second_copy_of_a_write_comes_back(run, true).boxed_local(),
-        60,
-        1,
-    );
+    play(|run| the_second_copy_of_a_write_comes_back(run, true).boxed_local());
+}
+
+#[test]
+fn the_copies_that_stay_go_on_without_the_ledger_of_the_one_that_left() {
+    play(|run| the_author_of_a_row_goes_with_its_ledger(run).boxed_local());
+}
+
+#[test]
+fn the_copies_that_stay_go_on_by_a_row_their_ledgers_refused() {
+    play(|run| a_row_is_refused_for_its_clock(run).boxed_local());
 }

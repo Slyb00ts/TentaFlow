@@ -732,11 +732,11 @@ pub(crate) fn incoming_hlc_wins(
 }
 
 pub(crate) fn stored_resource_version(
-    tx: &rusqlite::Transaction<'_>,
+    conn: &rusqlite::Connection,
     resource_type: &str,
     resource_id: &str,
 ) -> rusqlite::Result<Option<HybridLogicalTimestamp>> {
-    tx.query_row(
+    conn.query_row(
         "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
          WHERE resource_type = ?1 AND resource_id = ?2",
         rusqlite::params![resource_type, resource_id],
@@ -780,6 +780,23 @@ pub(crate) fn stamp_local_write(
     }
     write_resource_version(tx, resource_type, resource_id, &hlc)?;
     Ok(hlc)
+}
+
+/// The stamp of an operation this node is about to mint for a resource: above
+/// the version stored, whatever this process's clock has seen of it, or the
+/// materializer would drop the operation here too. Unlike `stamp_local_write`
+/// it records nothing; applying the operation does.
+pub(crate) fn stamp_above_stored(
+    pool: &DbPool,
+    resource_type: &str,
+    resource_id: &str,
+) -> anyhow::Result<HybridLogicalTimestamp> {
+    let stored = stored_resource_version(&*pool.read()?, resource_type, resource_id)?;
+    let now = super::runtime::core_hlc_now();
+    Ok(match stored {
+        Some(stored) => super::hlc::raised_above(now, &stored),
+        None => now,
+    })
 }
 
 /// Stamps a resource's position in the LWW order.
@@ -9582,6 +9599,34 @@ mod tests {
             apply_core_operation(&db, &ahead_op),
             Err(SyncLedgerError::DeferredOrdering(_))
         ));
+    }
+
+    /// A copy writes a row it has from another copy to its ledger, and may do
+    /// so when the organization is gone already.
+    #[test]
+    fn a_placement_of_a_deleted_organization_is_not_written() {
+        let db = bus_db();
+        let topic = incarnation(1_000);
+        apply_core_operation(&db, &at(bus_topic_op(&topic, ActionType::Insert), 1_000)).unwrap();
+        let held = placement(topic.generation, "node-a", 3);
+        let held = at(bus_assignment_op(&held, ActionType::Insert), 1_100);
+        assert_eq!(apply_core_operation(&db, &held).unwrap(), 1);
+
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO organizations (org_id, name, slug, status, created_at) \
+                 VALUES ('org-1', 'Szpital', 'szpital', 'deleted', datetime('now'))",
+                [],
+            )
+            .unwrap();
+        let learned = placement(topic.generation, "node-b", 4);
+        let learned = at(bus_assignment_op(&learned, ActionType::Insert), 1_200);
+        assert_eq!(apply_core_operation(&db, &learned).unwrap(), 0);
+        let stored = repository::bus_assignment_get(&db, "tentabus-00000001", "org-1", "orders", 0)
+            .unwrap()
+            .expect("what the erasure has yet to remove");
+        assert_eq!(stored.leader_epoch, 3);
     }
 
     /// Applies `ops` in the given order the way the inbox does: an op

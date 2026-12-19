@@ -765,6 +765,12 @@ pub struct ReplLeoReply {
     /// next set. Appended: `None` from a peer that predates it.
     #[serde(default)]
     pub placed: Option<PartitionAssignment>,
+    /// The epoch of the row the replier's own ledger holds for the partition as
+    /// it serves it, 0 with none: what it goes by after a restart, when
+    /// `leader_epoch` may be of a row it has in memory alone. Said to a query
+    /// that asks for no vote. Appended: `None` from a peer that predates it.
+    #[serde(default)]
+    pub ledger_epoch: Option<u32>,
 }
 
 /// The leader of a partition, or a copy completing its change, asks a copy of
@@ -1962,8 +1968,27 @@ mod tests {
             bus_features: 0,
             withheld: true,
             placed: None,
+            ledger_epoch: Some(6),
         });
         assert_eq!(roundtrip(lr.clone()).await, lr);
+
+        // A build from before every appended field reads the same bytes, and
+        // what it sends says nothing in them.
+        #[derive(Serialize, Deserialize)]
+        struct LeoReplyBefore {
+            leo: u64,
+            hw: u64,
+            leader_epoch: u32,
+            in_isr: bool,
+        }
+        let ReplFrame::LeoReply(current) = &lr else {
+            unreachable!("built above");
+        };
+        let before = decode_cbor::<LeoReplyBefore>(&encode_cbor(current).unwrap()).unwrap();
+        match decode_frame(KIND_LEO_REPLY, &encode_cbor(&before).unwrap(), Bytes::new()).unwrap() {
+            ReplFrame::LeoReply(old) => assert_eq!((old.leo, old.ledger_epoch), (100, None)),
+            other => panic!("expected LeoReply, got {other:?}"),
+        }
 
         let row = PartitionAssignment {
             instance_id: "tentabus-00000001".to_string(),

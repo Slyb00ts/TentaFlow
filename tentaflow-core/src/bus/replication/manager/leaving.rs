@@ -33,8 +33,10 @@ const LEAVE_PATIENCE: Duration = Duration::from_secs(8);
 /// that stay to catch up, their answers, and the agreement.
 const REMOVE_COPY_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// The least time the copies this node leaves get to receive the rows it knows.
-const ROWS_KNOWN_PATIENCE: Duration = Duration::from_secs(4);
+/// The least time the copies this node leaves get to have the rows it knows in
+/// their ledgers: longer than one waits before it writes a row there itself
+/// (`own_ledger.rs`).
+const ROWS_KNOWN_PATIENCE: Duration = Duration::from_secs(6);
 
 /// For how many partitions at once they are asked about that.
 const ROWS_ASKED_AT_ONCE: usize = 64;
@@ -170,10 +172,12 @@ impl ReplicationManager {
 
     /// Whether the other copies of `row` can do without this node telling them
     /// of it. Taken out of the set, this node hears from a majority of them
-    /// that they run the row or a later one: whichever of them go on, one knows
-    /// it. Still in the set, it goes although they are down, and waits only for
-    /// a copy that answers from an earlier row.
-    async fn copies_know(&self, key: &PartitionKey, row: &PartitionAssignment) -> bool {
+    /// that their own ledgers hold the row or a later one: whichever of them go
+    /// on, one knows it, and still does after they all restarted. A copy that
+    /// only runs it does not count: what it has in memory may be all there is
+    /// once this node's ledger is gone. Still in the set, it goes although they
+    /// are down, and waits only for a copy that answers from an earlier row.
+    pub(super) async fn copies_know(&self, key: &PartitionKey, row: &PartitionAssignment) -> bool {
         let others: Vec<&String> = row
             .replicas
             .iter()
@@ -189,8 +193,9 @@ impl ReplicationManager {
             .collect();
         let (mut know, mut behind) = (0, false);
         while let Some(reply) = asked.next().await {
+            let in_ledger = |reply: ReplLeoReply| reply.ledger_epoch.unwrap_or(reply.leader_epoch);
             // Epoch 0: the node serves no copy of the partition.
-            match reply.map_or(0, |reply| reply.leader_epoch) {
+            match reply.map_or(0, in_ledger) {
                 0 => {}
                 epoch if epoch < row.leader_epoch => behind = true,
                 _ => know += 1,

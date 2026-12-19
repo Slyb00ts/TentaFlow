@@ -528,6 +528,7 @@ async fn a_leader_whose_request_goes_unanswered_stops_leading() {
             bus_features: frames::LOCAL_BUS_FEATURES,
             withheld: false,
             placed: None,
+            ledger_epoch: None,
         }),
     );
 

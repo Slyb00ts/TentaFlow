@@ -609,9 +609,11 @@ enum Event {
     Transfer,
     Reorder,
     Slow,
+    /// Every node that runs stops at once and comes back: `all_restart`.
+    RestartAll,
 }
 
-const EVENTS: [(Event, u64); 18] = [
+const EVENTS: [(Event, u64); 19] = [
     (Event::Publish, 30),
     (Event::CutOneWay, 4),
     (Event::CutBothWays, 6),
@@ -630,6 +632,7 @@ const EVENTS: [(Event, u64); 18] = [
     (Event::Transfer, 5),
     (Event::Reorder, 3),
     (Event::Slow, 4),
+    (Event::RestartAll, 2),
 ];
 
 /// What one seed does more and less of: every seed leans its own way, so some
@@ -920,8 +923,8 @@ impl Run {
     /// A copy leaves the set for another environment, often right after a
     /// write that only it and the leader have. The leader may stop in the
     /// middle of taking it out, and the copies finish that without it. Once the
-    /// copy has left, the leader may go too: the copies that stay must hold
-    /// everything between them.
+    /// copy has left, the leader may go too, or all that stay stop together: they
+    /// must hold everything between them.
     async fn a_node_leaves(&self) {
         let world = &self.world;
         let names = &world.names;
@@ -953,7 +956,20 @@ impl Run {
         let Some(node) = world.node(leaving) else {
             return;
         };
+        // The copies may hear of the new set from each other long before the
+        // ledger brings it, or only from each other.
+        if chance(30) {
+            let late: Vec<usize> = (0..names.len()).filter(|node| *node != leaving).collect();
+            world.ledger.hold(&late);
+        }
+        self.it_goes(at, node).await;
+        world.ledger.hold(&[]);
+    }
+
+    async fn it_goes(&self, at: usize, node: Arc<Node>) {
+        let world = &self.world;
         let process = node.process;
+        let leaving = process.node;
         if let Some(leader) = world.node(at).filter(|_| leaving != at && chance(40)) {
             self.crash_after(&leader, roll(3));
         }
@@ -977,6 +993,12 @@ impl Run {
         world.crash(leaving, chance(50));
         if left {
             world.gone.lock().insert(leaving);
+            if chance(50) {
+                world.ledger.wipe(world, leaving);
+            }
+        }
+        if chance(25) {
+            return self.all_restart().await;
         }
         if leaving != at && chance(50) {
             if chance(50) {
@@ -984,6 +1006,22 @@ impl Run {
             } else {
                 world.crash(at, chance(50));
             }
+        }
+    }
+
+    /// All that run stop in one moment, as when a room loses its power, and come
+    /// back with what is on their disks.
+    async fn all_restart(&self) {
+        let world = &self.world;
+        let running: Vec<usize> = world.running().iter().map(|n| n.process.node).collect();
+        for node in &running {
+            world.crash(*node, chance(50));
+        }
+        if !self.pass(pick(&[100, 3_000, 15_000]), || false).await {
+            return;
+        }
+        for node in running {
+            world.start(node).await;
         }
     }
 
@@ -1168,6 +1206,7 @@ impl Run {
                 ));
                 world.net.set_latency(a, b, limit);
             }
+            Event::RestartAll => self.all_restart().await,
         }
     }
 
@@ -1207,6 +1246,7 @@ impl Run {
         let world = &self.world;
         world.note("every node comes back and the network heals".to_string());
         world.net.heal_all();
+        world.ledger.hold(&[]);
         for node in 0..world.names.len() {
             if let Some(running) = world.node(node) {
                 running.disk.keep_running();
@@ -1217,9 +1257,7 @@ impl Run {
         let leader = loop {
             // Again each time: a change begun before may finish only now, and
             // name a node that has left since.
-            let newest = (0..world.names.len())
-                .filter_map(|node| world.ledger.row(node))
-                .max_by_key(|row| row.leader_epoch);
+            let newest = world.ledger.latest();
             for node in 0..world.names.len() {
                 let named = newest
                     .as_ref()

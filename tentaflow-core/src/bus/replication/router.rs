@@ -634,6 +634,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         isr_shrink_acked: query.isr_shrink_epoch.is_some(),
                         withheld: false,
                         placed: None,
+                        ledger_epoch: None,
                     });
                     let _ = frames::write_frame(&mut send, &reply).await;
                 }

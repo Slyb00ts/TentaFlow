@@ -2434,6 +2434,7 @@ mod tests {
             isr_shrink_acked: false,
             withheld: false,
             placed: None,
+            ledger_epoch: None,
         }
     }
 

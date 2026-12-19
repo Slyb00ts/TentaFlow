@@ -83,10 +83,12 @@ use crate::mesh::iroh_manager::{IrohMeshEvent, IrohMeshManager};
 use crate::sync::ledger::{OperationId, SyncLedgerStore};
 
 mod leaving;
+mod own_ledger;
 mod set_change;
 
 use crate::bus::replication::set_change::SetChange;
-use set_change::Agreed;
+use own_ledger::RowInLedger;
+use set_change::{key_of, Agreed};
 
 /// `(org_id, topic, partition)` - the registry's key everywhere in this
 /// file.
@@ -819,6 +821,7 @@ struct PartitionEntry {
     /// (`set_change.rs`). Kept once its row has arrived, which is what
     /// `left_below` tells.
     agreed: Option<Agreed>,
+    in_ledger: RowInLedger,
     role: LocalRole,
     /// `Arc`, not `Box`: `await_acks` clones the handle out of the registry
     /// and blocks on the clone, so no DashMap shard guard is held for a
@@ -1965,6 +1968,7 @@ impl ReplicationManager {
                 isr_shrink_acked: false,
                 withheld: false,
                 placed: None,
+                ledger_epoch: None,
             };
             // Nor for a term that is not later than the row held here, unless
             // the row gave that very term to the candidate.
@@ -2012,6 +2016,7 @@ impl ReplicationManager {
             isr_shrink_acked: false,
             withheld: false,
             placed: None,
+            ledger_epoch: None,
         };
         // Read from the local log outside the registry guard: that opens
         // the partition, which may touch the disk.
@@ -2109,6 +2114,13 @@ impl ReplicationManager {
             reply.promised_epoch = promised.or(reply.promised_epoch.filter(|p| *p > asked));
         }
         reply.bus_features = frames::LOCAL_BUS_FEATURES;
+        // Asked by a node that wants to know what is here, not for a vote.
+        if !asks_for_vote {
+            let held = self.registry.get(&key).map(|e| e.assignment.clone());
+            reply.ledger_epoch = held
+                .filter(|_| serving)
+                .map(|row| self.epoch_in_ledger(&row).ok().flatten().unwrap_or(0));
+        }
         if reply.withheld {
             reply.placed = query
                 .candidate_set
@@ -3085,6 +3097,7 @@ impl ReplicationManager {
             dashmap::mapref::entry::Entry::Vacant(vacant) => {
                 vacant.insert(PartitionEntry {
                     agreed,
+                    in_ledger: RowInLedger::default(),
                     assignment,
                     role: LocalRole::Follower,
                     leader: None,
@@ -3334,6 +3347,7 @@ impl ReplicationManager {
                 // removed it, and the next assignment poll reconciles it.
                 vacant.insert(PartitionEntry {
                     agreed,
+                    in_ledger: RowInLedger::default(),
                     assignment: assignment.clone(),
                     role: LocalRole::Leader,
                     leader: Some({
@@ -4589,6 +4603,7 @@ impl ReplicationManager {
     /// alone by the next tick.
     pub async fn check_leases(self: &Arc<Self>) {
         self.finish_set_changes();
+        self.record_rows_taken_over();
         let now = Instant::now();
         let due: Vec<PartitionKey> = self
             .registry
@@ -8459,6 +8474,7 @@ mod tests {
     use tokio::io::split;
 
     mod leaving;
+    mod own_ledger;
     mod placement;
     mod set_change;
 
@@ -8604,6 +8620,7 @@ mod tests {
                         bus_features: features,
                         withheld: false,
                         placed: None,
+                        ledger_epoch: None,
                     };
                     let _ = frames::write_frame(&mut peer_send, &ReplFrame::LeoReply(reply)).await;
                 }
@@ -8722,6 +8739,7 @@ mod tests {
                             bus_features: 0,
                             withheld: false,
                             placed: None,
+                            ledger_epoch: None,
                         },
                         PeerScript::Reply(reply) => ReplLeoReply {
                             promised_epoch: reply.promised_epoch.or(query.candidate_epoch),
@@ -10823,6 +10841,7 @@ mod tests {
             bus_features: 0,
             withheld: false,
             placed: None,
+            ledger_epoch: None,
         })
     }
 
@@ -10993,6 +11012,7 @@ mod tests {
                 bus_features: 0,
                 withheld: false,
                 placed: None,
+                ledger_epoch: None,
             }),
         );
         for raw in 1u8..=8 {
@@ -11218,6 +11238,7 @@ mod tests {
             isr_shrink_acked: false,
             withheld: false,
             placed: None,
+            ledger_epoch: None,
         }
     }
 
