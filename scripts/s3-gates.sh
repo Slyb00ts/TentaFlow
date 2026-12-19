@@ -538,6 +538,10 @@ stage_restore() {
         judge_stage restore
         return
     fi
+    # The server keeps the files of what was deleted or put together for 30 s.
+    # Stopped sooner it would leave those of the stages before to the sweeper,
+    # and the check below expects only those of this stage.
+    sleep 32
     run_driver "restore seed" compose_run py -c "python3 /gates/restore/objects.py seed"
     if ! grep -qE '^RESULT restore\.seed PASS' "$LOG_DIR/results.txt"; then
         judge_stage restore
