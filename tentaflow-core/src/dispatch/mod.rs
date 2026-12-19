@@ -3379,6 +3379,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::BucketAccessGetResponse { .. } => "S3BucketAccessGetResponse",
                 S::BucketAccessSetRequest { .. } => "S3BucketAccessSetRequest",
                 S::BucketAccessSetResponse { .. } => "S3BucketAccessSetResponse",
+                S::SubjectFindRequest { .. } => "S3SubjectFindRequest",
+                S::SubjectFindResponse { .. } => "S3SubjectFindResponse",
                 S::BucketRightsRequest { .. } => "S3BucketRightsRequest",
                 S::BucketRightsResponse { .. } => "S3BucketRightsResponse",
                 S::SharedBucketListRequest { .. } => "S3SharedBucketListRequest",

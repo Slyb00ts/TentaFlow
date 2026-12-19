@@ -310,6 +310,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "S3SecurityGetRequest",
     "S3SharedBucketListRequest",
     "S3SpaceTemplateListRequest",
+    "S3SubjectFindRequest",
     "S3VolumeOrphansRequest",
     "SchedulerJobsListRequest",
     "SchedulerRunsListRequest",

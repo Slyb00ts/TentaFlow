@@ -15,6 +15,9 @@ use tentaflow_s3::store::lifecycle::{
     Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration,
 };
 
+/// The bucket tag that holds the id of the template.
+const SPACE_TAG: &str = "tentaflow:space";
+
 const GIB: u64 = 1 << 30;
 const TIB: u64 = 1 << 40;
 
@@ -33,7 +36,7 @@ fn t(
         expire_days,
         abort_uploads_days: 7,
         tags: vec![
-            ("tentaflow:space".to_string(), id.to_string()),
+            (SPACE_TAG.to_string(), id.to_string()),
             (
                 "tentaflow:zone".to_string(),
                 match id {
@@ -71,6 +74,12 @@ pub fn all() -> Vec<S3SpaceTemplate> {
 
 pub fn get(id: &str) -> Option<S3SpaceTemplate> {
     all().into_iter().find(|t| t.id == id)
+}
+
+/// The template a bucket with these tags was made from.
+pub fn of_tags(tags: &[(String, String)]) -> Option<String> {
+    let (_, id) = tags.iter().find(|(name, _)| name == SPACE_TAG)?;
+    get(id).map(|t| t.id)
 }
 
 /// The lifecycle a template gives its bucket.

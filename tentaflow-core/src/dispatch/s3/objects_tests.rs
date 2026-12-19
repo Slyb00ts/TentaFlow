@@ -45,7 +45,7 @@ const B: &str = "wyniki";
 
 impl Live {
     /// A file written by its owner; the version id.
-    async fn file(&self, owner: &(String, String), key: &str, lock: &[(&str, &str)]) -> String {
+    pub async fn file(&self, owner: &(String, String), key: &str, lock: &[(&str, &str)]) -> String {
         let got = self
             .s3(owner, call("PUT", B, key, &[], lock), b"content")
             .await;
@@ -143,7 +143,7 @@ impl Live {
         }
     }
 
-    fn purge(
+    pub fn purge(
         &self,
         user: &str,
         key: &str,
@@ -225,7 +225,7 @@ impl Live {
         )
     }
 
-    fn delete(
+    pub fn delete(
         &self,
         user: &str,
         keys: &[&str],
@@ -246,7 +246,7 @@ impl Live {
         }
     }
 
-    fn restore(
+    pub fn restore(
         &self,
         user: &str,
         key: &str,
@@ -291,14 +291,14 @@ impl Live {
         )
     }
 
-    fn policy_text(&self, statements: &str) -> String {
+    pub fn policy_text(&self, statements: &str) -> String {
         format!(r#"{{"Version":"2012-10-17","Statement":[{statements}]}}"#)
     }
 }
 
 /// The statements the console writes for a person's rights in one folder: to
 /// read there, also to write, or (`deny`) none at all.
-fn folder_rule(login: &str, folder: &str, level: &str) -> String {
+pub(super) fn folder_rule(login: &str, folder: &str, level: &str) -> String {
     const READ: &str = r#""s3:GetObject","s3:GetObjectVersion","s3:GetObjectAttributes",
         "s3:GetObjectTagging","s3:GetObjectRetention","s3:GetObjectLegalHold""#;
     const WRITE: &str = r#","s3:PutObject","s3:PutObjectTagging","s3:DeleteObject",

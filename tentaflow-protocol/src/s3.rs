@@ -114,9 +114,23 @@ pub struct S3BucketInfo {
     /// `user:<id>` or `key:<api key uid>`.
     pub owner: String,
     pub created_at_ms: i64,
-    /// Filled when the instance runs on the answering node.
+    /// The files everybody sees and their size. `None` = the node that keeps
+    /// the bucket did not say, like the other fields filled only there.
     pub objects: Option<u64>,
     pub bytes: Option<u64>,
+    /// What counts toward the quota: every version, deleted files and
+    /// unfinished uploads included.
+    #[serde(default)]
+    pub used: Option<S3Usage>,
+    /// The kind of data: the id of the template it was made from. `None` for
+    /// a bucket made without one, too.
+    #[serde(default)]
+    pub template: Option<String>,
+    /// The part of its settings that does not read (`policy`, `lifecycle`,
+    /// ..., or `database` for all of it): nobody is let in before it is
+    /// repaired.
+    #[serde(default)]
+    pub unreadable: Option<String>,
     /// Plan decision P4: the bucket may hold COMPLIANCE retention (an
     /// archive without personal data).
     #[serde(default)]
@@ -146,6 +160,13 @@ pub struct S3BucketInfo {
 pub struct S3QuotaLimits {
     pub bytes: Option<u64>,
     pub objects: Option<u64>,
+}
+
+/// What something takes up, counted as [`S3QuotaLimits`] count it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Usage {
+    pub bytes: u64,
+    pub objects: u64,
 }
 
 /// A quota and its usage on the answering node.
@@ -392,6 +413,10 @@ pub struct S3HostInfo {
     pub local: bool,
     /// The answering node has a connection to it now (always, for itself).
     pub online: bool,
+    /// Free bytes on the volume it keeps buckets on, in the answer to
+    /// `HostListRequest`; `None` = it did not say.
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
 }
 
 /// A key or bucket of the instance recorded for another organization than
@@ -604,9 +629,10 @@ pub struct S3KeptVersion {
 /// What somebody may do in a bucket, and why (or why not).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3Right {
-    /// `read`, `write`, `delete`, `settings`, `bypass_governance` (deleting
-    /// before the end of a GOVERNANCE retention), `delete_compliance`,
-    /// `remove_legal_hold`.
+    /// `read`, `write`, `delete`, `purge` (deleting for good), `protect`
+    /// (setting a retention or a legal hold), `settings`, `bypass_governance`
+    /// (deleting before the end of a GOVERNANCE retention),
+    /// `delete_compliance`, `remove_legal_hold`.
     pub action: String,
     /// In the whole bucket.
     pub allowed: bool,
@@ -637,6 +663,23 @@ pub struct S3SharedBucket {
     pub object_lock: bool,
     pub read: S3Right,
     pub write: S3Right,
+    /// As in [`S3BucketInfo`].
+    #[serde(default)]
+    pub template: Option<String>,
+    /// Only for a caller who administers the bucket.
+    #[serde(default)]
+    pub admin: Option<S3SharedBucketAdmin>,
+}
+
+/// What a bucket's administrators see of it in the list, and its readers do
+/// not.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3SharedBucketAdmin {
+    /// No limit on an axis = none of the bucket's own.
+    pub quota: S3QuotaLimits,
+    /// `None` = it cannot be told now.
+    pub used: Option<S3Usage>,
+    pub project_id: Option<String>,
 }
 
 /// A node of the instance.
@@ -660,6 +703,10 @@ pub struct S3KeyBucketRights {
 pub struct S3KeyRights {
     pub access_key_id: String,
     pub buckets: Vec<S3KeyBucketRights>,
+    /// When it was last used, as far as the nodes that answered know. Each
+    /// node knows only of the requests it served itself.
+    #[serde(default)]
+    pub last_used_at_ms: Option<i64>,
 }
 
 /// Where clients connect to one host of the instance.
@@ -758,16 +805,27 @@ pub struct S3BucketConfig {
     pub system_tags: Vec<S3Pair>,
 }
 
-/// The name of somebody a bucket's access list speaks of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Somebody who has, or may be given, access to a bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct S3SubjectName {
     /// `user` | `group` | `key`, as in [`S3AclGrant`].
     pub subject_type: String,
     pub subject_id: String,
     /// Empty for one that is gone.
     pub name: String,
-    /// How many people are in the group.
+    /// The login of a person; empty for others.
+    #[serde(default)]
+    pub login: String,
+    /// How many people of the organization are in the group.
     pub members: Option<u64>,
+    /// The principal to write in a policy; empty for one that is gone.
+    #[serde(default)]
+    pub arn: String,
+    /// The principals by which the bucket's policy names them now. Not
+    /// always `arn`: a policy keeps the login or group name it was written
+    /// with, and goes on meaning the same person.
+    #[serde(default)]
+    pub in_policy: Vec<String>,
 }
 
 /// Who may use a bucket: its access list and its policy, as one thing that
@@ -781,6 +839,7 @@ pub struct S3BucketAccess {
     pub owner: String,
     pub owner_name: Option<String>,
     pub grants: Vec<S3AclGrant>,
+    /// Everybody the list or the policy names.
     pub names: Vec<S3SubjectName>,
     /// JSON, for rights in a folder and conditions.
     pub policy: Option<String>,
@@ -865,6 +924,10 @@ pub enum S3Payload {
     BucketListResponse {
         instance_id: String,
         buckets: Vec<S3BucketInfo>,
+        /// Nodes that did not answer: their buckets are listed as this node
+        /// knows them, without what only they know.
+        #[serde(default)]
+        away: Vec<S3NodeRef>,
     },
     BucketCreateRequest {
         instance_id: String,
@@ -1747,6 +1810,20 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         access: S3BucketAccess,
+    },
+    /// People and groups of the caller's organization whose name or login
+    /// contains `text` (at least 2 characters), for whoever may change who
+    /// uses some bucket.
+    SubjectFindRequest {
+        instance_id: String,
+        text: String,
+    },
+    SubjectFindResponse {
+        instance_id: String,
+        /// At most 20, those that begin with the text first.
+        subjects: Vec<S3SubjectName>,
+        /// There are more of them.
+        more: bool,
     },
 }
 
