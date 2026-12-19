@@ -185,12 +185,13 @@ impl<'a> DataDir<'a> {
 
     /// Whether this node kept partitions here before identity files. The
     /// ledger alone does not say so: it may name a node that has not started
-    /// the instance yet. That node either has no status of it, or still has
-    /// the install's content database and no log directory.
+    /// the instance yet. That node either has no status of it, or one that
+    /// tells of failed starts only, or still has the install's content database
+    /// and no log directory.
     fn ran_before(&self) -> Result<bool> {
         let (db, instance) = (self.ctx.db, self.ctx.addon_id);
-        let status = crate::addon::native_apps::node_status(db, instance);
-        if status.is_none_or(|status| status == "unsupported") {
+        let status = crate::addon::native_apps::read_node_status(db, instance)?;
+        if status.is_none_or(|row| row.never_ready || row.status == "unsupported") {
             return Ok(false);
         }
         let only_installed =
@@ -478,6 +479,35 @@ mod tests {
             .with(|dir| std::fs::write(dir.ctx.data_dir.join("tentabus.db"), b"db"))
             .expect("the install's database");
         installed.claim().expect("installed and never turned on");
+    }
+
+    /// What made the first start fail is gone, and no volume is missing.
+    #[test]
+    fn a_first_start_that_failed_is_still_the_first() {
+        for failures in [
+            &["init_error"][..],
+            &["init_error", "init_error"],
+            &["unsupported", "init_error"],
+        ] {
+            let install = Install::new();
+            for status in failures {
+                record_node_status(&install.db, INSTANCE, status, "data dir");
+            }
+            install.placed();
+            install.check().expect("nothing ran here");
+            install.claim().expect("the first start");
+            install.run();
+            install.unmount();
+            assert_refused(install.claim(), &install, "the volume is gone later");
+        }
+
+        let upgraded = Install::new();
+        record_node_status(&upgraded.db, INSTANCE, "ready", "");
+        for _ in 0..2 {
+            record_node_status(&upgraded.db, INSTANCE, "init_error", "data dir");
+        }
+        upgraded.placed();
+        assert_refused(upgraded.check(), &upgraded, "it ran before it failed");
     }
 
     #[test]
