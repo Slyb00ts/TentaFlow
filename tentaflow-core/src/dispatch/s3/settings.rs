@@ -16,7 +16,6 @@
 //       first is taken back.
 // =============================================================================
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tentaflow_protocol::s3::{
@@ -28,6 +27,7 @@ use tentaflow_s3::store::lifecycle::{
     AndFilter, Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration, RuleFilter,
 };
 use tentaflow_s3::store::lock::{BucketConfig, DefaultRetention, LockMode, Versioning};
+use tentaflow_s3::store::meta::{self, ConfigChange};
 use tentaflow_s3::store::Engine;
 
 use super::objects::{refuse, subject_name};
@@ -91,6 +91,9 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
             .collect(),
         tags,
         system_tags,
+        cleanup_revision: meta::revision(&cfg.lifecycle),
+        cors_revision: meta::revision(&cfg.cors),
+        tags_revision: meta::revision(&cfg.tags),
     }
 }
 
@@ -207,6 +210,28 @@ where
     config_of(ctx, instance_id, bucket)
 }
 
+/// [`save`] for a part that has a revision. `seen` is the one the person
+/// changes; by now it may be another, saved by somebody else meanwhile.
+fn save_seen(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    change: ConfigChange,
+    seen: Option<&str>,
+    changed: &str,
+) -> Result<S3BucketConfig, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let who = caller_principal(ctx)?;
+    let seen = seen.map(str::to_string);
+    let saved = run.engine.change_config(bucket, change, seen, Some(&who));
+    block_on(saved)?.map_err(|e| match e {
+        tentaflow_s3::Error::PreconditionFailed => refuse(changed, []),
+        e => engine_err(e),
+    })?;
+    config_of(ctx, instance_id, bucket)
+}
+
 pub(super) fn config_get(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -312,6 +337,7 @@ pub(super) fn cleanup_set(
     instance_id: &str,
     bucket: &str,
     rules: &[S3CleanupRule],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     let mut names = BTreeSet::new();
@@ -351,9 +377,8 @@ pub(super) fn cleanup_set(
             .map_err(|e| invalid_by_engine("rules", e))?;
         Some(config)
     };
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_lifecycle(bucket, config, Some(&who)).await
-    })?;
+    let change = ConfigChange::Lifecycle(config);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "cleanup_changed")?;
     Ok(S3Payload::BucketCleanupSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -366,6 +391,7 @@ pub(super) fn cors_set(
     instance_id: &str,
     bucket: &str,
     rules: &[S3CorsRule],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     for (i, r) in rules.iter().enumerate() {
@@ -407,9 +433,8 @@ pub(super) fn cors_set(
             .map_err(|e| invalid_by_engine("rules", e))?;
         Some(config)
     };
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_cors(bucket, config, Some(&who)).await
-    })?;
+    let change = ConfigChange::Cors(config);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "cors_changed")?;
     Ok(S3Payload::BucketCorsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -422,6 +447,7 @@ pub(super) fn tags_set(
     instance_id: &str,
     bucket: &str,
     tags: &[S3Pair],
+    seen: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_bucket_admin(ctx, instance_id, bucket)?;
     if let Some(i) = tags.iter().position(|t| t.name.starts_with(SYSTEM_TAG)) {
@@ -432,9 +458,8 @@ pub(super) fn tags_set(
     tentaflow_s3::store::lock::validate_bucket_tags(&all)
         .map_err(|e| invalid_by_engine("tags", e))?;
     let all = (!all.is_empty()).then_some(all);
-    let config = save(ctx, instance_id, bucket, |e, who| async move {
-        e.put_bucket_tags(bucket, all, Some(&who)).await
-    })?;
+    let change = ConfigChange::Tags(all);
+    let config = save_seen(ctx, instance_id, bucket, change, seen, "tags_changed")?;
     Ok(S3Payload::BucketTagsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -468,6 +493,8 @@ struct Access {
     rows: BTreeSet<repo::AclRow>,
     policy: Option<String>,
     policy_is_public: bool,
+    /// Whom the policy names, each with what it meant when it was written.
+    in_policy: Vec<(String, String)>,
 }
 
 impl Access {
@@ -481,6 +508,11 @@ impl Access {
         Ok(Self {
             rows: repo::s3_acl_rows(&ctx.state.db, instance_id, &row.bucket_id).map_err(db_err)?,
             policy_is_public: cfg.policy.as_ref().is_some_and(|p| p.parsed.is_public()),
+            in_policy: cfg
+                .policy
+                .iter()
+                .flat_map(|p| named_in(&p.parsed))
+                .collect(),
             policy: cfg.policy.map(|p| p.text),
         })
     }
@@ -495,40 +527,28 @@ impl Access {
         instance_id: &str,
         row: &repo::DbS3Bucket,
     ) -> Result<S3BucketAccess, ProtocolError> {
-        let db = &ctx.state.db;
         let grants = acl_grants(ctx, instance_id, &self.rows)?;
-        let who: BTreeSet<(&str, &str)> = grants
-            .iter()
-            .map(|g| (g.subject_type.as_str(), g.subject_id.as_str()))
-            .collect();
-        let mut names = Vec::new();
-        for (subject_type, subject_id) in who {
-            let (name, members) = match subject_type {
-                "group" => match repository::get_group_by_id(db, subject_id).map_err(db_err)? {
-                    Some(g) => {
-                        let m = repository::list_group_members(db, subject_id).map_err(db_err)?;
-                        (Some(g.name), Some(m.len() as u64))
-                    }
-                    None => (None, None),
-                },
-                "user" => (
-                    subject_name(ctx, instance_id, &format!("user:{subject_id}"))?,
-                    None,
-                ),
-                _ => (
-                    repo::s3_key_get(db, subject_id)
-                        .map_err(db_err)?
-                        .map(|k| k.name),
-                    None,
-                ),
-            };
-            names.push(S3SubjectName {
-                subject_type: subject_type.to_string(),
-                subject_id: subject_id.to_string(),
-                name: name.unwrap_or_default(),
-                members,
-            });
+        // Everybody once: with a row in the list or not, and by every name
+        // the policy has for them.
+        let mut who: BTreeMap<(&str, &str), (bool, Vec<String>)> = BTreeMap::new();
+        for g in &grants {
+            who.entry((&g.subject_type, &g.subject_id)).or_default().0 = true;
         }
+        for (arn, means) in &self.in_policy {
+            if let Some(subject) = subject_of(means) {
+                who.entry(subject).or_default().1.push(arn.clone());
+            }
+        }
+        let people = People::of_org(ctx)?;
+        let names = who
+            .into_iter()
+            .map(|((subject_type, subject_id), (listed, in_policy))| {
+                Ok(S3SubjectName {
+                    in_policy,
+                    ..people.name(ctx, instance_id, subject_type, subject_id, listed)?
+                })
+            })
+            .collect::<Result<_, ProtocolError>>()?;
         Ok(S3BucketAccess {
             revision: self.revision(),
             owner: row.owner_subject(),
@@ -539,6 +559,202 @@ impl Access {
             policy_is_public: self.policy_is_public,
         })
     }
+}
+
+/// Whom a policy names, each with what the name meant when it was written.
+fn named_in(policy: &tentaflow_s3::policy::Policy) -> Vec<(String, String)> {
+    let bound = policy.bindings();
+    let named = policy.named_principals().into_iter();
+    named
+        .map(|(arn, _)| {
+            let means = bound.get(arn).map_or(arn, String::as_str);
+            (arn.to_string(), means.to_string())
+        })
+        .collect()
+}
+
+/// The person, group or key a bound principal means.
+fn subject_of(means: &str) -> Option<(&'static str, &str)> {
+    let (_, who) = means.strip_prefix("arn:aws:iam::")?.split_once(':')?;
+    let (kind, id) = who.split_once('/')?;
+    match kind {
+        "user-id" => Some(("user", id)),
+        "group-id" => Some(("group", id)),
+        "key" => Some(("key", id)),
+        _ => None,
+    }
+}
+
+/// The people and groups of the caller's organization. Of others only what
+/// an access list already says is told.
+struct People<'a> {
+    org: &'a str,
+    /// Id -> name, login.
+    users: BTreeMap<String, (String, String)>,
+    /// Id -> name, how many of the people are in it.
+    groups: BTreeMap<String, (String, u64)>,
+}
+
+impl<'a> People<'a> {
+    fn of_org(ctx: &'a HandlerContext) -> Result<Self, ProtocolError> {
+        let org = org_of(ctx)?;
+        let users = repository::list_org_user_names(&ctx.state.db, org).map_err(db_err)?;
+        let groups = repository::list_org_groups(&ctx.state.db, org).map_err(db_err)?;
+        Ok(Self {
+            org,
+            users: users
+                .into_iter()
+                .map(|(id, name, login)| {
+                    let unnamed = name.trim().is_empty();
+                    (id, (if unnamed { login.clone() } else { name }, login))
+                })
+                .collect(),
+            groups: groups
+                .into_iter()
+                .map(|g| (g.id, (g.name, g.member_count.max(0) as u64)))
+                .collect(),
+        })
+    }
+
+    fn arn(&self, kind: &str, name: &str) -> String {
+        format!("arn:aws:iam::{}:{kind}/{name}", self.org)
+    }
+
+    fn user(&self, id: &str) -> Option<S3SubjectName> {
+        let (name, login) = self.users.get(id)?;
+        Some(S3SubjectName {
+            subject_type: "user".into(),
+            subject_id: id.to_string(),
+            name: name.clone(),
+            arn: self.arn("user", login),
+            login: login.clone(),
+            ..Default::default()
+        })
+    }
+
+    fn group(&self, id: &str) -> Option<S3SubjectName> {
+        let (name, members) = self.groups.get(id)?;
+        Some(S3SubjectName {
+            subject_type: "group".into(),
+            subject_id: id.to_string(),
+            name: name.clone(),
+            members: Some(*members),
+            arn: self.arn("group", name),
+            ..Default::default()
+        })
+    }
+
+    /// Somebody the bucket's access speaks of; `listed` in the access list,
+    /// where they are called by their name whoever they are.
+    fn name(
+        &self,
+        ctx: &HandlerContext,
+        instance_id: &str,
+        subject_type: &str,
+        subject_id: &str,
+        listed: bool,
+    ) -> Result<S3SubjectName, ProtocolError> {
+        let db = &ctx.state.db;
+        let ours = match subject_type {
+            "user" => self.user(subject_id),
+            "group" => self.group(subject_id),
+            _ => key_of_instance(ctx, instance_id, subject_id)
+                .ok()
+                .filter(|k| k.org_id == self.org)
+                .map(|k| S3SubjectName {
+                    subject_type: "key".into(),
+                    subject_id: subject_id.to_string(),
+                    arn: self.arn("key", &k.access_key_id),
+                    name: k.name,
+                    ..Default::default()
+                }),
+        };
+        if let Some(ours) = ours {
+            return Ok(ours);
+        }
+        let mut other = S3SubjectName {
+            subject_type: subject_type.to_string(),
+            subject_id: subject_id.to_string(),
+            ..Default::default()
+        };
+        match subject_type {
+            "user" => {
+                // An account that is switched off is still one of ours.
+                let role = crate::services::org::repo::get_user_role_in_org;
+                let ours = role(db, subject_id, self.org)
+                    .map_err(|e| db_err(e.into()))?
+                    .is_some();
+                if ours || listed {
+                    let name = subject_name(ctx, instance_id, &format!("user:{subject_id}"))?;
+                    other.name = name.unwrap_or_default();
+                }
+                if ours {
+                    let account =
+                        repository::get_user_account_by_id(db, subject_id).map_err(db_err)?;
+                    other.login = account.map(|u| u.username).unwrap_or_default();
+                    other.arn = self.arn("user", &other.login);
+                }
+            }
+            "group" => {
+                if let Some(g) = repository::get_group_by_id(db, subject_id).map_err(db_err)? {
+                    other.members = Some(0);
+                    if listed {
+                        other.name = g.name;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(other)
+    }
+}
+
+/// Most people and groups in one answer.
+const MAX_FOUND: usize = 20;
+/// Fewer letters would list half of the organization.
+const MIN_FIND: usize = 2;
+
+/// People and groups to give access to, for whoever may give it: an
+/// administrator of some bucket.
+pub(super) fn subject_find(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    text: &str,
+) -> Result<S3Payload, ProtocolError> {
+    if !has(ctx, instance_id, "s3.admin") {
+        require(ctx, instance_id, "s3.keys")?;
+        let mut may = false;
+        for b in rights::org_buckets(ctx, instance_id)? {
+            may = may || administers(ctx, instance_id, &b)?;
+        }
+        if !may {
+            return Err(refuse("not_administrator", []));
+        }
+    }
+    let text = text.trim().to_lowercase();
+    if text.chars().count() < MIN_FIND {
+        return Err(refuse("invalid", [("field", "text".to_string())]));
+    }
+    let people = People::of_org(ctx)?;
+    let users = people.users.keys().filter_map(|id| people.user(id));
+    let groups = people.groups.keys().filter_map(|id| people.group(id));
+    let mut found: Vec<((bool, String), S3SubjectName)> = users
+        .chain(groups)
+        .filter_map(|s| {
+            let (name, login) = (s.name.to_lowercase(), s.login.to_lowercase());
+            let begins = login.starts_with(&text)
+                || name.starts_with(&text)
+                || name.split_whitespace().any(|word| word.starts_with(&text));
+            let there = begins || name.contains(&text) || login.contains(&text);
+            there.then_some(((!begins, name), s))
+        })
+        .collect();
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(S3Payload::SubjectFindResponse {
+        instance_id: instance_id.to_string(),
+        more: found.len() > MAX_FOUND,
+        subjects: found.into_iter().take(MAX_FOUND).map(|(_, s)| s).collect(),
+    })
 }
 
 pub(super) fn access_get(

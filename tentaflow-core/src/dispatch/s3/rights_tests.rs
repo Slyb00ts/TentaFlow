@@ -231,6 +231,7 @@ async fn the_rights_told_are_the_rights_the_s3_api_gives() {
     assert_eq!(in_group["settings"].reason.params["permission"], "s3.keys");
     let own = l.rights(&owner, ("me", "")).unwrap();
     assert!(own["settings"].allowed && own["remove_legal_hold"].allowed);
+    assert!(own["purge"].allowed && own["protect"].allowed);
     let bypass = &own["bypass_governance"];
     assert!(!bypass.allowed && !own["delete_compliance"].allowed);
     assert_eq!(
@@ -335,6 +336,182 @@ async fn a_person_sees_the_buckets_shared_with_them() {
     );
 }
 
+/// Who writes in one folder deletes files there, and is told that versions
+/// and locks are not theirs, in that folder either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_right_to_one_folder_is_told_action_by_action() {
+    let l = Live::start("folder");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let writer = l.user("writer", &DATA);
+    l.bucket(B, &owner, true).await;
+    let key = l.key(&owner);
+    for name in ["a/f", "b/f"] {
+        l.file(&key, name, &[]).await;
+    }
+    let rule = super::objects_tests::folder_rule("writer", "a/", "write");
+    l.run()
+        .engine
+        .put_bucket_policy(B, Some(&l.policy_text(&rule)), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    let told = l.rights(&writer, ("me", "")).unwrap();
+    for (action, folders) in [
+        ("read", &["a/"][..]),
+        ("write", &["a/"]),
+        ("delete", &["a/"]),
+        ("purge", &[]),
+        ("protect", &[]),
+        ("settings", &[]),
+    ] {
+        let r = &told[action];
+        assert!(!r.allowed, "{action}: {r:?}");
+        assert_eq!(r.folders, folders, "{action}");
+    }
+    // One request with files of both folders: each has its own answer.
+    let done = l.delete(&writer, &["a/f", "b/f"], false, vec![]).unwrap();
+    let codes: Vec<_> = done
+        .iter()
+        .map(|r| (r.key.as_str(), r.error.as_ref().map(|e| e.code.as_str())))
+        .collect();
+    assert_eq!(codes, [("a/f", None), ("b/f", Some("access_denied"))]);
+    assert_eq!(
+        why(l.delete(&writer, &["b/f"], false, vec![])),
+        "access_denied"
+    );
+    assert!(l.restore(&writer, "a/f", None).unwrap().is_some());
+    assert_eq!(why(l.restore(&writer, "b/f", None)), "access_denied");
+    let purge = l.purge(&writer, "a/f", &[], false, Some("f"), None);
+    assert_eq!(why(purge), "access_denied");
+}
+
+/// The list tells of each bucket what the node that keeps it knows, names the
+/// nodes that are away, and shows the limits to administrators only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_list_of_buckets_tells_size_kind_and_limits() {
+    let l = Live::start("list");
+    let admin = l.admin.clone();
+    l.grant(&admin, "s3.read");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let keeper = l.user("keeper", &["s3.read", "s3.keys"]);
+    let make = S3Payload::SpaceCreateRequest {
+        instance_id: l.inst.clone(),
+        spec: S3SpaceSpec {
+            template: "dicom".into(),
+            name: B.into(),
+            project_id: None,
+            quota_bytes: Some(1 << 30),
+            group_id: None,
+            owner_access_key_id: None,
+            node_id: None,
+            object_lock: false,
+            default_retention: None,
+        },
+    };
+    l.ask(&admin, make).unwrap();
+    l.bucket("zwykly", &owner, false).await;
+    for (who, action) in [(&reader, "read"), (&keeper, "read"), (&keeper, "admin")] {
+        l.acl(B, ("user", who), action, "allow");
+    }
+    l.acl(B, ("user", &owner), "write", "allow");
+    let key = l.key(&owner);
+    for _ in 0..2 {
+        l.file(&key, "f", &[]).await;
+    }
+    let list = |who: &str| {
+        let asked = l.ask(
+            who,
+            S3Payload::BucketListRequest {
+                instance_id: l.inst.clone(),
+            },
+        );
+        match asked.unwrap() {
+            S3Payload::BucketListResponse { buckets, away, .. } => (
+                buckets
+                    .into_iter()
+                    .map(|b| (b.name.clone(), b))
+                    .collect::<BTreeMap<_, _>>(),
+                away.into_iter().map(|n| n.node_id).collect::<Vec<_>>(),
+            ),
+            other => panic!("{other:?}"),
+        }
+    };
+    let used = |bytes, objects| Some(tentaflow_protocol::s3::S3Usage { bytes, objects });
+    let (seen, away) = list(&admin);
+    let b = &seen[B];
+    // Everybody sees one file; both versions count toward the limit.
+    assert_eq!((b.objects, b.bytes), (Some(1), Some(7)));
+    assert_eq!(b.used, used(14, 2));
+    assert_eq!(b.template.as_deref(), Some("dicom"));
+    assert_eq!((seen["zwykly"].template.as_deref(), seen.len()), (None, 2));
+    assert!(b.unreadable.is_none() && away.is_empty());
+    assert_eq!(list(&owner).0.keys().collect::<Vec<_>>(), ["zwykly"]);
+
+    let shared = |who: &str| {
+        let mut all = l.shared(who);
+        all.retain(|b| b.name == B);
+        all.remove(0)
+    };
+    let (r, k) = (shared(&reader), shared(&keeper));
+    assert_eq!(
+        [&r.template, &k.template].map(|t| t.as_deref()),
+        [Some("dicom"); 2]
+    );
+    assert_eq!(r.admin, None, "a reader is told of the kind only");
+    let a = k.admin.unwrap();
+    assert_eq!((a.quota.bytes, a.quota.objects), (Some(1 << 30), None));
+    assert_eq!((a.used, a.project_id), (used(14, 2), None));
+
+    let hosts = || {
+        let asked = l.ask(
+            &admin,
+            S3Payload::HostListRequest {
+                instance_id: l.inst.clone(),
+            },
+        );
+        match asked.unwrap() {
+            S3Payload::HostListResponse { hosts, .. } => hosts
+                .into_iter()
+                .map(|h| (h.local, h.free_bytes.is_some_and(|b| b > 0)))
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(hosts(), [(true, true)]);
+
+    // A policy that does not read is named, and the bucket still listed.
+    l.in_bucket(B, "UPDATE bucket_config SET policy = '{broken'")
+        .await;
+    let (seen, _) = list(&admin);
+    assert_eq!(seen[B].unreadable.as_deref(), Some("policy"));
+    assert_eq!(seen[B].bytes, Some(7));
+
+    // A node that is away, and a bucket of another organization.
+    host(&l.state, &l.inst, "node-x");
+    their_bucket(&l.state, &l.inst);
+    let (seen, away) = list(&admin);
+    assert_eq!(away, ["node-x"]);
+    let b = &seen["theirs"];
+    assert_eq!((b.bytes, b.used, &b.unreadable), (None, None, &None));
+    assert_eq!(seen[B].bytes, Some(7), "the others are told of as before");
+    let mut both = hosts();
+    both.sort();
+    assert_eq!(both, [(false, false), (true, true)]);
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute_batch(
+            "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+             VALUES ('org-2', 'org-2', 'org-2', datetime('now')); \
+             UPDATE s3_buckets SET org_id = 'org-2' WHERE bucket IN ('theirs', 'zwykly');",
+        )
+        .unwrap();
+    let (seen, away) = list(&admin);
+    assert_eq!(seen.keys().collect::<Vec<_>>(), [B]);
+    assert!(away.is_empty(), "a node of another organization is named");
+}
+
 /// What a key may do in all buckets: its scope, its rights and the person
 /// behind it, as the S3 API weighs them. The caller's own keys, or any for an
 /// administrator.
@@ -394,6 +571,17 @@ async fn the_rights_of_a_key_in_every_bucket() {
         ]
     );
     assert_eq!(keys[0].buckets[0].read.reason.code, "key_scope");
+    assert_eq!(keys[0].last_used_at_ms, None);
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute("UPDATE s3_access_keys SET last_used_at = 7", [])
+        .unwrap();
+    let S3Payload::KeyRightsResponse { keys, .. } = ask(&owner).unwrap() else {
+        panic!()
+    };
+    assert_eq!(keys[0].last_used_at_ms, Some(7));
     assert!(ask(&l.admin.clone()).is_ok());
     assert_eq!(why(ask(&other)), "role");
 }

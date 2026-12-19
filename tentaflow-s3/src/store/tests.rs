@@ -16,7 +16,7 @@ use super::engine::{
 use super::io::BodyStream;
 use super::list::{VersionEntry, VersionParams};
 use super::lock::{DefaultRetention, LockMode, LockRequest, Retention, Versioning, DAY_MS};
-use super::meta::{ObjectMeta, WriteCond};
+use super::meta::{Deletion, Expects, ObjectMeta, VersionSet, WriteCond};
 use super::volume::now_ms;
 use crate::error::Error;
 use crate::platform::{Principal, StaticPlatform};
@@ -43,6 +43,16 @@ fn owner() -> Principal {
         owner_id: "owner".into(),
         display_name: "owner".into(),
         ..Default::default()
+    }
+}
+
+/// One item of a batch deletion that names a version.
+fn version_of(key: &str, version: &str, bypass: bool) -> Deletion {
+    Deletion {
+        key: key.into(),
+        version_id: Some(version.into()),
+        bypass,
+        expects: None,
     }
 }
 
@@ -829,12 +839,12 @@ async fn object_lock_guards_every_removal_path() {
         &e.delete_object("b", "h", Some(h.clone()), true, None).await
     ));
     let batch = vec![
-        ("g".to_string(), Some(g.clone())),
-        ("c".to_string(), Some(c.clone())),
-        ("h".to_string(), Some(h.clone())),
+        version_of("g", &g, false),
+        version_of("c", &c, false),
+        version_of("h", &h, false),
     ];
-    let res = e.delete_objects("b", batch, false, None).await.unwrap();
-    assert!(res.iter().all(|(_, _, r)| denied(r)), "DeleteObjects");
+    let res = e.delete_objects("b", batch, None, None).await.unwrap();
+    assert!(res.iter().all(denied), "DeleteObjects");
     assert!(denied(&e.lifecycle_delete("b", "g", Some(g.clone())).await));
     // A COMPLIANCE retention is never shortened or removed.
     assert!(denied(
@@ -903,9 +913,9 @@ async fn unreadable_lock_metadata_refuses_removal() {
             &e.delete_object("b", "k", Some(v.clone()), bypass, None)
                 .await
         ));
-        let batch = vec![("k".to_string(), Some(v.clone()))];
-        let res = e.delete_objects("b", batch, bypass, None).await.unwrap();
-        assert!(denied(&res[0].2));
+        let batch = vec![version_of("k", &v, bypass)];
+        let res = e.delete_objects("b", batch, None, None).await.unwrap();
+        assert!(denied(&res[0]));
     }
     assert!(denied(&e.lifecycle_delete("b", "k", Some(v)).await));
     assert!(matches!(
@@ -2178,7 +2188,7 @@ async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
              ALTER TABLE bucket_config DROP COLUMN encryption;
              ALTER TABLE bucket_config DROP COLUMN policy;
              ALTER TABLE bucket_config DROP COLUMN public_access_block;
-             ALTER TABLE versions DROP COLUMN deleted_by;
+             ALTER TABLE versions DROP COLUMN written_by;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -4241,7 +4251,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
             "DROP TABLE identity;
              DROP TABLE audit_outbox;
              ALTER TABLE bucket_config DROP COLUMN policy_principals;
-             ALTER TABLE versions DROP COLUMN deleted_by;
+             ALTER TABLE versions DROP COLUMN written_by;
              PRAGMA user_version = 5;",
         )
         .unwrap();
@@ -4378,7 +4388,7 @@ async fn version_states_name_the_deleter_the_hidden_version_and_its_end() {
     let mut got = e.version_states("b", asked).await.unwrap().into_iter();
     let a = got.next().flatten().unwrap();
     assert_eq!(
-        (a.version_id.as_str(), a.deleted_by.as_deref()),
+        (a.version_id.as_str(), a.written_by.as_deref()),
         (marker.as_str(), Some("owner"))
     );
     let hidden = a.hidden.unwrap();
@@ -4391,4 +4401,193 @@ async fn version_states_name_the_deleter_the_hidden_version_and_its_end() {
     assert!(held.legal_hold && held.retention.is_some());
     assert_eq!((held.removed_at_ms, held.hidden), (None, None));
     assert_eq!(got.next().unwrap(), None);
+}
+
+/// Versions of one file go in one step, and only while the file has the
+/// versions somebody counted: one written since is not taken with them, nor
+/// is any other, however late it comes.
+#[tokio::test]
+async fn counted_versions_are_deleted_only_while_they_are_all_there_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let write = |data: &'static [u8], hold: bool| {
+        let e = e.clone();
+        async move {
+            let done = e.put_object("b", "a", body(data), locked(data, None, hold));
+            done.await.unwrap().version_id.unwrap()
+        }
+    };
+    let set = |ids: Vec<String>, all: bool| {
+        let e = e.clone();
+        async move {
+            let asked = ids.into_iter().map(|v| ("a".to_string(), Some(v)));
+            let found = e.version_states("b", asked.collect()).await.unwrap();
+            VersionSet {
+                key: "a".into(),
+                seqs: found.into_iter().map(|s| s.unwrap().seq).collect(),
+                all,
+            }
+        }
+    };
+    let left = || async {
+        let s = e.bucket_stats("b").await.unwrap();
+        (s.objects, s.versions)
+    };
+    let items = |ids: &[&String]| ids.iter().map(|v| version_of("a", v, false)).collect();
+    let (one, held) = (write(b"one", false).await, write(b"held", true).await);
+    let counted = set(vec![one.clone(), held.clone()], true).await;
+    let two = write(b"two", false).await;
+    let done = e.delete_objects("b", items(&[&one, &held]), Some(counted.clone()), None);
+    assert!(matches!(done.await, Err(Error::PreconditionFailed)));
+    assert_eq!(left().await, (1, 3));
+
+    // Those that were named are there still, whatever else is.
+    let named = VersionSet {
+        all: false,
+        ..counted
+    };
+    let done = e.delete_objects("b", items(&[&one, &held]), Some(named.clone()), None);
+    let done = done.await.unwrap();
+    assert!(done[0].is_ok() && denied(&done[1]), "{done:?}");
+    assert_eq!(left().await, (1, 2), "one refusal undid the others");
+    assert!(read_version(&e, "a", &one).await.is_err());
+    assert_eq!(read_version(&e, "a", &held).await.unwrap(), b"held");
+    let done = e.delete_objects("b", items(&[&held]), Some(named), None);
+    assert!(matches!(done.await, Err(Error::PreconditionFailed)));
+
+    // The file itself, deleted as by anybody, under the same condition.
+    let counted = set(vec![held, two], true).await;
+    let file = || {
+        vec![Deletion {
+            key: "a".into(),
+            ..Default::default()
+        }]
+    };
+    let hidden = e.delete_objects("b", file(), Some(counted.clone()), None);
+    assert!(hidden.await.unwrap()[0].as_ref().unwrap().delete_marker);
+    let again = e.delete_objects("b", file(), Some(counted), None).await;
+    assert!(matches!(again, Err(Error::PreconditionFailed)));
+}
+
+/// The check and the write are one step: whoever deletes the file they saw,
+/// while somebody writes a new one, never deletes the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deletion_never_falls_on_a_newer_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    for versions in [Versioning::Suspended, Versioning::Enabled] {
+        e.put_bucket_versioning("b", versions, None).await.unwrap();
+        let mut outcomes = [0, 0];
+        // Each side that came first waits longer the next time, so that they
+        // go on meeting.
+        let mut wait = Duration::from_micros(100);
+        for round in 0..200 {
+            let key = format!("{versions:?}/{round}");
+            let old = e.put_object("b", &key, body(b"old"), put(b"old")).await;
+            let seen = Deletion {
+                key: key.clone(),
+                expects: Some(Expects::File {
+                    version_id: None,
+                    etag: Some(old.unwrap().etag),
+                }),
+                ..Default::default()
+            };
+            let writer = {
+                let (e, key) = (e.clone(), key.clone());
+                tokio::spawn(async move {
+                    let new = e.put_object("b", &key, body(b"new"), put(b"new"));
+                    new.await.unwrap();
+                })
+            };
+            std::thread::sleep(wait);
+            let gone = e.delete_objects("b", vec![seen], None, None).await;
+            match &gone.unwrap()[0] {
+                Ok(_) => {
+                    outcomes[0] += 1;
+                    wait = wait * 5 / 4 + Duration::from_micros(10);
+                }
+                Err(Error::PreconditionFailed) => {
+                    outcomes[1] += 1;
+                    wait = wait * 4 / 5;
+                }
+                Err(other) => panic!("{other}"),
+            }
+            writer.await.unwrap();
+            let now = try_read(&e, &key, GetParams::default()).await;
+            assert_eq!(now.unwrap(), b"new", "{key}");
+        }
+        assert!(
+            outcomes.iter().all(|n| *n > 0),
+            "{versions:?}: {outcomes:?}"
+        );
+    }
+}
+
+/// Of those who save a part of the settings as they read it, one does; each
+/// part has a state of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_of_many_who_change_the_same_settings_does() {
+    use super::meta::{revision, ConfigChange};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let cfg = e.bucket_config("b").await.unwrap();
+    let (tags, cors) = (revision(&cfg.tags), revision(&cfg.cors));
+    let save = |n: usize| {
+        let (e, seen) = (e.clone(), tags.clone());
+        let mine = vec![("who".to_string(), n.to_string())];
+        tokio::spawn(async move {
+            let change = ConfigChange::Tags(Some(mine));
+            e.change_config("b", change, Some(seen), None).await
+        })
+    };
+    let all = futures::future::join_all((0..8).map(save)).await;
+    let mut saved = Vec::new();
+    for (n, r) in all.into_iter().enumerate() {
+        match r.unwrap() {
+            Ok(cfg) => saved.push((n, cfg)),
+            Err(Error::PreconditionFailed) => {}
+            Err(other) => panic!("{other}"),
+        }
+    }
+    let (n, after) = saved.remove(0);
+    assert!(saved.is_empty(), "somebody's change was lost");
+    let now = e.bucket_config("b").await.unwrap();
+    assert_eq!(now.tags.as_deref().unwrap()[0].1, n.to_string());
+    assert_eq!(revision(&now.tags), revision(&after.tags));
+    assert_ne!(revision(&now.tags), tags);
+    let other = ConfigChange::Cors(None);
+    e.change_config("b", other, Some(cors), None).await.unwrap();
+}
+
+/// A repair of a policy that does not read leaves alone one that does.
+#[tokio::test]
+async fn a_repair_leaves_a_readable_policy_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    let id = e.create_bucket("b", &owner(), false).await.unwrap();
+    let id = id.bucket_id;
+    let deny = |folder: &str| {
+        format!(
+            r#"{{"Statement":[{{"Effect":"Deny","Principal":"*","Action":"s3:GetObject",
+               "Resource":"arn:aws:s3:::b/{folder}/*"}}]}}"#
+        )
+    };
+    let (theirs, mine) = (deny("theirs"), deny("mine"));
+    let text = || async { e.bucket_config("b").await.map(|c| c.policy.map(|p| p.text)) };
+    let refused = |r: crate::error::Result<_>| matches!(r, Err(Error::PreconditionFailed));
+    assert!(refused(e.repair_bucket_policy("b", None, None).await));
+    e.put_bucket_policy("b", Some(&theirs), None).await.unwrap();
+    for policy in [Some(mine.as_str()), None] {
+        assert!(refused(e.repair_bucket_policy("b", policy, None).await));
+        assert_eq!(text().await.unwrap().as_deref(), Some(theirs.as_str()));
+    }
+    let spoil = "UPDATE bucket_config SET policy = '{' WHERE id = 1";
+    raw_db(&e, &id).execute(spoil, []).unwrap();
+    assert!(text().await.is_err());
+    let repaired = e.repair_bucket_policy("b", Some(&mine), None).await;
+    repaired.unwrap();
+    assert_eq!(text().await.unwrap().as_deref(), Some(mine.as_str()));
 }

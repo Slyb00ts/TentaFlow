@@ -22,9 +22,10 @@ pub struct VersionState {
     pub legal_hold: bool,
     /// The stored lock could not be read; the version is kept as if locked.
     pub lock_unreadable: bool,
-    /// Who deleted the object (`Principal::owner_id`), on a delete marker;
-    /// `None` also for the lifecycle.
-    pub deleted_by: Option<String>,
+    /// Who wrote it (`Principal::owner_id`), on a delete marker who deleted
+    /// the object; `None` for the lifecycle and for a version written before
+    /// this was kept.
+    pub written_by: Option<String>,
     /// When the bucket's rules remove this previous version for good, as far
     /// as the rules alone say (a lock keeps it longer).
     pub removed_at_ms: Option<i64>,
@@ -34,7 +35,7 @@ pub struct VersionState {
 
 const COLS: &str =
     "version_id, seq, size, last_modified_ms, lock_mode, lock_until_ms, legal_hold, \
-                    deleted_by, noncurrent_since_ms, tags, is_delete_marker, is_latest";
+                    written_by, noncurrent_since_ms, tags, is_delete_marker, is_latest";
 
 impl LifecycleConfig {
     /// When the rules remove a version that stopped being the current one at
@@ -72,7 +73,7 @@ fn state(
         size: r.get::<_, i64>(2)?.max(0) as u64,
         last_modified_ms: r.get(3)?,
         lock_unreadable: lock.is_err(),
-        deleted_by: r.get(7)?,
+        written_by: r.get(7)?,
         ..Default::default()
     };
     (s.retention, s.legal_hold) = lock.unwrap_or_default();

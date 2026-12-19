@@ -24,6 +24,14 @@ pub(super) struct Live {
     _dir: tempfile::TempDir,
 }
 
+/// An account in the organization of the instance.
+fn account(state: &AppState, name: &str) -> String {
+    let id = repository::create_user_account(&state.db, name, "$test$hash", name, "").unwrap();
+    let role = "role-org-viewer";
+    crate::services::org::repo::add_membership(&state.db, "org-1", &id, role, &id).unwrap();
+    id
+}
+
 /// An answer of the S3 API over HTTPS.
 #[derive(Debug)]
 pub(super) struct Got {
@@ -80,9 +88,7 @@ impl Live {
         crate::addon::native_apps::set_global_settings_cipher(&cipher);
         assert!(app::start(&state.db, &inst, &dir.path().join("data")).unwrap());
         // `admin` is there from the first start of a database.
-        let name = "s3-admin";
-        let admin =
-            repository::create_user_account(&state.db, name, "$test$hash", name, "").unwrap();
+        let admin = account(&state, "s3-admin");
         let live = Self {
             base: format!("https://[::1]:{port}"),
             http: reqwest::Client::builder()
@@ -104,13 +110,26 @@ impl Live {
         app::running(&self.inst).unwrap()
     }
 
+    /// A member of the instance's organization.
     pub fn user(&self, name: &str, perms: &[&str]) -> String {
-        let id =
-            repository::create_user_account(&self.state.db, name, "$test$hash", name, "").unwrap();
+        let id = account(&self.state, name);
         for p in perms {
             self.grant(&id, p);
         }
         id
+    }
+
+    /// Changes the database of a bucket behind the store's back; the store
+    /// reads the settings again.
+    pub async fn in_bucket(&self, name: &str, sql: &str) {
+        let engine = &self.run().engine;
+        let id = self.row(name).bucket_id;
+        let db = engine.volume().meta_dir().join(format!("{id}.db"));
+        let c = rusqlite::Connection::open(db).unwrap();
+        c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        c.execute_batch(sql).unwrap();
+        // A change that fails, too, makes them be read again.
+        let _ = engine.put_bucket_tags(name, None, None).await;
     }
 
     /// A permission of the instance, for the console and for the S3 API.

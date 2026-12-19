@@ -165,8 +165,10 @@ fn is_lock_operation(operation: &str) -> bool {
 /// `s3.admin` of the bucket's organization) needs no write rights on the
 /// bucket for it.
 pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
-    if q.operation != "PutObjectLegalHold" {
-        return authorize(engine, caller, q).await;
+    match q.operation {
+        "PutObjectLegalHold" => {}
+        "DeleteObjects" => return authorize_batch(engine, caller, q).await,
+        _ => return authorize(engine, caller, q).await,
     }
     let removal = Question {
         operation: "RemoveObjectLegalHold",
@@ -182,6 +184,34 @@ pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>)
         },
         other => other,
     }
+}
+
+/// DeleteObjects names its files in the body, and a policy speaks of files:
+/// what it says about the bucket says nothing about them. The service asks
+/// about each as DeleteObject, so a person with rights to one folder deletes
+/// there as with single requests. Here the batch is refused only when no file
+/// could pass: the caller's own rights forbid it, or only a policy could
+/// allow it and the bucket has none. An unsigned request must pass for the
+/// whole bucket, before its body is read.
+async fn authorize_batch(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
+    let bucket = q.bucket;
+    let answer = judge(engine, caller, q, None).await?;
+    let by_file = caller.principal.is_some()
+        && match &answer {
+            Answer::Refused(Refusal::SessionPolicy | Refusal::BucketPolicy) => true,
+            Answer::Refused(Refusal::Nothing) => match bucket {
+                Some(b) => engine
+                    .bucket_settings(b)
+                    .await?
+                    .is_some_and(|(_, c)| c.policy.is_some()),
+                None => false,
+            },
+            _ => false,
+        };
+    if by_file {
+        return Ok(());
+    }
+    answer.result()
 }
 
 /// How a question was answered, and by what. The console shows it.
@@ -962,6 +992,74 @@ mod tests {
         assert!(!ask(caller(None, None, true), "public/1").await);
         engine.close();
     }
+
+    /// A batch of deletions passes to the question about each file whenever a
+    /// policy may speak of some of them, and no further than that: not for a
+    /// caller whose own rights forbid deleting, not without any policy, and
+    /// not for an unsigned request.
+    #[tokio::test]
+    async fn a_batch_of_deletions_is_decided_file_by_file() {
+        const IN_A_FOLDER: &str = r#"{"Version":"2012-10-17","Statement":[
+          {"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::t:user/oth"},
+           "Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/folder/*"},
+          {"Effect":"Allow","Principal":"*","Action":"s3:DeleteObject",
+           "Resource":"arn:aws:s3:::b/open/*"}]}"#;
+        const TO_NOBODY: &str = r#"{"Version":"2012-10-17","Statement":[
+          {"Effect":"Deny","Principal":"*","Action":"s3:DeleteObject",
+           "Resource":["arn:aws:s3:::b","arn:aws:s3:::b/*"]}]}"#;
+        const SESSION_FOLDER: &str = r#"{"Statement":[{"Effect":"Allow",
+          "Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/folder/*"}]}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let inner = StaticPlatform::new(
+            ["own", "oth", "ro"].map(|k| (k.to_string(), format!("{k}-secret"))),
+            Some(dir.path().join("registry.json")),
+        )
+        .unwrap();
+        let platform = Arc::new(TablePlatform {
+            inner,
+            security: parking_lot::RwLock::new(SecuritySettings {
+                block_public_access: false,
+                ..Default::default()
+            }),
+        });
+        let engine =
+            Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+        engine.create_bucket("b", &who("own"), false).await.unwrap();
+        let passes = |who: Option<&'static str>, session: Option<&'static str>| {
+            let (engine, c) = (engine.clone(), caller(who, session, true));
+            async move {
+                let q = Question {
+                    operation: "DeleteObjects",
+                    bucket: Some("b"),
+                    ..Default::default()
+                };
+                match authorize_access(&engine, &c, q).await {
+                    Ok(()) => true,
+                    Err(Error::AccessDenied(_)) => false,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        assert!(passes(Some("own"), None).await);
+        assert!(passes(Some("own"), Some(SESSION_FOLDER)).await);
+        assert!(!passes(Some("oth"), None).await, "no policy, no right");
+        engine
+            .put_bucket_policy("b", Some(IN_A_FOLDER), None)
+            .await
+            .unwrap();
+        assert!(passes(Some("oth"), None).await);
+        assert!(!passes(Some("ro"), None).await, "a key that only reads");
+        assert!(!passes(None, None).await, "an unsigned request");
+        // Also where a policy denies something to everybody.
+        engine
+            .put_bucket_policy("b", Some(TO_NOBODY), None)
+            .await
+            .unwrap();
+        assert!(passes(Some("own"), None).await, "each file is refused");
+        assert!(!passes(None, None).await, "an unsigned request");
+        engine.close();
+    }
+
     /// A tag-conditioned Deny never misses because the tags could not be
     /// read (D1): no object means no tags, unreadable tags refuse.
     #[tokio::test]

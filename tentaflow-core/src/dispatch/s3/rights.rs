@@ -12,11 +12,12 @@
 //       somebody else's key to an `s3.admin`.
 // =============================================================================
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::{
     S3Address, S3KeyBucketRights, S3KeyRights, S3KeyScope, S3NodeRef, S3Right, S3SharedBucket,
+    S3SharedBucketAdmin,
 };
 use tentaflow_protocol::ErrorReason;
 use tentaflow_s3::authz::{self, Answer, Caller, ConnInfo, Question, Refusal};
@@ -30,6 +31,8 @@ use crate::s3::platform::Ground;
 const MAX_PLACES: usize = 100;
 /// Most keys in one question.
 const MAX_KEYS: usize = 100;
+/// How long one node may take to answer a question put to all of them.
+const ASK_LIMIT: Duration = Duration::from_secs(15);
 /// A name no pattern is written for.
 const ANY: &str = "5d0c1f7e9a";
 
@@ -472,6 +475,11 @@ pub(super) fn of_bucket(
             a.read().await?,
             a.write().await?,
             a.right("delete", &["DeleteObject"]).await?,
+            // `DeleteObject` only hides a file where versions are kept.
+            a.right("purge", &["DeleteObjectVersion", "ListObjectVersions"])
+                .await?,
+            a.right("protect", &["PutObjectRetention", "PutObjectLegalHold"])
+                .await?,
             a.settings().await?,
             a.right(
                 "bypass_governance",
@@ -494,36 +502,51 @@ pub(super) fn of_bucket(
 
 /// The answers of every node that keeps buckets of the instance: `here` for
 /// this one, the same request passed on to the others.
-struct Everywhere<T> {
-    parts: Vec<T>,
-    away: Vec<S3NodeRef>,
+pub(super) struct Everywhere<T> {
+    pub parts: Vec<T>,
+    pub away: Vec<S3NodeRef>,
+    /// The buckets of the nodes that did not answer.
+    pub silent: Vec<repo::DbS3Bucket>,
     incomplete: bool,
 }
 
-fn everywhere<T: Send>(
+/// Every bucket of the caller's organization.
+pub(super) fn org_buckets(
     ctx: &HandlerContext,
     instance_id: &str,
+) -> Result<Vec<repo::DbS3Bucket>, ProtocolError> {
+    let org = org_of(ctx)?;
+    let mut rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    rows.retain(|b| b.org_id == org);
+    Ok(rows)
+}
+
+/// `buckets` are those the question is about, as this node knows them.
+pub(super) fn everywhere<T: Send>(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    buckets: Vec<repo::DbS3Bucket>,
     request: S3Payload,
     here: impl FnOnce(&app::Running, Vec<repo::DbS3Bucket>) -> Result<T, ProtocolError>,
     take: impl Fn(S3Payload) -> Option<T>,
 ) -> Result<Everywhere<T>, ProtocolError> {
-    let org = org_of(ctx)?;
     let local = app::local_node_id();
     let mut homes: BTreeMap<String, Vec<repo::DbS3Bucket>> = BTreeMap::new();
-    for b in repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)? {
-        if b.org_id == org {
-            homes.entry(b.home_node.clone()).or_default().push(b);
-        }
+    for b in buckets {
+        homes.entry(b.home_node.clone()).or_default().push(b);
     }
     let mine = homes.remove(&local).unwrap_or_default();
     let mut out = Everywhere {
         parts: vec![],
         away: vec![],
+        silent: vec![],
         incomplete: false,
     };
     let mut missing = Vec::new();
     match app::running(instance_id) {
         Some(run) => out.parts.push(here(&run, mine)?),
+        // The node that asked counts this one among those that are away.
+        None if !ctx.origin.is_local() => return Err(not_running(instance_id)),
         None if !mine.is_empty() => missing.push((local, mine)),
         None => {}
     }
@@ -531,16 +554,22 @@ fn everywhere<T: Send>(
     if ctx.origin.is_local() && !homes.is_empty() {
         let body = tentaflow_protocol::cbor::encode(&MessageBody::S3Body(request))
             .map_err(|e| ProtocolError::internal(format!("message body encode failed: {e}")))?;
-        let asked = homes
-            .keys()
-            .map(|node| super::super::app_route::forward_to_node(ctx, node, body.clone()));
-        let answers = block_on(futures::future::join_all(asked))?;
+        let asked = homes.keys().map(|node| {
+            let ask = super::super::app_route::forward_to_node(ctx, node, body.clone());
+            tokio::time::timeout(ASK_LIMIT, ask)
+        });
+        // The limit needs the runtime from the start.
+        let answers = block_on(async { futures::future::join_all(asked).await })?;
         for (home, answer) in homes.into_iter().zip(answers) {
             let part = match answer {
-                Ok(MessageBody::S3Body(p)) => take(p),
-                Ok(_) => None,
-                Err(e) => {
-                    tracing::info!(peer = %home.0, "s3: rights not read there: {}", e.message);
+                Ok(Ok(MessageBody::S3Body(p))) => take(p),
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => {
+                    tracing::info!(peer = %home.0, "s3: no answer from there: {}", e.message);
+                    None
+                }
+                Err(_) => {
+                    tracing::info!(peer = %home.0, "s3: no answer from there in time");
                     None
                 }
             };
@@ -555,6 +584,7 @@ fn everywhere<T: Send>(
         for b in &buckets {
             known = known || may_know_home(ctx, instance_id, b)?;
         }
+        out.silent.extend(buckets);
         if known {
             out.away.push(S3NodeRef {
                 name: super::super::app_route::node_display_name(ctx, &node),
@@ -583,6 +613,12 @@ pub(super) fn shared_buckets(
             })??;
             let mine = row.owner_subject() == format!("user:{me}");
             if mine || anywhere(&read) || anywhere(&write) {
+                let kept = kept_here(instance_id, row)?;
+                let admin = administers(ctx, instance_id, row)?.then(|| S3SharedBucketAdmin {
+                    quota: quota_of(row),
+                    used: kept.used,
+                    project_id: row.project_id.clone(),
+                });
                 out.push(S3SharedBucket {
                     name: row.bucket.clone(),
                     owner: row.owner_subject(),
@@ -593,6 +629,8 @@ pub(super) fn shared_buckets(
                     object_lock: row.object_lock_enabled,
                     read,
                     write,
+                    template: kept.template,
+                    admin,
                 });
             }
         }
@@ -601,6 +639,7 @@ pub(super) fn shared_buckets(
     let all = everywhere(
         ctx,
         instance_id,
+        org_buckets(ctx, instance_id)?,
         S3Payload::SharedBucketListRequest {
             instance_id: instance_id.to_string(),
         },
@@ -631,6 +670,7 @@ pub(super) fn of_keys(
     require_files(ctx, instance_id)?;
     let org = org_of(ctx)?;
     let mut keys = Vec::new();
+    let mut by_key: BTreeMap<String, S3KeyRights> = BTreeMap::new();
     for id in access_key_ids {
         if !own_key(ctx, instance_id, id)? {
             require(ctx, instance_id, "s3.admin")?;
@@ -639,12 +679,18 @@ pub(super) fn of_keys(
         if key.org_id != org {
             return Err(no_such_key());
         }
+        let entry = S3KeyRights {
+            access_key_id: id.clone(),
+            buckets: vec![],
+            last_used_at_ms: key.last_used_at,
+        };
+        by_key.insert(id.clone(), entry);
         keys.push(key);
     }
     let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
         let mut out: Vec<S3KeyRights> = Vec::new();
         for key in keys {
-            let id = key.access_key_id.clone();
+            let (id, last_used_at_ms) = (key.access_key_id.clone(), key.last_used_at);
             let who = Who::key(run, key)?;
             let mut buckets = Vec::new();
             for row in &rows {
@@ -663,6 +709,7 @@ pub(super) fn of_keys(
             out.push(S3KeyRights {
                 access_key_id: id,
                 buckets,
+                last_used_at_ms,
             });
         }
         Ok(out)
@@ -670,6 +717,7 @@ pub(super) fn of_keys(
     let all = everywhere(
         ctx,
         instance_id,
+        org_buckets(ctx, instance_id)?,
         S3Payload::KeyRightsRequest {
             instance_id: instance_id.to_string(),
             access_key_ids: access_key_ids.to_vec(),
@@ -680,23 +728,16 @@ pub(super) fn of_keys(
             _ => None,
         },
     )?;
-    let mut by_key: BTreeMap<String, Vec<S3KeyBucketRights>> = access_key_ids
-        .iter()
-        .map(|k| (k.clone(), Vec::new()))
-        .collect();
     for k in all.parts.into_iter().flatten() {
-        by_key.entry(k.access_key_id).or_default().extend(k.buckets);
+        if let Some(entry) = by_key.get_mut(&k.access_key_id) {
+            entry.buckets.extend(k.buckets);
+            entry.last_used_at_ms = entry.last_used_at_ms.max(k.last_used_at_ms);
+        }
     }
-    let keys = by_key
-        .into_iter()
-        .map(|(access_key_id, mut buckets)| {
-            buckets.sort_by(|a, b| a.bucket.cmp(&b.bucket));
-            S3KeyRights {
-                access_key_id,
-                buckets,
-            }
-        })
-        .collect();
+    let mut keys: Vec<_> = by_key.into_values().collect();
+    for k in &mut keys {
+        k.buckets.sort_by(|a, b| a.bucket.cmp(&b.bucket));
+    }
     Ok(S3Payload::KeyRightsResponse {
         instance_id: instance_id.to_string(),
         keys,

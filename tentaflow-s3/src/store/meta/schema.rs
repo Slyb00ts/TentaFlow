@@ -152,6 +152,10 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE versions ADD COLUMN deleted_by TEXT;
     "#,
+    // v8 (S3-7): who wrote a version, also one that is no delete marker.
+    r#"
+    ALTER TABLE versions RENAME COLUMN deleted_by TO written_by;
+    "#,
 ];
 
 pub fn head() -> i64 {

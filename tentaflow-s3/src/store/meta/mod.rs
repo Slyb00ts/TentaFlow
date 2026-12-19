@@ -33,7 +33,7 @@ use crate::platform::{AuditEvent, BucketRecord};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use writer::{Job, Op, OpResult};
 
-pub use writer::{ConfigChange, LifecycleTarget, Rewrap};
+pub use writer::{ConfigChange, ConfigCond, LifecycleTarget, Rewrap};
 
 const MAX_READERS: usize = 8;
 
@@ -117,6 +117,41 @@ pub enum WriteCond {
     IfMatchAny,
     /// `If-None-Match: "<etag>"` - unless the current ETag equals this.
     IfNoneMatch(String),
+}
+
+/// Which version a request means, as whoever decided about it saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expects {
+    /// The version with this id and ETag; what is `None` is not compared.
+    File {
+        version_id: Option<String>,
+        etag: Option<String>,
+    },
+    /// The write with this sequence number: a `null` version is replaced by
+    /// another under the same id.
+    Write(i64),
+}
+
+/// One deletion: of the current object (a delete marker under versioning)
+/// or, with a version id, of that version for good.
+#[derive(Debug, Clone, Default)]
+pub struct Deletion {
+    pub key: String,
+    pub version_id: Option<String>,
+    /// Also under GOVERNANCE retention; the caller checked
+    /// `s3:BypassGovernanceRetention`.
+    pub bypass: bool,
+    /// Refused with `PreconditionFailed` when it would delete another one.
+    pub expects: Option<Expects>,
+}
+
+/// Versions of one file, by their sequence numbers.
+#[derive(Debug, Clone)]
+pub struct VersionSet {
+    pub key: String,
+    pub seqs: Vec<i64>,
+    /// The file has no others.
+    pub all: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -643,25 +678,29 @@ impl MetaDb {
         }
     }
 
-    /// Deletes `key` (a delete marker under versioning) or, with a version
-    /// id, that version for good if its lock allows.
-    pub async fn delete(
-        &self,
-        key: String,
-        version_id: Option<String>,
-        bypass_governance: bool,
-        origin: Origin,
-    ) -> Result<DeleteResult> {
-        match self
-            .submit(Op::Delete {
-                key,
-                version_id,
-                bypass_governance,
-                origin,
-            })
-            .await?
-        {
+    /// Deletes the object or the version if its lock allows.
+    pub async fn delete(&self, item: Deletion, origin: Origin) -> Result<DeleteResult> {
+        match self.submit(Op::Delete { item, origin }).await? {
             OpResult::Deleted(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// [`Self::delete`] for each of `items`, in one transaction, and only
+    /// while the file still has `versions`.
+    pub async fn delete_many(
+        &self,
+        items: Vec<Deletion>,
+        versions: VersionSet,
+        origin: Origin,
+    ) -> Result<Vec<Result<DeleteResult>>> {
+        let op = Op::DeleteMany {
+            items,
+            versions,
+            origin,
+        };
+        match self.submit(op).await? {
+            OpResult::DeletedMany(r) => Ok(r),
             _ => unreachable!(),
         }
     }
@@ -675,17 +714,27 @@ impl MetaDb {
         }
     }
 
-    pub async fn set_config(&self, change: ConfigChange) -> Result<BucketConfig> {
-        self.set_config_audited(change, None).await
+    pub async fn set_config(
+        &self,
+        change: ConfigChange,
+        cond: Option<ConfigCond>,
+    ) -> Result<BucketConfig> {
+        self.set_config_audited(change, cond, None).await
     }
 
     /// A settings change with its main audit entry in the same transaction.
     pub async fn set_config_audited(
         &self,
         change: ConfigChange,
+        cond: Option<ConfigCond>,
         audit: Option<AuditEvent>,
     ) -> Result<BucketConfig> {
-        match self.submit(Op::SetConfig { change, audit }).await? {
+        let op = Op::SetConfig {
+            change,
+            audit,
+            cond,
+        };
+        match self.submit(op).await? {
             OpResult::Config(c) => Ok(c),
             _ => unreachable!(),
         }
@@ -791,12 +840,14 @@ impl MetaDb {
         key: String,
         version_id: Option<String>,
         tags: Tags,
+        expects: Option<Expects>,
     ) -> Result<String> {
         match self
             .submit(Op::SetTags {
                 key,
                 version_id,
                 tags,
+                expects,
             })
             .await?
         {
@@ -1094,6 +1145,44 @@ pub fn unreadable_part(e: &Error) -> Option<&str> {
     }
 }
 
+fn unreadable(what: &str) -> Error {
+    tracing::error!("s3: bucket configuration unreadable ({what})");
+    Error::Internal(format!("{UNREADABLE}{what}"))
+}
+
+/// One name for what a part of the settings says now; another one after any
+/// change of it.
+pub fn revision<T: Serialize>(part: &Option<T>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = serde_json::to_vec(part).expect("bucket settings are plain data");
+    hex::encode(&Sha256::digest(&text)[..16])
+}
+
+/// The bucket's policy alone, whatever the other settings are.
+pub(crate) fn load_policy(c: &Connection) -> Result<Option<StoredPolicy>> {
+    let (policy, principals) = c.query_row(
+        "SELECT policy, policy_principals FROM bucket_config WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    policy_from(policy, principals)
+}
+
+/// A stored policy that no longer parses must not turn into "no policy" (its
+/// Deny would be lost).
+fn policy_from(policy: Option<String>, principals: Option<String>) -> Result<Option<StoredPolicy>> {
+    let Some(p) = policy else {
+        return Ok(None);
+    };
+    let bindings = match &principals {
+        None => Default::default(),
+        Some(j) => serde_json::from_str(j).map_err(|_| unreadable("policy_principals"))?,
+    };
+    StoredPolicy::bound(&p, PolicyKind::StoredBucket, bindings)
+        .map(Some)
+        .map_err(|_| unreadable("policy"))
+}
+
 pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     type Row = (
         String,
@@ -1132,10 +1221,6 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
             ))
         },
     )?;
-    let unreadable = |what: &str| {
-        tracing::error!("s3: bucket configuration unreadable ({what})");
-        Error::Internal(format!("{UNREADABLE}{what}"))
-    };
     let versioning = Versioning::parse(&v).ok_or_else(|| unreadable("versioning"))?;
     let object_lock = match lock {
         0 => false,
@@ -1162,21 +1247,11 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let events = events
         .map(|j| serde_json::from_str::<EventsConfig>(&j).map_err(|_| unreadable("events")))
         .transpose()?;
-    // Security settings fail closed like the rest: a policy that no longer
-    // parses must not turn into "no policy" (its Deny would be lost).
+    // Security settings fail closed like the rest.
     let encryption = encryption
         .map(|e| BucketEncryption::parse(&e).ok_or_else(|| unreadable("encryption")))
         .transpose()?;
-    let policy = policy
-        .map(|p| {
-            let bindings = match &principals {
-                None => Default::default(),
-                Some(j) => serde_json::from_str(j).map_err(|_| unreadable("policy_principals"))?,
-            };
-            StoredPolicy::bound(&p, PolicyKind::StoredBucket, bindings)
-                .map_err(|_| unreadable("policy"))
-        })
-        .transpose()?;
+    let policy = policy_from(policy, principals)?;
     let public_access_block = pab
         .map(|j| {
             serde_json::from_str::<PublicAccessBlock>(&j)

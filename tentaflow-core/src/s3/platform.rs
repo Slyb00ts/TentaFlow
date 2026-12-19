@@ -442,7 +442,7 @@ impl CorePlatform {
 
     /// Free bytes on the volume of every host that answers, this one
     /// included.
-    async fn free_space(&self, hosts: &BTreeSet<String>) -> Vec<(String, u64)> {
+    pub async fn free_space(&self, hosts: &BTreeSet<String>) -> Vec<(String, u64)> {
         let ask = hosts.iter().map(|node| async move {
             if *node == self.node_id {
                 let run = super::running(&self.instance_id)?;

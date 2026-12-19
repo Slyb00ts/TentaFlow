@@ -1664,8 +1664,8 @@ pub fn s3_bucket_set_quota(
     pool: &DbPool,
     instance_id: &str,
     bucket: &str,
-    quota_bytes: Option<u64>,
-    quota_objects: Option<u64>,
+    // Bytes and objects; `None` keeps both limits.
+    limits: Option<(Option<u64>, Option<u64>)>,
     // `None` keeps the bucket's project, `Some(None)` clears it.
     project_id: Option<Option<&str>>,
     actor_user_id: Option<&str>,
@@ -1685,9 +1685,13 @@ pub fn s3_bucket_set_quota(
         else {
             return Ok(None);
         };
+        let (bytes, objects) = match limits {
+            None => (row.quota_bytes, row.quota_objects),
+            Some((bytes, objects)) => (to_i64(bytes), to_i64(objects)),
+        };
         let new = (
-            to_i64(quota_bytes),
-            to_i64(quota_objects),
+            bytes,
+            objects,
             match project_id {
                 None => row.project_id.clone(),
                 Some(p) => p.map(str::to_string),

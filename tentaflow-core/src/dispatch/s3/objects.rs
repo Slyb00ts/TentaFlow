@@ -16,16 +16,19 @@
 // =============================================================================
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use tentaflow_protocol::s3::{
-    S3DeleteResult, S3DeletedFile, S3KeptVersion, S3Link, S3ObjectDetail, S3ObjectEntry, S3Pair,
-    S3Protection, S3Secret,
+    S3DeleteResult, S3DeletedFile, S3ExpectedFile, S3KeptVersion, S3Link, S3ObjectDetail,
+    S3ObjectEntry, S3Pair, S3Protection, S3Secret,
 };
 use tentaflow_protocol::ErrorReason;
+use tentaflow_s3::local::Expected;
 use tentaflow_s3::sign::{Unsigned, LINK_ORIGIN, MAX_LINK_SECS};
 use tentaflow_s3::store::lock::{LockMode, Versioning};
+use tentaflow_s3::store::meta::{Expects, VersionSet};
 use tentaflow_s3::store::states::VersionState;
 
 use super::*;
@@ -43,7 +46,9 @@ const MAX_PAGES: usize = 20;
 const PAGE_LINK_SECS: u32 = 3600;
 /// How long an answer waits for work that goes on without it; below the time
 /// another node waits for this one.
-const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long the result of such work may be asked for after its end.
+const REMEMBERED: Duration = Duration::from_secs(3600);
 
 pub(super) fn reason<const N: usize>(code: &str, params: [(&str, String); N]) -> ErrorReason {
     ErrorReason {
@@ -115,6 +120,7 @@ fn refused(r: &Refused, operation: &str) -> ErrorReason {
         ("NoSuchKey", _) | ("", 404) => reason("no_such_key", []),
         ("QuotaExceeded", _) => reason("quota_exceeded", []),
         ("AccessDenied", _) | ("", 403) => denied(),
+        ("PreconditionFailed", _) | ("", 412) => reason("object_changed", []),
         ("SlowDown" | "ServiceUnavailable" | "OperationAborted", _) => reason("busy", []),
         ("InternalError", _) | ("", 500..) => reason("internal", []),
         // A file encrypted with the client's own key opens only with it.
@@ -130,10 +136,32 @@ async fn ask(
     call: Unsigned<'_>,
     body: String,
 ) -> Result<tentaflow_s3::local::Answer, ProtocolError> {
-    match person.send(call, body).await.map_err(engine_err)? {
+    ask_if(person, operation, call, body, None).await
+}
+
+/// [`ask`] while the files are what the person saw (`object_changed`).
+async fn ask_if(
+    person: &Person,
+    operation: &str,
+    call: Unsigned<'_>,
+    body: String,
+    expected: Option<Expected>,
+) -> Result<tentaflow_s3::local::Answer, ProtocolError> {
+    let answer = person.send_if(call, body, expected).await;
+    match answer.map_err(engine_err)? {
         Ok(answer) => Ok(answer),
         Err(r) => Err(error_of(refused(&r, operation))),
     }
+}
+
+/// An ETag as the store keeps it: without its quotes.
+fn bare_etag(etag: &str) -> Option<String> {
+    let bare = etag
+        .strip_prefix('"')
+        .and_then(|e| e.strip_suffix('"'))
+        .unwrap_or(etag);
+    let plain = |c: char| c.is_ascii_graphic() && c != '"';
+    (!bare.is_empty() && bare.chars().all(plain)).then(|| bare.to_string())
 }
 
 fn query<const N: usize>(pairs: [(&str, &str); N]) -> Vec<(String, String)> {
@@ -393,11 +421,11 @@ fn entry(
         .deleted
         .then(|| -> Result<S3DeletedFile, ProtocolError> {
             Ok(S3DeletedFile {
-                by_name: match &s.deleted_by {
+                by_name: match &s.written_by {
                     Some(by) => names.of(by)?,
                     None => None,
                 },
-                by: s.deleted_by.clone(),
+                by: s.written_by.clone(),
                 last_version_id: s.hidden.as_ref().map(|h| h.version_id.clone()),
                 restorable_until_ms: s.hidden.as_ref().and_then(|h| h.removed_at_ms),
             })
@@ -412,6 +440,10 @@ fn entry(
         modified_at_ms: l.modified_at_ms,
         etag: l.etag,
         removed_at_ms: s.removed_at_ms,
+        by_name: match &shown.written_by {
+            Some(by) if !shown.is_delete_marker => names.of(by)?,
+            _ => None,
+        },
         version_id: s.version_id,
         deleted,
     })
@@ -705,7 +737,7 @@ async fn detail(
             // list them.
             let lists = r.delete_marker
                 && person
-                    .may("ListObjectVersions", bucket, None, None)
+                    .may_list_versions(bucket, key)
                     .await
                     .map_err(engine_err)?;
             let state = match lists {
@@ -856,6 +888,8 @@ pub(super) fn presign(
     download_name: Option<&str>,
     ttl_secs: u32,
     origin: Option<&str>,
+    only_new: bool,
+    expected_etag: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     if key.is_empty() {
         return Err(invalid("key"));
@@ -913,7 +947,7 @@ pub(super) fn presign(
     if let Some(o) = origin {
         q.push((LINK_ORIGIN.into(), o.to_string()));
     }
-    let headers: Vec<(String, String)> = content_type
+    let mut headers: Vec<(String, String)> = content_type
         .filter(|_| matches!(operation, "upload" | "upload_start"))
         .map(|t| ("content-type".to_string(), t.to_string()))
         .into_iter()
@@ -923,6 +957,19 @@ pub(super) fn presign(
         .any(|(_, v)| !v.is_ascii() || v.contains(['\r', '\n']))
     {
         return Err(invalid("content_type"));
+    }
+    // The two requests that put a file under its name.
+    let writes = matches!(operation, "upload" | "upload_complete");
+    if only_new {
+        if !writes {
+            return Err(invalid("only_new"));
+        }
+        headers.push(("if-none-match".into(), "*".into()));
+    }
+    if let Some(etag) = expected_etag {
+        let etag = bare_etag(etag).filter(|_| writes && !only_new);
+        let etag = etag.ok_or_else(|| invalid("expected_etag"))?;
+        headers.push(("if-match".into(), format!("\"{etag}\"")));
     }
 
     let person = person(ctx, instance_id)?;
@@ -1053,69 +1100,67 @@ fn refusal(
     }
 }
 
-/// Deletes the named versions (or, without a version, the files), as one S3
-/// request for each thousand. The answer has a line for each in their order:
-/// the new deletion's version, or the S3 code of the refusal.
-async fn delete_all(
+/// Deletes up to a thousand named versions (or, without a version, files) as
+/// one S3 request. The answer has a line for each in their order: the new
+/// deletion's version, or the S3 code of the refusal.
+async fn delete_some(
     person: &Person,
     bucket: &str,
     items: &[(String, Option<String>)],
     bypass: bool,
+    expected: Expected,
 ) -> Result<Vec<Result<Option<String>, String>>, ProtocolError> {
-    let mut out = Vec::with_capacity(items.len());
-    for some in items.chunks(MAX_KEYS) {
-        let mut body = String::from("<Delete>");
-        for (key, version_id) in some {
-            body.push_str(&format!("<Object><Key>{}</Key>", escape(key)));
-            if let Some(v) = version_id {
-                body.push_str(&format!("<VersionId>{}</VersionId>", escape(v)));
-            }
-            body.push_str("</Object>");
+    let mut body = String::from("<Delete>");
+    for (key, version_id) in items {
+        body.push_str(&format!("<Object><Key>{}</Key>", escape(key)));
+        if let Some(v) = version_id {
+            body.push_str(&format!("<VersionId>{}</VersionId>", escape(v)));
         }
-        body.push_str("</Delete>");
-        let headers = bypass
-            .then(|| {
-                (
-                    "x-amz-bypass-governance-retention".to_string(),
-                    "true".to_string(),
-                )
-            })
-            .into_iter()
-            .collect();
-        let call = Unsigned {
-            method: "POST",
-            bucket,
-            query: query([("delete", "")]),
-            headers,
-            ..Default::default()
-        };
-        let answer = ask(person, "DeleteObjects", call, body).await?;
-        let x = xml(&answer.body)?;
-        let id = |n: &Xml| {
-            (
-                n.text_of("Key").unwrap_or_default().to_string(),
-                n.text_of("VersionId").map(str::to_string),
-            )
-        };
-        let mut done: HashMap<_, _> = x
-            .all("Deleted")
-            .map(|d| {
-                let marker = d.text_of("DeleteMarkerVersionId").map(str::to_string);
-                (id(d), Ok(marker))
-            })
-            .chain(x.all("Error").map(|e| {
-                let code = e.text_of("Code").unwrap_or("InternalError").to_string();
-                (id(e), Err(code))
-            }))
-            .collect();
-        for item in some {
-            out.push(
-                done.remove(item)
-                    .unwrap_or_else(|| Err("InternalError".into())),
-            );
-        }
+        body.push_str("</Object>");
     }
-    Ok(out)
+    body.push_str("</Delete>");
+    let headers = bypass
+        .then(|| {
+            (
+                "x-amz-bypass-governance-retention".to_string(),
+                "true".to_string(),
+            )
+        })
+        .into_iter()
+        .collect();
+    let call = Unsigned {
+        method: "POST",
+        bucket,
+        query: query([("delete", "")]),
+        headers,
+        ..Default::default()
+    };
+    let answer = ask_if(person, "DeleteObjects", call, body, Some(expected)).await?;
+    let x = xml(&answer.body)?;
+    let id = |n: &Xml| {
+        (
+            n.text_of("Key").unwrap_or_default().to_string(),
+            n.text_of("VersionId").map(str::to_string),
+        )
+    };
+    let mut done: HashMap<_, _> = x
+        .all("Deleted")
+        .map(|d| {
+            let marker = d.text_of("DeleteMarkerVersionId").map(str::to_string);
+            (id(d), Ok(marker))
+        })
+        .chain(x.all("Error").map(|e| {
+            let code = e.text_of("Code").unwrap_or("InternalError").to_string();
+            (id(e), Err(code))
+        }))
+        .collect();
+    Ok(items
+        .iter()
+        .map(|item| {
+            done.remove(item)
+                .unwrap_or_else(|| Err("InternalError".into()))
+        })
+        .collect())
 }
 
 fn code_reason(code: &str) -> ErrorReason {
@@ -1127,12 +1172,37 @@ fn code_reason(code: &str) -> ErrorReason {
     refused(&r, "DeleteObject")
 }
 
+/// The files the person saw under some of the `keys`.
+fn expected_files(keys: &[String], seen: &[S3ExpectedFile]) -> Result<Expected, ProtocolError> {
+    let wrong = || invalid("expected");
+    let mut out = Expected::default();
+    for f in seen {
+        let etag = match &f.etag {
+            Some(e) => Some(bare_etag(e).ok_or_else(wrong)?),
+            None => None,
+        };
+        let says = etag.is_some() || f.version_id.is_some();
+        if !says || keys.binary_search(&f.key).is_err() {
+            return Err(wrong());
+        }
+        let file = Expects::File {
+            version_id: f.version_id.clone(),
+            etag,
+        };
+        if out.each.insert((f.key.clone(), None), file).is_some() {
+            return Err(wrong());
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn delete(
     ctx: &HandlerContext,
     instance_id: &str,
     bucket: &str,
     keys: &[String],
     permanent: bool,
+    expected: &[S3ExpectedFile],
 ) -> Result<S3Payload, ProtocolError> {
     if keys.is_empty() || keys.iter().any(String::is_empty) {
         return Err(invalid("keys"));
@@ -1143,13 +1213,21 @@ pub(super) fn delete(
     let mut keys = keys.to_vec();
     keys.sort();
     keys.dedup();
+    let seen = expected_files(&keys, expected)?;
     let person = person(ctx, instance_id)?;
-    let may = block_on(person.may("DeleteObjects", bucket, None, None))?.map_err(engine_err)?;
+    // Who may delete none of the files is told nothing about the bucket. Of
+    // the others the service answers for each file.
+    let may = block_on(async {
+        let mut rights = Rights::new(&person, bucket).await?;
+        for key in &keys {
+            if rights.may("DeleteObject", key, None).await? {
+                return Ok(true);
+            }
+        }
+        Ok::<_, ProtocolError>(false)
+    })??;
     if !may {
-        return Err(refuse(
-            "access_denied",
-            [("operation", "DeleteObjects".to_string())],
-        ));
+        return Err(error_of(no_delete()));
     }
     let settings = block_on(person.client.engine.bucket_settings(bucket))?.map_err(engine_err)?;
     let Some((_, settings)) = settings else {
@@ -1177,7 +1255,7 @@ pub(super) fn delete(
         )?;
     }
     let items: Vec<_> = keys.into_iter().map(|k| (k, None)).collect();
-    let done = block_on(delete_all(&person, bucket, &items, false))??;
+    let done = block_on(delete_some(&person, bucket, &items, false, seen))??;
     let results: Vec<_> = items
         .into_iter()
         .zip(done)
@@ -1212,11 +1290,12 @@ pub(super) fn delete(
 /// the console does. `None` = it goes on.
 fn finish<T: Send + 'static>(
     what: &'static str,
+    within: Duration,
     work: impl std::future::Future<Output = Result<T, ProtocolError>> + Send + 'static,
 ) -> Result<Option<T>, ProtocolError> {
     block_on(async move {
         let mut task = tokio::spawn(work);
-        match tokio::time::timeout(ANSWER_WITHIN, &mut task).await {
+        match tokio::time::timeout(within, &mut task).await {
             Ok(Ok(done)) => done.map(Some),
             Ok(Err(e)) => {
                 tracing::error!("s3 console: {what}: {e}");
@@ -1249,9 +1328,9 @@ pub(super) fn restore(
         key.to_string(),
         version_id.map(str::to_string),
     );
-    let current = finish("restore", async move {
+    let current = finish("restore", ANSWER_WITHIN, async move {
         match v {
-            Some(v) => make_current(&person, &b, &k, &v).await,
+            Some(v) => make_current(&person, &b, &k, &v, &[]).await,
             None => undelete(&person, &b, &k).await,
         }
     })?;
@@ -1265,13 +1344,12 @@ pub(super) fn restore(
 }
 
 /// Takes away the deletion that hides the file. Nothing is copied, so it needs
-/// no room and takes no time.
+/// no room and takes no time. It is a version, and whoever writes in a folder
+/// may delete files there but no versions: they bring the file back as S3 lets
+/// them, by writing its last version again.
 async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, ProtocolError> {
-    let may = person
-        .may("ListObjectVersions", bucket, None, None)
-        .await
-        .map_err(engine_err)?;
-    if !may {
+    let may = person.may_list_versions(bucket, key).await;
+    if !may.map_err(engine_err)? {
         return Err(refuse(
             "access_denied",
             [("operation", "ListObjectVersions".to_string())],
@@ -1285,8 +1363,22 @@ async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, Pr
             // Restored or written again already, perhaps by somebody else.
             return Ok(s.version_id);
         }
-        if s.hidden.is_none() {
+        let Some(hidden) = &s.hidden else {
             return Err(refuse("nothing_to_restore", []));
+        };
+        let marker = Some(s.version_id.as_str());
+        let takes_away = person.may("DeleteObject", bucket, Some(key), marker).await;
+        if !takes_away.map_err(engine_err)? {
+            // Only over the deletion, never over what somebody else has
+            // brought back or written since.
+            let over_nothing = [("if-none-match", "*")];
+            match make_current(person, bucket, key, &hidden.version_id, &over_nothing).await {
+                Err(e)
+                    if e.reason
+                        .as_ref()
+                        .is_some_and(|r| r.code == "object_changed") => {}
+                done => return done,
+            }
         }
         let call = Unsigned {
             method: "DELETE",
@@ -1300,12 +1392,13 @@ async fn undelete(person: &Person, bucket: &str, key: &str) -> Result<String, Pr
 }
 
 /// Makes an older version the current one, as S3 does it: by copying it over
-/// the file. The older version stays.
+/// the file, under the conditions in `headers`. The older version stays.
 async fn make_current(
     person: &Person,
     bucket: &str,
     key: &str,
     version_id: &str,
+    headers: &[(&str, &str)],
 ) -> Result<String, ProtocolError> {
     let may = person
         .may("PutObject", bucket, Some(key), None)
@@ -1332,11 +1425,15 @@ async fn make_current(
         path.join("/"),
         urlencoding::encode(version_id)
     );
+    let conditions = headers.iter().map(|(k, v)| (k.to_string(), v.to_string()));
     let call = Unsigned {
         method: "PUT",
         bucket,
         key: Some(key),
-        headers: vec![("x-amz-copy-source".into(), source)],
+        headers: [("x-amz-copy-source".to_string(), source)]
+            .into_iter()
+            .chain(conditions)
+            .collect(),
         ..Default::default()
     };
     let answer = ask(person, "PutObject", call, String::new()).await?;
@@ -1354,13 +1451,71 @@ struct Purge {
     found: Vec<VersionState>,
     all: bool,
     bypass: bool,
+    /// The person was told about exactly these versions.
+    planned: bool,
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 struct Purged {
+    /// Versions with contents.
     removed: u64,
+    markers: u64,
     bytes: u64,
     kept: Vec<S3KeptVersion>,
+}
+
+impl Purged {
+    fn count(&mut self, s: &VersionState) {
+        if s.is_delete_marker {
+            self.markers += 1;
+        } else {
+            self.removed += 1;
+            self.bytes += s.size;
+        }
+    }
+
+    fn keep(&mut self, s: &VersionState, why: ErrorReason) {
+        self.kept.push(S3KeptVersion {
+            version_id: s.version_id.clone(),
+            reason: why,
+        });
+    }
+}
+
+/// Whether something is gone already.
+struct Begun {
+    yes: bool,
+    /// The versions the person was told about, until something is gone by our
+    /// own hand: the store begins only if the file has them still. Versions
+    /// that came later are not deleted anyway.
+    counted: Option<VersionSet>,
+}
+
+impl Begun {
+    const YES: Self = Self {
+        yes: true,
+        counted: None,
+    };
+}
+
+fn no_delete() -> ErrorReason {
+    reason("access_denied", [("operation", "DeleteObject".to_string())])
+}
+
+/// Only somebody who may delete the file for good is told how that went, or
+/// would go.
+async fn may_purge(
+    person: &Person,
+    bucket: &str,
+    key: &str,
+    version_id: Option<&str>,
+) -> Result<(), ProtocolError> {
+    let vid = version_id.or(Some("null"));
+    let may = person.may("DeleteObject", bucket, Some(key), vid).await;
+    if may.map_err(engine_err)? {
+        return Ok(());
+    }
+    Err(error_of(no_delete()))
 }
 
 impl Purge {
@@ -1394,136 +1549,262 @@ impl Purge {
         Ok(found)
     }
 
-    fn keep(out: &mut Purged, s: &VersionState, why: ErrorReason) {
-        out.kept.push(S3KeptVersion {
-            version_id: s.version_id.clone(),
-            reason: why,
-        });
+    /// One name for the versions a person is told about. What protects them
+    /// is not a part of it: it is asked about when they go.
+    async fn plan(&self) -> Result<String, ProtocolError> {
+        use sha2::{Digest, Sha256};
+        let settings = self.person.client.engine.bucket_settings(&self.bucket);
+        let Some((bucket_id, _)) = settings.await.map_err(engine_err)? else {
+            return Err(refuse("no_such_bucket", []));
+        };
+        let mut h = Sha256::new();
+        for part in [&bucket_id, &self.key] {
+            h.update((part.len() as u64).to_be_bytes());
+            h.update(part.as_bytes());
+        }
+        h.update([u8::from(self.all)]);
+        for s in &self.found {
+            h.update(s.seq.to_be_bytes());
+        }
+        Ok(hex::encode(&h.finalize()[..16]))
+    }
+
+    /// The deletion that hides the file.
+    fn hiding(&self) -> Option<&VersionState> {
+        let newest = self.found.last().filter(|_| self.all);
+        newest.filter(|s| s.is_latest && s.is_delete_marker)
+    }
+
+    /// The version everybody sees, when others would come into view after it.
+    fn shown(&self) -> Option<&VersionState> {
+        let newest = self.found.last().filter(|_| self.all);
+        newest.filter(|s| s.is_latest && !s.is_delete_marker && self.found.len() > 1)
+    }
+
+    /// Whether the file can be deleted first, as by anybody: an older version
+    /// then never comes back into view.
+    async fn may_hide(&self) -> Result<bool, ProtocolError> {
+        let (person, bucket) = (&self.person, self.bucket.as_str());
+        let settings = person.client.engine.bucket_settings(bucket).await;
+        let versions = settings
+            .map_err(engine_err)?
+            .is_some_and(|(_, c)| c.versioning == Versioning::Enabled);
+        let key = Some(self.key.as_str());
+        Ok(versions
+            && person
+                .may("DeleteObject", bucket, key, None)
+                .await
+                .map_err(engine_err)?)
+    }
+
+    /// The versions in the order they go. The second part goes only when
+    /// nothing of the first stays: it is the deletion that hides the rest,
+    /// or the version in front of it when that cannot be `hidden` first.
+    fn order(&self, hidden: bool) -> (&[VersionState], &[VersionState]) {
+        let waits = self.hiding().is_some() || (self.shown().is_some() && !hidden);
+        self.found.split_at(self.found.len() - usize::from(waits))
+    }
+
+    /// Why a version would stay, if it would.
+    async fn would_stay(
+        &self,
+        rights: &mut Rights<'_>,
+        s: &VersionState,
+    ) -> Result<Option<ErrorReason>, ProtocolError> {
+        let vid = Some(s.version_id.as_str());
+        if !rights.may("DeleteObject", &self.key, vid).await? {
+            return Ok(Some(no_delete()));
+        }
+        let passes = self.bypass
+            && !s.legal_hold
+            && !s.lock_unreadable
+            && s.retention
+                .as_ref()
+                .is_some_and(|r| r.mode == LockMode::Governance)
+            && rights
+                .may("BypassGovernanceRetention", &self.key, None)
+                .await?;
+        Ok(lock_reason(s).filter(|_| !passes))
     }
 
     /// What [`Self::run`] would do now.
     async fn rehearse(&self) -> Result<Purged, ProtocolError> {
         let mut out = Purged::default();
         let mut rights = Rights::new(&self.person, &self.bucket).await?;
-        for s in &self.found {
-            let vid = Some(s.version_id.as_str());
-            if !rights.may("DeleteObject", &self.key, vid).await? {
-                let denied = [("operation", "DeleteObject".to_string())];
-                Self::keep(&mut out, s, reason("access_denied", denied));
-                continue;
+        let hidden = self.shown().is_some() && self.may_hide().await?;
+        let (first, last) = self.order(hidden);
+        for s in first {
+            match self.would_stay(&mut rights, s).await? {
+                Some(why) => out.keep(s, why),
+                None => out.count(s),
             }
-            let passes = self.bypass
-                && !s.legal_hold
-                && !s.lock_unreadable
-                && s.retention
-                    .as_ref()
-                    .is_some_and(|r| r.mode == LockMode::Governance)
-                && rights
-                    .may("BypassGovernanceRetention", &self.key, None)
-                    .await?;
-            match lock_reason(s).filter(|_| !passes) {
-                Some(why) => Self::keep(&mut out, s, why),
-                None => {
-                    out.removed += 1;
-                    out.bytes += s.size;
-                }
+        }
+        if !out.kept.is_empty() {
+            self.stays_too(&mut out, last);
+            return Ok(out);
+        }
+        for s in last {
+            match self.would_stay(&mut rights, s).await? {
+                Some(why) => out.keep(s, why),
+                None => out.count(s),
             }
         }
         Ok(out)
     }
 
-    async fn delete(&self, out: &mut Purged, some: &[&VersionState]) -> Result<(), ProtocolError> {
-        let items: Vec<_> = some
-            .iter()
-            .map(|s| (self.key.clone(), Some(s.version_id.clone())))
-            .collect();
-        let done = delete_all(&self.person, &self.bucket, &items, self.bypass).await?;
-        for (s, r) in some.iter().zip(done) {
-            match r {
-                Ok(_) => {
-                    out.removed += 1;
-                    out.bytes += s.size;
-                }
-                Err(code) => {
-                    let mut why = code_reason(&code);
-                    if code == "AccessDenied"
-                        && self
-                            .person
-                            .may(
-                                "DeleteObject",
-                                &self.bucket,
-                                Some(&self.key),
-                                Some(&s.version_id),
-                            )
-                            .await
-                            .map_err(engine_err)?
-                    {
-                        let vid = Some(s.version_id.as_str());
-                        let now = state_of(&self.person, &self.bucket, &self.key, vid).await?;
-                        why = now.as_ref().and_then(lock_reason).unwrap_or(why);
+    /// Names the version that stays only because others do: the file could
+    /// not be deleted before it. A deletion that stays needs no reason.
+    fn stays_too(&self, out: &mut Purged, last: &[VersionState]) {
+        for s in last.iter().filter(|s| !s.is_delete_marker) {
+            out.keep(s, no_delete());
+        }
+    }
+
+    /// Deletes these versions, a request for each thousand. Nothing is said
+    /// to be refused once something is gone: the versions that stay are
+    /// named instead, with the reason.
+    async fn delete(
+        &self,
+        out: &Mutex<Purged>,
+        some: &[VersionState],
+        begun: &mut Begun,
+    ) -> Result<(), ProtocolError> {
+        let mut left = some;
+        let failed = loop {
+            if left.is_empty() {
+                return Ok(());
+            }
+            let (now, later) = left.split_at(left.len().min(MAX_KEYS));
+            let items: Vec<_> = now
+                .iter()
+                .map(|s| (self.key.clone(), Some(s.version_id.clone())))
+                .collect();
+            // A `null` version may have been written anew.
+            let writes = now.iter().map(|s| Expects::Write(s.seq));
+            let expected = Expected {
+                each: items.iter().cloned().zip(writes).collect(),
+                versions: begun.counted.clone(),
+            };
+            let (person, bucket) = (&self.person, &self.bucket);
+            let done = match delete_some(person, bucket, &items, self.bypass, expected).await {
+                Ok(done) => done,
+                Err(e) => break e,
+            };
+            for (s, r) in now.iter().zip(done) {
+                match r {
+                    Ok(_) => {
+                        *begun = Begun::YES;
+                        out.lock().count(s);
                     }
-                    Self::keep(out, s, why);
+                    Err(code) => {
+                        let why = self.why_kept(s, &code).await;
+                        out.lock().keep(s, why);
+                    }
                 }
             }
+            left = later;
+        };
+        if !begun.yes {
+            return Err(failed);
+        }
+        let why = failed.reason.unwrap_or_else(|| reason("internal", []));
+        for s in left {
+            out.lock().keep(s, why.clone());
         }
         Ok(())
     }
 
-    /// The order keeps an older version from coming back into view: the file
-    /// is deleted first, as by anybody, then its versions go, oldest first,
-    /// and the deletion itself only when nothing is left for it to hide.
-    async fn run(&self) -> Result<Purged, ProtocolError> {
-        let mut out = Purged::default();
-        if !self.all {
-            self.delete(&mut out, &self.found.iter().collect::<Vec<_>>())
-                .await?;
-            return Ok(out);
+    /// S3 refuses a locked version like one the person has no right to.
+    async fn why_kept(&self, s: &VersionState, code: &str) -> ErrorReason {
+        let why = code_reason(code);
+        let vid = Some(s.version_id.as_str());
+        let (person, bucket, key) = (&self.person, &self.bucket, &self.key);
+        if code != "AccessDenied" || may_purge(person, bucket, key, vid).await.is_err() {
+            return why;
         }
-        let versioning = self.person.client.engine.bucket_settings(&self.bucket);
-        let hides = versioning
-            .await
-            .map_err(engine_err)?
-            .is_some_and(|(_, c)| c.versioning == Versioning::Enabled);
-        let shown = self
-            .found
-            .last()
-            .is_some_and(|s| s.is_latest && !s.is_delete_marker);
-        let mut last_marker = self
-            .found
-            .last()
-            .filter(|s| s.is_latest && s.is_delete_marker)
-            .cloned();
-        if hides && shown && self.found.len() > 1 {
-            let call = Unsigned {
-                method: "DELETE",
-                bucket: &self.bucket,
-                key: Some(&self.key),
+        let now = state_of(person, bucket, key, vid).await.ok().flatten();
+        now.as_ref().and_then(lock_reason).unwrap_or(why)
+    }
+
+    /// The file is deleted first, as by anybody, then its versions go, oldest
+    /// first, and the deletion itself only when nothing is left for it to
+    /// hide.
+    async fn run(&self, out: &Mutex<Purged>) -> Result<(), ProtocolError> {
+        let mut begun = Begun {
+            yes: false,
+            counted: self.planned.then(|| VersionSet {
+                key: self.key.clone(),
+                seqs: self.found.iter().map(|s| s.seq).collect(),
+                all: self.all,
+            }),
+        };
+        let mut own = None;
+        if self.shown().is_some() && self.may_hide().await? {
+            let file = [(self.key.clone(), None)];
+            let expected = Expected {
+                versions: begun.counted,
                 ..Default::default()
             };
-            let answer = ask(&self.person, "DeleteObject", call, String::new()).await?;
-            last_marker = answer
-                .header("x-amz-version-id")
-                .map(|version_id| VersionState {
-                    version_id,
-                    ..Default::default()
-                });
+            let done = delete_some(&self.person, &self.bucket, &file, false, expected).await?;
+            own = match done.into_iter().next() {
+                Some(Ok(Some(version_id))) => Some(version_id),
+                Some(Err(code)) => return Err(error_of(code_reason(&code))),
+                _ => return Err(ProtocolError::internal("the deletion has no version")),
+            };
+            begun = Begun::YES;
         }
-        let last = last_marker.as_ref().map(|m| m.version_id.as_str());
-        let rest: Vec<_> = self
-            .found
-            .iter()
-            .filter(|s| Some(s.version_id.as_str()) != last)
-            .collect();
-        self.delete(&mut out, &rest).await?;
-        if let Some(m) = last_marker.filter(|_| out.kept.is_empty()) {
-            let counted = out.removed;
-            self.delete(&mut out, &[&m]).await?;
-            // One made here was not there to be deleted.
-            if shown {
-                out.removed = counted;
+        let (first, last) = self.order(own.is_some());
+        self.delete(out, first, &mut begun).await?;
+        if !out.lock().kept.is_empty() {
+            self.stays_too(&mut out.lock(), last);
+            return Ok(());
+        }
+        if own.is_some() {
+            // Not there when the person asked, so not counted either.
+            let own = [(self.key.clone(), own)];
+            let none = Expected::default();
+            match delete_some(&self.person, &self.bucket, &own, false, none).await {
+                Ok(done) if done.iter().all(Result::is_ok) => {}
+                _ => tracing::warn!("s3 {}: an empty deletion mark stays", self.bucket),
             }
         }
-        Ok(out)
+        self.delete(out, last, &mut begun).await
+    }
+}
+
+/// A deletion for good that may go on without the console.
+struct Work {
+    instance_id: String,
+    bucket: String,
+    key: String,
+    so_far: Arc<Mutex<Purged>>,
+    /// When it ended, and why when it was refused as a whole.
+    ended: Option<(Instant, Option<ErrorReason>)>,
+}
+
+/// Those going on and those that ended lately, by the name an answer gives
+/// them. A node that starts again knows none.
+static WORKS: LazyLock<Mutex<HashMap<String, Work>>> = LazyLock::new(Default::default);
+
+fn purge_answer(
+    (instance_id, bucket, key): (&str, &str, &str),
+    purged: &Purged,
+    plan: Option<String>,
+    work: Option<String>,
+) -> S3Payload {
+    S3Payload::ObjectPurgeResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        key: key.to_string(),
+        removed: purged.removed,
+        markers: purged.markers,
+        bytes: purged.bytes,
+        kept: purged.kept.iter().take(MAX_KEPT).cloned().collect(),
+        kept_total: purged.kept.len() as u64,
+        dry_run: plan.is_some(),
+        done: work.is_none(),
+        plan,
+        work,
     }
 }
 
@@ -1537,6 +1818,8 @@ pub(super) fn purge(
     bypass_governance: bool,
     dry_run: bool,
     confirm: &str,
+    plan: Option<&str>,
+    within: Duration,
 ) -> Result<S3Payload, ProtocolError> {
     if version_ids.len() > MAX_KEYS {
         return Err(refuse("too_many", [("limit", MAX_KEYS.to_string())]));
@@ -1545,58 +1828,39 @@ pub(super) fn purge(
     let no = |e| refusal(ctx, instance_id, bucket, Some(key), "purge", e);
     let checked = block_on(async {
         // Nothing is told about a file to somebody who may not delete it.
-        let vid = version_ids.first().map(String::as_str);
-        let may = person
-            .may("DeleteObject", bucket, Some(key), vid.or(Some("null")))
-            .await
-            .map_err(engine_err)?;
-        if !may {
-            return Err(refuse(
-                "access_denied",
-                [("operation", "DeleteObject".to_string())],
-            ));
-        }
+        let first = version_ids.first().map(String::as_str);
+        may_purge(&person, bucket, key, first).await?;
         if !dry_run {
             confirmed_name(key, confirm)?;
         }
         let found = Purge::find(&person, bucket, key, version_ids).await?;
-        if found.is_empty() {
+        let purge = Purge {
+            person,
+            bucket: bucket.to_string(),
+            key: key.to_string(),
+            found,
+            all: version_ids.is_empty(),
+            bypass: bypass_governance,
+            planned: plan.is_some(),
+        };
+        let now = purge.plan().await?;
+        if !dry_run && plan.is_some_and(|p| p != now) {
+            return Err(refuse("plan_changed", []));
+        }
+        if purge.found.is_empty() {
             return Err(refuse("no_such_version", []));
         }
-        Ok(found)
+        Ok((purge, now))
     })?;
-    let found = match checked {
-        Ok(found) => found,
+    let (purge, now) = match checked {
+        Ok(checked) => checked,
         Err(e) if dry_run => return Err(e),
         Err(e) => return Err(no(e)),
     };
-    let purge = Purge {
-        person,
-        bucket: bucket.to_string(),
-        key: key.to_string(),
-        found,
-        all: version_ids.is_empty(),
-        bypass: bypass_governance,
-    };
-    let answer = |done: Option<Purged>| {
-        let known = done.is_some();
-        let mut done = done.unwrap_or_default();
-        let kept_total = done.kept.len() as u64;
-        done.kept.truncate(MAX_KEPT);
-        S3Payload::ObjectPurgeResponse {
-            instance_id: instance_id.to_string(),
-            bucket: bucket.to_string(),
-            key: key.to_string(),
-            removed: done.removed,
-            bytes: done.bytes,
-            kept: done.kept,
-            kept_total,
-            dry_run,
-            done: known,
-        }
-    };
+    let file = (instance_id, bucket, key);
     if dry_run {
-        return Ok(answer(Some(block_on(purge.rehearse())??)));
+        let would = block_on(purge.rehearse())??;
+        return Ok(purge_answer(file, &would, Some(now), None));
     }
     audit(
         ctx,
@@ -1610,19 +1874,63 @@ pub(super) fn purge(
             "bypass_governance": bypass_governance,
         }),
     )?;
-    let (ctx, instance, purge) = (ctx.clone(), instance_id.to_string(), Arc::new(purge));
-    let done = finish("purge", async move {
-        let done = purge.run().await;
-        let details = match &done {
-            Ok(d) => serde_json::json!({
-                "removed": d.removed,
-                "bytes": d.bytes,
-                "kept": d.kept.iter().take(MAX_KEPT)
-                    .map(|k| (&k.version_id, &k.reason.code)).collect::<Vec<_>>(),
-            }),
-            Err(e) => serde_json::json!({
-                "error": e.reason.as_ref().map_or(e.message.as_str(), |r| r.code.as_str()),
-            }),
+    remove(ctx, instance_id, purge, within)
+}
+
+/// Removes what was found and answers with the result, or after `within`
+/// with the name to ask for it by.
+fn remove(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    purge: Purge,
+    within: Duration,
+) -> Result<S3Payload, ProtocolError> {
+    let (bucket, key) = (purge.bucket.clone(), purge.key.clone());
+    let so_far = Arc::new(Mutex::new(Purged::default()));
+    let work = uuid::Uuid::new_v4().to_string();
+    {
+        let mut works = WORKS.lock();
+        works.retain(|_, w| {
+            w.ended
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() < REMEMBERED)
+        });
+        let w = Work {
+            instance_id: instance_id.to_string(),
+            bucket: bucket.clone(),
+            key: key.clone(),
+            so_far: so_far.clone(),
+            ended: None,
+        };
+        works.insert(work.clone(), w);
+    }
+    let (ctx, instance, name) = (ctx.clone(), instance_id.to_string(), work.clone());
+    let out = so_far.clone();
+    let done = finish("purge", within, async move {
+        let ended = match purge.run(&out).await {
+            // Nothing was begun, as the store found other versions.
+            Err(e)
+                if e.reason
+                    .as_ref()
+                    .is_some_and(|r| r.code == "object_changed") =>
+            {
+                Err(refuse("plan_changed", []))
+            }
+            ended => ended,
+        };
+        let why = |e: &ProtocolError| e.reason.clone().unwrap_or_else(|| reason("internal", []));
+        let details = match &ended {
+            Ok(()) => {
+                let d = out.lock();
+                serde_json::json!({
+                    "removed": d.removed,
+                    "markers": d.markers,
+                    "bytes": d.bytes,
+                    "kept": d.kept.iter().take(MAX_KEPT)
+                        .map(|k| (&k.version_id, &k.reason.code)).collect::<Vec<_>>(),
+                })
+            }
+            Err(e) => serde_json::json!({ "error": why(e).code }),
         };
         let written = tokio::task::spawn_blocking(move || {
             audit(
@@ -1634,12 +1942,49 @@ pub(super) fn purge(
                 details,
             )
         });
-        written
+        let written = written
             .await
-            .map_err(|e| ProtocolError::internal(format!("audit: {e}")))??;
-        done
-    })?;
-    Ok(answer(done))
+            .unwrap_or_else(|e| Err(ProtocolError::internal(format!("audit: {e}"))));
+        let ended = ended.and(written);
+        if let Some(w) = WORKS.lock().get_mut(&name) {
+            w.ended = Some((Instant::now(), ended.as_ref().err().map(why)));
+        }
+        ended
+    });
+    let goes_on = matches!(done, Ok(None));
+    if !goes_on {
+        WORKS.lock().remove(&work);
+    }
+    done?;
+    let file = (instance_id, bucket.as_str(), key.as_str());
+    let so_far = so_far.lock().clone();
+    Ok(purge_answer(file, &so_far, None, goes_on.then_some(work)))
+}
+
+pub(super) fn purge_status(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    key: &str,
+    work: &str,
+) -> Result<S3Payload, ProtocolError> {
+    let person = person(ctx, instance_id)?;
+    block_on(may_purge(&person, bucket, key, None))??;
+    let file = (instance_id, bucket, key);
+    let works = WORKS.lock();
+    let Some(w) = works
+        .get(work)
+        .filter(|w| (w.instance_id.as_str(), w.bucket.as_str(), w.key.as_str()) == file)
+    else {
+        return Err(refuse("work_unknown", []));
+    };
+    if let Some((_, Some(why))) = &w.ended {
+        return Err(error_of(why.clone()));
+    }
+    let goes_on = w.ended.is_none();
+    let so_far = w.so_far.lock();
+    let work = goes_on.then(|| work.to_string());
+    Ok(purge_answer(file, &so_far, None, work))
 }
 
 /// The version a lock change is for: the one named or the current one.
@@ -1897,6 +2242,7 @@ pub(super) fn tags_set(
     key: &str,
     version_id: Option<&str>,
     tags: &[S3Pair],
+    expected_etag: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     if tags.len() > 10 {
         return Err(refuse("too_many", [("limit", "10".to_string())]));
@@ -1920,6 +2266,21 @@ pub(super) fn tags_set(
             format!("<Tagging><TagSet>{set}</TagSet></Tagging>"),
         )
     };
+    let expected = match expected_etag.map(bare_etag) {
+        None => None,
+        Some(None) => return Err(invalid("expected_etag")),
+        Some(etag) => {
+            let file = Expects::File {
+                version_id: None,
+                etag,
+            };
+            let named = (key.to_string(), version_id.map(str::to_string));
+            Some(Expected {
+                each: HashMap::from([(named, file)]),
+                versions: None,
+            })
+        }
+    };
     let person = person(ctx, instance_id)?;
     let call = Unsigned {
         method,
@@ -1928,7 +2289,7 @@ pub(super) fn tags_set(
         query: [query([("tagging", "")]), version_query(version_id)].concat(),
         ..Default::default()
     };
-    block_on(ask(&person, operation, call, body))??;
+    block_on(ask_if(&person, operation, call, body, expected))??;
     Ok(S3Payload::ObjectTagsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

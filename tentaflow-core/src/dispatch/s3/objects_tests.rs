@@ -1,6 +1,6 @@
 //! The files of a bucket in the console, against an instance that runs.
 
-use tentaflow_protocol::s3::{S3ObjectEntry, S3Pair};
+use tentaflow_protocol::s3::{S3ExpectedFile, S3Link, S3ObjectDetail, S3ObjectEntry, S3Pair};
 use tentaflow_s3::sign::Unsigned;
 use tentaflow_s3::store::lock::DAY_MS;
 
@@ -8,11 +8,11 @@ use super::live::{why, Got, Live};
 use super::objects::refuse;
 use super::*;
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn iso(ms: i64) -> String {
+pub(super) fn iso(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .unwrap()
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -24,7 +24,7 @@ fn pairs(q: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn call<'a>(
+pub(super) fn call<'a>(
     method: &'a str,
     bucket: &'a str,
     key: &'a str,
@@ -41,11 +41,64 @@ fn call<'a>(
     }
 }
 
-const B: &str = "wyniki";
+pub(super) const B: &str = "wyniki";
+
+/// What a deletion for good did, or would do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Gone {
+    pub removed: u64,
+    pub markers: u64,
+    pub bytes: u64,
+    /// Version ids with the reason codes.
+    pub kept: Vec<(String, String)>,
+    pub done: bool,
+    pub plan: Option<String>,
+    pub work: Option<String>,
+}
+
+impl Gone {
+    pub fn of(p: S3Payload) -> Self {
+        match p {
+            S3Payload::ObjectPurgeResponse {
+                removed,
+                markers,
+                bytes,
+                kept,
+                kept_total,
+                done,
+                plan,
+                work,
+                dry_run,
+                ..
+            } => {
+                assert_eq!(kept_total, kept.len() as u64);
+                assert_eq!(plan.is_some(), dry_run);
+                assert_eq!(work.is_some(), !done);
+                Self {
+                    removed,
+                    markers,
+                    bytes,
+                    kept: kept
+                        .into_iter()
+                        .map(|k| (k.version_id, k.reason.code))
+                        .collect(),
+                    done,
+                    plan,
+                    work,
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn counts(&self) -> (u64, u64, Vec<(String, String)>) {
+        (self.removed, self.markers, self.kept.clone())
+    }
+}
 
 impl Live {
     /// A file written by its owner; the version id.
-    async fn file(&self, owner: &(String, String), key: &str, lock: &[(&str, &str)]) -> String {
+    pub async fn file(&self, owner: &(String, String), key: &str, lock: &[(&str, &str)]) -> String {
         let got = self
             .s3(owner, call("PUT", B, key, &[], lock), b"content")
             .await;
@@ -53,7 +106,7 @@ impl Live {
         got.headers["x-amz-version-id"].clone()
     }
 
-    fn list(&self, user: &str, prefix: &str, view: &str) -> Result<S3Payload, ProtocolError> {
+    pub fn list(&self, user: &str, prefix: &str, view: &str) -> Result<S3Payload, ProtocolError> {
         self.ask(
             user,
             S3Payload::ObjectListRequest {
@@ -67,14 +120,14 @@ impl Live {
         )
     }
 
-    fn listed(&self, user: &str, prefix: &str, view: &str) -> Vec<S3ObjectEntry> {
+    pub fn listed(&self, user: &str, prefix: &str, view: &str) -> Vec<S3ObjectEntry> {
         match self.list(user, prefix, view).unwrap() {
             S3Payload::ObjectListResponse { objects, .. } => objects,
             other => panic!("{other:?}"),
         }
     }
 
-    fn versions(&self, user: &str, key: &str) -> Vec<S3ObjectEntry> {
+    pub fn version_list(&self, user: &str, key: &str) -> Result<Vec<S3ObjectEntry>, ProtocolError> {
         let asked = self.ask(
             user,
             S3Payload::ObjectVersionListRequest {
@@ -85,19 +138,44 @@ impl Live {
                 limit: 100,
             },
         );
-        match asked.unwrap() {
-            S3Payload::ObjectVersionListResponse { versions, .. } => versions,
+        match asked? {
+            S3Payload::ObjectVersionListResponse { versions, .. } => Ok(versions),
             other => panic!("{other:?}"),
         }
     }
 
-    fn link(
+    pub fn versions(&self, user: &str, key: &str) -> Vec<S3ObjectEntry> {
+        self.version_list(user, key).unwrap()
+    }
+
+    pub fn head(
+        &self,
+        user: &str,
+        key: &str,
+        version: Option<&str>,
+    ) -> Result<S3ObjectDetail, ProtocolError> {
+        let asked = self.ask(
+            user,
+            S3Payload::ObjectHeadRequest {
+                instance_id: self.inst.clone(),
+                bucket: B.into(),
+                key: key.into(),
+                version_id: version.map(str::to_string),
+            },
+        );
+        match asked? {
+            S3Payload::ObjectHeadResponse { object, .. } => Ok(object),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn link(
         &self,
         user: &str,
         key: &str,
         operation: &str,
         change: impl FnOnce(&mut S3Payload),
-    ) -> Result<Vec<tentaflow_protocol::s3::S3Link>, ProtocolError> {
+    ) -> Result<Vec<S3Link>, ProtocolError> {
         let mut p = S3Payload::ObjectPresignRequest {
             instance_id: self.inst.clone(),
             bucket: B.into(),
@@ -110,6 +188,8 @@ impl Live {
             download_name: None,
             ttl_secs: 3600,
             origin: None,
+            only_new: false,
+            expected_etag: None,
         };
         change(&mut p);
         match self.ask(user, p)? {
@@ -118,14 +198,16 @@ impl Live {
         }
     }
 
-    fn purge(
+    /// `confirm` `None` = only counting.
+    pub fn purge(
         &self,
         user: &str,
         key: &str,
         version_ids: &[&str],
         bypass_governance: bool,
         confirm: Option<&str>,
-    ) -> Result<(u64, Vec<(String, String)>), ProtocolError> {
+        plan: Option<&str>,
+    ) -> Result<Gone, ProtocolError> {
         let asked = self.ask(
             user,
             S3Payload::ObjectPurgeRequest {
@@ -136,27 +218,13 @@ impl Live {
                 bypass_governance,
                 dry_run: confirm.is_none(),
                 confirm: confirm.unwrap_or_default().into(),
+                plan: plan.map(str::to_string),
             },
-        )?;
-        match asked {
-            S3Payload::ObjectPurgeResponse {
-                removed,
-                kept,
-                done,
-                ..
-            } => {
-                assert!(done);
-                let kept = kept
-                    .into_iter()
-                    .map(|k| (k.version_id, k.reason.code))
-                    .collect();
-                Ok((removed, kept))
-            }
-            other => panic!("{other:?}"),
-        }
+        );
+        asked.map(Gone::of)
     }
 
-    fn retention(
+    pub fn retention(
         &self,
         user: &str,
         key: &str,
@@ -179,7 +247,7 @@ impl Live {
         )
     }
 
-    fn hold(
+    pub fn hold(
         &self,
         user: &str,
         key: &str,
@@ -200,11 +268,12 @@ impl Live {
         )
     }
 
-    fn delete(
+    pub fn delete(
         &self,
         user: &str,
         keys: &[&str],
         permanent: bool,
+        expected: Vec<S3ExpectedFile>,
     ) -> Result<Vec<tentaflow_protocol::s3::S3DeleteResult>, ProtocolError> {
         let asked = self.ask(
             user,
@@ -213,6 +282,7 @@ impl Live {
                 bucket: B.into(),
                 keys: keys.iter().map(|k| k.to_string()).collect(),
                 permanent,
+                expected,
             },
         )?;
         match asked {
@@ -221,7 +291,7 @@ impl Live {
         }
     }
 
-    fn restore(
+    pub fn restore(
         &self,
         user: &str,
         key: &str,
@@ -242,11 +312,12 @@ impl Live {
         }
     }
 
-    fn tag(
+    pub fn tag(
         &self,
         user: &str,
         key: &str,
         tags: &[(&str, &str)],
+        expected_etag: Option<&str>,
     ) -> Result<S3Payload, ProtocolError> {
         self.ask(
             user,
@@ -262,18 +333,155 @@ impl Live {
                         value: value.to_string(),
                     })
                     .collect(),
+                expected_etag: expected_etag.map(str::to_string),
             },
         )
     }
 
-    fn policy_text(&self, statements: &str) -> String {
+    pub fn policy_text(&self, statements: &str) -> String {
         format!(r#"{{"Version":"2012-10-17","Statement":[{statements}]}}"#)
     }
 }
 
+/// The statements the console writes for a person's rights in one folder: to
+/// read there, also to write, or (`deny`) none at all.
+pub(super) fn folder_rule(login: &str, folder: &str, level: &str) -> String {
+    const READ: &str = r#""s3:GetObject","s3:GetObjectVersion","s3:GetObjectAttributes",
+        "s3:GetObjectTagging","s3:GetObjectRetention","s3:GetObjectLegalHold""#;
+    const WRITE: &str = r#","s3:PutObject","s3:PutObjectTagging","s3:DeleteObject",
+        "s3:AbortMultipartUpload","s3:ListMultipartUploadParts""#;
+    let who = format!(r#""Principal":{{"AWS":["arn:aws:iam::org-1:user/{login}"]}}"#);
+    let files = format!(r#""Resource":["arn:aws:s3:::{B}/{folder}*"]"#);
+    let (effect, actions) = match level {
+        "read" => ("Allow", READ.to_string()),
+        "write" => ("Allow", format!("{READ}{WRITE}")),
+        "deny" => return format!(r#"{{"Effect":"Deny",{who},"Action":["s3:*"],{files}}}"#),
+        other => panic!("{other}"),
+    };
+    format!(
+        r#"{{"Effect":"{effect}",{who},"Action":[{actions}],{files}}},
+           {{"Effect":"Allow",{who},"Action":["s3:ListBucket","s3:ListBucketVersions"],
+             "Resource":["arn:aws:s3:::{B}"],
+             "Condition":{{"StringLike":{{"s3:prefix":["{folder}*"]}}}}}}"#
+    )
+}
+
+impl Live {
+    /// Versions, or files, deleted by a program in one request. A refusal of
+    /// any of them is a refusal here.
+    async fn batch(
+        &self,
+        key: &(String, String),
+        items: &[(&str, Option<&str>)],
+        headers: &[(&str, &str)],
+    ) -> Got {
+        let items: String = items
+            .iter()
+            .map(|(k, v)| {
+                let v = v.map(|v| format!("<VersionId>{v}</VersionId>"));
+                format!("<Object><Key>{k}</Key>{}</Object>", v.unwrap_or_default())
+            })
+            .collect();
+        let body = format!("<Delete>{items}</Delete>");
+        let c = call("POST", B, "", &[("delete", "")], headers);
+        let mut got = self.s3(key, c, body.as_bytes()).await;
+        if got.ok() && String::from_utf8_lossy(&got.body).contains("<Code>AccessDenied</Code>") {
+            got.status = 403;
+        }
+        got
+    }
+
+    /// Brings a file back as a program does: it looks for the deletion, takes
+    /// it away, and where it may not, writes the last version again.
+    async fn bring_back(
+        &self,
+        key: &(String, String),
+        name: &str,
+        version: &str,
+        marker: &str,
+    ) -> Got {
+        let q = [("versions", ""), ("prefix", name)];
+        let found = self.s3(key, call("GET", B, "", &q, &[]), b"").await;
+        if !found.ok() {
+            return found;
+        }
+        let q = [("versionId", marker)];
+        let gone = self.s3(key, call("DELETE", B, name, &q, &[]), b"").await;
+        if gone.ok() {
+            return gone;
+        }
+        let source = format!("/{B}/{name}?versionId={version}");
+        let h = [("x-amz-copy-source", source.as_str())];
+        self.s3(key, call("PUT", B, name, &[], &h), b"").await
+    }
+
+    /// An upload in parts by a program.
+    async fn in_parts(&self, key: &(String, String), name: &str) -> Got {
+        let start = call("POST", B, name, &[("uploads", "")], &[]);
+        let got = self.s3(key, start, b"").await;
+        if !got.ok() {
+            return got;
+        }
+        let x = crate::s3::console::Xml::parse(&got.body).unwrap();
+        let id = x.text_of("UploadId").unwrap().to_string();
+        let q = [("partNumber", "1"), ("uploadId", id.as_str())];
+        let part = self.s3(key, call("PUT", B, name, &q, &[]), b"new").await;
+        if !part.ok() {
+            return part;
+        }
+        let body = parts_list(&part.headers["etag"]);
+        let q = [("uploadId", id.as_str())];
+        let c = call("POST", B, name, &q, &[]);
+        self.s3(key, c, body.as_bytes()).await
+    }
+
+    /// The same through the links of the console; the answer to the last.
+    pub async fn links_in_parts(
+        &self,
+        user: &str,
+        name: &str,
+        data: &[u8],
+        last: impl FnOnce(&mut S3Payload),
+    ) -> Result<Got, ProtocolError> {
+        let of = |id: &str, parts: &[u32], p: &mut S3Payload| {
+            if let S3Payload::ObjectPresignRequest {
+                upload_id,
+                part_numbers,
+                ..
+            } = p
+            {
+                *upload_id = Some(id.into());
+                *part_numbers = parts.to_vec();
+            }
+        };
+        let start = self.link(user, name, "upload_start", |_| {})?;
+        let got = self.follow(&start[0], b"").await;
+        assert!(got.ok(), "{got:?}");
+        let x = crate::s3::console::Xml::parse(&got.body).unwrap();
+        let id = x.text_of("UploadId").unwrap().to_string();
+        let part = self.link(user, name, "upload_part", |p| of(&id, &[1], p))?;
+        let got = self.follow(&part[0], data).await;
+        assert!(got.ok(), "{got:?}");
+        let end = self.link(user, name, "upload_complete", |p| {
+            of(&id, &[], p);
+            last(p);
+        })?;
+        let body = parts_list(&got.headers["etag"]);
+        Ok(self.follow(&end[0], body.as_bytes()).await)
+    }
+}
+
+fn parts_list(etag: &str) -> String {
+    format!(
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{etag}</ETag></Part>\
+         </CompleteMultipartUpload>"
+    )
+}
+
 /// What a person may do is one rule: for everybody and everything the console
-/// does with a file, the S3 API gives the same person the same answer. Both
-/// sides work on their own file, prepared alike.
+/// does with a file, the S3 API gives the same person the same answer, in a
+/// folder they have rights to and outside of it. Both sides work on their own
+/// file, prepared alike.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
     let l = Live::start("rights");
@@ -292,6 +500,9 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
         ("reads by policy", l.user("by-policy", &data)),
         ("writer without s3.write", l.user("narrow", &["s3.read"])),
         ("s3.admin without a grant", l.admin.clone()),
+        ("reads one folder", l.user("folder-reader", &data)),
+        ("writes in one folder", l.user("folder-writer", &data)),
+        ("writer, denied one folder", l.user("shut-out", &data)),
     ];
     let id = |name: &str| people.iter().find(|p| p.0 == name).unwrap().1.clone();
     l.bucket(B, &owner, true).await;
@@ -304,6 +515,8 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
     for action in ["read", "write"] {
         l.acl(B, ("user", &id("writer by ACL")), action, "allow");
         l.acl(B, ("user", &id("writer without s3.write")), action, "allow");
+        let shut_out = id("writer, denied one folder");
+        l.acl(B, ("user", &shut_out), action, "allow");
     }
     for action in ["read", "write", "admin"] {
         l.acl(B, ("user", &id("administrator by ACL")), action, "allow");
@@ -329,8 +542,11 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
            {{"Effect":"Allow","Principal":{{"AWS":"arn:aws:iam::org-1:user/by-policy"}},
              "Action":["s3:GetObject","s3:PutObjectRetention","s3:BypassGovernanceRetention"],
              "Resource":"arn:aws:s3:::{B}/a/*"}},
-           {{"Effect":"Deny","Principal":"*","Action":["s3:DeleteObject","s3:PutObjectTagging"],
-             "Resource":"arn:aws:s3:::{B}/b/*"}}"#
+           {{"Effect":"Deny","Principal":"*","Action":["s3:DeleteObject","s3:PutObjectTagging",
+             "s3:BypassGovernanceRetention"],"Resource":"arn:aws:s3:::{B}/b/*"}},{},{},{}"#,
+        folder_rule("folder-reader", "a/", "read"),
+        folder_rule("folder-writer", "a/", "write"),
+        folder_rule("shut-out", "a/", "deny"),
     ));
     let engine = l.run().engine.clone();
     engine
@@ -361,12 +577,18 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
     let operations: &[(&str, Lock<'_>)] = &[
         ("list", &[]),
         ("list versions", &[]),
+        ("versions of a file", &[]),
         ("head", &[]),
+        ("head of a deleted file", &[]),
         ("download", &[]),
         ("upload", &[]),
+        ("upload in parts", &[]),
         ("tags", &[]),
         ("delete", &[]),
+        ("delete in a batch", &[]),
+        ("restore", &[]),
         ("delete version", &[]),
+        ("delete all versions", &[]),
         ("delete version GOVERNANCE", &governance),
         ("bypass version GOVERNANCE", &governance),
         ("bypass version COMPLIANCE", &compliance),
@@ -382,12 +604,27 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
     let mut differ = Vec::new();
     for (who, user) in &people {
         let key = l.key(user);
-        for folder in ["a", "b"] {
+        // No rule speaks of the third folder: it tells something new only of
+        // those who have one for the first.
+        let by_rule = who.contains("folder") || who.contains("policy");
+        for folder in &["a", "b", "c"][..if by_rule { 3 } else { 2 }] {
             for (n, (op, lock)) in operations.iter().enumerate() {
                 let name = |via: &str| format!("{folder}/{n}-{user}-{via}");
                 let (s3, con) = (name("s3"), name("console"));
                 let v_s3 = l.file(&owner_key, &s3, lock).await;
                 let v_con = l.file(&owner_key, &con, lock).await;
+                let marker = match *op {
+                    "head of a deleted file" | "restore" => {
+                        // Not through the S3 API: nobody deletes in one of
+                        // the folders.
+                        let by = l.principal(&owner);
+                        let gone = engine.delete_object(B, &con, None, false, Some(&by));
+                        gone.await.unwrap();
+                        let gone = engine.delete_object(B, &s3, None, false, Some(&by));
+                        gone.await.unwrap().version_id.unwrap()
+                    }
+                    _ => String::new(),
+                };
                 let prefix = format!("{folder}/");
                 let file = con.rsplit('/').next().unwrap();
                 let version = [("versionId", v_s3.as_str())];
@@ -397,12 +634,19 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                     async move { l.s3(key, c, body.as_bytes()).await }
                 };
                 let none = String::new;
-                let purged = |bypass: bool| {
-                    l.purge(user, &con, &[&v_con], bypass, Some(file))
-                        .and_then(|(_, kept)| match kept.first() {
-                            None => Ok(()),
-                            Some((_, code)) => Err(refuse(code, [])),
-                        })
+                let purged = |versions: &[&str], bypass: bool| {
+                    let told = l.purge(user, &con, versions, bypass, None, None);
+                    let done = l.purge(user, &con, versions, bypass, Some(file), None);
+                    let code = |e: &ProtocolError| e.reason.as_ref().unwrap().code.clone();
+                    assert_eq!(
+                        told.as_ref().map(Gone::counts).map_err(code),
+                        done.as_ref().map(Gone::counts).map_err(code),
+                        "{who}, {folder}, {op}: counted is not done"
+                    );
+                    done.and_then(|gone| match gone.kept.first() {
+                        None => Ok(()),
+                        Some((_, code)) => Err(refuse(code, [])),
+                    })
                 };
                 let later = until + DAY_MS;
                 let sooner = until - DAY_MS;
@@ -421,18 +665,33 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                         },
                         l.list(user, &prefix, "latest").map(|_| ()),
                     ),
+                    "versions of a file" => (
+                        {
+                            let q = [("versions", ""), ("prefix", &s3)];
+                            l.s3(&key, call("GET", B, "", &q, &[]), b"").await
+                        },
+                        l.version_list(user, &con).map(|_| ()),
+                    ),
                     "head" => (
                         sent("HEAD", &[], &[], none()).await,
-                        l.ask(
-                            user,
-                            S3Payload::ObjectHeadRequest {
-                                instance_id: l.inst.clone(),
-                                bucket: B.into(),
-                                key: con.clone(),
-                                version_id: None,
-                            },
-                        )
-                        .map(|_| ()),
+                        l.head(user, &con, None).map(|_| ()),
+                    ),
+                    // S3 says only that it is deleted; the rest is in the
+                    // list of its versions.
+                    "head of a deleted file" => (
+                        {
+                            let head = sent("HEAD", &[], &[], none()).await;
+                            match head.headers.contains_key("x-amz-delete-marker") {
+                                true => {
+                                    let q = [("versions", ""), ("prefix", &s3)];
+                                    l.s3(&key, call("GET", B, "", &q, &[]), b"").await
+                                }
+                                false => head,
+                            }
+                        },
+                        l.head(user, &con, None).map(|d| {
+                            assert_eq!(d.entry.deleted.unwrap().last_version_id, Some(v_con));
+                        }),
                     ),
                     "download" => (
                         sent("GET", &[], &[], none()).await,
@@ -462,24 +721,44 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                                        </TagSet></Tagging>";
                             sent("PUT", &[("tagging", "")], &[], set.into()).await
                         },
-                        l.tag(user, &con, &[("k", "v")]).map(|_| ()),
+                        l.tag(user, &con, &[("k", "v")], None).map(|_| ()),
                     ),
-                    "delete" => (
-                        sent("DELETE", &[], &[], none()).await,
-                        l.delete(user, &[&con], false)
+                    "upload in parts" => (
+                        l.in_parts(&key, &s3).await,
+                        l.links_in_parts(user, &con, b"new", |_| {})
+                            .await
+                            .map(|got| assert!(got.ok(), "{who}: {got:?}")),
+                    ),
+                    "delete" | "delete in a batch" => (
+                        match *op {
+                            "delete" => sent("DELETE", &[], &[], none()).await,
+                            _ => l.batch(&key, &[(&s3, None)], &[]).await,
+                        },
+                        l.delete(user, &[&con], false, vec![])
                             .and_then(|r| match &r[0].error {
                                 None => Ok(()),
                                 Some(e) => Err(refuse(&e.code, [])),
                             }),
                     ),
-                    "delete version" | "delete version GOVERNANCE" => {
-                        (sent("DELETE", &version, &[], none()).await, purged(false))
+                    "restore" => (
+                        l.bring_back(&key, &s3, &v_s3, &marker).await,
+                        l.restore(user, &con, None).map(|_| ()),
+                    ),
+                    "delete version" | "delete version GOVERNANCE" => (
+                        sent("DELETE", &version, &[], none()).await,
+                        purged(&[&v_con], false),
+                    ),
+                    "delete all versions" => {
+                        let second = l.file(&owner_key, &s3, &[]).await;
+                        l.file(&owner_key, &con, &[]).await;
+                        let every = [(s3.as_str(), Some(v_s3.as_str())), (&s3, Some(&second))];
+                        (l.batch(&key, &every, &[]).await, purged(&[], false))
                     }
                     "bypass version GOVERNANCE"
                     | "bypass version COMPLIANCE"
                     | "bypass version held" => (
                         sent("DELETE", &version, &[bypass], none()).await,
-                        purged(true),
+                        purged(&[&v_con], true),
                     ),
                     "extend" => (
                         {
@@ -533,8 +812,14 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
                     ));
                 } else if let Err(e) = console {
                     let code = why(Err::<(), _>(e));
+                    // S3 tells a reader that the file is deleted, too.
+                    let deleted = *op == "head of a deleted file" && code == "object_deleted";
                     assert!(
-                        matches!(code.as_str(), "access_denied" | "retention" | "legal_hold"),
+                        deleted
+                            || matches!(
+                                code.as_str(),
+                                "access_denied" | "retention" | "legal_hold"
+                            ),
                         "{who}, {folder}, {op}: {code}"
                     );
                 }
@@ -553,6 +838,46 @@ async fn the_console_and_the_s3_api_give_everybody_the_same_answer() {
         ];
         assert_eq!(*allowed > 0, !never.contains(op), "{op}: {allowed} allowed");
     }
+}
+
+/// Whoever may not see the versions of a file does not bring it back, even
+/// where they write and delete: over the S3 API they would not know what to
+/// ask for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_file_comes_back_only_for_those_who_see_versions() {
+    let l = Live::start("unseen");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let jan = l.user("jan", &["s3.read", "s3.write"]);
+    l.bucket(B, &owner, true).await;
+    l.file(&l.key(&owner), "a/f", &[]).await;
+    let rule = |actions: &str, on: &str| {
+        format!(
+            r#"{{"Effect":"Allow","Principal":{{"AWS":"arn:aws:iam::org-1:user/jan"}},
+                 "Action":[{actions}],"Resource":"arn:aws:s3:::{B}{on}"}}"#
+        )
+    };
+    let files = r#""s3:GetObject","s3:GetObjectVersion","s3:PutObject","s3:DeleteObject",
+        "s3:DeleteObjectVersion""#;
+    let set = |lists: &'static str| {
+        let text = l.policy_text(&format!("{},{}", rule(lists, ""), rule(files, "/*")));
+        let (engine, by) = (l.run().engine.clone(), l.principal(&owner));
+        async move {
+            let set = engine.put_bucket_policy(B, Some(&text), Some(&by));
+            set.await.unwrap();
+        }
+    };
+
+    set(r#""s3:ListBucket""#).await;
+    let gone = l.delete(&jan, &["a/f"], false, vec![]).unwrap();
+    assert!(gone[0].marker_version_id.is_some(), "{gone:?}");
+    let refused = l.restore(&jan, "a/f", None).unwrap_err().reason.unwrap();
+    assert_eq!(refused.code, "access_denied");
+    assert_eq!(refused.params["operation"], "ListObjectVersions");
+    assert!(l.listed(&owner, "a/", "current").is_empty());
+
+    set(r#""s3:ListBucket","s3:ListBucketVersions""#).await;
+    assert!(l.restore(&jan, "a/f", None).unwrap().is_some());
+    assert_eq!(l.listed(&owner, "a/", "current").len(), 1);
 }
 
 /// The life of a file: what the folder shows, who deleted it and until when
@@ -612,21 +937,7 @@ async fn a_deleted_file_is_shown_and_comes_back() {
     assert_eq!((shown[1].key.as_str(), shown[1].size), (name, 7));
     assert_eq!(shown[1].version_id, second);
 
-    let head = |version: Option<&str>| {
-        let asked = l.ask(
-            &owner,
-            S3Payload::ObjectHeadRequest {
-                instance_id: l.inst.clone(),
-                bucket: B.into(),
-                key: name.into(),
-                version_id: version.map(str::to_string),
-            },
-        );
-        asked.map(|p| match p {
-            S3Payload::ObjectHeadResponse { object, .. } => object,
-            other => panic!("{other:?}"),
-        })
-    };
+    let head = |version: Option<&str>| l.head(&owner, name, version);
     let d = head(Some(&first)).unwrap();
     assert_eq!(d.content_type.as_deref(), Some("text/plain"));
     let pair = |n: &str, v: &str| S3Pair {
@@ -644,7 +955,7 @@ async fn a_deleted_file_is_shown_and_comes_back() {
     assert!(!d.entry.latest && d.entry.removed_at_ms.is_some());
     assert_eq!(why(head(Some("nothing"))), "no_such_version");
 
-    let gone = l.delete(&owner, &[name], false).unwrap();
+    let gone = l.delete(&owner, &[name], false, vec![]).unwrap();
     let marker = gone[0].marker_version_id.clone().unwrap();
     assert_eq!(l.listed(&owner, "p&q/", "current").len(), 1);
     let shown = l.listed(&owner, "p&q/", "latest");
@@ -698,6 +1009,7 @@ async fn a_deleted_file_is_shown_and_comes_back() {
                 bucket: "plain".into(),
                 keys: vec!["f".into()],
                 permanent,
+                expected: vec![],
             },
         )
     };
@@ -745,7 +1057,7 @@ async fn a_purge_keeps_what_is_protected_and_brings_nothing_back() {
 
     for typed in ["", "d/f", "F"] {
         assert_eq!(
-            why(l.purge(&owner, "d/f", &[], false, Some(typed))),
+            why(l.purge(&owner, "d/f", &[], false, Some(typed), None)),
             "confirm_required"
         );
     }
@@ -759,29 +1071,31 @@ async fn a_purge_keeps_what_is_protected_and_brings_nothing_back() {
         (old.clone(), "retention".to_string()),
         (held.clone(), "legal_hold".to_string()),
     ];
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], false, None).unwrap(),
-        (1, kept.clone())
-    );
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], true, None).unwrap(),
-        (2, vec![kept[1].clone()])
-    );
+    // What the count says is what is then done.
+    let count = |bypass: bool| {
+        let told = l.purge(&owner, "d/f", &[], bypass, None, None).unwrap();
+        told.counts()
+    };
+    let purge = |bypass: bool| {
+        let told = count(bypass);
+        let done = l.purge(&owner, "d/f", &[], bypass, Some("f"), None);
+        let done = done.unwrap();
+        assert!(done.done);
+        assert_eq!(done.counts(), told);
+        told
+    };
+    assert_eq!(count(false), (1, 0, kept.clone()));
+    assert_eq!(count(true), (2, 0, vec![kept[1].clone()]));
     assert_eq!(get("d/f").await, 200, "counting deletes nothing");
 
-    let done = l.purge(&owner, "d/f", &[], false, Some("f")).unwrap();
-    assert_eq!(done, (1, kept.clone()));
+    assert_eq!(purge(false), (1, 0, kept.clone()));
     assert_eq!(get("d/f").await, 404, "an older version took its place");
     assert_eq!(l.versions(&owner, "d/f").len(), 3);
-    let done = l.purge(&owner, "d/f", &[], true, Some("f")).unwrap();
-    assert_eq!(done, (1, vec![kept[1].clone()]));
+    assert_eq!(purge(true), (1, 0, vec![kept[1].clone()]));
     assert_eq!(get("d/f").await, 404);
     l.hold(&owner, "d/f", &held, false, Some("f")).unwrap();
-    // The deletion goes last, with the version it hid.
-    assert_eq!(
-        l.purge(&owner, "d/f", &[], false, Some("f")).unwrap(),
-        (2, vec![])
-    );
+    // The deletion goes last, after the version it hid, and counts apart.
+    assert_eq!(purge(false), (1, 1, vec![]));
     assert_eq!(why(l.restore(&owner, "d/f", None)), "no_such_key");
     assert_eq!(get("d/f2").await, 200, "another file lost its versions");
 
@@ -1152,12 +1466,15 @@ async fn file_messages_are_refused_at_the_door() {
                 download_name: None,
                 ttl_secs: 60,
                 origin: None,
+                only_new: false,
+                expected_etag: None,
             },
             S3Payload::ObjectDeleteRequest {
                 instance_id: instance_id.clone(),
                 bucket: bucket.clone(),
                 keys: vec![key.clone()],
                 permanent: false,
+                expected: vec![],
             },
             S3Payload::ObjectRestoreRequest {
                 instance_id: instance_id.clone(),
@@ -1173,6 +1490,13 @@ async fn file_messages_are_refused_at_the_door() {
                 bypass_governance: false,
                 dry_run: false,
                 confirm: "k".into(),
+                plan: None,
+            },
+            S3Payload::ObjectPurgeStatusRequest {
+                instance_id: instance_id.clone(),
+                bucket: bucket.clone(),
+                key: key.clone(),
+                work: "w".into(),
             },
             S3Payload::ObjectRetentionSetRequest {
                 instance_id: instance_id.clone(),
@@ -1197,6 +1521,7 @@ async fn file_messages_are_refused_at_the_door() {
                 key,
                 version_id: None,
                 tags: vec![],
+                expected_etag: None,
             },
         ]
     };

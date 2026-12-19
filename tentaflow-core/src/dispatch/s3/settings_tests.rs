@@ -117,6 +117,7 @@ fn cleanup(rules: Vec<S3CleanupRule>) -> impl FnOnce(String, String) -> S3Payloa
         instance_id,
         bucket,
         rules,
+        revision: None,
     }
 }
 
@@ -125,6 +126,7 @@ fn tags(tags: Vec<S3Pair>) -> impl FnOnce(String, String) -> S3Payload {
         instance_id,
         bucket,
         tags,
+        revision: None,
     }
 }
 
@@ -245,6 +247,7 @@ async fn each_part_of_the_settings_is_saved_by_itself() {
             instance_id,
             bucket,
             rules,
+            revision: None,
         }
     };
     assert_eq!(l.save(&owner, B, cors(pages.clone())).unwrap().cors, pages);
@@ -449,6 +452,163 @@ async fn the_second_of_two_saves_is_told() {
     assert_eq!(l.access(&admin), now);
 }
 
+/// Everybody whom the bucket's access names is named once, by the list, the
+/// policy or both, and goes on being the same person after a change of login;
+/// people of another organization are not found out this way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whoever_the_policy_names_is_named_too() {
+    let l = Live::start("named");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let (ewa, jan) = (l.user("ewa", &["s3.read"]), l.user("jan", &["s3.read"]));
+    let group = repository::create_group(&l.state.db, "radiologia", "").unwrap();
+    repository::add_user_to_group(&l.state.db, &group, &ewa).unwrap();
+    l.bucket(B, &owner, false).await;
+    l.acl(B, ("user", &jan), "read", "allow");
+    let arn = |who: &str| format!("arn:aws:iam::org-1:{who}");
+    let (akid, _) = l.key(&owner);
+    let policy = format!(
+        r#"{{"Version":"2012-10-17","Statement":[{{"Effect":"Allow",
+            "Principal":{{"AWS":["{}","{}","{}","{}"]}},"Action":"s3:GetObject",
+            "Resource":"arn:aws:s3:::{B}/eksport/*"}},{{"Effect":"Deny","Principal":"*",
+            "Action":"s3:PutObject","Resource":"arn:aws:s3:::{B}/zamkniete/*"}}]}}"#,
+        arn("user/jan"),
+        arn("user/ewa"),
+        arn("group/radiologia"),
+        arn(&format!("key/{akid}")),
+    );
+    l.run()
+        .engine
+        .put_bucket_policy(B, Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    let named = || {
+        let names = l.access(&owner).names.into_iter();
+        names
+            .map(|n| ((n.subject_type.clone(), n.subject_id.clone()), n))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let id = |kind: &str, id: &str| (kind.to_string(), id.to_string());
+    let all = named();
+    assert_eq!(all.len(), 4, "{all:?}");
+    let n = &all[&id("user", &jan)];
+    assert_eq!((n.name.as_str(), n.login.as_str()), ("jan", "jan"));
+    assert_eq!(
+        (&n.arn, &n.in_policy),
+        (&arn("user/jan"), &vec![arn("user/jan")])
+    );
+    let n = &all[&id("group", &group)];
+    assert_eq!((n.name.as_str(), n.members), ("radiologia", Some(1)));
+    assert_eq!(n.in_policy, [arn("group/radiologia")]);
+    assert_eq!(all[&id("key", &akid)].name, "program");
+
+    let core = |sql: &str, id: &str| {
+        l.state.db.write().unwrap().execute(sql, [id]).unwrap();
+    };
+    // The login changes: the policy text does not, and means the same person.
+    core(
+        "UPDATE user_accounts SET username = 'ewa2' WHERE id = ?1",
+        &ewa,
+    );
+    let n = named().remove(&id("user", &ewa)).unwrap();
+    assert_eq!((n.login.as_str(), n.arn), ("ewa2", arn("user/ewa2")));
+    assert_eq!(n.in_policy, [arn("user/ewa")]);
+    // Switched off, they are one of ours still.
+    core("UPDATE user_accounts SET is_active = 0 WHERE id = ?1", &ewa);
+    assert_eq!(named()[&id("user", &ewa)].login, "ewa2");
+    // Of somebody who left the organization only the id is told; whoever is
+    // in the list is called by name, as before.
+    for who in [&ewa, &jan] {
+        core("DELETE FROM org_memberships WHERE user_id = ?1", who);
+    }
+    let all = named();
+    let n = &all[&id("user", &ewa)];
+    assert_eq!(
+        (n.name.as_str(), n.login.as_str(), n.arn.as_str()),
+        ("", "", "")
+    );
+    let n = &all[&id("user", &jan)];
+    assert_eq!((n.name.as_str(), n.login.as_str()), ("jan", ""));
+}
+
+/// People and groups are found by a part of their name or login, in the
+/// caller's own organization, by those who may give access to some bucket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn people_are_found_by_whoever_may_give_access() {
+    let l = Live::start("find");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let keyed = l.user("keyed", &["s3.read", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    l.bucket(B, &owner, false).await;
+    let find = |who: &str, text: &str| {
+        let asked = l.ask(
+            who,
+            S3Payload::SubjectFindRequest {
+                instance_id: l.inst.clone(),
+                text: text.into(),
+            },
+        );
+        asked.map(|p| match p {
+            S3Payload::SubjectFindResponse { subjects, more, .. } => (subjects, more),
+            other => panic!("{other:?}"),
+        })
+    };
+    let named = |login: &str, name: &str| {
+        let id = l.user(login, &[]);
+        let db = l.state.db.write().unwrap();
+        let sql = "UPDATE user_accounts SET display_name = ?1 WHERE id = ?2";
+        db.execute(sql, [name, &id]).unwrap();
+        id
+    };
+    let nowak = named("enowak", "Ewa Nowak");
+    named("jk", "Jan Nowakowski");
+    let gone = named("pnowak", "Piotr Nowak");
+    let group = repository::create_group(&l.state.db, "Oddział Nowa", "").unwrap();
+    repository::add_user_to_group(&l.state.db, &group, &nowak).unwrap();
+    repository::create_group(&l.state.db, "Nowa pusta", "").unwrap();
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute("DELETE FROM org_memberships WHERE user_id = ?1", [&gone])
+        .unwrap();
+
+    let (found, more) = find(&owner, " NOWA ").unwrap();
+    let names: Vec<_> = found.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Ewa Nowak", "Jan Nowakowski", "Oddział Nowa"]);
+    assert!(!more);
+    let ewa = &found[0];
+    assert_eq!(
+        (
+            ewa.subject_type.as_str(),
+            &ewa.subject_id,
+            ewa.login.as_str()
+        ),
+        ("user", &nowak, "enowak")
+    );
+    assert_eq!(ewa.arn, "arn:aws:iam::org-1:user/enowak");
+    assert_eq!(
+        (found[2].subject_type.as_str(), found[2].members),
+        ("group", Some(1))
+    );
+    assert_eq!(find(&owner, "jk").unwrap().0.len(), 1, "by login");
+    assert!(find(&l.admin.clone(), "now").is_ok());
+
+    for short in ["", "n", " n "] {
+        assert_eq!(why(find(&owner, short)), "invalid");
+    }
+    assert_eq!(why(find(&reader, "now")), "role");
+    assert_eq!(why(find(&keyed, "now")), "not_administrator");
+    l.acl(B, ("user", &keyed), "admin", "allow");
+    assert!(find(&keyed, "now").is_ok());
+
+    for i in 0..25 {
+        named(&format!("stażysta{i:02}"), "");
+    }
+    let (found, more) = find(&owner, "staż").unwrap();
+    assert_eq!((found.len(), more), (20, true));
+    assert_eq!(found[0].name, "stażysta00", "a login stands for a name");
+}
+
 /// A bucket is made with the protection asked for, or not at all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_bucket_keeps_its_files_as_asked() {
@@ -561,7 +721,7 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
         S3Payload::BucketQuotaSetRequest {
             instance_id: i(),
             bucket: b(),
-            limits: Default::default(),
+            limits: Some(Default::default()),
             project_id: None,
         },
         S3Payload::BucketEventsGetRequest {
@@ -581,6 +741,7 @@ async fn a_bucket_of_another_organization_is_nobodys_to_change() {
             instance_id: i(),
             bucket: b(),
             policy: None,
+            only_if_unreadable: false,
         },
         S3Payload::BucketConfigGetRequest {
             instance_id: i(),

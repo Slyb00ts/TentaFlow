@@ -73,12 +73,14 @@
 // What a screen says in a sentence travels as a reason with parameters
 // (`ProtocolError::because`); the English text is for the log.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
     S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3DefaultRetention,
     S3ForeignOrgEntry, S3HostInfo, S3InstanceKeyInfo, S3KeyGrant, S3LifecycleReport, S3Payload,
     S3PendingPurge, S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys,
-    S3SecuritySettings, S3SpaceSpec, S3UnreadableSettings, S3VolumeOrphan,
+    S3SecuritySettings, S3SpaceSpec, S3UnreadableSettings, S3Usage, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -99,6 +101,8 @@ mod rights_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod together_tests;
 
 /// A reason that needs no parameters.
 const NO_PARAMS: [(&str, &str); 0] = [];
@@ -202,20 +206,76 @@ fn validate_bucket_name(name: &str) -> Result<(), ProtocolError> {
     }
 }
 
-fn bucket_info(b: &repo::DbS3Bucket, stats: Option<(u64, u64)>) -> S3BucketInfo {
+/// What only the node that keeps a bucket can tell about it.
+#[derive(Default)]
+struct Kept {
+    stats: Option<(u64, u64)>,
+    used: Option<S3Usage>,
+    template: Option<String>,
+    unreadable: Option<String>,
+}
+
+/// Nothing is known of a bucket that goes away meanwhile, or of one of
+/// another node.
+fn kept_here(instance_id: &str, b: &repo::DbS3Bucket) -> Result<Kept, ProtocolError> {
+    use tentaflow_s3::Error as E;
+    let run = app::running(instance_id).filter(|_| b.home_node == app::local_node_id());
+    let Some(run) = run else {
+        return Ok(Kept::default());
+    };
+    block_on(async {
+        let mut kept = Kept {
+            stats: run
+                .engine
+                .bucket_stats(&b.bucket)
+                .await
+                .ok()
+                .map(|s| (s.objects, s.bytes)),
+            used: usage_in(&run, &b.bucket).await,
+            ..Default::default()
+        };
+        match run.engine.bucket_settings(&b.bucket).await {
+            Ok(settings) => {
+                let tags = settings.as_ref().and_then(|(_, c)| c.tags.as_deref());
+                kept.template = tags.and_then(app::templates::of_tags);
+            }
+            Err(E::NoSuchBucket | E::Stopped) => {}
+            Err(e) => {
+                let part = tentaflow_s3::store::meta::unreadable_part(&e);
+                kept.unreadable = Some(part.unwrap_or("database").to_string());
+            }
+        }
+        kept
+    })
+}
+
+/// What the bucket counts toward its quota on this node.
+async fn usage_in(run: &app::Running, bucket: &str) -> Option<S3Usage> {
+    let (bytes, objects) = run.engine.bucket_usage(bucket).await.ok()?;
+    Some(S3Usage { bytes, objects })
+}
+
+fn quota_of(b: &repo::DbS3Bucket) -> S3QuotaLimits {
+    S3QuotaLimits {
+        bytes: b.quota_bytes.and_then(|v| u64::try_from(v).ok()),
+        objects: b.quota_objects.and_then(|v| u64::try_from(v).ok()),
+    }
+}
+
+fn bucket_info(b: &repo::DbS3Bucket, kept: Kept) -> S3BucketInfo {
     S3BucketInfo {
         name: b.bucket.clone(),
         bucket_id: b.bucket_id.clone(),
         owner: b.owner_subject(),
         created_at_ms: b.created_at,
-        objects: stats.map(|s| s.0),
-        bytes: stats.map(|s| s.1),
+        objects: kept.stats.map(|s| s.0),
+        bytes: kept.stats.map(|s| s.1),
+        used: kept.used,
+        template: kept.template,
+        unreadable: kept.unreadable,
         compliance_archive: b.compliance_archive,
         project_id: b.project_id.clone(),
-        quota: S3QuotaLimits {
-            bytes: b.quota_bytes.and_then(|v| u64::try_from(v).ok()),
-            objects: b.quota_objects.and_then(|v| u64::try_from(v).ok()),
-        },
+        quota: quota_of(b),
         home_node: b.home_node.clone(),
         versioning: b.versioning.clone(),
         object_lock: b.object_lock_enabled,
@@ -325,6 +385,7 @@ fn hosts(ctx: &HandlerContext, instance_id: &str) -> Result<Vec<S3HostInfo>, Pro
             online: node_id == here || connected.contains(&node_id),
             node_id,
             since_ms,
+            free_bytes: None,
         })
         .collect())
 }
@@ -452,29 +513,39 @@ fn bucket_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
     let all = has(ctx, instance_id, "s3.admin");
     let mine = format!("user:{}", user_id(ctx)?);
     let org = org_of(ctx)?;
-    let rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
-    let run = app::running(instance_id);
-    let mut buckets = Vec::new();
     // Buckets another organization's member made before an instance had
     // one organization (owner decision P16) stay out of this one's view.
-    for b in rows
-        .iter()
-        .filter(|b| b.org_id == org)
-        .filter(|b| all || b.owner_subject() == mine)
-    {
-        let stats = match &run {
-            Some(r) if b.home_node == app::local_node_id() => {
-                block_on(r.engine.bucket_stats(&b.bucket))?
-                    .ok()
-                    .map(|s| (s.objects, s.bytes))
-            }
+    let rows = repo::s3_bucket_list(&ctx.state.db, instance_id)
+        .map_err(db_err)?
+        .into_iter()
+        .filter(|b| b.org_id == org && (all || b.owner_subject() == mine))
+        .collect();
+    // Each node tells of its own: their sizes are in their databases only.
+    let told = rights::everywhere(
+        ctx,
+        instance_id,
+        rows,
+        S3Payload::BucketListRequest {
+            instance_id: instance_id.to_string(),
+        },
+        |_, rows| {
+            rows.iter()
+                .map(|b| Ok(bucket_info(b, kept_here(instance_id, b)?)))
+                .collect::<Result<Vec<_>, ProtocolError>>()
+        },
+        |p| match p {
+            S3Payload::BucketListResponse { buckets, .. } => Some(buckets),
             _ => None,
-        };
-        buckets.push(bucket_info(b, stats));
-    }
+        },
+    )?;
+    let mut buckets: Vec<_> = told.parts.into_iter().flatten().collect();
+    let silent = told.silent.iter().map(|b| bucket_info(b, Kept::default()));
+    buckets.extend(silent);
+    buckets.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(S3Payload::BucketListResponse {
         instance_id: instance_id.to_string(),
         buckets,
+        away: told.away,
     })
 }
 
@@ -556,7 +627,7 @@ fn bucket_create(
         .ok_or_else(|| ProtocolError::internal("bucket row missing after create"))?;
     Ok(S3Payload::BucketCreateResponse {
         instance_id: instance_id.to_string(),
-        bucket: bucket_info(&row, Some((0, 0))),
+        bucket: bucket_info(&row, kept_here(instance_id, &row)?),
     })
 }
 
@@ -890,16 +961,35 @@ fn require_bucket_admin(
         return Ok(row);
     }
     require(ctx, instance_id, "s3.keys")?;
-    // The bucket's administrators are the same people as in the S3 API
-    // (owner decision P18, review S3-6-3 W12): its owner, and a user with an
-    // effective ACL `admin` on it. An ACL deny row stops both.
-    let me = user_id(ctx)?;
-    let acl = |default_allow| bucket_acl_admin(ctx, instance_id, &row, me, default_allow);
-    if acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?) {
+    if administers_by_acl(ctx, instance_id, &row)? {
         Ok(row)
     } else {
         Err(refused())
     }
+}
+
+/// The bucket's administrators are the same people as in the S3 API
+/// (owner decision P18, review S3-6-3 W12): its owner, and a user with an
+/// effective ACL `admin` on it. An ACL deny row stops both.
+fn administers_by_acl(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    row: &repo::DbS3Bucket,
+) -> Result<bool, ProtocolError> {
+    let me = user_id(ctx)?;
+    let acl = |default_allow| bucket_acl_admin(ctx, instance_id, row, me, default_allow);
+    Ok(acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?))
+}
+
+/// [`require_bucket_admin`] as an answer, for a bucket of the caller's
+/// organization.
+fn administers(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    row: &repo::DbS3Bucket,
+) -> Result<bool, ProtocolError> {
+    Ok(has(ctx, instance_id, "s3.admin")
+        || (has(ctx, instance_id, "s3.keys") && administers_by_acl(ctx, instance_id, row)?))
 }
 
 /// What the access list says about a user administering the bucket;
@@ -1117,7 +1207,7 @@ fn bucket_set_archive(
     match out {
         repo::ArchiveSet::Done(row) => Ok(S3Payload::BucketSetArchiveResponse {
             instance_id: instance_id.to_string(),
-            bucket: bucket_info(&row, None),
+            bucket: bucket_info(&row, kept_here(instance_id, &row)?),
         }),
         repo::ArchiveSet::NoSuchBucket => Err(ProtocolError::not_found("no such bucket")),
         repo::ArchiveSet::DefaultIsCompliance => Err(default_is_compliance()),
@@ -1137,7 +1227,7 @@ fn bucket_quota_set(
     ctx: &HandlerContext,
     instance_id: &str,
     bucket: &str,
-    limits: S3QuotaLimits,
+    limits: Option<S3QuotaLimits>,
     project_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require_instance_bucket(ctx, instance_id, bucket)?;
@@ -1150,8 +1240,7 @@ fn bucket_quota_set(
         &ctx.state.db,
         instance_id,
         bucket,
-        limits.bytes,
-        limits.objects,
+        limits.map(|l| (l.bytes, l.objects)),
         project,
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
@@ -1160,7 +1249,7 @@ fn bucket_quota_set(
     .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
     Ok(S3Payload::BucketQuotaSetResponse {
         instance_id: instance_id.to_string(),
-        bucket: bucket_info(&row, None),
+        bucket: bucket_info(&row, kept_here(instance_id, &row)?),
     })
 }
 
@@ -1168,16 +1257,16 @@ fn bucket_quota_set(
 fn usage_of(
     instance_id: &str,
     buckets: &[&repo::DbS3Bucket],
-) -> Result<Option<(u64, u64)>, ProtocolError> {
+) -> Result<Option<S3Usage>, ProtocolError> {
     let Some(run) = app::running(instance_id) else {
         return Ok(None);
     };
     let node = app::local_node_id();
-    let mut total = (0u64, 0u64);
+    let mut total = S3Usage::default();
     for b in buckets.iter().filter(|b| b.home_node == node) {
-        if let Ok((bytes, objects)) = block_on(run.engine.bucket_usage(&b.bucket))? {
-            total.0 += bytes;
-            total.1 += objects;
+        if let Some(used) = block_on(usage_in(&run, &b.bucket))? {
+            total.bytes += used.bytes;
+            total.objects += used.objects;
         }
     }
     Ok(Some(total))
@@ -1193,8 +1282,8 @@ fn quota_info(
     Ok(S3QuotaInfo {
         scope,
         limits,
-        used_bytes: used.map(|u| u.0),
-        used_objects: used.map(|u| u.1),
+        used_bytes: used.map(|u| u.bytes),
+        used_objects: used.map(|u| u.objects),
     })
 }
 
@@ -1254,11 +1343,10 @@ fn quota_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
         .iter()
         .filter(|b| b.org_id == org && (b.quota_bytes.is_some() || b.quota_objects.is_some()))
     {
-        let info = bucket_info(b, None);
         quotas.push(quota_info(
             instance_id,
             format!("bucket:{}", b.bucket),
-            info.quota,
+            quota_of(b),
             &[b],
         )?);
     }
@@ -1462,13 +1550,13 @@ fn space_create(
             default_retention: spec.default_retention.as_ref(),
         },
     )?;
-    let S3Payload::BucketCreateResponse { bucket, .. } = created else {
+    if !matches!(created, S3Payload::BucketCreateResponse { .. }) {
         return Err(ProtocolError::internal("unexpected bucket create reply"));
-    };
+    }
     match space_setup(ctx, instance_id, spec, &template) {
         Ok(row) => Ok(S3Payload::SpaceCreateResponse {
             instance_id: instance_id.to_string(),
-            bucket: bucket_info(&row, bucket.objects.zip(bucket.bytes)),
+            bucket: bucket_info(&row, kept_here(instance_id, &row)?),
         }),
         Err(e) => {
             discard_new_bucket(instance_id, &spec.name);
@@ -1504,8 +1592,7 @@ fn space_setup(
         &ctx.state.db,
         instance_id,
         name,
-        quota,
-        None,
+        Some((quota, None)),
         Some(spec.project_id.as_deref()),
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
@@ -1643,15 +1730,24 @@ fn bucket_policy_set(
     instance_id: &str,
     bucket: &str,
     policy: Option<&str>,
+    only_if_unreadable: bool,
 ) -> Result<S3Payload, ProtocolError> {
     require_instance_bucket(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    let principal = caller_principal(ctx)?;
-    block_on(
+    let who = caller_principal(ctx)?;
+    let saved = block_on(async {
+        if only_if_unreadable {
+            let repair = run.engine.repair_bucket_policy(bucket, policy, Some(&who));
+            return repair.await;
+        }
         run.engine
-            .put_bucket_policy(bucket, policy, Some(&principal)),
-    )?
-    .map_err(engine_err)?;
+            .put_bucket_policy(bucket, policy, Some(&who))
+            .await
+    })?;
+    saved.map_err(|e| match e {
+        tentaflow_s3::Error::PreconditionFailed => objects::refuse("policy_readable", []),
+        e => engine_err(e),
+    })?;
     Ok(S3Payload::BucketPolicySetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -2113,7 +2209,7 @@ fn volume_orphan_adopt(
         .ok_or_else(|| ProtocolError::internal("bucket row missing after registration"))?;
     Ok(S3Payload::VolumeOrphanAdoptResponse {
         instance_id: instance_id.to_string(),
-        bucket: bucket_info(&row, None),
+        bucket: bucket_info(&row, kept_here(instance_id, &row)?),
         previous_home_node: moved_from,
     })
 }
@@ -2464,10 +2560,38 @@ fn removed_instance_keys_purge_stop(
 
 fn host_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
+    let mut hosts = hosts(ctx, instance_id)?;
+    let online = hosts.iter().filter(|h| h.online);
+    let free = free_space(instance_id, online.map(|h| h.node_id.clone()).collect())?;
+    for h in &mut hosts {
+        h.free_bytes = free.get(&h.node_id).copied();
+    }
     Ok(S3Payload::HostListResponse {
         instance_id: instance_id.to_string(),
-        hosts: hosts(ctx, instance_id)?,
+        hosts,
     })
+}
+
+/// The free space of these nodes, without those that do not say. A host
+/// remembers what the others said for a moment, as it places buckets by it.
+fn free_space(
+    instance_id: &str,
+    nodes: BTreeSet<String>,
+) -> Result<BTreeMap<String, u64>, ProtocolError> {
+    let run = app::running(instance_id);
+    let free = block_on(async {
+        if let Some(run) = run {
+            return run.platform.free_space(&nodes).await;
+        }
+        let local = app::local_node_id();
+        let ask = nodes.iter().filter(|n| **n != local).map(|n| async move {
+            let free = app::cluster::free_space(instance_id, n).await.ok()?;
+            Some((n.clone(), free))
+        });
+        let answers = futures::future::join_all(ask).await;
+        answers.into_iter().flatten().collect()
+    })?;
+    Ok(free.into_iter().collect())
 }
 
 /// Removes a host that is gone for good, so nothing waits for it any more.
@@ -2613,6 +2737,11 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::ObjectPurgeStatusRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::ObjectRetentionSetRequest {
             instance_id,
             bucket,
@@ -2712,6 +2841,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectDeleteRequest { .. }
         | P::ObjectRestoreRequest { .. }
         | P::ObjectPurgeRequest { .. }
+        | P::ObjectPurgeStatusRequest { .. }
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
         | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
@@ -2984,6 +3114,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDeleteRequest { instance_id, .. }
         | P::ObjectRestoreRequest { instance_id, .. }
         | P::ObjectPurgeRequest { instance_id, .. }
+        | P::ObjectPurgeStatusRequest { instance_id, .. }
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
         | P::ObjectTagsSetRequest { instance_id, .. }
@@ -2999,7 +3130,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketCorsSetRequest { instance_id, .. }
         | P::BucketTagsSetRequest { instance_id, .. }
         | P::BucketAccessGetRequest { instance_id, .. }
-        | P::BucketAccessSetRequest { instance_id, .. } => RequestScope::Instance(instance_id),
+        | P::BucketAccessSetRequest { instance_id, .. }
+        | P::SubjectFindRequest { instance_id, .. } => RequestScope::Instance(instance_id),
         P::RemovedInstanceKeysListRequest {}
         | P::RemovedInstanceKeysExportRequest { .. }
         | P::RemovedInstanceKeysPurgeRequest { .. }
@@ -3072,7 +3204,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketCorsSetResponse { .. }
         | P::BucketTagsSetResponse { .. }
         | P::BucketAccessGetResponse { .. }
-        | P::BucketAccessSetResponse { .. } => RequestScope::Reply,
+        | P::BucketAccessSetResponse { .. }
+        | P::SubjectFindResponse { .. } => RequestScope::Reply,
     }
 }
 
@@ -3255,7 +3388,14 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             bucket,
             policy,
-        } => bucket_policy_set(ctx, instance_id, bucket, policy.as_deref())?,
+            only_if_unreadable,
+        } => bucket_policy_set(
+            ctx,
+            instance_id,
+            bucket,
+            policy.as_deref(),
+            *only_if_unreadable,
+        )?,
         P::BucketPublicAccessBlockSetRequest {
             instance_id,
             bucket,
@@ -3364,6 +3504,8 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             download_name,
             ttl_secs,
             origin,
+            only_new,
+            expected_etag,
         } => objects::presign(
             ctx,
             instance_id,
@@ -3377,13 +3519,16 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             download_name.as_deref(),
             *ttl_secs,
             origin.as_deref(),
+            *only_new,
+            expected_etag.as_deref(),
         )?,
         P::ObjectDeleteRequest {
             instance_id,
             bucket,
             keys,
             permanent,
-        } => objects::delete(ctx, instance_id, bucket, keys, *permanent)?,
+            expected,
+        } => objects::delete(ctx, instance_id, bucket, keys, *permanent, expected)?,
         P::ObjectRestoreRequest {
             instance_id,
             bucket,
@@ -3398,6 +3543,7 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             bypass_governance,
             dry_run,
             confirm,
+            plan,
         } => objects::purge(
             ctx,
             instance_id,
@@ -3407,7 +3553,15 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             *bypass_governance,
             *dry_run,
             confirm,
+            plan.as_deref(),
+            objects::ANSWER_WITHIN,
         )?,
+        P::ObjectPurgeStatusRequest {
+            instance_id,
+            bucket,
+            key,
+            work,
+        } => objects::purge_status(ctx, instance_id, bucket, key, work)?,
         P::ObjectRetentionSetRequest {
             instance_id,
             bucket,
@@ -3448,7 +3602,16 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             key,
             version_id,
             tags,
-        } => objects::tags_set(ctx, instance_id, bucket, key, version_id.as_deref(), tags)?,
+            expected_etag,
+        } => objects::tags_set(
+            ctx,
+            instance_id,
+            bucket,
+            key,
+            version_id.as_deref(),
+            tags,
+            expected_etag.as_deref(),
+        )?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -3489,21 +3652,27 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             bucket,
             rules,
-        } => settings::cleanup_set(ctx, instance_id, bucket, rules)?,
+            revision,
+        } => settings::cleanup_set(ctx, instance_id, bucket, rules, revision.as_deref())?,
         P::BucketCorsSetRequest {
             instance_id,
             bucket,
             rules,
-        } => settings::cors_set(ctx, instance_id, bucket, rules)?,
+            revision,
+        } => settings::cors_set(ctx, instance_id, bucket, rules, revision.as_deref())?,
         P::BucketTagsSetRequest {
             instance_id,
             bucket,
             tags,
-        } => settings::tags_set(ctx, instance_id, bucket, tags)?,
+            revision,
+        } => settings::tags_set(ctx, instance_id, bucket, tags, revision.as_deref())?,
         P::BucketAccessGetRequest {
             instance_id,
             bucket,
         } => settings::access_get(ctx, instance_id, bucket)?,
+        P::SubjectFindRequest { instance_id, text } => {
+            settings::subject_find(ctx, instance_id, text)?
+        }
         P::BucketAccessSetRequest {
             instance_id,
             bucket,
@@ -3586,7 +3755,8 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::BucketCorsSetResponse { .. }
         | P::BucketTagsSetResponse { .. }
         | P::BucketAccessGetResponse { .. }
-        | P::BucketAccessSetResponse { .. } => {
+        | P::BucketAccessSetResponse { .. }
+        | P::SubjectFindResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -3766,6 +3936,10 @@ s3_handler_entry!(
     "tentaflow_ws_handler_s3_object_purge"
 );
 s3_handler_entry!(
+    "S3ObjectPurgeStatusRequest",
+    "tentaflow_ws_handler_s3_object_purge_status"
+);
+s3_handler_entry!(
     "S3ObjectRetentionSetRequest",
     "tentaflow_ws_handler_s3_object_retention_set"
 );
@@ -3813,6 +3987,10 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3BucketCorsSetRequest",
     "tentaflow_ws_handler_s3_bucket_cors_set"
+);
+s3_handler_entry!(
+    "S3SubjectFindRequest",
+    "tentaflow_ws_handler_s3_subject_find"
 );
 s3_handler_entry!(
     "S3BucketTagsSetRequest",
@@ -4066,7 +4244,7 @@ mod tests {
         test_support::grant(&state, &inst, &holder, "s3.keys");
         let holder = ctx(&state, &holder, false);
         for e in [
-            bucket_policy_set(&holder, &inst, "b1", Some("{}")).unwrap_err(),
+            bucket_policy_set(&holder, &inst, "b1", Some("{}"), false).unwrap_err(),
             bucket_encryption_set(&holder, &inst, "b1", "none").unwrap_err(),
         ] {
             assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");

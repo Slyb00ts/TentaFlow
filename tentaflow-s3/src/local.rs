@@ -2,6 +2,7 @@
 //! connection: signed, and then served by the same service as a client's, so
 //! every check, event and access log entry is the same.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -12,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::forward::S3Service;
 use crate::server::GuardedService;
 use crate::sign::{Signer, Unsigned};
+use crate::store::meta::{Expects, VersionSet};
 use crate::store::Engine;
 
 /// The largest answer taken in: a full page of a listing is well below it.
@@ -19,6 +21,18 @@ const MAX_ANSWER: usize = 32 << 20;
 
 /// How long the signature of such a request is valid; it is used at once.
 const SIGNED_FOR_SECS: u32 = 300;
+
+/// What the files of a request were when somebody decided about it. S3 has no
+/// words for it, so it goes beside the request, where nothing from outside
+/// can put it; the bucket's writer checks it in the transaction that does the
+/// work.
+#[derive(Debug, Clone, Default)]
+pub struct Expected {
+    /// By key and, when the request names one, version id.
+    pub each: HashMap<(String, Option<String>), Expects>,
+    /// For a deletion of versions of one file: those it has.
+    pub versions: Option<VersionSet>,
+}
 
 /// An answer, whatever its status.
 #[derive(Debug)]
@@ -78,7 +92,12 @@ impl LocalClient {
     /// Sends a request. The connection counts as encrypted, as the console's
     /// own is, and has no client address: a policy that asks for one treats
     /// the request as coming from nowhere it allows.
-    pub async fn send(&self, req: &Unsigned<'_>, body: Vec<u8>) -> Result<Answer> {
+    pub async fn send(
+        &self,
+        req: &Unsigned<'_>,
+        body: Vec<u8>,
+        expected: Option<Expected>,
+    ) -> Result<Answer> {
         let internal = |e: &dyn std::fmt::Display| Error::Internal(format!("own request: {e}"));
         let uri = self
             .signer()
@@ -92,9 +111,12 @@ impl LocalClient {
         for (k, v) in &req.headers {
             head = head.header(k, v);
         }
-        let request = head
+        let mut request = head
             .body(s3s::Body::from(Bytes::from(body)))
             .map_err(|e| internal(&e))?;
+        if let Some(expected) = expected {
+            request.extensions_mut().insert(expected);
+        }
         let service = GuardedService::new(
             self.service.clone(),
             self.engine.clone(),
