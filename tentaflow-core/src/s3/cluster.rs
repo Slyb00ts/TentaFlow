@@ -1614,20 +1614,35 @@ mod tests {
                 }
             }
         };
-        let clients = 100;
-        let mut answers = futures::future::join_all((0..clients).map(|i| ask("/long", i))).await;
+        let short = |client: u8| {
+            let ask = &ask;
+            async move {
+                for n in 0..400 {
+                    let short = ask("/short", client).await;
+                    let short = short.unwrap_or_else(|| panic!("short answer {n}"));
+                    let short = short.into_body().collect().await.unwrap().to_bytes();
+                    assert_eq!(short.len() as u64, SMALL);
+                }
+            }
+        };
+        let long = |clients: std::ops::Range<u8>| {
+            futures::future::join_all(clients.map(|i| ask("/long", i)))
+        };
+        // First the places are all taken and none was cut. A cut answer gives
+        // back more room than it had (noq 1.2 counts what was not read
+        // twice), which would hide that there are too many places.
+        let (first, clients) = (ANSWERS.per_line as u8, 100);
+        let mut answers = long(0..first).await;
+        tokio::time::sleep(1000 * MS).await;
+        short(200).await;
+        answers.extend(long(first..clients).await);
         let heads = answers.iter().flatten().count();
         assert_eq!(heads, clients as usize, "heads of long answers");
         assert_eq!(places.used(from.stable_id()), ANSWERS.per_line);
         // Whatever fits into the windows has arrived.
         tokio::time::sleep(1000 * MS).await;
         for client in [200, 201] {
-            for n in 0..400 {
-                let short = ask("/short", client).await;
-                let short = short.unwrap_or_else(|| panic!("short answer {n}"));
-                let short = short.into_body().collect().await.unwrap().to_bytes();
-                assert_eq!(short.len() as u64, SMALL);
-            }
+            short(client).await;
             let asked = Instant::now();
             let used = places.used(from.stable_id());
             assert_eq!(used, ANSWERS.per_line, "a short answer took a place");
