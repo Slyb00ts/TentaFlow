@@ -11,6 +11,11 @@
 //! its connection ([`Watched`]). Requests this node serves itself are not
 //! touched by any of this.
 //!
+//! An answer the node reads whole instead (a short one, the answer to a
+//! request with a body) takes room in the node's memory first
+//! ([`HeldAnswers`]), which all such answers share, and is watched on its way
+//! to the client like any other (audit N1).
+//!
 //! The other direction, the uploads a node takes from the others, is bounded
 //! by [`UploadPlaces`], given after the signature and the rights were
 //! checked.
@@ -375,6 +380,115 @@ impl UploadPlaces {
     }
 }
 
+/// The memory a node gives to the answers of other nodes it reads whole
+/// before passing them on (audit N1): a short answer, and the answer to a
+/// request with a body, which is a document of up to 16 MiB. All of them
+/// together, whatever the requests that brought them, take no more than this
+/// room; an answer holds its part until its body is dropped, which
+/// [`Watched`] brings about for a client that takes nothing.
+#[derive(Debug, Clone)]
+pub struct HeldAnswers {
+    /// In KiB.
+    room: Arc<Semaphore>,
+    wait: Duration,
+}
+
+const KIB: usize = 1024;
+
+/// A body held in memory goes to the client in pieces of this length. hyper
+/// lets go of a body once it has taken the last piece, while that piece may
+/// still wait for the client: an answer in one piece would be out of the
+/// count of answers being sent at once (and so out of [`Watched`]'s reach),
+/// with all its memory.
+const PIECE: usize = 64 * 1024;
+
+impl HeldAnswers {
+    /// `bytes` for all the answers together; an answer waits `wait` for its
+    /// room.
+    pub fn new(bytes: usize, wait: Duration) -> Self {
+        let room = bytes.div_ceil(KIB).min(Semaphore::MAX_PERMITS);
+        Self {
+            room: Arc::new(Semaphore::new(room)),
+            wait,
+        }
+    }
+
+    /// Reads `body` whole, taking room as it comes. `Ok(None)`: no room came
+    /// free in time, and what was read is dropped.
+    pub async fn read<B>(&self, body: B) -> Result<Option<s3s::Body>, B::Error>
+    where
+        B: hyper::body::Body<Data = bytes::Bytes>,
+    {
+        use http_body_util::BodyExt;
+        let mut body = std::pin::pin!(body);
+        let mut kept = bytes::BytesMut::new();
+        let mut room: Option<OwnedSemaphorePermit> = None;
+        while let Some(frame) = body.frame().await {
+            let Ok(data) = frame?.into_data() else {
+                continue;
+            };
+            let more = (kept.len() + data.len()).div_ceil(KIB) - kept.len().div_ceil(KIB);
+            if more > 0 {
+                let Ok(more) = u32::try_from(more) else {
+                    return Ok(None);
+                };
+                let asked = self.room.clone().acquire_many_owned(more);
+                let Ok(Ok(more)) = tokio::time::timeout(self.wait, asked).await else {
+                    return Ok(None);
+                };
+                match &mut room {
+                    Some(room) => room.merge(more),
+                    None => room = Some(more),
+                }
+            }
+            kept.extend_from_slice(&data);
+        }
+        Ok(Some(s3s::Body::http_body(HeldBody {
+            rest: kept.freeze(),
+            _room: room,
+        })))
+    }
+
+    #[cfg(test)]
+    fn free(&self) -> usize {
+        self.room.available_permits() * KIB
+    }
+}
+
+/// A body held in memory, handed on in pieces of [`PIECE`]. Each piece is a
+/// copy of its own: one that waits for the client after the body is gone
+/// keeps only itself, not the whole answer.
+struct HeldBody {
+    rest: bytes::Bytes,
+    _room: Option<OwnedSemaphorePermit>,
+}
+
+impl hyper::body::Body for HeldBody {
+    type Data = bytes::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        if self.rest.is_empty() {
+            return Poll::Ready(None);
+        }
+        let n = self.rest.len().min(PIECE);
+        let piece = bytes::Bytes::copy_from_slice(&self.rest[..n]);
+        bytes::Buf::advance(&mut self.rest, n);
+        Poll::Ready(Some(Ok(hyper::body::Frame::data(piece))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::SizeHint::with_exact(self.rest.len() as u64)
+    }
+}
+
 /// The forwarding side of one client connection.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Relay {
@@ -385,10 +499,15 @@ pub(crate) struct Relay {
 impl Relay {
     /// The answer of another node as it goes to the client.
     pub(crate) fn pass(&self, inner: s3s::Body) -> s3s::Body {
-        // Held in memory: no room on the nodes' connection is at stake.
-        if inner.bytes().is_some() {
+        if hyper::body::Body::is_end_stream(&inner) {
             return inner;
         }
+        // One held in memory is watched as well: a client that takes nothing
+        // of it would keep its memory for good (audit N1).
+        let inner = match inner.bytes() {
+            Some(rest) => s3s::Body::http_body(HeldBody { rest, _room: None }),
+            None => inner,
+        };
         self.sending.fetch_add(1, Ordering::Relaxed);
         s3s::Body::http_body(RelayedBody {
             inner,
@@ -817,5 +936,45 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1)).await;
         assert!(places.enter(1, client("10.0.0.2", None)).await.is_some());
         assert!(waiting.await.unwrap());
+    }
+
+    /// A body as it arrives: `pieces` of `len` bytes.
+    fn arriving(
+        pieces: usize,
+        len: usize,
+    ) -> impl hyper::body::Body<Data = bytes::Bytes, Error = io::Error> {
+        let piece = move |_| Ok::<_, io::Error>(hyper::body::Frame::data(vec![7u8; len].into()));
+        http_body_util::StreamBody::new(futures::stream::iter((0..pieces).map(piece)))
+    }
+
+    /// Audit N1: the answers a node reads whole hold no more than their room
+    /// together. One that finds none in time is dropped; the room comes back
+    /// when an answer's body goes, and the answer goes out in pieces.
+    #[tokio::test(start_paused = true)]
+    async fn answers_read_whole_hold_no_more_than_their_room() {
+        let held = HeldAnswers::new(100 * KIB, Duration::from_secs(10));
+        let first = held.read(arriving(4, 10 * KIB)).await.unwrap().unwrap();
+        let second = held.read(arriving(1, 40 * KIB)).await.unwrap().unwrap();
+        assert_eq!(held.free(), 20 * KIB);
+        let began = Instant::now();
+        assert!(held.read(arriving(4, 10 * KIB)).await.unwrap().is_none());
+        assert_eq!(began.elapsed(), Duration::from_secs(10));
+        assert_eq!(held.free(), 20 * KIB, "the room of a dropped answer");
+        drop(first);
+        assert_eq!(held.free(), 60 * KIB);
+        drop(second);
+        let mut third = held
+            .read(arriving(1, 3 * PIECE / 2))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut pieces = Vec::new();
+        while let Some(piece) = third.frame().await {
+            pieces.push(piece.unwrap().into_data().unwrap().len());
+        }
+        assert_eq!(pieces, [PIECE, PIECE / 2]);
+        assert_eq!(held.free(), 100 * KIB - 3 * PIECE / 2);
+        drop(third);
+        assert_eq!(held.free(), 100 * KIB);
     }
 }

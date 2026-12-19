@@ -35,10 +35,11 @@
 //       What one client or one node may hold up (audits S3-8-1 B5, S3-8-1-3
 //       A1): an answer its client does not read stays in the stream's window,
 //       and all the streams of a connection share the connection's. A small
-//       answer is read whole into memory at once. A larger one waits at the
-//       home, behind its head, until the entry says "go": it finishes its own
-//       half of the stream, which a request without a body leaves open for
-//       this. The entry does so once the answer has a place
+//       answer is read whole into memory at once, in room that all such
+//       answers of the node share (`HELD`, audit N1). A larger one waits at
+//       the home, behind its head, until the entry says "go": it finishes
+//       its own half of the stream, which a request without a body leaves
+//       open for this. The entry does so once the answer has a place
 //       (`tentaflow_s3::relay::Places`), and the places of a connection
 //       together are less than its window, so the head of an answer always
 //       gets through. The home says every few seconds that it is still
@@ -70,7 +71,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
 use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, HomeNote, S3Service};
-use tentaflow_s3::relay::{Client, PlaceLimits, Places, UploadPlaces};
+use tentaflow_s3::relay::{Client, HeldAnswers, PlaceLimits, Places, UploadPlaces};
 use tentaflow_s3::server::{GuardedService, NotHome};
 use tentaflow_s3::store::Engine;
 
@@ -116,6 +117,14 @@ const LONGEST_REPORT: usize = 16 * 1024 * 1024;
 const CONNECTIONS: usize = 4;
 /// Uploads of other nodes one instance takes at a time, over all connections.
 pub const UPLOADS: usize = 128;
+/// Bytes of answers of other nodes this node holds whole at a time, over all
+/// instances and connections (audit N1): the documents of 16 answers to
+/// requests with a body, or thousands of short answers.
+const HELD: usize = 256 * 1024 * 1024;
+/// How long such an answer waits for room before its client is told to slow
+/// down.
+const HELD_WAIT: Duration = Duration::from_secs(10);
+static HELD_ANSWERS: LazyLock<HeldAnswers> = LazyLock::new(|| HeldAnswers::new(HELD, HELD_WAIT));
 /// How often an open connection is asked whether its peer is still paired.
 const TRUST_CHECK: Duration = Duration::from_secs(1);
 const DIAL_WAIT: Duration = Duration::from_secs(5);
@@ -660,12 +669,19 @@ pub async fn forward(
     let c = connection(node)
         .await
         .map_err(|e| unavailable(node, format!("{e:#}")))?;
-    pass_on(&c, instance_id, request, &places(node), LIMITS)
-        .await
-        .map_err(|e| {
-            e.downcast::<tentaflow_s3::Error>()
-                .unwrap_or_else(|e| unavailable(node, format!("{e:#}")))
-        })
+    pass_on(
+        &c,
+        instance_id,
+        request,
+        &places(node),
+        &HELD_ANSWERS,
+        LIMITS,
+    )
+    .await
+    .map_err(|e| {
+        e.downcast::<tentaflow_s3::Error>()
+            .unwrap_or_else(|e| unavailable(node, format!("{e:#}")))
+    })
 }
 
 /// [`forward`] over a given connection.
@@ -674,6 +690,7 @@ async fn pass_on(
     instance_id: &str,
     mut request: ForwardRequest,
     places: &Arc<Places>,
+    held: &HeldAnswers,
     limits: Limits,
 ) -> Result<Forwarded> {
     let has_body = !HttpBody::is_end_stream(&request.body);
@@ -744,8 +761,15 @@ async fn pass_on(
             } else {
                 body.stall = Some(Stall::new(limits.silence));
                 let whole = http_body_util::Limited::new(body, LONGEST_REPORT);
-                let whole = whole.collect().await.map_err(|e| anyhow!("{e}"))?;
-                Body::from(whole.to_bytes())
+                match held.read(whole).await.map_err(|e| anyhow!("{e}"))? {
+                    Some(whole) => whole,
+                    None => {
+                        return Err(tentaflow_s3::Error::Busy(
+                            "this node holds too many answers of other nodes".into(),
+                        )
+                        .into())
+                    }
+                }
             };
             let mut resp = http::Response::new(body);
             *resp.status_mut() = http::StatusCode::from_u16(status)?;
@@ -1440,7 +1464,8 @@ mod tests {
                 request_id: "0123456789ABCDEF".into(),
                 bucket_id: None,
             };
-            match pass_on(&c, INSTANCE, request, &Places::new(ANSWERS), LIMITS).await {
+            let places = Places::new(ANSWERS);
+            match pass_on(&c, INSTANCE, request, &places, &HELD_ANSWERS, LIMITS).await {
                 Ok(Forwarded::Response(r)) => Ok(r),
                 Ok(Forwarded::NotHome { .. }) => Err("not home".to_string()),
                 Err(e) => Err(format!("{e:#}")),
@@ -1611,7 +1636,8 @@ mod tests {
                 };
                 let asked = Instant::now();
                 let places = Places::new(ANSWERS);
-                let answer = pass_on(&from, INSTANCE, request, &places, limits).await;
+                let answer =
+                    pass_on(&from, INSTANCE, request, &places, &HELD_ANSWERS, limits).await;
                 (answer.is_ok(), asked.elapsed())
             }
         };
@@ -1687,7 +1713,7 @@ mod tests {
                     request_id: "0123456789ABCDEF".into(),
                     bucket_id: None,
                 };
-                let answer = pass_on(&from, INSTANCE, request, &places, LIMITS);
+                let answer = pass_on(&from, INSTANCE, request, &places, &HELD_ANSWERS, LIMITS);
                 match tokio::time::timeout(10_000 * MS, answer).await {
                     Ok(Ok(Forwarded::Response(r))) => Some(r),
                     _ => None,
@@ -1772,6 +1798,72 @@ mod tests {
         assert_eq!(passed(10, 200 * MS).await.unwrap(), 10);
         let why = passed(2, 3000 * MS).await.unwrap_err().to_string();
         assert!(why.contains("no data for"), "{why}");
+    }
+
+    /// Audit N1: the answers an entry reads whole hold no more of its memory
+    /// than their room, whatever the requests: one that finds none in time is
+    /// refused (the client is told to slow down) and gets it once another
+    /// answer is gone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn answers_read_whole_hold_no_more_than_their_room() {
+        let (_nodes, from, to) = pair().await;
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = to.accept_bi().await {
+                tokio::spawn(async move {
+                    let (mut send, mut heads) = (Sender::new(send), Heads::new(recv));
+                    let Ok(Ask::Request(head)) = heads.next::<Ask>().await else {
+                        panic!("not a request");
+                    };
+                    assert!(head.has_body);
+                    let mut resp = http::Response::new(Body::from(vec![7u8; 40 << 10]));
+                    resp.extensions_mut().insert(HomeNote {
+                        made: None,
+                        caller: None,
+                    });
+                    let _ = send_answer(&mut send, None, resp, LIMITS).await;
+                });
+            }
+        });
+        let places = Places::new(ANSWERS);
+        let held = HeldAnswers::new(100 << 10, 300 * MS);
+        let ask = || {
+            let (from, places, held) = (from.clone(), places.clone(), held.clone());
+            async move {
+                let (mut parts, _) = http::Request::new(()).into_parts();
+                parts.method = http::Method::POST;
+                parts.uri = "/b?delete".parse().unwrap();
+                let request = ForwardRequest {
+                    parts,
+                    body: Body::from("<Delete/>".to_string()),
+                    conn: ConnInfo::default(),
+                    request_id: "0123456789ABCDEF".into(),
+                    bucket_id: None,
+                };
+                match pass_on(&from, INSTANCE, request, &places, &held, LIMITS).await {
+                    Ok(Forwarded::Response(r)) => Ok(r),
+                    Ok(Forwarded::NotHome { .. }) => panic!("not home"),
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        let first = ask().await.unwrap();
+        let second = ask().await.unwrap();
+        let refused = ask().await.unwrap_err();
+        assert!(
+            matches!(
+                refused.downcast_ref::<tentaflow_s3::Error>(),
+                Some(tentaflow_s3::Error::Busy(_))
+            ),
+            "{refused:#}"
+        );
+        drop(first);
+        let third = ask().await.unwrap();
+        let third = third.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(third.len(), 40 << 10);
+        assert_eq!(
+            second.into_body().collect().await.unwrap().to_bytes(),
+            third
+        );
     }
 
     /// The reader of a body learns that its sender gave up, also when no

@@ -554,6 +554,64 @@ pub(crate) mod tests {
         );
     }
 
+    /// Memory of an answer, counted while it lives.
+    struct Kept(std::sync::Arc<std::sync::atomic::AtomicUsize>, Vec<u8>);
+
+    impl AsRef<[u8]> for Kept {
+        fn as_ref(&self) -> &[u8] {
+            &self.1
+        }
+    }
+
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Audit N1: an answer the entry holds whole in memory is watched like a
+    /// streamed one: a client that takes nothing of it loses it, and the
+    /// memory goes with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_takes_nothing_loses_an_answer_held_in_memory() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use tokio::io::AsyncReadExt;
+        let dir = tempfile::tempdir().unwrap();
+        let alive = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let held = alive.clone();
+        let answer: Answer = Box::new(move || {
+            held.fetch_add(1, SeqCst);
+            let kept = Kept(held.clone(), vec![7; 16 << 20]);
+            Ok(http::Response::new(s3s::Body::from(
+                bytes::Bytes::from_owner(kept),
+            )))
+        });
+        let platform = std::sync::Arc::new(Entry::new(dir.path(), Some(answer)));
+        let stall = std::time::Duration::from_secs(2);
+        let (addr, _stop) = listen(
+            dir.path(),
+            platform,
+            crate::server::ServerOptions {
+                client_stall: stall,
+                ..Default::default()
+            },
+        )
+        .await;
+        let mut stuck = get(addr, "/b/k", "stuck").await;
+        let mut buf = [0u8; 100];
+        stuck.read_exact(&mut buf).await.unwrap();
+        assert_eq!(alive.load(SeqCst), 1);
+        let until = tokio::time::Instant::now() + stall * 8;
+        while alive.load(SeqCst) > 0 && tokio::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            alive.load(SeqCst),
+            0,
+            "the answer of a client that takes nothing is still held"
+        );
+    }
+
     /// Audit S3-8-1-3 W2: that a bucket cannot be reached now is told to a
     /// valid signature only when the scope of its key allows that bucket.
     #[tokio::test]

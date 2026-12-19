@@ -216,7 +216,8 @@ async fn the_rights_told_are_the_rights_the_s3_api_gives() {
                     key: Some(&file),
                     ..Default::default()
                 };
-                let got = l.s3(&key, call, b"x").await.status;
+                let body: &[u8] = if method == "PUT" { b"x" } else { b"" };
+                let got = l.s3(&key, call, body).await.status;
                 // A folder nobody could write to holds nothing to read.
                 let passed = got == 200 || (method == "GET" && got == 404);
                 assert_eq!(passed, here(&told[action]), "{name} {method} {file}: {got}");

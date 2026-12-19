@@ -392,8 +392,12 @@ impl Seen {
 ///   S3-8-1-3 W3);
 /// - the upload of a browser's form. Its signature is inside the body, so up
 ///   to 20 MiB would be read for anybody, and s3s checks its rights for the
-///   bucket only, not for the key (audit S3-8-1-3 A2, A3).
-fn refused_at_the_door<B>(req: &http::Request<B>) -> Option<(s3s::S3ErrorCode, &'static str)> {
+///   bucket only, not for the key (audit S3-8-1-3 A2, A3);
+/// - a GET or HEAD with a body. None of them has one, and the node that passes
+///   a request with a body on reads its answer whole (audit N1).
+fn refused_at_the_door<B: hyper::body::Body>(
+    req: &http::Request<B>,
+) -> Option<(s3s::S3ErrorCode, &'static str)> {
     let h = req.headers();
     let signed = h.get_all(http::header::AUTHORIZATION).iter().count();
     if signed > 1 {
@@ -414,6 +418,12 @@ fn refused_at_the_door<B>(req: &http::Request<B>) -> Option<(s3s::S3ErrorCode, &
             "Only one way of signing a request is allowed.",
         ));
     }
+    if matches!(*req.method(), http::Method::GET | http::Method::HEAD) && carries_body(req) {
+        return Some((
+            s3s::S3ErrorCode::InvalidRequest,
+            "A GET or HEAD request carries no body.",
+        ));
+    }
     form.then_some((
         s3s::S3ErrorCode::NotImplemented,
         "Uploads of browser forms (POST with multipart/form-data) are not supported.",
@@ -421,6 +431,18 @@ fn refused_at_the_door<B>(req: &http::Request<B>) -> Option<(s3s::S3ErrorCode, &
 }
 
 const FORM: &[u8] = b"multipart/form-data";
+
+/// The request has a body, or says it has one: a length other than 0 (one
+/// that cannot be read included), or any transfer coding.
+fn carries_body<B: hyper::body::Body>(req: &http::Request<B>) -> bool {
+    let h = req.headers();
+    let length = |v: &http::HeaderValue| v.to_str().ok()?.trim().parse::<u64>().ok();
+    !req.body().is_end_stream()
+        || h.contains_key(http::header::TRANSFER_ENCODING)
+        || h.get_all(http::header::CONTENT_LENGTH)
+            .iter()
+            .any(|v| length(v) != Some(0))
+}
 
 fn new_request_id() -> String {
     let mut id = [0u8; 8];
@@ -1183,6 +1205,58 @@ mod tests {
         // Also by the name of the operation there is no such upload.
         let (status, _) = ask(&engine, "POST", "/box?x-id=PostObject", "").await;
         assert!(status == 501 || status == 400, "{status}");
+        engine.close();
+    }
+
+    /// Audit N1: a GET or HEAD with a body, or that says it has one, is
+    /// refused on the node that takes it and on the one it was passed on to,
+    /// without a byte of the body. One without a body is served.
+    #[tokio::test]
+    async fn a_get_or_head_with_a_body_is_refused_unread() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        for method in ["GET", "HEAD"] {
+            for (length, chunked, body) in [
+                (Some("1"), false, true),
+                (Some("0"), false, true),
+                (Some("x"), false, false),
+                (None, true, false),
+                (None, false, true),
+            ] {
+                for passed_on in [false, true] {
+                    let mut request = signed(method, "/box/k", "");
+                    let h = request.headers_mut();
+                    h.remove("content-length");
+                    if let Some(length) = length {
+                        h.insert("content-length", length.parse().unwrap());
+                    }
+                    if chunked {
+                        h.insert("transfer-encoding", "chunked".parse().unwrap());
+                    }
+                    let (slow, asked) = Slow::body(vec![b"x"], Duration::from_millis(1));
+                    if body {
+                        *request.body_mut() = slow;
+                    }
+                    let answer = if passed_on {
+                        front(&engine)
+                            .serve_forwarded(request, "0123456789ABCDEF", "n1".into(), None)
+                            .await
+                            .unwrap()
+                    } else {
+                        front(&engine).serve(request).await
+                    };
+                    let (got, text) = read(answer.ok().unwrap()).await;
+                    let case = format!("{method} {length:?} {chunked} {body} {passed_on}");
+                    assert_eq!(
+                        (got, text.contains("InvalidRequest")),
+                        (400, true),
+                        "{case}: {text}"
+                    );
+                    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "{case}");
+                }
+            }
+            assert_eq!(ask(&engine, method, "/box/k", "").await.0, 404, "{method}");
+        }
         engine.close();
     }
 

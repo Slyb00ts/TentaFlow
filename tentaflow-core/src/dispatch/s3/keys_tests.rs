@@ -83,7 +83,9 @@ impl Live {
             key: Some("f"),
             ..Default::default()
         };
-        self.s3(key, call, b"x").await.status
+        // A GET has no body (audit N1).
+        let body: &[u8] = if method == "PUT" { b"x" } else { b"" };
+        self.s3(key, call, body).await.status
     }
 
     fn rows(&self, sql: &str) -> i64 {
