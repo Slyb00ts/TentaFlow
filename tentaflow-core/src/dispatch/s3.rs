@@ -1775,14 +1775,20 @@ fn bucket_encryption_set(
             ))
         }
     };
-    if mode == "none" {
+    let row = if mode == "none" {
         // Switching SSE-S3 off for a bucket lowers protection below the
         // instance default: the same bar as the instance security settings
         // (audit D11).
         super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
-    }
-    let row = require_bucket_admin(ctx, instance_id, bucket)?;
+        None
+    } else {
+        Some(require_bucket_admin(ctx, instance_id, bucket)?)
+    };
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let row = match row {
+        Some(row) => row,
+        None => instance_bucket_here(ctx, instance_id, bucket)?,
+    };
     let principal = caller_principal(ctx)?;
     on_bucket(
         &row,
