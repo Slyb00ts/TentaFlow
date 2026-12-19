@@ -570,6 +570,15 @@ test('a new bucket is for the group that was found by name, and a name nobody ch
   assert.equal(store.asked('s3SpaceCreateRequest')[0].spec.groupId, 'g1');
 });
 
+test('two programs of one name are told apart where one of them is chosen to own a new bucket', async () => {
+  const program = (id, name) => ({ ...reader(), accessKeyId: id, name, subject: `key:${id}` });
+  store = createStore({ keys: [program('TFPACS00AAAA', 'pacs-archiwum'), program('TFPACS00BBBB', 'pacs-archiwum'), program('TFORTHANC001', 'orthanc')] });
+  await openScreen({});
+  await click('new-bucket');
+  const owners = [...role('owner').querySelectorAll('option')].map((o) => o.textContent);
+  assert.deepEqual(owners.slice(1), ['pacs-archiwum, …AAAA (program)', 'pacs-archiwum, …BBBB (program)', 'orthanc (program)']);
+});
+
 test('who wrote a file stands beside it, and a file of before that was kept says nothing', async () => {
   store.bucket('b', { versioning: 'enabled' });
   store.put('b', KEY, 'old', { by: null });

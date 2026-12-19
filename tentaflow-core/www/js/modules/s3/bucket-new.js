@@ -1,6 +1,6 @@
 // ===== File: modules/s3/bucket-new.js - the window that makes a bucket, and the one that says it is ready =====
 
-import { T, fmtSize, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
+import { T, fmtSize, limitText, limitUnit, parseSize, tailOf, twins } from '/js/modules/s3/format.js';
 import { KINDS, isBucketName, kindText, nodeOf } from '/js/modules/s3/bucket-model.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
 import { btn, cancelBtn, closeBtn, disclosure, field, hint, input, mark, openWindow, select, setting, text, toggle } from '/js/modules/s3/ui.js';
@@ -22,6 +22,9 @@ export async function openNewBucket(ctx, { onMade }) {
   const nodes = store.addresses.map((a) => ({ id: a.nodeId, ...nodeOf(a.nodeId, store) })).filter((n) => !n.down);
   const nodeText = (n) => (n.free == null ? n.name : T('bucket.node_free', { name: n.name, size: fmtSize(n.free) }));
   const programs = keys.filter((k) => k.kind === 'service' && k.status === 'active');
+  // Two programs of one name are told apart by the end of their identifiers, as on the list of keys.
+  const doubled = twins(programs.map((k) => k.name));
+  const programName = (k) => (doubled.has(k.name) ? `${k.name}, ${tailOf(k.accessKeyId)}` : k.name);
   let limitTouched = false;
   let unit = 'TiB';
   let group = null;
@@ -45,7 +48,7 @@ export async function openNewBucket(ctx, { onMade }) {
       ${disclosure(T('common.more_settings'), `${nodes.length > 1 ? select('node', T('bucket.node'), [['', T('bucket.node_any')], ...nodes.map((n) => [n.id, nodeText(n)])], '', { hint: T('bucket.node_hint') }) : ''}
         ${setting(toggle('lock', false, T('lock.new_title')), T('lock.new_title'), `<div class="s3p-line" data-role="lock-line" hidden>${T('lock.new_for', { select: select('years', '', LOCK_YEARS.map((n) => [String(n), yearsText(n)]), '1', { aria: T('lock.how_long') }) })}</div>${hint(T('lock.new_hint'))}`)}
         <div class="form-grid-2">${select('project', T('bucket.project'), [['', T('bucket.no_project')], ...projects.map((p) => [p.id, p.name])], '')}
-          ${select('owner', T('bucket.owner'), [['', T('bucket.owner_me')], ...programs.map((k) => [k.accessKeyId, T('bucket.owner_program', { name: k.name })])], '')}</div>`)}`,
+          ${select('owner', T('bucket.owner'), [['', T('bucket.owner_me')], ...programs.map((k) => [k.accessKeyId, T('bucket.owner_program', { name: programName(k) })])], '')}</div>`)}`,
     footer: cancelBtn() + btn(T('bucket.create'), { variant: 'primary', act: 'create', main: true }),
     wire(w) {
       showLimit(w);
