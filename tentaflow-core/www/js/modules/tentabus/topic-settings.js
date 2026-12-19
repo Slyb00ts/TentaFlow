@@ -534,7 +534,10 @@ export function openSettingsWindow(cardKey, ctx) {
           T('settings.write.saved_text', {
             count: fmtCount(d.partitions),
             n: d.partitions,
-            when: T(`settings.write.acks_${d.acks}`),
+            // Under the majority guarantee a write waits for the copies whatever the level says.
+            when: floorRules(d.acks, rf, d.ackGuarantee)
+              ? T('settings.write.acks_floor_when', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) })
+              : T(`settings.write.acks_${d.acks}`),
             compression: T(d.compression === 'none' ? 'settings.write.compression_off' : 'settings.write.compression_on'),
           }),
           d.ackGuarantee ? T('settings.write.saved_guarantee', { guarantee: T(`settings.write.guarantee_${d.ackGuarantee}`) }) : '',

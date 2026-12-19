@@ -13797,6 +13797,7 @@
         "acks_hint_all": "La escritura espera a cada copia sincronizada; una copia retrasada no la detiene.",
         "acks_hint_single": "El topic tiene una copia, así que la escritura solo espera al nodo principal.",
         "acks_hint_floor": "La garantía de escritura «mayoría de las copias» hace esperar igualmente hasta que el mensaje esté en al menos {q} de {rf} nodos.",
+        "acks_floor_when": "cuando el mensaje esté en al menos {q} de {rf} nodos",
         "durability_label": "Durabilidad",
         "durability_standard": "normal",
         "durability_critical": "crítica",

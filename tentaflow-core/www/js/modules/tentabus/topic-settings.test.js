@@ -170,3 +170,36 @@ test('a server that reports no guarantee gets no guarantee field and no such opt
   assert.deepEqual(sent, [{ instanceId: INSTANCE, name: 'hl7-adt', options: { acks: 'all' } }]);
   closeAll();
 });
+
+test('the notice after saving says a write waits for the copies when the guarantee makes it', async () => {
+  // Regression (TB-08): after saving, a topic with 2 copies under "większość kopii" read
+  // "zapis jest potwierdzony, gdy zapisze node prowadzący".
+  const notices = [];
+  const open = (over) => {
+    closeAll();
+    S.openSettingsWindow('write', {
+      instanceId: INSTANCE,
+      view: view({ replicationFactor: 2, acks: 'leader', ...over }),
+      update: async () => ({}),
+      describeError: (e) => String(e),
+      onSaved: (n) => notices.push(n.text),
+    });
+  };
+  open({ ackGuarantee: 'majority' });
+  await tick();
+  choose(document.querySelector('tf-window #tb-set-acks'), 'all');
+  await tick();
+  document.querySelector('tf-window [data-act="save"]').click();
+  await tick();
+  assert.match(notices[0], /zapis jest potwierdzony, gdy wiadomość będzie co najmniej na 2 z 2 nodów/);
+
+  open({ ackGuarantee: 'majority' });
+  await tick();
+  choose(document.querySelector('tf-window #tb-set-guarantee'), 'available');
+  await tick();
+  document.querySelector('tf-window [data-act="save"]').click();
+  await tick();
+  assert.match(notices[1], /zapis jest potwierdzony, gdy zapisze node prowadzący/);
+  closeAll();
+});
+

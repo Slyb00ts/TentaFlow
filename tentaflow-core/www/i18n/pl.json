@@ -13797,6 +13797,7 @@
         "acks_hint_all": "Zapis czeka na każdą zgodną kopię; kopia w tyle go nie wstrzymuje.",
         "acks_hint_single": "Topik ma jedną kopię, więc zapis czeka tylko na node prowadzący.",
         "acks_hint_floor": "Gwarancja zapisu „większość kopii” i tak każe czekać, aż wiadomość będzie co najmniej na {q} z {rf} nodów.",
+        "acks_floor_when": "gdy wiadomość będzie co najmniej na {q} z {rf} nodów",
         "durability_label": "Trwałość",
         "durability_standard": "zwykła",
         "durability_critical": "krytyczna",

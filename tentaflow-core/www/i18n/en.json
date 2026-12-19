@@ -13797,6 +13797,7 @@
         "acks_hint_all": "A write waits for every in-sync copy; a copy that is behind does not hold it up.",
         "acks_hint_single": "The topic has one copy, so a write waits for the leading node only.",
         "acks_hint_floor": "The \"majority of the copies\" write guarantee still makes a write wait until the message is on at least {q} of {rf} nodes.",
+        "acks_floor_when": "once the message is on at least {q} of {rf} nodes",
         "durability_label": "Durability",
         "durability_standard": "standard",
         "durability_critical": "critical",

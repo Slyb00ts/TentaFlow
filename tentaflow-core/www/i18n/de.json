@@ -13797,6 +13797,7 @@
         "acks_hint_all": "Ein Schreibvorgang wartet auf jede synchrone Kopie; eine zurückliegende Kopie hält ihn nicht auf.",
         "acks_hint_single": "Das Topic hat eine Kopie, daher wartet ein Schreibvorgang nur auf den führenden Node.",
         "acks_hint_floor": "Die Schreibgarantie „Mehrheit der Kopien“ lässt einen Schreibvorgang trotzdem warten, bis die Nachricht auf mindestens {q} von {rf} Nodes liegt.",
+        "acks_floor_when": "sobald die Nachricht auf mindestens {q} von {rf} Nodes liegt",
         "durability_label": "Dauerhaftigkeit",
         "durability_standard": "normal",
         "durability_critical": "kritisch",
