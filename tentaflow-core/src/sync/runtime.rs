@@ -8033,6 +8033,75 @@ mod tests {
         });
     }
 
+    /// Regression (TB-08 review, D3): that a node had cleared a deleted
+    /// organization was kept only where a page asked it while it ran, so the
+    /// page on another node waited for it once it was off, and the entries
+    /// stayed after the node left the mesh. The node that is done tells the
+    /// others itself, and its account goes when it is no longer paired.
+    #[test]
+    fn a_node_that_has_cleared_an_organization_tells_the_others() {
+        use crate::db::repository::erasures;
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((247, 246));
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            ship_captures(&source.runtime, &receiver.runtime);
+            assert!(
+                crate::services::org::repo::delete_organization(&source.runtime.db, &org_id, None)
+                    .expect("delete")
+            );
+            ship_captures(&source.runtime, &receiver.runtime);
+            let request = erasures::org_erasure_get(&receiver.runtime.db, &org_id)
+                .expect("read")
+                .expect("the receiver clears it too")
+                .request;
+            assert!(erasures::org_erasure_finished(
+                &receiver.runtime.db,
+                &org_id,
+                &request,
+                7,
+                crate::services::org::erasure::finished_account,
+            )
+            .expect("finished")
+            .is_some());
+            ship_captures(&receiver.runtime, &source.runtime);
+
+            let kept = |db: &DbPool| {
+                repository::list_settings_with_prefix(db, erasures::FINISHED_PREFIX)
+                    .expect("settings")
+            };
+            let on_source = kept(&source.runtime.db);
+            assert_eq!(
+                on_source.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+                [format!(
+                    "{}{org_id}:{}",
+                    erasures::FINISHED_PREFIX,
+                    receiver.runtime.local_node_id
+                )]
+            );
+            let account: tentaflow_protocol::OrganizationOnNode =
+                serde_json::from_str(&on_source[0].1).expect("account");
+            let erasure = account.erasure.expect("the account of the deletion");
+            assert_eq!(
+                (erasure.state.as_str(), erasure.finished_at_ms),
+                ("done", Some(7))
+            );
+
+            repository::remove_trusted_node(&source.runtime.db, &receiver.runtime.local_node_id)
+                .expect("unpair");
+            assert!(kept(&source.runtime.db).is_empty(), "gone with the node");
+        });
+    }
+
     #[test]
     fn pull_redacts_unsubscribed_op_and_advances_chain() {
         // Regression for the per-node chain serving deadlock: one authority chain

@@ -1495,8 +1495,9 @@ fn organization_status(operation: &SyncOperation) -> LedgerResult<Option<String>
 
 /// What an operation says about the end of its organization, applied whether it
 /// won the last-writer order or lost it: the deletion itself, with the record
-/// that this node has data to clear, and the word of the administrator that an
-/// external database was cleared. `true` when the organization is deleted by it.
+/// that this node has data to clear, the word of the administrator that an
+/// external database was cleared, and the account of the node that has cleared
+/// its own data. `true` when the organization is deleted by it.
 /// The default organization is never deleted, whoever says so.
 fn apply_organization_deletion(
     tx: &rusqlite::Transaction<'_>,
@@ -1532,6 +1533,10 @@ fn apply_organization_deletion(
         .and_then(|json| serde_json::from_str::<erasures::DatabaseConfirmation>(&json).ok())
     {
         erasures::org_erasure_database_confirm_tx(tx, org_id, &confirmed).map_err(failed)?;
+    }
+    if let Some(account) = optional_present_string(operation, erasures::FINISHED_FIELD)? {
+        erasures::remember_finished_tx(tx, org_id, &operation.body.actor_node_id, &account)
+            .map_err(failed)?;
     }
     Ok(deleted)
 }

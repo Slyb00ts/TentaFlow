@@ -14642,12 +14642,16 @@ pub fn update_trusted_node_addresses(pool: &DbPool, node_id: &str, addresses: &s
 
 /// Usuwa zaufany node z bazy
 pub fn remove_trusted_node(pool: &DbPool, node_id: &str) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM trusted_nodes WHERE node_id = ?1",
-        rusqlite::params![node_id],
-    )?;
-    Ok(())
+    with_writer_tx(pool, |tx| {
+        tx.execute(
+            "DELETE FROM trusted_nodes WHERE node_id = ?1",
+            rusqlite::params![node_id],
+        )?;
+        // What the node said of the organizations it cleared is not shown once
+        // it is out of the mesh.
+        erasures::forget_unshown_finished_tx(tx)?;
+        Ok(())
+    })
 }
 
 /// Zwraca ostatni utrwalony czas udanego polaczenia (`peer_persisted.last_seen_ms`,

@@ -257,6 +257,16 @@ pub struct OrgErasureRequest {
 /// of the administrator. A build that does not know them ignores them.
 pub const REQUEST_FIELD: &str = "erasure_request";
 pub const CONFIRMATION_FIELD: &str = "erasure_database_cleared";
+/// The account of a node that has cleared the organization (`OrganizationOnNode`
+/// as JSON), sent by that node once it is done.
+pub const FINISHED_FIELD: &str = "erasure_finished";
+
+/// Where a node keeps the account another one gave once it had cleared an
+/// organization: `<prefix><org_id>:<node_id>`. It stands for that node on the
+/// page while the node does not answer. Settings are local: every node keeps
+/// what reached it, through the ledger (`FINISHED_FIELD`) or as an answer to
+/// its own page.
+pub const FINISHED_PREFIX: &str = "org_erasure.finished:";
 
 /// The administrator says the rows of a deleted organization are gone from a
 /// database the nodes may not delete from.
@@ -842,13 +852,17 @@ pub fn org_erasure_writes_ended(pool: &DbPool, org_id: &str) -> Result<()> {
     })
 }
 
-/// This node is clear: the state and its audit entry, or neither. `None` when it
-/// was recorded before.
+/// This node is clear: the state, its audit entry and the word to the other
+/// nodes, or none of them. `account` gives what the page shows of this node from
+/// the finished record; it travels in `FINISHED_FIELD`, so a node that never
+/// asked this one while it ran still shows it done when it is off. `None` when
+/// it was recorded before.
 pub fn org_erasure_finished(
     pool: &DbPool,
     org_id: &str,
     request: &OrgErasureRequest,
     now_ms: i64,
+    account: impl FnOnce(&OrgErasure, &[OrgErasureDatabase]) -> Result<String>,
 ) -> Result<Option<OrgErasureRemoved>> {
     let node = crate::sync::runtime::local_node_id();
     with_writer_tx(pool, |tx| {
@@ -860,6 +874,34 @@ pub fn org_erasure_finished(
         if finished == 0 {
             return Ok(None);
         }
+        let erasure = tx.query_row(
+            &format!("SELECT {ERASURE_COLUMNS} FROM org_erasures WHERE org_id = ?1"),
+            params![org_id],
+            map_erasure,
+        )?;
+        // With the status and the request, like the word of the administrator:
+        // a node this reaches before the deletion starts its own clearing.
+        let string = |value: String| crate::sync::ledger::FieldValue::String(value);
+        let fields = std::collections::BTreeMap::from([
+            ("status".to_string(), string("deleted".to_string())),
+            (
+                REQUEST_FIELD.to_string(),
+                string(serde_json::to_string(request)?),
+            ),
+            (
+                FINISHED_FIELD.to_string(),
+                string(account(&erasure, &databases_with(tx, org_id)?)?),
+            ),
+        ]);
+        super::record_core_capture_for_org_tx(
+            tx,
+            crate::sync::core_registry::CoreSyncResourceKind::Organization,
+            org_id,
+            org_id,
+            crate::sync::runtime::SqlWriteAction::Update,
+            fields,
+            None,
+        )?;
         let removed = removed_tx(tx, org_id)?;
         super::log_audit_tx(
             tx,
@@ -890,7 +932,10 @@ pub fn org_erasure_failed(
 }
 
 pub fn org_erasure_databases(pool: &DbPool, org_id: &str) -> Result<Vec<OrgErasureDatabase>> {
-    let conn = acquire_read(pool)?;
+    databases_with(&*acquire_read(pool)?, org_id)
+}
+
+fn databases_with(conn: &Connection, org_id: &str) -> Result<Vec<OrgErasureDatabase>> {
     let mut stmt = conn.prepare(
         "SELECT org_id, target_id, kind, managed, label, bridge_json, secrets_json, state, \
                 rows_deleted, last_error, confirmed_by, confirmed_at_ms, rows_at_least \
@@ -995,6 +1040,55 @@ pub(crate) fn org_erasure_database_confirm_tx(
         )?;
     }
     Ok(n > 0)
+}
+
+pub fn remember_finished(
+    pool: &DbPool,
+    org_id: &str,
+    node_id: &str,
+    account_json: &str,
+) -> Result<()> {
+    remember_finished_tx(&*acquire(pool)?, org_id, node_id, account_json)
+}
+
+/// Keeps the account `node_id` gave of a cleared organization. The first one
+/// stays: a node is done once. Not for this node, whose own record says it, and
+/// only an account of that organization that says it is done.
+pub(crate) fn remember_finished_tx(
+    conn: &Connection,
+    org_id: &str,
+    node_id: &str,
+    account_json: &str,
+) -> Result<()> {
+    if crate::sync::runtime::local_node_id().as_deref() == Some(node_id) {
+        return Ok(());
+    }
+    let done = serde_json::from_str::<tentaflow_protocol::OrganizationOnNode>(account_json)
+        .is_ok_and(|account| {
+            account.org_id == org_id
+                && account
+                    .erasure
+                    .is_some_and(|erasure| erasure.state == "done")
+        });
+    if done {
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params![format!("{FINISHED_PREFIX}{org_id}:{node_id}"), account_json],
+        )?;
+    }
+    Ok(())
+}
+
+/// Drops the kept accounts nobody shows any more: of a node that is not paired
+/// with this one, or of an organization this node does not have. Earlier builds
+/// kept them for good.
+pub(crate) fn forget_unshown_finished_tx(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        "DELETE FROM settings WHERE substr(key, 1, length(?1)) = ?1 AND NOT EXISTS ( \
+             SELECT 1 FROM organizations o, trusted_nodes n \
+             WHERE settings.key = ?1 || o.org_id || ':' || n.node_id)",
+        params![FINISHED_PREFIX],
+    )?)
 }
 
 /// `(organizations and topics whose last attempt failed, databases waiting for

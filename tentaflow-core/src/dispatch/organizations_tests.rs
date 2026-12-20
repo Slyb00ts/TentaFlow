@@ -8,7 +8,7 @@ use super::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tentaflow_protocol::SessionAuth;
+use tentaflow_protocol::{OrganizationErasureOnNode, SessionAuth};
 
 use crate::dispatch::{dispatch, test_handler_context};
 use crate::services::rbac::OrgContext;
@@ -239,7 +239,14 @@ async fn a_node_that_is_off_is_waited_for_and_one_elsewhere_is_not_asked() {
         .unwrap()
         .unwrap()
         .request;
-    erasures::org_erasure_finished(&state.db, &org_id, &asked, 1).unwrap();
+    erasures::org_erasure_finished(
+        &state.db,
+        &org_id,
+        &asked,
+        1,
+        org::erasure::finished_account,
+    )
+    .unwrap();
     match ask(&ctx, P::ReqOrganizationDeletionProgress { org_id })
         .await
         .unwrap()

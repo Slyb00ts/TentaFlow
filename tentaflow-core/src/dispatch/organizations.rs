@@ -20,8 +20,7 @@ use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
     IamPayload as P, MessageBody, OrganizationBlocker, OrganizationData, OrganizationDatabase,
     OrganizationDeletionPreview, OrganizationDeletionProgress, OrganizationDeletionState,
-    OrganizationErasureOnNode, OrganizationNode, OrganizationOnNode, OrganizationOverview,
-    ProtocolError, ProtocolErrorCode,
+    OrganizationNode, OrganizationOnNode, OrganizationOverview, ProtocolError, ProtocolErrorCode,
 };
 
 use super::state::AppState;
@@ -205,31 +204,10 @@ fn one_held_here(
         );
     }
     let erasure = match erasures::org_erasure_get(db, org_id)? {
-        Some(erasure) => Some(OrganizationErasureOnNode {
-            state: match (&erasure.last_error, erasure.done) {
-                (_, true) => "done",
-                (Some(_), false) => "failed",
-                (None, false) => "running",
-            }
-            .to_string(),
-            writes_ended: erasure.writes_ended,
-            removed: OrganizationData {
-                topics: erasure.removed.topics,
-                partitions: erasure.removed.partitions,
-                bytes: erasure.removed.bytes,
-                groups: erasure.removed.groups,
-                bridges: erasure.removed.bridges,
-                statistics_rows: erasure.removed.statistics_rows,
-                journal_rows: erasure.removed.journal_rows,
-                at_least: erasure.removed.at_least,
-            },
-            error: erasure.last_error,
-            finished_at_ms: erasure.finished_at_ms,
-            databases: erasures::org_erasure_databases(db, org_id)?
-                .iter()
-                .map(database_wire)
-                .collect(),
-        }),
+        Some(erasure) => Some(org::erasure::erasure_on_node(
+            &erasure,
+            &erasures::org_erasure_databases(db, org_id)?,
+        )),
         None => None,
     };
     Ok(OrganizationOnNode {
@@ -238,45 +216,6 @@ fn one_held_here(
         kept_s3_keys,
         erasure,
     })
-}
-
-fn database_wire(database: &erasures::OrgErasureDatabase) -> OrganizationDatabase {
-    use erasures::ErasureDatabaseState::Pending;
-    OrganizationDatabase {
-        target_id: database.target_id.clone(),
-        label: database.label.clone(),
-        place: database.place(),
-        kind: database.kind.as_str().to_string(),
-        managed: database.managed,
-        rows: None,
-        state: if database.state == Pending && database.last_error.is_some() {
-            "failed".to_string()
-        } else {
-            database.state.as_str().to_string()
-        },
-        rows_deleted: database.rows_deleted,
-        rows_at_least: database.rows_at_least,
-        error: database.last_error.clone(),
-        confirmed_by: database.confirmed_by.clone(),
-        confirmed_at_ms: database.confirmed_at_ms,
-        script: database_script(database),
-    }
-}
-
-/// What the administrator of the database runs to remove the rows.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn database_script(database: &erasures::OrgErasureDatabase) -> String {
-    let Some(settings) = database.postgres() else {
-        return String::new();
-    };
-    let tables = org::erasure::database_tables(database);
-    let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
-    crate::metrics::traffic::pg::erase_org_script(&settings.schema, &tables, &database.org_id)
-}
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-fn database_script(_database: &erasures::OrgErasureDatabase) -> String {
-    String::new()
 }
 
 // =============================================================================
@@ -392,18 +331,14 @@ async fn ask_every_node(
     blocking(move || recall_finished(&db, nodes).map_err(internal)).await
 }
 
-/// Where this node keeps what another one said once it had cleared an
-/// organization: `<prefix><org_id>:<node_id>`. Local, never replicated: the
-/// erasure tables keep only this node's own account.
-const FINISHED_PREFIX: &str = "org_erasure.finished:";
-
 /// A node that has cleared an organization stays done when it is off later:
-/// its first answer that says so is kept, and stands for it while it does not
-/// answer.
+/// its account, sent by the node itself (`erasures::FINISHED_FIELD`) or its
+/// first answer here that says so, stands for it while it does not answer.
 fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node>> {
+    let prefix = erasures::FINISHED_PREFIX;
     let mut kept: BTreeMap<(String, String), OrganizationOnNode> = BTreeMap::new();
-    for (key, value) in repository::list_settings_with_prefix(db, FINISHED_PREFIX)? {
-        let Some((org_id, node_id)) = key[FINISHED_PREFIX.len()..].split_once(':') else {
+    for (key, value) in repository::list_settings_with_prefix(db, prefix)? {
+        let Some((org_id, node_id)) = key[prefix.len()..].split_once(':') else {
             continue;
         };
         if let Ok(org) = serde_json::from_str::<OrganizationOnNode>(&value) {
@@ -433,9 +368,10 @@ fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node
                 kept_s3_keys: Vec::new(),
                 ..org.clone()
             };
-            repository::set_setting(
+            erasures::remember_finished(
                 db,
-                &format!("{FINISHED_PREFIX}{}:{}", org.org_id, node.node_id),
+                &org.org_id,
+                &node.node_id,
                 &serde_json::to_string(&finished)?,
             )?;
             kept.insert(key, finished);
@@ -829,7 +765,7 @@ async fn preview(
                 rows,
                 // The nodes still write there.
                 script: String::new(),
-                ..database_wire(database)
+                ..org::erasure::database_on_node(database)
             })
             .collect(),
     })
