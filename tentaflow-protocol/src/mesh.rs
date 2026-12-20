@@ -1957,8 +1957,9 @@ pub struct SharedSecretsSyncPayload {
     #[serde(default)]
     pub s3_instance_keys: Vec<S3InstanceKeyEntry>,
     /// Removed S3 instances whose keys an administrator purged on the
-    /// sender or one of its peers: the receiver deletes its copies too
-    /// (audit S3-6-3 N29). Ids only. Absent from a peer built before it.
+    /// sender or one of its peers: the receiver deletes its copies too,
+    /// after a grace period (audits S3-6-3 N29, S3-6-4 N36). Ids only.
+    /// Absent from a peer built before it.
     #[serde(default)]
     pub s3_purged_instances: Vec<String>,
 }
@@ -1971,7 +1972,7 @@ pub struct SharedSecretsSyncPayload {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct S3InstanceKeyEntry {
     pub instance_id: String,
-    /// `kek` | `sts`.
+    /// `kek` | `sts` | `token` (seals listing continuation tokens).
     pub kind: String,
     pub key_id: String,
     pub created_at_ms: i64,

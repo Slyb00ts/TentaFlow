@@ -21,7 +21,7 @@ use tracing::{info, warn};
 
 use crate::db::{self, DbPool};
 use crate::services::org::DEFAULT_ORG_ID;
-use crate::sync::ledger::{LedgerResult, SyncLedgerError};
+use crate::sync::ledger::{HybridLogicalTimestamp, LedgerResult, SyncLedgerError};
 
 /// Klucz w `settings` trzymajacy persystowany single-flight stan adopcji.
 /// Jeden wiersz na nod - adopcja jest globalna dla noda, nie per-peer, bo nod
@@ -499,6 +499,18 @@ pub struct BaselineSnapshot {
     pub user_identity_keys: Vec<UserIdentityKeyRow>,
     pub node_user_assignments: Vec<NodeUserAssignmentRow>,
     pub sync_explicit_shares: Vec<SyncExplicitShareRow>,
+    /// When each of these rows, and each one the donor has removed, last
+    /// changed. Empty from a donor of an older build.
+    #[serde(default)]
+    pub row_versions: Vec<RowVersion>,
+}
+
+/// One entry of `core_resource_versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowVersion {
+    pub resource_type: String,
+    pub resource_id: String,
+    pub hlc: HybridLogicalTimestamp,
 }
 
 impl BaselineSnapshot {
@@ -987,6 +999,33 @@ fn capture_baseline_snapshot_tx(
         .map_err(map_err)?;
     drop(stmt);
 
+    let mut row_versions = Vec::new();
+    let mut stmt = tx
+        .prepare(
+            "SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
+             FROM core_resource_versions WHERE resource_type = ?1 AND hlc_wall > 0",
+        )
+        .map_err(map_err)?;
+    for resource_type in imported_resource_types() {
+        let rows = stmt
+            .query_map([resource_type], |r| {
+                Ok(RowVersion {
+                    resource_type: r.get(0)?,
+                    resource_id: r.get(1)?,
+                    hlc: HybridLogicalTimestamp {
+                        wall_time_ms: r.get(2)?,
+                        logical: r.get(3)?,
+                        node_id: r.get(4)?,
+                    },
+                })
+            })
+            .map_err(map_err)?;
+        for row in rows {
+            row_versions.push(row.map_err(map_err)?);
+        }
+    }
+    drop(stmt);
+
     Ok(BaselineSnapshot {
         epoch,
         organizations,
@@ -1003,6 +1042,7 @@ fn capture_baseline_snapshot_tx(
         user_identity_keys,
         node_user_assignments,
         sync_explicit_shares,
+        row_versions,
     })
 }
 
@@ -1028,6 +1068,17 @@ pub const BASELINE_TABLE_NAMES: &[&str] = &[
     "node_user_assignments",
     "sync_explicit_shares",
 ];
+
+/// The places in the last-writer order a baseline takes over from the donor:
+/// those of the rows it carries, and the one of a node's operator flag.
+fn imported_resource_types() -> Vec<&'static str> {
+    BASELINE_TABLE_NAMES
+        .iter()
+        .filter_map(|table| crate::sync::core_registry::descriptor_for_table(table))
+        .map(|descriptor| descriptor.resource_type)
+        .chain([crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE])
+        .collect()
+}
 
 // =============================================================================
 // Serializacja + chunkowanie (transfer-agnostyczne, krok 2 doklada iroh)
@@ -1273,6 +1324,11 @@ pub fn import_baseline(
     // permission checker holds in memory.
     crate::addon::permissions::refresh_global_identity();
     crate::services::rbac::PermissionMatrix::global().invalidate_all();
+    // Flows were replaced and deleted as well, and the dispatcher keeps the
+    // compiled ones.
+    if let Some(dispatcher) = crate::flow_engine::dispatcher::global_flow_dispatcher() {
+        dispatcher.invalidate_cache();
+    }
 
     finish_post_commit(db, &snapshot.epoch, donor_node_id)?;
 
@@ -1422,6 +1478,8 @@ fn import_baseline_tx(
     // Lokalni (joinera) userzy PRZED importem - uzywane do remapu i kolizji.
     let local_users = read_local_users(tx)?;
 
+    let kept = remove_what_the_donor_deleted(tx, snapshot, &map_err)?;
+
     // (b) Kolizje UNIQUE: dawca wygrywa. Najpierw rozsuwamy kolidujace UNIQUE
     // wartosci po stronie joinera (zanim wstawimy wiersze dawcy), aby INSERT
     // dawcy nie wpadl na istniejacy lokalny rekord o tej samej wartosci.
@@ -1478,13 +1536,142 @@ fn import_baseline_tx(
     // Po remapie usuwamy lokalne org_memberships/profile wskazujace na orgi inne
     // niz dawcy (joiner nie ma juz wlasnej org - wchlonal org dawcy).
     drop_foreign_org_rows(tx, donor_org_id, &map_err)?;
-    forget_membership_removals(tx, &map_err)?;
+    take_over_row_versions(tx, snapshot, &kept, local_node_id, &map_err)?;
     for org_id in std::collections::BTreeSet::from([donor_org_id, DEFAULT_ORG_ID]) {
         db::repository::bump_sync_permission_epoch_with_conn(tx, org_id)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
     }
 
     Ok(report)
+}
+
+/// The local versions of rows the donor has deleted and this node keeps, by
+/// kind and id.
+type KeptVersions = BTreeMap<(&'static str, String), HybridLogicalTimestamp>;
+
+/// Deletes the rows the donor has deleted. A snapshot that carries the version
+/// of a row and not the row itself carries a deletion, and it counts here as if
+/// it had arrived alone: an older row goes, the way a replicated deletion of
+/// its kind takes it, and a row changed since stays with its own version. Left
+/// standing under the version of its deletion, the row would go out as a live
+/// one with the next baseline this node gives, and the deletion itself could
+/// not take it away there any more.
+///
+/// A row that cannot go stays with its own version too: a flow that ran here
+/// keeps its run history, whose rows hold on to it. Its version is older than
+/// the deletion, so nobody who knows of the deletion takes it from this node.
+///
+/// It runs first, on the ids the rows had on this node, before the import
+/// moves rows to the donor's organization.
+///
+/// The other imported kinds are left out, because there a version without a row
+/// is not always a deletion, or the rows are dealt with elsewhere:
+/// - organizations and accounts are never deleted by a baseline. An
+///   organization's deletion is a status, and an account may have gone into
+///   another one with the same e-mail;
+/// - group members, memberships, identity keys, node assignments and shares:
+///   `end_what_the_donor_removed`, which goes by what the donor grants now. Two
+///   of them leave ended rows out of the snapshot on purpose;
+/// - policies: one saved again for the same resource replaces the id of the
+///   older, whose version stays. `upsert_donor_rows` replaces such a row;
+/// - roles: nothing deletes one;
+/// - nodes: their rows are not ordered by version and their deletion records
+///   none, while the version of the operator flag never had a row. Leaving the
+///   mesh has its own list (`revoked_nodes`).
+fn remove_what_the_donor_deleted(
+    tx: &Transaction<'_>,
+    snapshot: &BaselineSnapshot,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<KeptVersions> {
+    use crate::sync::core_materializer::{delete_replicated_row, stored_resource_version};
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
+    use crate::sync::resource_id::{composite_resource_id, scoped_acl_resource_id};
+
+    let flows = snapshot.flows.iter().map(|f| f.id.clone());
+    let bindings = snapshot.flow_model_bindings.iter().map(|b| b.id.clone());
+    let groups = snapshot.user_groups.iter().map(|g| g.id.clone());
+    let acl = snapshot
+        .sync_resource_acl
+        .iter()
+        .map(|a| scoped_acl_resource_id(&a.org_id, &a.addon_id, &a.resource_type, &a.resource_id));
+    type Ids = std::collections::BTreeSet<String>;
+    // Each kind with what the donor holds of it and the key of the rows here.
+    let kinds: [(Kind, Ids, &str); 4] = [
+        (Kind::Flow, flows.collect(), "SELECT id FROM flows"),
+        (
+            Kind::FlowModelBinding,
+            bindings.collect(),
+            "SELECT id FROM flow_model_bindings",
+        ),
+        (
+            Kind::UserGroup,
+            groups.collect(),
+            "SELECT id FROM user_groups",
+        ),
+        (
+            Kind::SyncResourceAcl,
+            acl.collect(),
+            "SELECT org_id, addon_id, resource_type, resource_id FROM sync_resource_acl",
+        ),
+    ];
+
+    let mut kept = KeptVersions::new();
+    for (kind, held_by_donor, held_here) in kinds {
+        let resource_type = descriptor_for_kind(kind).resource_type;
+        let deleted: BTreeMap<&str, &HybridLogicalTimestamp> = snapshot
+            .row_versions
+            .iter()
+            .filter(|v| v.resource_type == resource_type)
+            .filter(|v| !held_by_donor.contains(&v.resource_id))
+            .map(|v| (v.resource_id.as_str(), &v.hlc))
+            .collect();
+        let here: Vec<String> = {
+            let mut stmt = tx.prepare(held_here).map_err(map_err)?;
+            let width = stmt.column_count();
+            let rows = stmt
+                .query_map([], |row| {
+                    let key = (0..width)
+                        .map(|column| row.get(column))
+                        .collect::<rusqlite::Result<Vec<String>>>()?;
+                    Ok(match key.as_slice() {
+                        [id] => id.clone(),
+                        parts => {
+                            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+                            composite_resource_id(&parts)
+                        }
+                    })
+                })
+                .map_err(map_err)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(map_err)?
+        };
+        for id in here {
+            let Some(deleted_at) = deleted.get(id.as_str()) else {
+                continue;
+            };
+            let local = stored_resource_version(tx, resource_type, &id).map_err(map_err)?;
+            let older = local.as_ref().is_none_or(|local| *deleted_at > local);
+            let gone = older
+                && match delete_replicated_row(tx, kind, &id) {
+                    Ok(rows) => rows > 0,
+                    // The statement alone is undone, not the import.
+                    Err(e)
+                        if e.sqlite_error_code()
+                            == Some(rusqlite::ErrorCode::ConstraintViolation) =>
+                    {
+                        warn!(
+                            resource_type,
+                            id, "baseline import: deleted at the donor, still needed here: {e}"
+                        );
+                        false
+                    }
+                    Err(e) => return Err(map_err(e)),
+                };
+            if let (false, Some(local)) = (gone, local) {
+                kept.insert((resource_type, id), local);
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// Ends the access the joiner still has on record and the donor, who knows both
@@ -1609,29 +1796,56 @@ fn end_what_the_donor_removed(
     )
 }
 
-/// Rows of these kinds are removed or revoked in the joiner's own world too, and
-/// the recorded version of such a removal would refuse the donor's add of the
-/// same row for as long as the joiner's clock was ahead. That world is gone with
-/// the import; the reseed after it records a version for every row that is left.
-fn forget_membership_removals(
+/// The order of the imported kinds starts over with the donor's: what was
+/// recorded here belongs to the joiner's discarded world, where a removal would
+/// refuse the donor's add of the same row for as long as the joiner's clock was
+/// ahead. An imported row keeps the time of its last real change, so the reseed
+/// after this states it as old as it is: a removal or change the donor made
+/// since the snapshot wins over it, and a row the donor had removed before does
+/// not come back to the others. Rows only the joiner has get a version when the
+/// reseed states them. This node's own registry row is not imported, so it
+/// keeps its versions too, and so do the rows `kept` although the donor has
+/// deleted them.
+fn take_over_row_versions(
     tx: &Transaction<'_>,
+    snapshot: &BaselineSnapshot,
+    kept: &KeptVersions,
+    local_node_id: &str,
     map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
 ) -> LedgerResult<()> {
     use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
-    for kind in [
-        Kind::GroupMember,
-        Kind::OrgMembership,
-        Kind::UserIdentityKey,
-        Kind::NodeUserAssignment,
-        Kind::SyncExplicitShare,
-        Kind::FlowModelBinding,
-        Kind::FlowVersion,
-    ] {
+    let kinds = imported_resource_types();
+    for kind in &kinds {
         tx.execute(
-            "DELETE FROM core_resource_versions WHERE resource_type = ?1",
-            [descriptor_for_kind(kind).resource_type],
+            "DELETE FROM core_resource_versions WHERE resource_type = ?1 AND resource_id <> ?2",
+            [kind, local_node_id],
         )
         .map_err(map_err)?;
+    }
+    // The import moves these rows to other accounts.
+    tx.execute(
+        "DELETE FROM core_resource_versions WHERE resource_type = ?1",
+        [descriptor_for_kind(Kind::SyncUserOrgProfile).resource_type],
+    )
+    .map_err(map_err)?;
+    // A snapshot of a flow never changes, so one held here is as old as it was;
+    // only the removals are of the discarded world.
+    tx.execute(
+        "DELETE FROM core_resource_versions WHERE resource_type = ?1 \
+         AND resource_id NOT IN (SELECT id FROM flow_versions)",
+        [descriptor_for_kind(Kind::FlowVersion).resource_type],
+    )
+    .map_err(map_err)?;
+
+    let versions = snapshot
+        .row_versions
+        .iter()
+        .filter(|v| v.resource_id != local_node_id && kinds.contains(&v.resource_type.as_str()))
+        .map(|v| (v.resource_type.as_str(), &v.resource_id, &v.hlc));
+    let kept = kept.iter().map(|((kind, id), hlc)| (*kind, id, hlc));
+    for (resource_type, id, hlc) in versions.chain(kept) {
+        crate::sync::core_materializer::write_resource_version(tx, resource_type, id, hlc)
+            .map_err(map_err)?;
     }
     Ok(())
 }

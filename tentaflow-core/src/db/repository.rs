@@ -5381,14 +5381,83 @@ fn compliance_processor_fields(
     fields
 }
 
-/// Re-emits the CURRENT state of every core-synced table as a fresh INSERT
+/// Sets aside the version of every row before the reseed writes them again.
+/// Returns the last capture of the journal so far.
+fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>) -> Result<i64> {
+    // A version of time zero predates the clock and orders nothing.
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS temp.reseed_versions;
+         CREATE TEMP TABLE reseed_versions (
+             resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+             hlc_wall INTEGER NOT NULL, hlc_logical INTEGER NOT NULL, hlc_node TEXT NOT NULL,
+             PRIMARY KEY (resource_type, resource_id)
+         ) WITHOUT ROWID;
+         INSERT INTO temp.reseed_versions
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node
+             FROM core_resource_versions WHERE hlc_wall > 0;",
+    )?;
+    Ok(tx.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM __tentaflow_core_sync_captures",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Gives the captures after `first_capture`, and the rows they restate, the
+/// versions set aside by [`reseed_remember_versions`]. Restating a row is no
+/// change of it: with the time of the rebuild it would outrank a change made
+/// elsewhere that this node has not seen yet.
+fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64) -> Result<()> {
+    // The operation goes out under this node's id. With the instant of another
+    // node's write it could win the tie against that very write, or against the
+    // removal a baseline brought the version of, so it goes just below.
+    const AT_VERSION: &str = "SET hlc_wall = v.hlc_wall \
+             - (v.hlc_node <> c.hlc_node AND v.hlc_logical = 0), \
+         hlc_logical = CASE WHEN v.hlc_node = c.hlc_node THEN v.hlc_logical \
+             WHEN v.hlc_logical = 0 THEN 4294967295 ELSE v.hlc_logical - 1 END";
+    tx.execute(
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM temp.reseed_versions AS v WHERE c.rowid > ?1 \
+               AND v.resource_type = c.resource_type AND v.resource_id = c.resource_id"
+        ),
+        [first_capture],
+    )?;
+    tx.execute_batch(
+        "INSERT OR REPLACE INTO core_resource_versions \
+             (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
+             FROM temp.reseed_versions;
+         DROP TABLE temp.reseed_versions;",
+    )?;
+    // The only update the reseed states about a node is its operator flag,
+    // which has a place of its own in the order.
+    tx.execute(
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM core_resource_versions AS v WHERE c.rowid > ?1 \
+               AND c.resource_type = 'core.sync_node' AND c.action = 'update' \
+               AND v.resource_type = ?2 AND v.resource_id = c.resource_id"
+        ),
+        rusqlite::params![
+            first_capture,
+            crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE
+        ],
+    )?;
+    Ok(())
+}
+
+/// Re-emits the CURRENT state of every core-synced table as an INSERT
 /// capture, one per live row, through the canonical capture path
-/// (`record_core_capture_for_org_tx`). Each capture mints a fresh monotonic HLC
-/// and inherits the live baseline epoch, so the baseline reset replicates the
-/// present snapshot - not the historical write journal - with strictly
-/// increasing, distinct timestamps. The reset wipes the ledger first, so this is
-/// idempotent: a re-run after a crash simply re-emits the same snapshot into an
-/// empty outbox. Returns the number of captures written.
+/// (`record_core_capture_for_org_tx`). Each capture inherits the live baseline
+/// epoch, so the baseline reset replicates the present snapshot - not the
+/// historical write journal. A row keeps the time of its last real change where
+/// this node knows it (`reseed_at_stored_versions`), so a node that missed a
+/// later change does not bring the older state back to the others. The bus
+/// kinds, published after the loop below, still get a fresh time. The reset
+/// wipes the ledger first, so this is idempotent: a re-run after a crash simply
+/// re-emits the same snapshot into an empty outbox. Returns the number of
+/// captures written.
 ///
 /// Reseed must reproduce the exact `(resource_id, changed_fields)` shape the live
 /// repository writes, because peers materialize these operations through the same
@@ -5403,6 +5472,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let first_capture = reseed_remember_versions(&tx)?;
     let mut emitted = 0usize;
     // Bus rows are read here (harmless SELECTs inside the tx already held)
     // but published AFTER this function drops its `acquire(pool)` guard -
@@ -5624,9 +5694,38 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         field_optional_string(owner.as_deref()),
                     );
                     fields.insert("sync_profile".to_string(), field_string(&profile));
-                    fields.insert("operator".to_string(), field_bool(operator));
-                    record_core_capture_tx(&tx, descriptor.kind, node_id, Insert, fields, owner)?;
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        node_id.clone(),
+                        Insert,
+                        fields,
+                        owner.clone(),
+                    )?;
                     emitted += 1;
+                    // The operator flag is ordered apart from the row, so it is
+                    // stated apart, at the time it was set
+                    // (`reseed_at_stored_versions`).
+                    let flag = crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE;
+                    let set_at = crate::sync::core_materializer::stored_resource_version(
+                        &tx, flag, &node_id,
+                    )?;
+                    if operator || set_at.is_some() {
+                        let now = record_core_capture_tx(
+                            &tx,
+                            descriptor.kind,
+                            node_id.clone(),
+                            Update,
+                            BTreeMap::from([("operator".to_string(), field_bool(operator))]),
+                            owner,
+                        )?;
+                        if set_at.is_none() {
+                            crate::sync::core_materializer::write_resource_version(
+                                &tx, flag, &node_id, &now,
+                            )?;
+                        }
+                        emitted += 1;
+                    }
                 }
             }
             K::UserIdentityKey => {
@@ -6179,7 +6278,17 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
+                let own_host_settings = format!(
+                    "{}{}",
+                    s3::S3_NODE_SETTINGS_PREFIX,
+                    crate::s3::local_node_id()
+                );
                 for (addon_id, key, value) in rows {
+                    // The S3 host settings of another node are that node's
+                    // to write: what this one holds may be out of date.
+                    if key.starts_with(s3::S3_NODE_SETTINGS_PREFIX) && key != own_host_settings {
+                        continue;
+                    }
                     record_core_capture_tx(
                         &tx,
                         descriptor.kind,
@@ -7338,7 +7447,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                 bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
             }
             K::S3Bucket | K::S3AccessKey => {
-                emitted += s3::s3_reseed_tx(&tx, descriptor.kind)?;
+                emitted += s3::s3_reseed_tx(&tx, descriptor.kind, &crate::s3::local_node_id())?;
             }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
@@ -7456,6 +7565,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
         }
     }
 
+    reseed_at_stored_versions(&tx, first_capture)?;
     tx.commit()?;
     // Release the writer-mutex guard before the immediate-publish calls
     // below re-acquire it (see the K::BusTopic doc above) - `conn` must not
@@ -13614,7 +13724,7 @@ pub fn log_audit_tx(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_audit_conn(
+pub(crate) fn log_audit_conn(
     conn: &rusqlite::Connection,
     user_id: Option<&str>,
     addon_id: Option<&str>,
@@ -16633,7 +16743,9 @@ pub fn create_default_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Re
 // =============================================================================
 
 /// Dodaje node do listy revoked. `revoked_at` is the fleet-wide revocation
-/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward.
+/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward,
+/// compared as times, and a stored one that is no such time gives way to it
+/// (audit R6).
 pub fn add_revoked_node(
     pool: &DbPool,
     node_id: &str,
@@ -16645,7 +16757,9 @@ pub fn add_revoked_node(
         "INSERT INTO revoked_nodes (node_id, revoked_by, revoked_at) VALUES (?1, ?2, ?3) \
          ON CONFLICT(node_id) DO UPDATE SET \
              revoked_by = excluded.revoked_by, \
-             revoked_at = MAX(revoked_at, excluded.revoked_at)",
+             revoked_at = CASE WHEN datetime(revoked_at) IS NULL \
+                 OR datetime(excluded.revoked_at) > datetime(revoked_at) \
+                 THEN excluded.revoked_at ELSE revoked_at END",
         rusqlite::params![node_id, revoked_by, revoked_at],
     )?;
     Ok(())
@@ -19844,16 +19958,27 @@ pub fn upsert_addon_config_value_tx(
 pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    let removed = delete_addon_config_value_tx(&tx, addon_id, key)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// [`delete_addon_config_value`] on the caller's transaction.
+pub fn delete_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+) -> Result<bool> {
     let removed = tx.execute(
         "DELETE FROM addon_config WHERE addon_id = ?1 AND key = ?2",
         rusqlite::params![addon_id, key],
     )?;
-    if removed > 0 && addon_is_syncable_tx(&tx, addon_id)? {
+    if removed > 0 && addon_is_syncable_tx(tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert("addon_id".to_string(), field_string(addon_id));
         fields.insert("key".to_string(), field_string(key));
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::AddonConfig,
             addon_config_resource_id(addon_id, key),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -19861,7 +19986,6 @@ pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Re
             None,
         )?;
     }
-    tx.commit()?;
     Ok(removed > 0)
 }
 
@@ -20904,15 +21028,35 @@ pub mod resource_permissions {
             .write()
             .map_err(|_| anyhow::anyhow!("resource_permissions: db lock poisoned"))?;
         let tx = conn.unchecked_transaction()?;
-        let affected = tx.execute(
+        clear_with_action_tx(
+            &tx,
+            resource_type,
+            resource_id,
+            subject_type,
+            subject_id,
+            action,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// [`clear_with_action`] inside the caller's transaction.
+    pub(crate) fn clear_with_action_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+        subject_type: &str,
+        subject_id: &str,
+        action: &str,
+    ) -> Result<()> {
+        tx.execute(
             "DELETE FROM resource_permissions
              WHERE resource_type = ?1 AND resource_id = ?2
                AND subject_type = ?3 AND subject_id = ?4 AND action = ?5",
             rusqlite::params![resource_type, resource_id, subject_type, subject_id, action],
         )?;
-        let _ = affected;
         super::record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
             super::resource_permission_resource_id_for_action(
                 resource_type,
@@ -20932,7 +21076,6 @@ pub mod resource_permissions {
             ),
             None,
         )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -20982,6 +21125,51 @@ pub mod resource_permissions {
             )?;
         }
         Ok(removed.len())
+    }
+
+    /// Writes every row of one resource to the sync ledger again inside the
+    /// caller's transaction, as if it were set now. Returns how many.
+    pub(crate) fn publish_resource_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<usize> {
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT subject_type, subject_id, action, access_level FROM resource_permissions
+                 WHERE resource_type = ?1 AND resource_id = ?2",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![resource_type, resource_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (subject_type, subject_id, action, access_level) in &rows {
+            super::record_core_capture_tx(
+                tx,
+                crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
+                super::resource_permission_resource_id_for_action(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                ),
+                crate::sync::runtime::SqlWriteAction::Insert,
+                super::resource_permission_changed_fields(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                    Some(access_level),
+                ),
+                None,
+            )?;
+        }
+        Ok(rows.len())
     }
 
     /// Removes every row of one subject, of every resource type, inside the

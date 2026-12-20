@@ -114,6 +114,10 @@ class TfRadio extends HTMLElement {
       const hintText = this.getAttribute('hint') || '';
       this._hintEl.textContent = hintText;
       this._hintEl.style.display = hintText ? '' : 'none';
+      // A <label> names form controls only; the span with role="radio" is not one.
+      this._input.setAttribute('aria-label', this._textEl.textContent);
+      if (hintText) this._input.setAttribute('aria-description', hintText);
+      else this._input.removeAttribute('aria-description');
       this._input.classList.toggle('checked', selected);
       this._root.classList.toggle('disabled', disabled);
     }
@@ -236,6 +240,8 @@ class TfRadioGroup extends HTMLElement {
       if (this.hasAttribute('orientation')) wrap.classList.add('tf-radio-group__list');
     }
     wrap.setAttribute('role', 'radiogroup');
+    const name = this.getAttribute('aria-label') || labelText;
+    if (name) wrap.setAttribute('aria-label', name);
 
     this.prepend(label);
     // Move radios into wrap

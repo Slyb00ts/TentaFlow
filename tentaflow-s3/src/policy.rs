@@ -1003,6 +1003,24 @@ impl Policy {
         out
     }
 
+    /// The keys of `bucket` the statements tell apart: the patterns of their
+    /// resources and of their `s3:prefix` conditions. Where none of them
+    /// matches, the policy treats every key alike.
+    pub fn key_patterns(&self, bucket: &str) -> std::collections::BTreeSet<String> {
+        let below = format!("arn:aws:s3:::{bucket}/");
+        let mut out = std::collections::BTreeSet::new();
+        for s in &self.statements {
+            for r in &s.resources.list {
+                out.extend(r.strip_prefix(&below).map(str::to_string));
+            }
+            for c in s.conditions.iter().filter(|c| c.key == Key::Prefix) {
+                out.extend(c.values.iter().cloned());
+            }
+        }
+        out.retain(|p| !p.is_empty() && p != "*");
+        out
+    }
+
     /// Some condition reads the tags of the object acted on.
     pub fn needs_existing_tags(&self) -> bool {
         self.statements.iter().any(|s| {
@@ -1187,14 +1205,15 @@ fn format_time(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// An address or a network, as in `aws:SourceIp`.
 #[derive(Debug, Clone, Copy)]
-struct Cidr {
+pub struct Cidr {
     net: IpAddr,
     bits: u8,
 }
 
 impl Cidr {
-    fn contains(&self, ip: IpAddr) -> bool {
+    pub fn contains(&self, ip: IpAddr) -> bool {
         // An IPv4 client seen on an IPv6 socket arrives mapped.
         let ip = match ip {
             IpAddr::V6(v6) if self.net.is_ipv4() => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
@@ -1223,7 +1242,7 @@ impl Cidr {
     }
 }
 
-fn parse_cidr(s: &str) -> Option<Cidr> {
+pub fn parse_cidr(s: &str) -> Option<Cidr> {
     let (addr, bits) = match s.split_once('/') {
         Some((a, b)) => (a, Some(b.parse::<u8>().ok()?)),
         None => (s, None),

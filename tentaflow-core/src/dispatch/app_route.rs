@@ -290,6 +290,30 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "RoleCatalogGetRequest",
     "RoleCatalogListRequest",
     "RulesListRequest",
+    "S3AclListRequest",
+    "S3BucketAccessGetRequest",
+    "S3BucketConfigGetRequest",
+    "S3BucketEventsGetRequest",
+    "S3BucketListRequest",
+    "S3BucketRightsRequest",
+    "S3BucketSecurityGetRequest",
+    "S3CertificateGetRequest",
+    "S3HostListRequest",
+    "S3InstanceOverviewRequest",
+    "S3KeyListRequest",
+    "S3KeyRightsRequest",
+    "S3NodeStatusRequest",
+    "S3ObjectHeadRequest",
+    "S3ObjectListRequest",
+    "S3ObjectPurgeStatusRequest",
+    "S3ObjectVersionListRequest",
+    "S3QuotaListRequest",
+    "S3RemovedInstanceKeysListRequest",
+    "S3SecurityGetRequest",
+    "S3SharedBucketListRequest",
+    "S3SpaceTemplateListRequest",
+    "S3SubjectFindRequest",
+    "S3VolumeOrphansRequest",
     "SchedulerJobsListRequest",
     "SchedulerRunsListRequest",
     "ServiceAccountListRequest",
@@ -347,7 +371,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "VoiceProfileListRequest",
 ];
 
-fn is_read_only_variant(variant: &str) -> bool {
+pub(crate) fn is_read_only_variant(variant: &str) -> bool {
     READ_ONLY_VARIANTS.binary_search(&variant).is_ok()
 }
 

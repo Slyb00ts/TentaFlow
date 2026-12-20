@@ -9,13 +9,17 @@
 //          variant (`S3Body`) carries the whole family; every request names
 //          its instance, and the node comes from the envelope's routing.
 //          Secrets travel only in the two responses that create one
-//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once, and in
-//          the key bundle requests (a passphrase in, a passphrase-sealed
-//          bundle out; plan decision P9). A passphrase or secret is wiped
-//          from memory when its value is dropped.
+//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once, in the
+//          links of `ObjectPresignResponse`, which are as good as a key for
+//          the one thing they do, and in the key bundle requests (a
+//          passphrase in, a passphrase-sealed bundle out; plan decision
+//          P9). A passphrase or secret is wiped from memory when its value
+//          is dropped.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
+
+use crate::message_body::ErrorReason;
 
 /// Per-node settings of an instance (plan §5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,11 @@ pub struct S3NodeSettings {
     /// per-installation certificate.
     pub tls_cert_path: Option<String>,
     pub tls_key_path: Option<String>,
+    /// The address clients use, e.g. `https://s3.hospital.example`, when it
+    /// is not this node's name and the port of `bind` (a proxy, a name of
+    /// its own). Links and the connection details show it.
+    #[serde(default)]
+    pub public_url: Option<String>,
     /// `strict` (default) | `relaxed` (plan §5.3).
     pub durability: String,
     /// Days the node keeps the access log (plan §7.8, default 30).
@@ -62,6 +71,9 @@ pub struct S3KeyScope {
     pub actions: Vec<String>,
     /// The key may create buckets (it then owns them).
     pub create_buckets: bool,
+    /// Addresses and networks (`10.20.0.0/16`) it may be used from; empty =
+    /// any.
+    pub source_ips: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +99,7 @@ pub struct S3KeyInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3KeySpec {
     /// `user` (the caller's own), `project` (the caller in a project) or
-    /// `service` (a technical account, needs `s3.keys`).
+    /// `service` (a technical account, needs `s3.keys` and `s3.admin`).
     pub kind: String,
     pub name: String,
     pub project_id: Option<String>,
@@ -102,9 +114,23 @@ pub struct S3BucketInfo {
     /// `user:<id>` or `key:<api key uid>`.
     pub owner: String,
     pub created_at_ms: i64,
-    /// Filled when the instance runs on the answering node.
+    /// The files everybody sees and their size. `None` = the node that keeps
+    /// the bucket did not say, like the other fields filled only there.
     pub objects: Option<u64>,
     pub bytes: Option<u64>,
+    /// What counts toward the quota: every version, deleted files and
+    /// unfinished uploads included.
+    #[serde(default)]
+    pub used: Option<S3Usage>,
+    /// The kind of data: the id of the template it was made from. `None` for
+    /// a bucket made without one, too.
+    #[serde(default)]
+    pub template: Option<String>,
+    /// The part of its settings that does not read (`policy`, `lifecycle`,
+    /// ..., or `database` for all of it): nobody is let in before it is
+    /// repaired.
+    #[serde(default)]
+    pub unreadable: Option<String>,
     /// Plan decision P4: the bucket may hold COMPLIANCE retention (an
     /// archive without personal data).
     #[serde(default)]
@@ -116,6 +142,16 @@ pub struct S3BucketInfo {
     /// The bucket's own quota.
     #[serde(default)]
     pub quota: S3QuotaLimits,
+    /// The node that holds the bucket's data and serves its requests; every
+    /// other host of the instance forwards them to it (S3-8).
+    #[serde(default)]
+    pub home_node: String,
+    /// `off` | `enabled` | `suspended`.
+    #[serde(default)]
+    pub versioning: String,
+    /// Versions can be kept from deletion (retention, legal hold).
+    #[serde(default)]
+    pub object_lock: bool,
 }
 
 /// Quota limits; `None` = no limit on that axis. Bytes count every version
@@ -124,6 +160,13 @@ pub struct S3BucketInfo {
 pub struct S3QuotaLimits {
     pub bytes: Option<u64>,
     pub objects: Option<u64>,
+}
+
+/// What something takes up, counted as [`S3QuotaLimits`] count it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Usage {
+    pub bytes: u64,
+    pub objects: u64,
 }
 
 /// A quota and its usage on the answering node.
@@ -206,6 +249,14 @@ pub struct S3SpaceSpec {
     pub group_id: Option<String>,
     /// Owner: a service key's identity; `None` = the caller.
     pub owner_access_key_id: Option<String>,
+    /// The host that keeps the data, as in `BucketCreateRequest`.
+    #[serde(default)]
+    pub node_id: Option<String>,
+    /// As in `BucketCreateRequest`.
+    #[serde(default)]
+    pub object_lock: bool,
+    #[serde(default)]
+    pub default_retention: Option<S3DefaultRetention>,
 }
 
 /// A secret in transit: an access key's secret, shown once, or a key bundle
@@ -352,12 +403,26 @@ pub struct S3UnreadableSettings {
     pub reason: String,
 }
 
-/// A node seen announcing itself as a host of the instance (it then gets
-/// the instance keys over the mesh; audit S3-6-2 N4).
+/// A host of an instance: a paired node with settings for it (S3-8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct S3HostAnnouncement {
+pub struct S3HostInfo {
     pub node_id: String,
-    pub seen_at_ms: i64,
+    /// When it became a host; 0 = before that was recorded.
+    pub since_ms: i64,
+    /// The answering node itself.
+    pub local: bool,
+    /// The answering node has a connection to it now (always, for itself).
+    pub online: bool,
+    /// Free bytes on the volume it keeps buckets on, in the answer to
+    /// `HostListRequest`; `None` = it did not say.
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+    /// Whether the volume it keeps buckets on is encrypted, as
+    /// `S3BucketSecurity::volume_encryption` says it (`encrypted`,
+    /// `not_encrypted`, `unknown`), in the answer to `HostListRequest`;
+    /// `None` = it did not say. A new bucket for patient data is placed by it.
+    #[serde(default)]
+    pub volume_encryption: Option<String>,
 }
 
 /// A key or bucket of the instance recorded for another organization than
@@ -440,6 +505,383 @@ pub struct S3RemovedInstanceKeys {
     /// shown to platform administrators only.
     #[serde(default)]
     pub org_trusted: bool,
+    /// An administrator purged the keys on another host: they go here too
+    /// after a grace period, unless it is stopped
+    /// (`RemovedInstanceKeysPurgeStopRequest`).
+    #[serde(default)]
+    pub pending_purge: Option<S3PendingPurge>,
+}
+
+/// A purge of a removed instance's keys another host asked for (S3-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3PendingPurge {
+    pub from_node: String,
+    pub requested_at_ms: i64,
+    /// When the answering node deletes its copies.
+    pub delete_after_ms: i64,
+    /// Set once an administrator stopped it: the keys stay here.
+    pub stopped_at_ms: Option<i64>,
+    pub stopped_by: Option<String>,
+}
+
+/// A name and its value: an object tag, a piece of metadata, a header.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Pair {
+    pub name: String,
+    pub value: String,
+}
+
+/// What keeps a version from being deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Protection {
+    /// `false` = the caller may not read it (or it does not read): the
+    /// version may be protected although nothing is set below.
+    pub known: bool,
+    /// `GOVERNANCE` | `COMPLIANCE`.
+    pub mode: Option<String>,
+    pub until_ms: Option<i64>,
+    pub legal_hold: bool,
+}
+
+/// What is known about a deleted file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3DeletedFile {
+    /// Who deleted it (`user:<id>` or `key:<api key uid>`); `None` = the
+    /// bucket's cleanup rules, or before that was recorded.
+    pub by: Option<String>,
+    /// That person's or program's name.
+    pub by_name: Option<String>,
+    /// The version a restore brings back; `None` = nothing is left.
+    pub last_version_id: Option<String>,
+    /// When the cleanup rules take that version for good; `None` = never.
+    pub restorable_until_ms: Option<i64>,
+}
+
+/// A file, or one version of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3ObjectEntry {
+    pub key: String,
+    /// `null` in a bucket without versions.
+    pub version_id: String,
+    /// The version everybody sees.
+    pub latest: bool,
+    /// Of the hidden version for a deleted file.
+    pub size: u64,
+    /// When it was written; of a deleted file, when it was deleted.
+    pub modified_at_ms: i64,
+    pub etag: String,
+    pub protection: S3Protection,
+    /// Set when this is a deletion (a delete marker).
+    pub deleted: Option<S3DeletedFile>,
+    /// When the cleanup rules take this previous version for good, if
+    /// nothing protects it longer.
+    pub removed_at_ms: Option<i64>,
+    /// Who wrote it; of a deleted file, the hidden version. `None` = written
+    /// before this was kept, or by somebody who is gone.
+    #[serde(default)]
+    pub by_name: Option<String>,
+}
+
+/// The file somebody means by its name: the version and the contents they
+/// saw. A part that is not given is not compared.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3ExpectedFile {
+    pub key: String,
+    #[serde(default)]
+    pub version_id: Option<String>,
+    /// With or without its quotes.
+    #[serde(default)]
+    pub etag: Option<String>,
+}
+
+/// One version in full.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3ObjectDetail {
+    pub entry: S3ObjectEntry,
+    pub content_type: Option<String>,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub content_encoding: Option<String>,
+    pub content_language: Option<String>,
+    /// `x-amz-meta-*` without the prefix.
+    pub metadata: Vec<S3Pair>,
+    /// `None` = the caller may not read them.
+    pub tags: Option<Vec<S3Pair>>,
+    /// `SHA256`, `CRC64NVME`, ... and the sum in hex. Of an upload in parts
+    /// it may be the sum of the parts' sums (`checksum_type` `COMPOSITE`).
+    pub checksum_algorithm: Option<String>,
+    pub checksum_hex: Option<String>,
+    pub checksum_type: Option<String>,
+    /// `AES256` (SSE-S3); `None` = not encrypted by the storage.
+    pub encryption: Option<String>,
+    /// When the cleanup rules delete the current version, and the rule.
+    pub expires_at_ms: Option<i64>,
+    pub expiry_rule: Option<String>,
+}
+
+/// A link that does one thing with one file, as the person it was made for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Link {
+    /// Whoever has it can use it, so it is redacted in `Debug` output.
+    pub url: S3Secret,
+    pub method: String,
+    /// Headers the request must carry exactly like this.
+    pub headers: Vec<S3Pair>,
+    /// The part of an upload it takes.
+    pub part_number: Option<u32>,
+}
+
+/// What became of one file of a delete request.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3DeleteResult {
+    pub key: String,
+    /// The deletion, when the file can be brought back.
+    pub marker_version_id: Option<String>,
+    /// Why it was not deleted.
+    pub error: Option<ErrorReason>,
+}
+
+/// A version that stays although its deletion was asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeptVersion {
+    pub version_id: String,
+    pub reason: ErrorReason,
+}
+
+/// What somebody may do in a bucket, and why (or why not).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Right {
+    /// `read`, `write`, `delete`, `purge` (deleting for good), `protect`
+    /// (setting a retention or a legal hold), `settings`, `bypass_governance`
+    /// (deleting before the end of a GOVERNANCE retention),
+    /// `delete_compliance`, `remove_legal_hold`.
+    pub action: String,
+    /// In the whole bucket.
+    pub allowed: bool,
+    /// What decided about the whole bucket: `owner`, `org_admin`, `acl` and
+    /// `acl_deny` (`via` `own` | `group`, `group`), `policy`, `policy_deny`,
+    /// `policy_no_lock`, `role` (`permission`), `key_scope`, `no_grant`,
+    /// `person_only`, `not_administrator`, `compliance_never`.
+    pub reason: ErrorReason,
+    /// Where it is allowed although around it it is not: folders, ending with
+    /// `/` as a rule, names of files, or patterns with `*` and `?`.
+    pub folders: Vec<String>,
+    /// Where it is not allowed although around it it is.
+    pub except: Vec<String>,
+}
+
+/// A bucket somebody may use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SharedBucket {
+    pub name: String,
+    /// `user:<id>` or `key:<api key uid>`.
+    pub owner: String,
+    pub owner_name: Option<String>,
+    /// The caller owns it.
+    pub mine: bool,
+    pub home_node: String,
+    /// `off` | `enabled` | `suspended`.
+    pub versioning: String,
+    pub object_lock: bool,
+    pub read: S3Right,
+    pub write: S3Right,
+    /// As in [`S3BucketInfo`].
+    #[serde(default)]
+    pub template: Option<String>,
+    /// Only for a caller who administers the bucket.
+    #[serde(default)]
+    pub admin: Option<S3SharedBucketAdmin>,
+}
+
+/// What a bucket's administrators see of it in the list, and its readers do
+/// not.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3SharedBucketAdmin {
+    /// No limit on an axis = none of the bucket's own.
+    pub quota: S3QuotaLimits,
+    /// `None` = it cannot be told now.
+    pub used: Option<S3Usage>,
+    pub project_id: Option<String>,
+}
+
+/// A node of the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3NodeRef {
+    pub node_id: String,
+    /// Empty when this node knows no name for it.
+    pub name: String,
+}
+
+/// What a key may do in one bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyBucketRights {
+    pub bucket: String,
+    pub read: S3Right,
+    pub write: S3Right,
+}
+
+/// The buckets a key reaches; the rest of them it does not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyRights {
+    pub access_key_id: String,
+    pub buckets: Vec<S3KeyBucketRights>,
+    /// When it was last used, as far as the nodes that answered know. Each
+    /// node knows only of the requests it served itself.
+    #[serde(default)]
+    pub last_used_at_ms: Option<i64>,
+}
+
+/// Where clients connect to one host of the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Address {
+    pub node_id: String,
+    pub name: String,
+    pub url: String,
+    pub region: String,
+    /// The host answers: this node serves the instance, or is connected to
+    /// the one that does.
+    pub running: bool,
+}
+
+/// The retention a new file gets when its upload names none: exactly one of
+/// `days` and `years`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3DefaultRetention {
+    /// `GOVERNANCE` | `COMPLIANCE`.
+    pub mode: String,
+    pub days: Option<u32>,
+    pub years: Option<u32>,
+}
+
+/// One rule of the automatic cleanup (a lifecycle rule of the S3 API). It
+/// names the files it is about (`prefix`, `tags`, sizes; nothing = all) and
+/// at least one thing it removes.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3CleanupRule {
+    /// Its name, unique in the bucket.
+    pub id: String,
+    pub enabled: bool,
+    pub prefix: String,
+    /// Files with all of these tags.
+    #[serde(default)]
+    pub tags: Vec<S3Pair>,
+    /// Files larger than this many bytes.
+    #[serde(default)]
+    pub larger_than: Option<u64>,
+    /// Files smaller than this many bytes.
+    #[serde(default)]
+    pub smaller_than: Option<u64>,
+    /// Files this many days after they were written. With versions on the
+    /// file is marked as deleted and its version stays.
+    #[serde(default)]
+    pub expire_days: Option<u32>,
+    /// Files from this day on (midnight UTC); set through the S3 API.
+    #[serde(default)]
+    pub expire_date_ms: Option<i64>,
+    /// Marks of deleted files with no version left.
+    #[serde(default)]
+    pub expire_delete_markers: bool,
+    /// Previous versions this many days after they were replaced or deleted.
+    #[serde(default)]
+    pub noncurrent_days: Option<u32>,
+    /// Keeps this many newest previous versions whatever their age.
+    #[serde(default)]
+    pub noncurrent_keep: Option<u32>,
+    /// Uploads not finished this many days after they began.
+    #[serde(default)]
+    pub abort_uploads_days: Option<u32>,
+}
+
+/// Web pages that may use the bucket from a browser (a CORS rule). It gives
+/// nobody access by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3CorsRule {
+    #[serde(default)]
+    pub id: Option<String>,
+    /// `https://host[:port]`, at most one `*` in each.
+    pub origins: Vec<String>,
+    /// `GET`, `PUT`, `POST`, `DELETE`, `HEAD`.
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+    #[serde(default)]
+    pub expose_headers: Vec<String>,
+    #[serde(default)]
+    pub max_age_secs: Option<i32>,
+}
+
+/// The settings of a bucket that are saved one by one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3BucketConfig {
+    /// `off` | `enabled` | `suspended`.
+    pub versioning: String,
+    /// Versions can be kept from deletion. Never off again once on.
+    pub object_lock: bool,
+    pub default_retention: Option<S3DefaultRetention>,
+    /// Marked as an archive without personal data: COMPLIANCE is allowed.
+    pub compliance_archive: bool,
+    pub cleanup: Vec<S3CleanupRule>,
+    pub cors: Vec<S3CorsRule>,
+    pub tags: Vec<S3Pair>,
+    /// The tags TentaFlow keeps itself (`tentaflow:`); not for changing.
+    pub system_tags: Vec<S3Pair>,
+    /// The state of each part as it was read, for the request that changes
+    /// it.
+    #[serde(default)]
+    pub cleanup_revision: String,
+    #[serde(default)]
+    pub cors_revision: String,
+    #[serde(default)]
+    pub tags_revision: String,
+}
+
+/// Somebody who has, or may be given, access to a bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3SubjectName {
+    /// `user` | `group` | `key`, as in [`S3AclGrant`].
+    pub subject_type: String,
+    pub subject_id: String,
+    /// Empty for one that is gone.
+    pub name: String,
+    /// The login of a person; empty for others.
+    #[serde(default)]
+    pub login: String,
+    /// How many people of the organization are in the group.
+    pub members: Option<u64>,
+    /// The principal to write in a policy; empty for one that is gone.
+    #[serde(default)]
+    pub arn: String,
+    /// The principals by which the bucket's policy names them now. Not
+    /// always `arn`: a policy keeps the login or group name it was written
+    /// with, and goes on meaning the same person.
+    #[serde(default)]
+    pub in_policy: Vec<String>,
+}
+
+/// Who may use a bucket: its access list and its policy, as one thing that
+/// is read and saved together.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3BucketAccess {
+    /// Names this state of both. A save gives it back, and is refused when
+    /// somebody changed either in the meantime.
+    pub revision: String,
+    /// `user:<id>` or `key:<api key uid>`; may do everything.
+    pub owner: String,
+    pub owner_name: Option<String>,
+    pub grants: Vec<S3AclGrant>,
+    /// Everybody the list or the policy names.
+    pub names: Vec<S3SubjectName>,
+    /// JSON, for rights in a folder and conditions.
+    pub policy: Option<String>,
+    pub policy_is_public: bool,
+}
+
+/// The rights a new service key gets in one bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyGrant {
+    pub bucket: String,
+    /// Any of `read`, `write`, `admin`.
+    pub actions: Vec<String>,
 }
 
 /// S3 message family (request + response). ciborium encodes variants
@@ -468,10 +910,9 @@ pub enum S3Payload {
         /// lists them); `None` when the instance does not run here.
         #[serde(default)]
         volume_orphans: Option<u64>,
-        /// Nodes that announced themselves as hosts of the instance in the
-        /// last 30 days, as seen by the answering node.
+        /// The hosts of the instance as the answering node knows them.
         #[serde(default)]
-        new_hosts: Vec<S3HostAnnouncement>,
+        hosts: Vec<S3HostInfo>,
         /// Entries on the volume that are no bucket tree (a stray file),
         /// relative to the volume: reported, never removed (review D5).
         #[serde(default)]
@@ -513,12 +954,31 @@ pub enum S3Payload {
     BucketListResponse {
         instance_id: String,
         buckets: Vec<S3BucketInfo>,
+        /// Nodes that did not answer: their buckets are listed as this node
+        /// knows them, without what only they know.
+        #[serde(default)]
+        away: Vec<S3NodeRef>,
     },
     BucketCreateRequest {
         instance_id: String,
         name: String,
         /// Owner: a service key's identity; `None` = the caller.
         owner_access_key_id: Option<String>,
+        /// The host that keeps the bucket's data (S3-8); `None` = the host
+        /// with the most free space. Refused, naming the node, when that
+        /// node is not a host or cannot be reached.
+        #[serde(default)]
+        node_id: Option<String>,
+        /// Keeps previous versions.
+        #[serde(default)]
+        versioning: bool,
+        /// Versions can be kept from deletion; turns versions on.
+        #[serde(default)]
+        object_lock: bool,
+        /// Needs `object_lock`. COMPLIANCE is refused: a new bucket is not
+        /// marked as an archive yet.
+        #[serde(default)]
+        default_retention: Option<S3DefaultRetention>,
     },
     BucketCreateResponse {
         instance_id: String,
@@ -540,9 +1000,13 @@ pub enum S3Payload {
         instance_id: String,
         keys: Vec<S3KeyInfo>,
     },
+    /// `grants`: the rights of a service key, saved together with it: all of
+    /// them and the key, or nothing. Other keys have their person's rights.
     KeyCreateRequest {
         instance_id: String,
         spec: S3KeySpec,
+        #[serde(default)]
+        grants: Vec<S3KeyGrant>,
     },
     KeyCreateResponse {
         instance_id: String,
@@ -560,6 +1024,11 @@ pub enum S3Payload {
         overlap_secs: u32,
         #[serde(default)]
         revoke_sessions: bool,
+        /// The end of the new key: `None` = that of the old one, `Some(0)` =
+        /// none. A project key never outlives its person's part in the
+        /// project: a later end is refused, no end means that one.
+        #[serde(default)]
+        new_expires_at_ms: Option<i64>,
     },
     KeyRotateResponse {
         instance_id: String,
@@ -632,7 +1101,9 @@ pub enum S3Payload {
     BucketQuotaSetRequest {
         instance_id: String,
         bucket: String,
-        limits: S3QuotaLimits,
+        /// `None` keeps the limits the bucket has.
+        #[serde(default)]
+        limits: Option<S3QuotaLimits>,
         /// `None` keeps the bucket's project, `""` clears it.
         project_id: Option<String>,
     },
@@ -763,6 +1234,10 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         policy: Option<String>,
+        /// The repair of a policy that does not read: refused with
+        /// `policy_readable`, and nothing changed, when it does.
+        #[serde(default)]
+        only_if_unreadable: bool,
     },
     BucketPolicySetResponse {
         instance_id: String,
@@ -967,10 +1442,482 @@ pub enum S3Payload {
     RemovedInstanceKeysPurgeResponse {
         instance_id: String,
         purged: u64,
-        /// The purge is recorded and sent to every node, which then deletes
-        /// its copies of these keys too (audit S3-6-3 N29).
+        /// The node whose copies were deleted. The other hosts are told and
+        /// delete theirs after a grace period (audits S3-6-3 N29, S3-6-4
+        /// N36).
         #[serde(default)]
         node_id: String,
+    },
+
+    // ---- S3-8 cluster ----
+    /// The hosts of the instance (`s3.admin`).
+    HostListRequest {
+        instance_id: String,
+    },
+    HostListResponse {
+        instance_id: String,
+        hosts: Vec<S3HostInfo>,
+    },
+    /// Keeps the keys of a removed instance on the answering node although
+    /// another host purged its own (`S3RemovedInstanceKeys::pending_purge`).
+    /// Same rights as the purge.
+    RemovedInstanceKeysPurgeStopRequest {
+        instance_id: String,
+    },
+    RemovedInstanceKeysPurgeStopResponse {
+        instance_id: String,
+    },
+    /// Removes a host that is gone for good: its settings for the instance are
+    /// deleted everywhere, its buckets stay registered. Needs `s3.admin` and
+    /// organization admin; `confirm` must repeat the node id. Refused while
+    /// the node is connected.
+    HostRemoveRequest {
+        instance_id: String,
+        node_id: String,
+        confirm: String,
+    },
+    HostRemoveResponse {
+        instance_id: String,
+        node_id: String,
+        /// Buckets that stay registered on the removed node, unreachable
+        /// until its volume is brought to another host.
+        buckets: Vec<String>,
+    },
+
+    // ---- files (S3-7) ----
+    // A request on a file is the S3 request of the person who makes it,
+    // served by the node that keeps the bucket: the same policies, locks,
+    // quotas, events and access log.
+    /// One page of a folder. `view`: `current` (what is there), `latest`
+    /// (deleted files too). `prefix` ends with `/` for a folder; more text
+    /// after it finds the names that begin with it.
+    ObjectListRequest {
+        instance_id: String,
+        bucket: String,
+        prefix: String,
+        view: String,
+        cursor: Option<String>,
+        /// 1-1000.
+        limit: u32,
+    },
+    ObjectListResponse {
+        instance_id: String,
+        bucket: String,
+        /// Full prefixes, each ending with `/`.
+        folders: Vec<String>,
+        objects: Vec<S3ObjectEntry>,
+        next_cursor: Option<String>,
+    },
+    /// The versions of one file, newest first, deletions included.
+    ObjectVersionListRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        cursor: Option<String>,
+        /// 1-1000.
+        limit: u32,
+    },
+    ObjectVersionListResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        versions: Vec<S3ObjectEntry>,
+        next_cursor: Option<String>,
+    },
+    /// One version, or the current one.
+    ObjectHeadRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+    },
+    ObjectHeadResponse {
+        instance_id: String,
+        bucket: String,
+        object: S3ObjectDetail,
+    },
+    /// Links the browser (or whoever gets one) uses without signing in.
+    /// `operation`: `download`, `upload`, `upload_start`, `upload_part` (one
+    /// link per number in `part_numbers`), `upload_complete`,
+    /// `upload_abort`. A link ends with the rights of the person who made
+    /// it: they are checked when it is used.
+    ObjectPresignRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        operation: String,
+        /// `download`: an older version.
+        version_id: Option<String>,
+        upload_id: Option<String>,
+        part_numbers: Vec<u32>,
+        /// `upload`, `upload_start`: the type of the file.
+        content_type: Option<String>,
+        /// `download`: save under this name instead of showing the file.
+        download_name: Option<String>,
+        /// At most 7 days (604800).
+        ttl_secs: u32,
+        /// Origin of the console page that will use the link from its own
+        /// script; `None` for a link a person gives to somebody. A link
+        /// without it, or valid for more than an hour, is in the audit log.
+        origin: Option<String>,
+        /// `upload`, `upload_complete`: the link writes the file only while
+        /// there is none of this name. The store answers 412 otherwise.
+        #[serde(default)]
+        only_new: bool,
+        /// `upload`, `upload_complete`: the link replaces only the file with
+        /// this ETag (412, or 404 when there is none any more).
+        #[serde(default)]
+        expected_etag: Option<String>,
+    },
+    ObjectPresignResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        links: Vec<S3Link>,
+        expires_at_ms: i64,
+    },
+    /// Deletes up to 1000 files. In a bucket that keeps versions each can be
+    /// brought back; in any other the deletion is for good and needs
+    /// `permanent`.
+    ObjectDeleteRequest {
+        instance_id: String,
+        bucket: String,
+        keys: Vec<String>,
+        permanent: bool,
+        /// The files the person saw, for any of the keys. One whose current
+        /// file is another by now stays: `object_changed`.
+        #[serde(default)]
+        expected: Vec<S3ExpectedFile>,
+    },
+    ObjectDeleteResponse {
+        instance_id: String,
+        bucket: String,
+        results: Vec<S3DeleteResult>,
+    },
+    /// Brings back a deleted file (`version_id` `None`), or makes an older
+    /// version the current one as a copy.
+    ObjectRestoreRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+    },
+    ObjectRestoreResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        /// The current version now; `None` while `done` is `false`.
+        version_id: Option<String>,
+        /// `false` = a large file is still being copied; it goes on without
+        /// the console.
+        done: bool,
+    },
+    /// Deletes versions of one file for good: those named, or all of them
+    /// when none is. `confirm` must repeat the file name (the part of the key
+    /// after the last `/`); a `dry_run` needs none and only counts.
+    /// `bypass_governance`: also versions under a GOVERNANCE retention, for
+    /// whoever may bypass it. `plan` is the one a `dry_run` answered with:
+    /// refused with `plan_changed`, and nothing removed, when the versions it
+    /// counted are not the ones there any more.
+    ObjectPurgeRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_ids: Vec<String>,
+        bypass_governance: bool,
+        dry_run: bool,
+        confirm: String,
+        #[serde(default)]
+        plan: Option<String>,
+    },
+    ObjectPurgeResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        /// Versions with contents removed (or that would be).
+        removed: u64,
+        /// Deletions (delete markers) removed. The one that hides the file
+        /// stays, and is not counted, while a version of it stays.
+        #[serde(default)]
+        markers: u64,
+        bytes: u64,
+        /// What was to be removed and stays, at most 1000 of them by name.
+        kept: Vec<S3KeptVersion>,
+        kept_total: u64,
+        dry_run: bool,
+        /// `false` = there is much to remove; it goes on without the console
+        /// and the numbers are those of this moment.
+        done: bool,
+        /// Of a `dry_run`: the versions it counted, for the confirmation.
+        #[serde(default)]
+        plan: Option<String>,
+        /// What to ask about by `ObjectPurgeStatusRequest` while `done` is
+        /// `false`.
+        #[serde(default)]
+        work: Option<String>,
+    },
+    /// How a purge that goes on without the console is getting on; answered
+    /// with `ObjectPurgeResponse`, for an hour after its end. `work_unknown`
+    /// = the node does not know of it (any more): look at the file itself.
+    ObjectPurgeStatusRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        work: String,
+    },
+    /// Sets how long a version is kept; `mode` and `until_ms` `None` lifts the
+    /// retention. Shortening, lifting or changing the mode of one in force
+    /// needs the right to bypass it and `confirm` with the file name.
+    ObjectRetentionSetRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+        /// `GOVERNANCE` | `COMPLIANCE`.
+        mode: Option<String>,
+        until_ms: Option<i64>,
+        confirm: Option<String>,
+    },
+    ObjectRetentionSetResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: String,
+        protection: S3Protection,
+    },
+    /// Places a legal hold, or removes it with `confirm` repeating the file
+    /// name.
+    ObjectLegalHoldSetRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+        on: bool,
+        confirm: Option<String>,
+    },
+    ObjectLegalHoldSetResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: String,
+        protection: S3Protection,
+    },
+    /// Replaces the tags of a version (at most 10).
+    ObjectTagsSetRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+        tags: Vec<S3Pair>,
+        /// Refused with `object_changed` when the version meant has another
+        /// ETag.
+        #[serde(default)]
+        expected_etag: Option<String>,
+    },
+    ObjectTagsSetResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        tags: Vec<S3Pair>,
+    },
+
+    // ---- rights and connection (S3-7) ----
+    /// What somebody may do in a bucket: `subject_type` `me`, or `user` /
+    /// `key` with `subject_id`. Anybody may ask about themselves and their
+    /// own keys, the bucket's administrators about everybody.
+    BucketRightsRequest {
+        instance_id: String,
+        bucket: String,
+        subject_type: String,
+        subject_id: String,
+    },
+    BucketRightsResponse {
+        instance_id: String,
+        bucket: String,
+        subject_name: String,
+        /// `false` = the account or the key does not work now; the rights are
+        /// those it has when it does.
+        usable: bool,
+        rights: Vec<S3Right>,
+    },
+    /// The buckets the caller may use: their own and those shared with them
+    /// by the access list, a group or a policy.
+    SharedBucketListRequest {
+        instance_id: String,
+    },
+    SharedBucketListResponse {
+        instance_id: String,
+        buckets: Vec<S3SharedBucket>,
+        /// Nodes that keep buckets the caller knows of and did not answer.
+        away: Vec<S3NodeRef>,
+        /// Some other node did not answer: there may be more buckets.
+        incomplete: bool,
+    },
+    /// What keys may do in every bucket. The caller's own keys; with
+    /// `s3.admin` any of the organization. At most 100.
+    KeyRightsRequest {
+        instance_id: String,
+        access_key_ids: Vec<String>,
+    },
+    KeyRightsResponse {
+        instance_id: String,
+        keys: Vec<S3KeyRights>,
+        away: Vec<S3NodeRef>,
+        incomplete: bool,
+    },
+    /// How to connect; nothing only an administrator may see.
+    InstanceOverviewRequest {
+        instance_id: String,
+    },
+    InstanceOverviewResponse {
+        instance_id: String,
+        addresses: Vec<S3Address>,
+        /// Buckets are addressed as `<url>/<bucket>`.
+        path_style: bool,
+    },
+    /// The certificate of a host's S3 port; `node_id` `None` = this node.
+    CertificateGetRequest {
+        instance_id: String,
+        node_id: Option<String>,
+    },
+    CertificateGetResponse {
+        instance_id: String,
+        node_id: String,
+        /// The chain, without the private key.
+        pem: String,
+        /// SHA-256 of the certificate, in hex.
+        sha256: String,
+        not_after_ms: i64,
+        /// No authority stands behind it: clients must be told to trust it.
+        self_signed: bool,
+    },
+
+    // ---- bucket settings (S3-7) ----
+    // Each part is saved by itself; every answer carries all of them.
+    BucketConfigGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketConfigGetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// Keeps previous versions from now on, or stops keeping new ones (those
+    /// there are stay).
+    BucketVersioningSetRequest {
+        instance_id: String,
+        bucket: String,
+        enabled: bool,
+    },
+    BucketVersioningSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The lock that keeps versions from deletion, and the retention new
+    /// files get. The lock needs versions on and is never off again. A
+    /// COMPLIANCE retention is for an archive without personal data only and
+    /// needs `confirm`, the name of the bucket.
+    BucketLockSetRequest {
+        instance_id: String,
+        bucket: String,
+        object_lock: bool,
+        default_retention: Option<S3DefaultRetention>,
+        confirm: Option<String>,
+    },
+    BucketLockSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// All the rules of the automatic cleanup; none = nothing is removed.
+    BucketCleanupSetRequest {
+        instance_id: String,
+        bucket: String,
+        rules: Vec<S3CleanupRule>,
+        /// `cleanup_revision` of the configuration the person changes:
+        /// refused with `cleanup_changed` when it is another one now.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketCleanupSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    BucketCorsSetRequest {
+        instance_id: String,
+        bucket: String,
+        rules: Vec<S3CorsRule>,
+        /// `cors_revision`, as in the cleanup: `cors_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketCorsSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The user's tags of the bucket; TentaFlow's own stay.
+    BucketTagsSetRequest {
+        instance_id: String,
+        bucket: String,
+        tags: Vec<S3Pair>,
+        /// `tags_revision`, as in the cleanup: `tags_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketTagsSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    BucketAccessGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketAccessGetResponse {
+        instance_id: String,
+        bucket: String,
+        access: S3BucketAccess,
+    },
+    /// Saves the access list and the policy as a whole. Refused with
+    /// `access_changed`, and nothing saved, when `revision` is not the
+    /// current one. A changed policy needs `s3.admin`.
+    BucketAccessSetRequest {
+        instance_id: String,
+        bucket: String,
+        revision: String,
+        grants: Vec<S3AclGrant>,
+        policy: Option<String>,
+    },
+    BucketAccessSetResponse {
+        instance_id: String,
+        bucket: String,
+        access: S3BucketAccess,
+    },
+    /// People and groups of the caller's organization whose name or login
+    /// contains `text` (at least 2 characters), for whoever may change who
+    /// uses some bucket.
+    SubjectFindRequest {
+        instance_id: String,
+        text: String,
+    },
+    SubjectFindResponse {
+        instance_id: String,
+        /// At most 20, those that begin with the text first.
+        subjects: Vec<S3SubjectName>,
+        /// There are more of them.
+        more: bool,
+    },
+    /// A request that names a bucket, for the one with this id only: when the
+    /// name belongs to another bucket by now, nothing is done
+    /// (`no_such_bucket`). The node that takes a request passes it on to the
+    /// bucket's home like this. The answer is that of `request`.
+    BoundRequest {
+        bucket_id: String,
+        request: Box<S3Payload>,
     },
 }
 

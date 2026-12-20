@@ -3,8 +3,8 @@
 // Purpose: Replication of fleet-wide secret settings (`hf_token`, `ngc_api_key`,
 //          `api_key_pepper`) between trusted nodes, and of the per-organization
 //          keys of hashed bus fields (`bus::field_hash_key`, TentaBus F4 B7).
-//          S3 access key secrets and S3 instance keys (KEK, STS) go only to
-//          nodes that host their instance.
+//          S3 access key secrets and S3 instance keys (KEK, STS, listing
+//          tokens) go only to nodes that host their instance.
 //          Each secret travels sealed for the one peer that receives it and
 //          never enters the sync ledger, whose operation bodies are stored and
 //          relayed in plaintext.
@@ -274,8 +274,8 @@ fn s3_instance_key_seal_context(instance_id: &str, kind: &str, key_id: &str) -> 
     format!("s3-instance-key-seal|{instance_id}|{kind}|{key_id}").into_bytes()
 }
 
-/// The S3 instance keys (KEKs, STS key) `peer_node_id` may hold: those of
-/// instances the peer hosts, like the key secrets.
+/// The S3 instance keys (KEKs, STS key, listing token key) `peer_node_id` may
+/// hold: those of instances the peer hosts, like the key secrets.
 fn s3_instance_key_entries(
     security: &MeshSecurity,
     peer_node_id: &str,
@@ -328,11 +328,10 @@ fn s3_instance_key_entries(
 
 /// Stores an S3 instance key this node does not hold, takes over the
 /// retirement of one it holds, or replaces a held copy that does not open
-/// here, when this node hosts the instance. The sender must host it too
-/// (audit finding W7: any operator node could otherwise plant a KEK or an
-/// STS key it knows), and a key may not claim to come from the future (it
-/// would become the current one everywhere). Every adoption leaves an audit
-/// row `s3.instance_key.adopt` naming the sender (no key material).
+/// here, when this node hosts the instance. A key may not claim to come from
+/// the future (it would become the current one everywhere). Every adoption
+/// leaves an audit row `s3.instance_key.adopt` naming the sender (no key
+/// material).
 fn adopt_s3_instance_key(
     security: &MeshSecurity,
     sender_node_id: &str,
@@ -343,7 +342,7 @@ fn adopt_s3_instance_key(
     if [&entry.instance_id, &entry.key_id]
         .iter()
         .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
-        || !matches!(entry.kind.as_str(), "kek" | "sts")
+        || !crate::s3::security::KINDS.contains(&entry.kind.as_str())
     {
         return Ok(false);
     }
@@ -351,12 +350,7 @@ fn adopt_s3_instance_key(
         return Ok(false);
     }
     let local = crate::s3::local_node_id();
-    let hosts = s3::s3_instance_nodes(&security.db, &entry.instance_id)?;
-    if !hosts.contains(&local) {
-        return Ok(false);
-    }
-    if !hosts.contains(sender_node_id) {
-        warn!(peer = %sender_node_id, instance = %entry.instance_id, key = %entry.key_id, "shared secrets: s3 instance key from a node that does not host the instance, refused");
+    if !s3::s3_instance_nodes(&security.db, &entry.instance_id)?.contains(&local) {
         return Ok(false);
     }
     if entry.created_at_ms > now_ms + MAX_VERSION_LEAD_MS
@@ -778,30 +772,37 @@ pub fn ingest(
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 key secret: {e}"),
         }
     }
+    let mut with_new_keys = std::collections::BTreeSet::new();
     for entry in payload.s3_instance_keys {
+        let instance_id = entry.instance_id.clone();
         match adopt_s3_instance_key(security, sender_node_id, entry, now_ms) {
-            Ok(true) => adopted += 1,
+            Ok(true) => {
+                adopted += 1;
+                with_new_keys.insert(instance_id);
+            }
             Ok(false) => {}
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 instance key: {e}"),
         }
     }
-    // A purge an administrator made on another node deletes this node's
-    // copies of those keys too, with an audit entry naming the sender; an
-    // installed instance and keys this node does not hold are left alone
-    // (audit S3-6-3 N29).
+    // A new host waits for these keys.
+    for instance_id in with_new_keys {
+        crate::s3::hosts_changed(&security.db, &instance_id);
+    }
+    // A purge an administrator made on another node takes this node's copies
+    // of those keys too, but not at once (audits S3-6-3 N29, S3-6-4 N36).
     let local = crate::s3::local_node_id();
     for instance_id in payload.s3_purged_instances.into_iter().take(MAX_S3_PURGES) {
         if instance_id.is_empty() || instance_id.len() > MAX_ORG_ID_BYTES {
             continue;
         }
-        match repository::s3::s3_removed_instance_purge_from_peer(
+        match repository::s3::s3_key_purge_from_peer(
             &security.db,
             &instance_id,
             sender_node_id,
-            Some(&local),
+            &local,
+            now_ms,
         ) {
-            Ok(0) => {}
-            Ok(_) => adopted += 1,
+            Ok(_) => {}
             Err(e) => warn!(peer = %sender_node_id, instance = %instance_id, "shared secrets: s3 purge: {e}"),
         }
     }
@@ -1102,12 +1103,12 @@ mod tests {
             .collect()
     }
 
-    /// The sender of an S3 instance key must host the instance; a key dated
-    /// in the future is refused; an adopted key leaves an audit row naming
-    /// the sender; a held copy that does not open here is replaced by the
-    /// peer's copy on the next round.
+    /// Only a host of the instance takes its keys; a key dated in the future
+    /// is refused; an adopted key leaves an audit row naming the sender; a
+    /// held copy that does not open here is replaced by the peer's copy on
+    /// the next round.
     #[test]
-    fn s3_instance_keys_come_only_from_hosting_nodes_and_heal_unopenable_copies() {
+    fn s3_instance_keys_go_only_to_hosting_nodes_and_heal_unopenable_copies() {
         // "This node hosts the instance" reads the process-wide node id,
         // which fixtures elsewhere in this binary set (only under this
         // lock): held so the id cannot change halfway through.
@@ -1133,9 +1134,9 @@ mod tests {
         };
         assert_eq!(payload().s3_instance_keys.len(), 1);
 
-        // The receiver hosts the instance, the sender does not (as far as the
-        // receiver knows): refused, nothing stored, nothing audited.
-        s3_hosts(&receiver, &[&here]);
+        // The receiver does not host the instance (as far as it knows):
+        // nothing stored, nothing audited.
+        s3_hosts(&receiver, &[&origin_id]);
         assert_eq!(
             ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
             0
@@ -1143,14 +1144,14 @@ mod tests {
         assert!(s3_keys(&receiver).is_empty());
         assert!(adopt_audits(&receiver).is_empty());
 
-        // A key from a year ahead is refused even from a host.
+        // A key from a year ahead is refused.
         s3_hosts(&receiver, &[&here, &origin_id]);
         let mut ahead = payload();
         ahead.s3_instance_keys[0].created_at_ms = now_ms() + 365 * 86_400_000;
         assert_eq!(ingest(&receiver, &origin_id, ahead, now_ms()).unwrap(), 0);
         assert!(s3_keys(&receiver).is_empty());
 
-        // From a host, dated now: adopted and audited with the sender.
+        // Dated now: adopted and audited with the sender.
         assert_eq!(
             ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
             1
@@ -1211,6 +1212,53 @@ mod tests {
             .any(|a| a.contains("replaced")));
     }
 
+    /// The first host makes the keys of the instance when another one joins,
+    /// the new one makes none, and a host removed from the mesh is sent
+    /// nothing more.
+    #[test]
+    fn the_first_host_makes_the_keys_and_a_node_removed_from_the_mesh_gets_none() {
+        use crate::s3::security::{ensure_first_keys, KINDS};
+        let _home = crate::addon::fs_sandbox::test_home_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let here = crate::s3::local_node_id();
+        let (origin, joiner) = (node(), node());
+        let (origin_id, joiner_id) = (
+            origin.ed25519_public_key_hex(),
+            joiner.ed25519_public_key_hex(),
+        );
+        trust(&origin, &joiner, true);
+        trust(&joiner, &origin, true);
+        let keys = |n: &MeshSecurity| {
+            ensure_first_keys(&n.db, n.settings_cipher(), S3_INSTANCE).unwrap();
+            s3_keys(n).len()
+        };
+        // Hosts that began at one time are ordered by their ids, which are
+        // random here.
+        let later_host = |n: &MeshSecurity, host: &str| {
+            let since = "UPDATE addon_config SET value = '{\"host_since\": 5}' \
+                         WHERE key LIKE '%' || ?1";
+            n.db.write().unwrap().execute(since, [host]).unwrap();
+        };
+        s3_hosts(&joiner, &[&origin_id, &here]);
+        later_host(&joiner, &here);
+        assert_eq!(keys(&joiner), 0, "the first host makes them");
+        s3_hosts(&origin, &[&here]);
+        assert_eq!(keys(&origin), 0, "nobody waits for them yet");
+        s3_hosts(&origin, &[&joiner_id]);
+        later_host(&origin, &joiner_id);
+        assert_eq!(keys(&origin), KINDS.len());
+        let payload = build_for_peer(&origin, &joiner_id).unwrap().expect("payload");
+        ingest(&joiner, &origin_id, payload, now_ms()).unwrap();
+        assert_eq!(s3_keys(&joiner).len(), KINDS.len());
+
+        origin.revoke_trust(&joiner_id, None).unwrap();
+        assert!(!repository::s3::s3_instance_nodes(&origin.db, S3_INSTANCE)
+            .unwrap()
+            .contains(&joiner_id));
+        assert!(s3_instance_key_entries(&origin, &joiner_id).unwrap().is_empty());
+    }
+
     /// A removed instance (its keys stay here, owner decision P13).
     fn s3_removed(n: &MeshSecurity, org: &str) {
         crate::s3::security::create_first(&n.db, n.settings_cipher(), S3_INSTANCE, "kek").unwrap();
@@ -1259,10 +1307,11 @@ mod tests {
         );
     }
 
-    /// Audit S3-6-3 N29: a purge reaches the other nodes: the receiver
-    /// deletes its copies of the keys with an audit entry naming the
-    /// sender, and passes the purge on; an installed instance of that id
-    /// keeps its keys.
+    /// Audits S3-6-3 N29, S3-6-4 N36: a purge reaches the other nodes and
+    /// deletes nothing at once: after the grace period the receiver deletes
+    /// its copies of the keys with an audit entry naming the sender, and
+    /// passes the purge on, unless an administrator stopped it; an installed
+    /// instance of that id keeps its keys.
     #[test]
     fn a_purge_of_removed_instance_keys_reaches_every_node() {
         let _home = crate::addon::fs_sandbox::test_home_lock()
@@ -1288,8 +1337,36 @@ mod tests {
         );
         let payload = build_for_peer(&origin, &receiver_id).unwrap().expect("payload");
         assert_eq!(payload.s3_purged_instances, vec![S3_INSTANCE.to_string()]);
+        let at = now_ms();
+        let grace = repository::s3::KEY_PURGE_GRACE_MS;
+        let pending = || {
+            repository::s3::s3_removed_instance_list(&receiver.db).unwrap()[0]
+                .pending_purge
+                .clone()
+        };
+        let carried_out =
+            |now: i64| repository::s3::s3_key_purges_due(&receiver.db, "here", now).unwrap();
+        // The keys stay for the grace period.
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert_eq!(pending().unwrap().from_node, origin_id);
+        assert!(carried_out(at + grace - 1).is_empty());
+        // Stopped, and the same request again does not start it again.
+        assert!(
+            repository::s3::s3_key_purge_stop(&receiver.db, S3_INSTANCE, scope, "u", "here")
+                .unwrap()
+        );
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert!(carried_out(at + 2 * grace).is_empty());
         assert_eq!(s3_keys(&receiver).len(), 1);
-        assert_eq!(ingest(&receiver, &origin_id, payload.clone(), now_ms()).unwrap(), 1);
+        // Not stopped: carried out when the time is over.
+        receiver
+            .db
+            .write()
+            .unwrap()
+            .execute("DELETE FROM s3_pending_key_purges", [])
+            .unwrap();
+        ingest(&receiver, &origin_id, payload.clone(), at).unwrap();
+        assert_eq!(carried_out(at + grace), [S3_INSTANCE]);
         assert!(s3_keys(&receiver).is_empty());
         assert!(repository::s3::s3_removed_instance_list(&receiver.db)
             .unwrap()

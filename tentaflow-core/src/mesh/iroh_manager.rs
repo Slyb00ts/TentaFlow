@@ -30,7 +30,7 @@ use crate::net::iroh::{
         merge_contact_hints, PairingContactHints, PairingHandler,
     },
     IrohConfig, IrohEndpoint, IrohEndpointError, ALPN_ARTIFACT, ALPN_BASELINE, ALPN_BUS, ALPN_MESH,
-    ALPN_PAIRING,
+    ALPN_PAIRING, ALPN_S3,
 };
 
 /// Typ callbacka do obslugi forward requestow (compat z QuicMeshManager).
@@ -656,8 +656,9 @@ pub struct IrohMeshManager {
     /// means every `ALPN_BUS` accept is closed with `b"bus-disabled"`
     /// rather than silently accepted with nothing to drive it.
     bus_accept_handler: Arc<AsyncRwLock<Option<BusAcceptHandler>>>,
-    /// Weak handles to the `ALPN_BUS` connections this node dialed or accepted,
-    /// per peer. `bus::replication` owns those connections, not this manager,
+    /// Weak handles to the `ALPN_BUS` and `ALPN_S3` connections this node
+    /// dialed or accepted, per peer. `bus::replication` and `s3::cluster` own
+    /// those connections, not this manager,
     /// but a peer that restarts leaves them pointing at an address nobody owns
     /// any more - and iroh keeps such a path active for as long as SOMETHING
     /// holds the connection, which makes every later dial to that peer hang.
@@ -1083,7 +1084,17 @@ impl IrohMeshManager {
         // pins the dead address (see `register_connection`'s move branch). If we
         // only checked in the ALPN_MESH arm, that bus connection would re-arm the
         // block we are trying to clear.
-        if self.drop_peer_if_moved(&remote_hex, &connection) {
+        //
+        // An S3 connection is no such sign while the session is alive: it is
+        // dialed in the middle of the peer's life, and a peer with several
+        // addresses may come from one the session never used. Dropping the
+        // session then would cut every transfer and command in flight.
+        let s3_of_a_live_peer = alpn == ALPN_S3
+            && self
+                .connections
+                .get(&remote_hex)
+                .is_some_and(|active| !active.silent());
+        if !s3_of_a_live_peer && self.drop_peer_if_moved(&remote_hex, &connection) {
             connection.close(0u32.into(), b"peer-moved");
             return Ok(());
         }
@@ -1286,6 +1297,29 @@ impl IrohMeshManager {
                         connection.close(0u32.into(), b"bus-disabled");
                     }
                 }
+            }
+            // The S3 cluster mode: the same gate as the bus. `s3::cluster`
+            // asks again for every stream and closes the connection of a node
+            // removed from the mesh.
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            a if a == ALPN_S3 => {
+                if !self.security.is_trusted(&remote_hex) {
+                    warn!(peer = %remote_hex, "s3: untrusted peer - rejecting");
+                    connection.close(0u32.into(), b"untrusted");
+                    return Ok(());
+                }
+                if let Err(reason) = bus_accept_env_check(&self.security.db, &remote_hex) {
+                    warn!(peer = %remote_hex, reason = %reason, "s3: env mismatch - rejecting");
+                    connection.close(0u32.into(), b"env-mismatch");
+                    return Ok(());
+                }
+                self.check_silent_session(&remote_hex);
+                self.track_bus_connection(&remote_hex, &connection);
+                tokio::spawn(crate::s3::cluster::serve_connection(
+                    connection,
+                    remote_hex,
+                    Arc::clone(&self.security),
+                ));
             }
             other => {
                 warn!(
@@ -2065,6 +2099,47 @@ impl IrohMeshManager {
         Ok(())
     }
 
+    /// Where a trusted peer is dialed: its contact hints, with the relay as
+    /// the fallback.
+    fn trusted_addr(&self, node_id: &str) -> Result<EndpointAddr> {
+        let hints = load_trusted_contact_hints(&self.security.db, node_id)
+            .map_err(|e| anyhow::anyhow!("load hints: {e}"))?
+            .ok_or_else(|| anyhow::anyhow!("no contact hints for {node_id}"))?;
+        let resolved = hints_with_relay_fallback(
+            self.endpoint.inner(),
+            &hints,
+            self.config.relay_url.as_ref().map(|u| u.as_str()),
+        );
+        endpoint_addr_from_hints(&resolved).map_err(|e| anyhow::anyhow!("addr: {e}"))
+    }
+
+    /// Dials `node_id` on `ALPN_S3` for the S3 cluster mode
+    /// (`s3::cluster`), which keeps the connection and bounds the dial. It is
+    /// tracked with the bus connections, so a peer that came back at another
+    /// address or as a new process does not keep the dead path selected.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub async fn connect_s3(&self, node_id: &str) -> Result<Connection> {
+        if !self.security.is_trusted(node_id) {
+            anyhow::bail!("{node_id} is not a trusted peer");
+        }
+        let connection = self
+            .endpoint
+            .connect_with(
+                self.trusted_addr(node_id)?,
+                ALPN_S3,
+                crate::s3::cluster::transport_config(),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("connect ALPN_S3: {e:#}"))?;
+        self.track_bus_connection(node_id, &connection);
+        tokio::spawn(crate::s3::cluster::close_when_removed(
+            connection.clone(),
+            node_id.to_string(),
+            Arc::clone(&self.security),
+        ));
+        Ok(connection)
+    }
+
     /// Upper bound on a single `ALPN_BUS` dial.
     ///
     /// Deliberately no larger than the replication reconnect loop's backoff
@@ -2084,16 +2159,9 @@ impl IrohMeshManager {
     /// EL), which calls this once per (org, topic, partition, follower)
     /// stream it needs to establish.
     pub async fn connect_bus(&self, node_id: &str) -> Result<iroh::endpoint::Connection> {
-        let hints = load_trusted_contact_hints(&self.security.db, node_id)
-            .map_err(|e| anyhow::anyhow!("bus connect: load hints: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("bus connect: brak hintów dla {node_id}"))?;
-        let hints_resolved = hints_with_relay_fallback(
-            self.endpoint.inner(),
-            &hints,
-            self.config.relay_url.as_ref().map(|u| u.as_str()),
-        );
-        let addr = endpoint_addr_from_hints(&hints_resolved)
-            .map_err(|e| anyhow::anyhow!("bus connect: addr: {e}"))?;
+        let addr = self
+            .trusted_addr(node_id)
+            .map_err(|e| anyhow::anyhow!("bus connect: {e}"))?;
         // Bounded on purpose. A replication stream's reconnect loop backs off at
         // most 5s between attempts, so an unbounded dial does not merely delay
         // one attempt - it parks the whole loop, and a follower that came back
@@ -4318,7 +4386,7 @@ fn parse_iroh_node_id_to_pubkey(node_id_hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn build_secret_key_from_security(security: &MeshSecurity) -> Result<iroh::SecretKey> {
+pub(crate) fn build_secret_key_from_security(security: &MeshSecurity) -> Result<iroh::SecretKey> {
     // MeshSecurity trzyma signing_key Ed25519; iroh uzywa wlasnego
     // wrapera. Ed25519 secret key 32B wystarcza do obu.
     // Extract bytes via public API - aktualne MeshSecurity nie eksportuje
@@ -4674,10 +4742,11 @@ mod tie_break_tests {
         assert!(manager.is_connected(&peer_hex).await);
     }
 
-    /// `peer` opens a bus connection to `manager`, which accepts it.
-    async fn bus_connection_from(
+    /// `peer` opens a connection for `alpn` to `manager`, which accepts it.
+    async fn connection_from(
         manager: &Arc<IrohMeshManager>,
         peer: &IrohMeshManager,
+        alpn: &[u8],
     ) -> Connection {
         let target = EndpointAddr::new(manager.endpoint.id()).with_ip_addr(
             manager
@@ -4695,7 +4764,7 @@ mod tie_break_tests {
                 manager.handle_incoming(incoming).await
             })
         };
-        let connection = peer.endpoint.connect(target, ALPN_BUS).await.expect("dial");
+        let connection = peer.endpoint.connect(target, alpn).await.expect("dial");
         accept.await.expect("accept task").expect("handled");
         connection
     }
@@ -4757,7 +4826,29 @@ mod tie_break_tests {
         };
         trust_with_environment(&manager, &peer, other);
 
-        let _connection = bus_connection_from(&manager, &peer).await;
+        let _connection = connection_from(&manager, &peer, ALPN_BUS).await;
         assert!(!bus_connection_announced(&mut events, &peer_hex));
+    }
+
+    /// The session held for the peer runs to another address than its new
+    /// connections come from, as with a peer that has several addresses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_s3_connection_from_another_address_keeps_a_live_session() {
+        let manager = manager_with_bus_handler().await;
+        let (peer, elsewhere) = (make_manager().await, make_manager().await);
+        let peer_hex = hex::encode(peer.endpoint.id().as_bytes());
+        let local = crate::services::environment::get_node_environment(&manager.security.db);
+        trust_with_environment(&manager, &peer, &local.to_string());
+        let (session, _far_end) = single_link(&manager, &elsewhere).await;
+        manager
+            .register_connection(peer_hex.clone(), session, ConnectionDirection::Outgoing)
+            .await
+            .expect("registered");
+
+        let _s3 = connection_from(&manager, &peer, ALPN_S3).await;
+        assert!(manager.is_connected(&peer_hex).await);
+        // On the bus the same arrival means that the peer restarted.
+        let _bus = connection_from(&manager, &peer, ALPN_BUS).await;
+        assert!(!manager.is_connected(&peer_hex).await);
     }
 }

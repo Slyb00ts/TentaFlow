@@ -54,6 +54,85 @@ impl Caller {
     }
 }
 
+tokio::task_local! {
+    static DECIDED: Decided;
+}
+
+/// The buckets this request's rights were decided for, by name, with the id
+/// each had then (`None` = there was none). Between the decision and the
+/// operation a bucket can be deleted and another one made under its name;
+/// the operation must not reach that one.
+#[derive(Clone)]
+pub(crate) struct Decided(Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>>);
+
+impl Decided {
+    /// The record of a new request. `bucket` (name and id) is the one it is
+    /// for already: the node that took the request resolved the name, or the
+    /// host looked the bucket up itself.
+    pub(crate) fn of(bucket: Option<(&str, &str)>) -> Self {
+        let held = bucket.map(|(name, id)| (name.to_string(), Some(id.to_string())));
+        Self(Arc::new(parking_lot::Mutex::new(
+            held.into_iter().collect(),
+        )))
+    }
+
+    /// Runs one request with this record.
+    pub(crate) async fn scope<T>(self, f: impl std::future::Future<Output = T>) -> T {
+        DECIDED.scope(self, f).await
+    }
+
+    /// `f` with the record of the current request, for a task of its own.
+    pub(crate) fn inherit<T>(
+        f: impl std::future::Future<Output = T> + Send,
+    ) -> impl std::future::Future<Output = T> + Send {
+        let held = DECIDED.try_with(Clone::clone).ok();
+        async move {
+            match held {
+                Some(d) => DECIDED.scope(d, f).await,
+                None => f.await,
+            }
+        }
+    }
+
+    /// Records the bucket a decision is for. `false` = an earlier decision
+    /// of this request was for another one.
+    fn record(name: &str, id: Option<&str>) -> bool {
+        DECIDED
+            .try_with(|d| {
+                let mut held = d.0.lock();
+                match held.iter().find(|(n, _)| n == name) {
+                    Some((_, first)) => first.as_deref() == id,
+                    None => {
+                        held.push((name.to_string(), id.map(str::to_string)));
+                        true
+                    }
+                }
+            })
+            .unwrap_or(true)
+    }
+
+    /// Whether this request may use the bucket `id` under `name`: always
+    /// when nothing was decided about the name (the quota of a neighbour,
+    /// the node's own work).
+    pub(crate) fn allows(name: &str, id: &str) -> bool {
+        DECIDED
+            .try_with(|d| {
+                d.0.lock()
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .is_none_or(|(_, held)| held.as_deref() == Some(id))
+            })
+            .unwrap_or(true)
+    }
+}
+
+/// Runs a host's own work on one bucket, the one it looked up before: what
+/// `f` does in the engine under `name` reaches the bucket `id` or fails with
+/// `NoSuchBucket`, never a bucket made under that name since.
+pub async fn on_bucket<T>(name: &str, id: &str, f: impl std::future::Future<Output = T>) -> T {
+    Decided::of(Some((name, id))).scope(f).await
+}
+
 /// One question: may the caller run `operation` on `bucket`/`key`.
 #[derive(Debug, Default)]
 pub struct Question<'a> {
@@ -63,6 +142,9 @@ pub struct Question<'a> {
     pub key: Option<&'a str>,
     /// `prefix` of a listing, for prefix-scoped keys of the platform.
     pub list_prefix: Option<&'a str>,
+    /// The bucket is kept by a node that cannot be asked now. What its policy
+    /// might allow a signed caller is left open; the rest is refused as ever.
+    pub away: bool,
     /// Request facts for policy conditions; the connection and the time are
     /// filled in here.
     pub facts: Facts,
@@ -103,14 +185,17 @@ fn is_lock_operation(operation: &str) -> bool {
 /// `s3.admin` of the bucket's organization) needs no write rights on the
 /// bucket for it.
 pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
-    if q.operation != "PutObjectLegalHold" {
-        return authorize(engine, caller, q).await;
+    match q.operation {
+        "PutObjectLegalHold" => {}
+        "DeleteObjects" => return authorize_batch(engine, caller, q).await,
+        _ => return authorize(engine, caller, q).await,
     }
     let removal = Question {
         operation: "RemoveObjectLegalHold",
         bucket: q.bucket,
         key: q.key,
         list_prefix: q.list_prefix,
+        away: q.away,
         facts: q.facts.clone(),
     };
     match authorize(engine, caller, q).await {
@@ -122,8 +207,100 @@ pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>)
     }
 }
 
+/// DeleteObjects names its files in the body, and a policy speaks of files:
+/// what it says about the bucket says nothing about them. The service asks
+/// about each as DeleteObject, so a person with rights to one folder deletes
+/// there as with single requests. Here the batch is refused only when no file
+/// could pass: the caller's own rights forbid it, or only a policy could
+/// allow it and the bucket has none. An unsigned request must pass for the
+/// whole bucket, before its body is read.
+async fn authorize_batch(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
+    let bucket = q.bucket;
+    let answer = judge(engine, caller, q, None).await?;
+    let by_file = caller.principal.is_some()
+        && match &answer {
+            Answer::Refused(Refusal::SessionPolicy | Refusal::BucketPolicy) => true,
+            Answer::Refused(Refusal::Nothing) => match bucket {
+                Some(b) => engine
+                    .bucket_settings(b)
+                    .await?
+                    .is_some_and(|(_, c)| c.policy.is_some()),
+                None => false,
+            },
+            _ => false,
+        };
+    if by_file {
+        return Ok(());
+    }
+    answer.result()
+}
+
+/// How a question was answered, and by what. The console shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Allowed by the caller's own rights.
+    Own,
+    /// Allowed by the bucket policy.
+    Policy,
+    Refused(Refusal),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The caller's own rights forbid it, with the platform's words.
+    Own(String),
+    SessionPolicy,
+    BucketPolicy,
+    /// Only a policy would allow it, and a policy never grants this.
+    LockByPolicy,
+    /// Nothing allows it.
+    Nothing,
+    Anonymous,
+}
+
+impl Answer {
+    fn result(self) -> Result<()> {
+        let Answer::Refused(why) = self else {
+            return Ok(());
+        };
+        Err(denied(match &why {
+            Refusal::Own(text) => text.as_str(),
+            Refusal::SessionPolicy => "Access denied by the session policy.",
+            Refusal::BucketPolicy => "Access denied by the bucket policy.",
+            Refusal::LockByPolicy => {
+                "A bucket policy cannot grant Object Lock changes or the GOVERNANCE bypass."
+            }
+            Refusal::Nothing => "Access Denied",
+            Refusal::Anonymous => "Anonymous access is not allowed.",
+        }))
+    }
+}
+
+/// The caller's own rights, as the platform sees them.
+type OwnRights<'a> = &'a (dyn Fn(&AuthzRequest<'_>) -> Result<Grant> + Send + Sync);
+
 /// `Ok(())` allows; `Err(Error::AccessDenied)` denies.
 pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
+    judge(engine, caller, q, None).await?.result()
+}
+
+/// What [`authorize`] would answer a caller whose own rights are `own`, and
+/// why, without a request of theirs.
+pub async fn explain(
+    engine: &Engine,
+    caller: &Caller,
+    q: Question<'_>,
+    own: OwnRights<'_>,
+) -> Result<Answer> {
+    judge(engine, caller, q, Some(own)).await
+}
+
+async fn judge(
+    engine: &Engine,
+    caller: &Caller,
+    q: Question<'_>,
+    own: Option<OwnRights<'_>>,
+) -> Result<Answer> {
     let platform = engine.platform();
     let mut facts = q.facts;
     facts.source_ip = caller.conn.ip;
@@ -132,10 +309,15 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     let action = iam_action(q.operation, facts.version_id.is_some());
     let resource = resource_arn(q.bucket, q.key);
 
-    let settings = match q.bucket {
-        Some(b) => engine.bucket_settings(b).await?,
-        None => None,
+    let (bucket_id, settings) = match q.bucket {
+        Some(b) => engine.bucket_settings(b).await?.unzip(),
+        None => (None, None),
     };
+    if let Some(b) = q.bucket.filter(|_| q.operation != "CreateBucket") {
+        if !Decided::record(b, bucket_id.as_deref()) {
+            return Err(Error::NoSuchBucket);
+        }
+    }
     let pab = PublicAccessBlock::effective(
         settings.as_ref().and_then(|c| c.public_access_block),
         platform.security().block_public_access,
@@ -145,15 +327,25 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     let grant = match &caller.principal {
         None => Grant::NeedsPolicy,
         Some(p) => {
-            platform
-                .authorize_grant(&AuthzRequest {
-                    principal: Some(p),
-                    operation: q.operation,
-                    bucket: q.bucket,
-                    key: q.key,
-                    prefix: q.list_prefix,
-                })
-                .await?
+            let req = AuthzRequest {
+                principal: Some(p),
+                operation: q.operation,
+                bucket: q.bucket,
+                key: q.key,
+                prefix: q.list_prefix,
+                bucket_id: bucket_id.as_deref(),
+                source_ip: caller.conn.ip,
+            };
+            let grant = match own {
+                Some(own) => own(&req),
+                None => platform.authorize_grant(&req).await,
+            };
+            match grant {
+                Err(Error::AccessDenied(text)) => {
+                    return Ok(Answer::Refused(Refusal::Own(text)));
+                }
+                other => other?,
+            }
         }
     };
 
@@ -168,7 +360,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             ignore_public_allow: false,
         });
         if d != Decision::Allow {
-            return Err(denied("Access denied by the session policy."));
+            return Ok(Answer::Refused(Refusal::SessionPolicy));
         }
     }
 
@@ -206,7 +398,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             })
         }
     };
-    match decision {
+    Ok(match decision {
         Decision::Deny => {
             // Lockout protection: an instance administrator whose own
             // rights allow the policy operation can always repair a policy
@@ -216,24 +408,24 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             if is_policy_operation(q.operation) && grant == Grant::Allowed {
                 if let Some(p) = &caller.principal {
                     if p.session_key.is_none() && platform.is_policy_admin(p).await {
-                        return Ok(());
+                        return Ok(Answer::Own);
                     }
                 }
             }
-            Err(denied("Access denied by the bucket policy."))
+            Answer::Refused(Refusal::BucketPolicy)
         }
-        Decision::Allow if grant == Grant::NeedsPolicy && is_lock_operation(q.operation) => Err(
-            denied("A bucket policy cannot grant Object Lock changes or the GOVERNANCE bypass."),
-        ),
-        Decision::Allow => Ok(()),
+        Decision::Allow if grant == Grant::NeedsPolicy && is_lock_operation(q.operation) => {
+            Answer::Refused(Refusal::LockByPolicy)
+        }
+        Decision::Allow if grant == Grant::NeedsPolicy => Answer::Policy,
+        Decision::Allow => Answer::Own,
         Decision::NotApplicable => match grant {
-            Grant::Allowed => Ok(()),
-            Grant::NeedsPolicy if caller.principal.is_none() => {
-                Err(denied("Anonymous access is not allowed."))
-            }
-            Grant::NeedsPolicy => Err(denied("Access Denied")),
+            Grant::Allowed => Answer::Own,
+            Grant::NeedsPolicy if caller.principal.is_none() => Answer::Refused(Refusal::Anonymous),
+            Grant::NeedsPolicy if q.away => Answer::Policy,
+            Grant::NeedsPolicy => Answer::Refused(Refusal::Nothing),
         },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -298,11 +490,14 @@ mod tests {
         async fn create_bucket(&self, record: BucketRecord) -> Result<()> {
             self.inner.create_bucket(record).await
         }
-        async fn delete_bucket(&self, name: &str) -> Result<()> {
-            self.inner.delete_bucket(name).await
+        async fn delete_bucket(&self, name: &str, bucket_id: &str) -> Result<()> {
+            self.inner.delete_bucket(name, bucket_id).await
         }
-        fn token_key(&self) -> [u8; 32] {
-            self.inner.token_key()
+        fn node_secret(&self) -> [u8; 32] {
+            self.inner.node_secret()
+        }
+        async fn listing_keys(&self) -> Result<Vec<[u8; 32]>> {
+            self.inner.listing_keys().await
         }
         fn access_admit(&self) -> bool {
             true
@@ -765,6 +960,7 @@ mod tests {
                     bucket: Some("b"),
                     key: *key,
                     list_prefix: None,
+                    away: false,
                     facts: Facts::default(),
                 },
             )
@@ -819,6 +1015,74 @@ mod tests {
         assert!(!ask(caller(None, None, true), "public/1").await);
         engine.close();
     }
+
+    /// A batch of deletions passes to the question about each file whenever a
+    /// policy may speak of some of them, and no further than that: not for a
+    /// caller whose own rights forbid deleting, not without any policy, and
+    /// not for an unsigned request.
+    #[tokio::test]
+    async fn a_batch_of_deletions_is_decided_file_by_file() {
+        const IN_A_FOLDER: &str = r#"{"Version":"2012-10-17","Statement":[
+          {"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::t:user/oth"},
+           "Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/folder/*"},
+          {"Effect":"Allow","Principal":"*","Action":"s3:DeleteObject",
+           "Resource":"arn:aws:s3:::b/open/*"}]}"#;
+        const TO_NOBODY: &str = r#"{"Version":"2012-10-17","Statement":[
+          {"Effect":"Deny","Principal":"*","Action":"s3:DeleteObject",
+           "Resource":["arn:aws:s3:::b","arn:aws:s3:::b/*"]}]}"#;
+        const SESSION_FOLDER: &str = r#"{"Statement":[{"Effect":"Allow",
+          "Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/folder/*"}]}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let inner = StaticPlatform::new(
+            ["own", "oth", "ro"].map(|k| (k.to_string(), format!("{k}-secret"))),
+            Some(dir.path().join("registry.json")),
+        )
+        .unwrap();
+        let platform = Arc::new(TablePlatform {
+            inner,
+            security: parking_lot::RwLock::new(SecuritySettings {
+                block_public_access: false,
+                ..Default::default()
+            }),
+        });
+        let engine =
+            Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+        engine.create_bucket("b", &who("own"), false).await.unwrap();
+        let passes = |who: Option<&'static str>, session: Option<&'static str>| {
+            let (engine, c) = (engine.clone(), caller(who, session, true));
+            async move {
+                let q = Question {
+                    operation: "DeleteObjects",
+                    bucket: Some("b"),
+                    ..Default::default()
+                };
+                match authorize_access(&engine, &c, q).await {
+                    Ok(()) => true,
+                    Err(Error::AccessDenied(_)) => false,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        assert!(passes(Some("own"), None).await);
+        assert!(passes(Some("own"), Some(SESSION_FOLDER)).await);
+        assert!(!passes(Some("oth"), None).await, "no policy, no right");
+        engine
+            .put_bucket_policy("b", Some(IN_A_FOLDER), None)
+            .await
+            .unwrap();
+        assert!(passes(Some("oth"), None).await);
+        assert!(!passes(Some("ro"), None).await, "a key that only reads");
+        assert!(!passes(None, None).await, "an unsigned request");
+        // Also where a policy denies something to everybody.
+        engine
+            .put_bucket_policy("b", Some(TO_NOBODY), None)
+            .await
+            .unwrap();
+        assert!(passes(Some("own"), None).await, "each file is refused");
+        assert!(!passes(None, None).await, "an unsigned request");
+        engine.close();
+    }
+
     /// A tag-conditioned Deny never misses because the tags could not be
     /// read (D1): no object means no tags, unreadable tags refuse.
     #[tokio::test]

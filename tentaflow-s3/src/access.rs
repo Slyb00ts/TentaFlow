@@ -22,6 +22,7 @@ use crate::authz::{self, Caller, ConnInfo, Question};
 use crate::error::Error;
 use crate::platform::{Platform, Principal};
 use crate::policy::{Facts, Kind as PolicyKind, Policy};
+use crate::relay::UploadPlaces;
 use crate::store::Engine;
 use crate::sts;
 
@@ -31,10 +32,14 @@ use crate::sts;
 #[derive(Default)]
 pub struct AccessSlot {
     inner: Mutex<SlotData>,
+    /// The access check was reached: the signature is valid, or there is
+    /// none, and nothing more is read of the body before the rights are known.
+    checked: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default, Clone)]
 pub(crate) struct SlotData {
+    /// Only a key whose signature was verified.
     pub access_key: Option<String>,
     pub owner_id: Option<String>,
     pub operation: Option<String>,
@@ -45,6 +50,47 @@ pub(crate) struct SlotData {
     pub session_name: Option<String>,
     /// AssumeRole: the session key it issued.
     pub session_issued: Option<String>,
+}
+
+/// A request this node does not serve after all, mostly one whose bucket
+/// another node keeps, with no answer from there. It runs here through the
+/// signature check only, with its body left out, and never reaches an
+/// operation ([`PlatformAccess`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unserved {
+    /// The node cannot be reached, or gave no answer.
+    Unavailable,
+    /// Too many requests of this client are in flight there, or the node
+    /// has no room for one more.
+    SlowDown,
+    /// The name belongs to another bucket than the one it was taken for.
+    Replaced,
+}
+
+impl Unserved {
+    pub(crate) fn of(e: &Error) -> Self {
+        match e {
+            Error::WritesPaused | Error::Busy(_) => Self::SlowDown,
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn answer(self) -> s3s::S3Error {
+        match self {
+            Self::Unavailable => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::ServiceUnavailable,
+                "The bucket cannot be reached now; please retry.",
+            ),
+            Self::SlowDown => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::SlowDown,
+                "Too many requests in flight; please retry.",
+            ),
+            Self::Replaced => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::OperationAborted,
+                "The bucket of this name was replaced by another one; please retry.",
+            ),
+        }
+    }
 }
 
 impl AccessSlot {
@@ -73,6 +119,29 @@ impl AccessSlot {
 
     pub(crate) fn snapshot(&self) -> SlotData {
         self.inner.lock().clone()
+    }
+
+    /// The key whose signature was verified; for a session its parent key.
+    pub(crate) fn caller(&self) -> Option<String> {
+        let g = self.inner.lock();
+        g.session_parent.clone().or_else(|| g.access_key.clone())
+    }
+
+    /// The signature of the request was checked; `key` is the one it has.
+    pub(crate) fn set_checked(&self, key: Option<&str>) {
+        self.checked
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(key) = key {
+            self.set_access_key(key.to_string());
+        }
+    }
+
+    /// Ends when the signature was not checked within `limit`.
+    pub(crate) async fn unchecked_for(&self, limit: std::time::Duration) {
+        tokio::time::sleep(limit).await;
+        if self.checked.load(std::sync::atomic::Ordering::Acquire) {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -288,7 +357,43 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
     if streaming || headers.contains_key("x-amz-security-token") {
         return Err(refuse());
     }
-    let signed_query = query_pairs(query).any(|(k, _)| {
+    if is_signed_link(query) {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
+/// Whose share of the uploads from other nodes a request takes (audits N2,
+/// R4): that of the person or service behind the caller's key, which all
+/// of their keys share, or for an unsigned caller that of its address. And
+/// the link it came through, which has a smaller part of its owner's share:
+/// every use of one URL, by anybody, is the same link.
+fn upload_share(
+    principal: Option<&Principal>,
+    ip: Option<std::net::IpAddr>,
+    query: Option<&str>,
+) -> (String, Option<String>) {
+    let Some(p) = principal else {
+        return (ip.map(anonymous_permit_key).unwrap_or_default(), None);
+    };
+    let owner = match p.owner_id.as_str() {
+        "" | crate::platform::ANONYMOUS_OWNER => format!("access:{}", p.access_key),
+        owner => format!("owner:{owner}"),
+    };
+    let link = query_pairs(query)
+        .find(|(k, _)| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "x-amz-signature" | "signature"
+            )
+        })
+        .map(|(_, signature)| format!("link:{signature}"));
+    (owner, link)
+}
+
+/// Does the query sign the request, or try to?
+pub fn is_signed_link(query: Option<&str>) -> bool {
+    query_pairs(query).any(|(k, _)| {
         matches!(
             k.to_ascii_lowercase().as_str(),
             "x-amz-credential"
@@ -298,11 +403,7 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
                 | "awsaccesskeyid"
                 | "signature"
         )
-    });
-    if signed_query {
-        return Err(refuse());
-    }
-    Ok(())
+    })
 }
 
 fn query_pairs(query: Option<&str>) -> impl Iterator<Item = (String, String)> + '_ {
@@ -374,6 +475,7 @@ impl S3Access for PlatformAccess {
         let op = cx.s3_op().name().to_string();
         let slot = cx.extensions_mut().get::<Arc<AccessSlot>>().cloned();
         if let Some(slot) = &slot {
+            slot.set_checked(cx.credentials().map(|c| c.access_key.as_str()));
             let mut d = slot.inner.lock();
             d.operation = Some(op.clone());
             d.bucket = bucket.clone();
@@ -384,6 +486,7 @@ impl S3Access for PlatformAccess {
             .get::<ConnInfo>()
             .copied()
             .unwrap_or_default();
+        let unserved = cx.extensions_mut().get::<Unserved>().copied();
         let query = cx.uri().query().map(str::to_string);
         let facts = request_facts(&op, cx.headers(), query.as_deref());
         let token = security_token(cx.headers(), query.as_deref());
@@ -456,6 +559,7 @@ impl S3Access for PlatformAccess {
             bucket: bucket.as_deref(),
             key: key.as_deref(),
             list_prefix: prefix.as_deref(),
+            away: unserved.is_some(),
             facts,
         };
         match authz::authorize_access(&self.engine, &caller, q).await {
@@ -466,10 +570,21 @@ impl S3Access for PlatformAccess {
                     msg,
                 ))
             }
+            // The bucket whose rights were asked for is gone, or another one
+            // has its name by now.
+            Err(Error::NoSuchBucket) => return Err(s3_error!(NoSuchBucket)),
             Err(e) => {
                 tracing::warn!("s3 authorization failed: {e}");
                 return Err(s3_error!(InternalError));
             }
+        }
+        // Only a caller with a valid signature and a key whose scope allows
+        // this bucket comes here and is told that it cannot be reached
+        // (audits S3-8-1 A-2, S3-8-1-3 W2); anybody else was answered as for
+        // any bucket this node does not have. The body was left out: the
+        // request never gets as far as the operation.
+        if let Some(u) = unserved {
+            return Err(u.answer());
         }
         // Unsigned requests (a public bucket) are limited per client address.
         let permit_key = match (&caller.principal, caller.conn.ip) {
@@ -477,10 +592,19 @@ impl S3Access for PlatformAccess {
             (None, Some(ip)) => Some(anonymous_permit_key(ip)),
             (None, None) => None,
         };
-        if let Some(k) = permit_key {
-            if let Some(permit) = self.key_permit(&k) {
+        if let Some(k) = &permit_key {
+            if let Some(permit) = self.key_permit(k) {
                 cx.extensions_mut().insert(permit?);
             }
+        }
+        // An upload passed on by another node, in the share of its owner.
+        if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {
+            let (owner, link) = upload_share(caller.principal.as_ref(), conn.ip, query.as_deref());
+            let Some(place) = places.enter(&owner, link.as_deref()).await else {
+                tracing::warn!("s3: no place for one more upload from another node");
+                return Err(Unserved::SlowDown.answer());
+            };
+            cx.extensions_mut().insert(place);
         }
         cx.extensions_mut().insert(
             caller
@@ -502,12 +626,10 @@ fn list_prefix(op: &str, query: Option<&str>) -> Option<String> {
     ) {
         return None;
     }
-    let found = query
-        .unwrap_or("")
-        .split('&')
-        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
-        .find(|(k, _)| *k == "prefix")
-        .map(|(_, v)| percent_decode(v));
+    // The name decoded as well, as s3s reads it (audit N3).
+    let found = query_pairs(query)
+        .find(|(k, _)| k == "prefix")
+        .map(|(_, v)| v);
     Some(found.unwrap_or_default())
 }
 
@@ -569,6 +691,42 @@ mod tests {
 
     fn code(r: S3Result<Principal>) -> s3s::S3ErrorCode {
         r.expect_err("session accepted").code().clone()
+    }
+
+    /// Audit R4: the uploads of all the keys of one owner count against one
+    /// share, and those through one link against a part of it as well; an
+    /// unsigned caller has the share of its address.
+    #[test]
+    fn uploads_count_against_the_owner_and_the_link() {
+        let key = |access: &str, owner: &str| Principal {
+            access_key: access.into(),
+            owner_id: owner.into(),
+            ..Principal::anonymous()
+        };
+        let ip = Some("10.0.0.1".parse().unwrap());
+        let (owner, link) = upload_share(Some(&key("AK1", "user:7")), ip, None);
+        assert_eq!(link, None);
+        let other = upload_share(Some(&key("AK2", "user:7")), None, Some("prefix=x"));
+        assert_eq!(
+            other,
+            (owner.clone(), None),
+            "another key of the same person"
+        );
+        assert_ne!(upload_share(Some(&key("AK1", "user:8")), ip, None).0, owner);
+        let v4 = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK1%2Fx&X-Amz-Signature=abc";
+        let by_link = upload_share(Some(&key("AK1", "user:7")), ip, Some(v4));
+        assert_eq!(by_link, (owner.clone(), Some("link:abc".to_string())));
+        let v2 = "AWSAccessKeyId=AK1&Expires=1&Signature=de%2Bf";
+        let by_link = upload_share(Some(&key("AK1", "user:7")), ip, Some(v2));
+        assert_eq!(by_link.1.as_deref(), Some("link:de+f"));
+        assert_eq!(
+            upload_share(None, ip, Some(v4)),
+            ("anon:10.0.0.1".to_string(), None)
+        );
+        assert_eq!(
+            upload_share(Some(&key("AK9", "")), ip, None).0,
+            "access:AK9"
+        );
     }
 
     /// W5: every way a session ends, with the time injected.
@@ -681,5 +839,25 @@ mod tests {
         assert_eq!(k("2001:db8:1:2::1"), k("2001:db8:1:2:ffff:1:2:3"));
         assert_ne!(k("2001:db8:1:2::1"), k("2001:db8:1:3::1"));
         assert_eq!(k("::ffff:192.0.2.7"), "anon:192.0.2.7");
+    }
+
+    /// Audit N3: the prefix of a listing is the one s3s lists, also when its
+    /// name is encoded: `+` is a space, `%2B` a plus. The conditions of a
+    /// policy see the same.
+    #[test]
+    fn the_prefix_of_a_listing_is_read_as_s3s_reads_it() {
+        for (query, prefix) in [
+            ("prefix=a%2Fb+c", "a/b c"),
+            ("pre%66ix=a%2Fb+c", "a/b c"),
+            ("list-type=2&%70refix=x%2By", "x+y"),
+            ("prefixes=x", ""),
+            ("", ""),
+        ] {
+            let listed = list_prefix("ListObjectsV2", Some(query));
+            assert_eq!(listed.as_deref(), Some(prefix), "{query}");
+            let facts = request_facts("ListObjectsV2", &http::HeaderMap::new(), Some(query));
+            assert_eq!(facts.prefix.as_deref().unwrap_or(""), prefix, "{query}");
+        }
+        assert_eq!(list_prefix("GetObject", Some("prefix=a")), None);
     }
 }

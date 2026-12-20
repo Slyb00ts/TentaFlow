@@ -2227,23 +2227,41 @@ fn spawn_quic_event_handler(
                         }
 
                         // Przypadek 2: ktos inny zostal odlaczony - usun TYLKO jego klucz
-                        if sender_trusted
-                            && sec.is_stale_revocation(&revoked_node_id, revoked_at.as_deref())
-                        {
-                            debug!(
-                                "Pominieto TrustRevoked {} od {} - node sparowany ponownie po tej revokacji",
-                                revoked_node_id, node_id
-                            );
-                            continue;
-                        }
-                        if sender_trusted && sec.is_trusted(&revoked_node_id) {
-                            // Durable: a plain unpair would let the next
-                            // TrustedKeysSync from a peer that missed this
-                            // frame re-add the node.
-                            if let Err(e) =
-                                sec.revoke_trust(&revoked_node_id, revoked_at.as_deref())
-                            {
-                                warn!("Blad revoke_trust dla {}: {}", revoked_node_id, e);
+                        if sender_trusted {
+                            // Durable, and also for a node unknown here: a plain
+                            // unpair would let the next TrustedKeysSync from a
+                            // peer that missed this frame re-add the node.
+                            match sec.accept_revocation(&revoked_node_id, revoked_at.as_deref()) {
+                                Ok(Some(stored)) => {
+                                    // The sender may not know every peer of
+                                    // this node.
+                                    let payload = tentaflow_protocol::mesh::TrustRevokedPayload {
+                                        revoked_node_id: revoked_node_id.clone(),
+                                        from_node_id: local_node_id.clone(),
+                                        revoked_at: Some(stored),
+                                    };
+                                    if let Ok(data) = crate::mesh::cbor::encode(&payload) {
+                                        let (qm, sender) = (qm_events.clone(), node_id.clone());
+                                        tokio::spawn(async move {
+                                            qm.broadcast_ufp2_to_trusted(
+                                                tentaflow_protocol::mesh::MESH_MSG_TRUST_REVOKED,
+                                                &data,
+                                                Some(&sender),
+                                            )
+                                            .await;
+                                        });
+                                    }
+                                }
+                                Ok(None) => {
+                                    debug!(
+                                        "Pominieto TrustRevoked {} od {} - znane albo starsze niz parowanie",
+                                        revoked_node_id, node_id
+                                    );
+                                    continue;
+                                }
+                                Err(e) => {
+                                    warn!("Blad revoke_trust dla {}: {}", revoked_node_id, e);
+                                }
                             }
                             crate::services::mesh_keys::sync::forget_peer(&revoked_node_id);
                             // Drop the revoked node's advertised robots so the
@@ -2272,7 +2290,7 @@ fn spawn_quic_event_handler(
                                 None,
                                 Some(&revoked_node_id),
                             );
-                        } else if !sender_trusted && !i_am_revoked {
+                        } else if !i_am_revoked {
                             warn!("Odrzucono TrustRevoked od niezaufanego noda {}", node_id);
                         }
                     }
@@ -4284,6 +4302,19 @@ fn spawn_sync_repair_scheduler(qm: Arc<IrohMeshManager>, mesh_security: Arc<Mesh
                 // idle node that missed ops would never ask for them. Once a minute
                 // every connected peer is asked for each chain it may hold past ours.
                 if ticks % ANTI_ENTROPY_EVERY_TICKS == 0 {
+                    // Keys of removed S3 instances a peer asked to remove go
+                    // after their grace period, with or without peers.
+                    let (db, node) = (mesh_security.db.clone(), qm.node_id());
+                    tokio::task::spawn_blocking(move || {
+                        let now = chrono::Utc::now().timestamp_millis();
+                        match crate::db::repository::s3::s3_key_purges_due(&db, &node, now) {
+                            Ok(done) if !done.is_empty() => {
+                                info!("s3: keys of removed instances purged: {}", done.join(", "))
+                            }
+                            Ok(_) => {}
+                            Err(e) => warn!("s3: due key purges failed: {e:#}"),
+                        }
+                    });
                     let authors = mesh_security.trusted_node_ids_snapshot();
                     for peer_id in qm.connected_peers().await {
                         if mesh_security.is_trusted(&peer_id) {

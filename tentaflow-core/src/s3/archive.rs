@@ -11,7 +11,10 @@
 //       and plan decision P4 keeps COMPLIANCE for archives without them
 //       (owner, 15.12.2026). Before the retention ends a file goes only
 //       through the audited GOVERNANCE bypass, and a legal hold, set through
-//       the ordinary S3 call when an incident needs it, stops even that. The
+//       the ordinary S3 call when an incident needs it, stops even that. In an
+//       instance of several nodes each one archives into a bucket of its
+//       own (`tentaflow-audit-<instance>-<node>` beside the first host's),
+//       so a node that is down keeps no other one from archiving. The
 //       bucket is not marked as a COMPLIANCE archive. It belongs to
 //       `key:tentaflow-system`; people read it through a bucket ACL grant,
 //       and the platform keeps the name reserved for it.
@@ -53,8 +56,26 @@ const ARCHIVE_EVERY: Duration = Duration::from_secs(3600);
 /// within a second; the margin covers a writer that was busy).
 const DAY_SETTLE_MS: i64 = 5 * 60_000;
 
+/// The archive bucket of the instance's first host. Every name that starts
+/// with it is kept for the archives.
 pub fn archive_bucket(instance_id: &str) -> String {
     format!("tentaflow-audit-{instance_id}")
+}
+
+/// The archive bucket `node_id` writes to.
+fn own_archive_bucket(db: &DbPool, instance_id: &str, node_id: &str) -> Result<String> {
+    let first = archive_bucket(instance_id);
+    let mine = match repo::s3_bucket_get(db, instance_id, &first)? {
+        Some(row) => row.home_node == node_id,
+        None => repo::s3_first_host(db, instance_id)?.is_none_or(|first| first == node_id),
+    };
+    Ok(if mine {
+        first
+    } else {
+        // Node ids are hex keys; a bucket name has room for a part.
+        let node: String = node_id.chars().take(16).collect();
+        format!("{first}-{}", node.to_ascii_lowercase())
+    })
 }
 
 /// The batch range is in the name, so a file found on a retry is exactly the
@@ -130,18 +151,10 @@ async fn ensure_bucket(
     node_id: &str,
     archive_days: u32,
 ) -> Result<String> {
-    let name = archive_bucket(instance_id);
+    let name = own_archive_bucket(db, instance_id, node_id)?;
     match engine.head_bucket(&name).await {
         Ok(_) => {}
         Err(tentaflow_s3::Error::NoSuchBucket) => {
-            if let Some(row) = repo::s3_bucket_get(db, instance_id, &name)? {
-                // Cluster mode (S3-8) forwards to the home node; until then
-                // only the node that created the bucket archives into it.
-                bail!(
-                    "archive bucket {name} is homed on node {}, not on {node_id}",
-                    row.home_node
-                );
-            }
             engine
                 .create_bucket(&name, &system_principal(), true)
                 .await
@@ -341,6 +354,7 @@ mod tests {
             session_parent: None,
             session_name: None,
             session_issued: None,
+            forwarded_by: None,
         };
         access_log::append_batch(
             &mut log,

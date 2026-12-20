@@ -73,11 +73,6 @@ export const Router = {
       return false;
     }
 
-    // Zamknij osierocone overlaye (tf-window/tf-modal wizardy dopinane do
-    // <body>, poza #main) - inaczej modal „przecieka" na kolejny widok i blokuje
-    // klikanie. Robimy to per-nawigacja, centralnie, zamiast w każdym module.
-    closeStrayOverlays();
-
     // A screen may hold work that exists nowhere else - the TentaQuant notebook
     // keeps its cells in the view object until a save lands - and `unmount` is
     // told, not asked. `canUnmount` is where a screen ASKS, before anything is
@@ -98,6 +93,13 @@ export const Router = {
       }
       if (!allowed) return false;
     }
+
+    // Zamknij osierocone overlaye (tf-window/tf-modal wizardy dopinane do
+    // <body>, poza #main) - inaczej modal „przecieka" na kolejny widok i blokuje
+    // klikanie. Robimy to per-nawigacja, centralnie, zamiast w każdym module.
+    // Po pytaniu `canUnmount`: odmowa zostawia widok nietknięty, razem z jego
+    // oknem (na przykład z hasłem klucza, którego nie da się pokazać drugi raz).
+    closeStrayOverlays();
 
     // Odpiecie poprzedniego - wspieramy oba style (`unmount` lub `cleanup`),
     // bo niektore widoki drill-down (np. mesh-detail) trzymaja interval'y i

@@ -229,7 +229,8 @@ class Ws:
     def call_raw(self, variant, fields, kind=0x0001):
         self.corr += 1
         self.seq += 1
-        body = cbor_enc({variant: fields})
+        # A variant without fields is its bare name.
+        body = cbor_enc(variant if fields is None else {variant: fields})
         env = {
             "schema_version": self.version, "correlation_id": self.corr, "sequence": self.seq,
             "message_kind": kind, "flags": 0, "routing": "Direct",

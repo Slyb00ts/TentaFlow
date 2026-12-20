@@ -33,7 +33,7 @@ use crate::platform::{AuditEvent, BucketRecord};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use writer::{Job, Op, OpResult};
 
-pub use writer::{ConfigChange, LifecycleTarget, Rewrap};
+pub use writer::{ConfigChange, ConfigCond, LifecycleTarget, Rewrap};
 
 const MAX_READERS: usize = 8;
 
@@ -117,6 +117,41 @@ pub enum WriteCond {
     IfMatchAny,
     /// `If-None-Match: "<etag>"` - unless the current ETag equals this.
     IfNoneMatch(String),
+}
+
+/// Which version a request means, as whoever decided about it saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expects {
+    /// The version with this id and ETag; what is `None` is not compared.
+    File {
+        version_id: Option<String>,
+        etag: Option<String>,
+    },
+    /// The write with this sequence number: a `null` version is replaced by
+    /// another under the same id.
+    Write(i64),
+}
+
+/// One deletion: of the current object (a delete marker under versioning)
+/// or, with a version id, of that version for good.
+#[derive(Debug, Clone, Default)]
+pub struct Deletion {
+    pub key: String,
+    pub version_id: Option<String>,
+    /// Also under GOVERNANCE retention; the caller checked
+    /// `s3:BypassGovernanceRetention`.
+    pub bypass: bool,
+    /// Refused with `PreconditionFailed` when it would delete another one.
+    pub expects: Option<Expects>,
+}
+
+/// Versions of one file, by their sequence numbers.
+#[derive(Debug, Clone)]
+pub struct VersionSet {
+    pub key: String,
+    pub seqs: Vec<i64>,
+    /// The file has no others.
+    pub all: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -448,15 +483,18 @@ pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
 /// The key sealing a database's queued audit entries: an entry whose seal
 /// does not check was not queued by this instance on this node (a copy, a
 /// row written onto the volume) and is delivered as untrusted (audit
-/// S3-6-3 N25).
+/// S3-6-3 N25). Each bucket has its own, so an entry of one bucket moved
+/// into the database of another does not check there (audit S3-6-5 N39).
 #[derive(Clone, Copy)]
 pub struct AuditKey([u8; 32]);
 
 impl AuditKey {
-    /// Derived from the instance's token key, so the token key itself never
-    /// seals anything else.
-    pub fn derive(token_key: &[u8; 32]) -> Self {
-        Self(writer::mac(token_key, b"tentaflow-s3 audit outbox v1"))
+    /// Derived from the node's secret, so the secret itself never seals
+    /// anything.
+    pub fn derive(node_secret: &[u8; 32], bucket_id: &str) -> Self {
+        let mut what = b"tentaflow-s3 audit outbox v2\0".to_vec();
+        what.extend_from_slice(bucket_id.as_bytes());
+        Self(writer::mac(node_secret, &what))
     }
 }
 
@@ -465,8 +503,8 @@ impl AuditKey {
 pub struct PendingAudit {
     pub seq: i64,
     pub event: AuditEvent,
-    /// Its seal checks with this database's key.
-    pub sealed: bool,
+    /// Its seal, when it checks with this database's key.
+    pub seal: Option<String>,
 }
 
 impl MetaDb {
@@ -640,25 +678,29 @@ impl MetaDb {
         }
     }
 
-    /// Deletes `key` (a delete marker under versioning) or, with a version
-    /// id, that version for good if its lock allows.
-    pub async fn delete(
-        &self,
-        key: String,
-        version_id: Option<String>,
-        bypass_governance: bool,
-        origin: Origin,
-    ) -> Result<DeleteResult> {
-        match self
-            .submit(Op::Delete {
-                key,
-                version_id,
-                bypass_governance,
-                origin,
-            })
-            .await?
-        {
+    /// Deletes the object or the version if its lock allows.
+    pub async fn delete(&self, item: Deletion, origin: Origin) -> Result<DeleteResult> {
+        match self.submit(Op::Delete { item, origin }).await? {
             OpResult::Deleted(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// [`Self::delete`] for each of `items`, in one transaction, and only
+    /// while the file still has `versions`.
+    pub async fn delete_many(
+        &self,
+        items: Vec<Deletion>,
+        versions: VersionSet,
+        origin: Origin,
+    ) -> Result<Vec<Result<DeleteResult>>> {
+        let op = Op::DeleteMany {
+            items,
+            versions,
+            origin,
+        };
+        match self.submit(op).await? {
+            OpResult::DeletedMany(r) => Ok(r),
             _ => unreachable!(),
         }
     }
@@ -672,17 +714,27 @@ impl MetaDb {
         }
     }
 
-    pub async fn set_config(&self, change: ConfigChange) -> Result<BucketConfig> {
-        self.set_config_audited(change, None).await
+    pub async fn set_config(
+        &self,
+        change: ConfigChange,
+        cond: Option<ConfigCond>,
+    ) -> Result<BucketConfig> {
+        self.set_config_audited(change, cond, None).await
     }
 
     /// A settings change with its main audit entry in the same transaction.
     pub async fn set_config_audited(
         &self,
         change: ConfigChange,
+        cond: Option<ConfigCond>,
         audit: Option<AuditEvent>,
     ) -> Result<BucketConfig> {
-        match self.submit(Op::SetConfig { change, audit }).await? {
+        let op = Op::SetConfig {
+            change,
+            audit,
+            cond,
+        };
+        match self.submit(op).await? {
             OpResult::Config(c) => Ok(c),
             _ => unreachable!(),
         }
@@ -761,7 +813,7 @@ impl MetaDb {
             let mut out = Vec::new();
             for row in rows {
                 let (seq, time_ms, stored) = row?;
-                let (json, sealed) = writer::unseal(&key, time_ms, &stored);
+                let (json, seal) = writer::unseal(&key, seq, time_ms, &stored);
                 let event =
                     serde_json::from_str::<AuditEvent>(&json).unwrap_or_else(|e| AuditEvent {
                         action: "s3.audit.undecodable".into(),
@@ -771,7 +823,7 @@ impl MetaDb {
                         version_id: None,
                         details: serde_json::json!({ "error": e.to_string(), "entry": json }),
                     });
-                out.push(PendingAudit { seq, event, sealed });
+                out.push(PendingAudit { seq, event, seal });
             }
             Ok(out)
         })
@@ -788,12 +840,14 @@ impl MetaDb {
         key: String,
         version_id: Option<String>,
         tags: Tags,
+        expects: Option<Expects>,
     ) -> Result<String> {
         match self
             .submit(Op::SetTags {
                 key,
                 version_id,
                 tags,
+                expects,
             })
             .await?
         {
@@ -1080,6 +1134,55 @@ pub(crate) fn load_public_access_block(c: &Connection) -> Result<Option<PublicAc
     .transpose()
 }
 
+const UNREADABLE: &str = "bucket configuration unreadable: ";
+
+/// The part of the bucket's settings that does not read, when that is what
+/// the error says.
+pub fn unreadable_part(e: &Error) -> Option<&str> {
+    match e {
+        Error::Internal(m) => m.strip_prefix(UNREADABLE),
+        _ => None,
+    }
+}
+
+fn unreadable(what: &str) -> Error {
+    tracing::error!("s3: bucket configuration unreadable ({what})");
+    Error::Internal(format!("{UNREADABLE}{what}"))
+}
+
+/// One name for what a part of the settings says now; another one after any
+/// change of it.
+pub fn revision<T: Serialize>(part: &Option<T>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = serde_json::to_vec(part).expect("bucket settings are plain data");
+    hex::encode(&Sha256::digest(&text)[..16])
+}
+
+/// The bucket's policy alone, whatever the other settings are.
+pub(crate) fn load_policy(c: &Connection) -> Result<Option<StoredPolicy>> {
+    let (policy, principals) = c.query_row(
+        "SELECT policy, policy_principals FROM bucket_config WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    policy_from(policy, principals)
+}
+
+/// A stored policy that no longer parses must not turn into "no policy" (its
+/// Deny would be lost).
+fn policy_from(policy: Option<String>, principals: Option<String>) -> Result<Option<StoredPolicy>> {
+    let Some(p) = policy else {
+        return Ok(None);
+    };
+    let bindings = match &principals {
+        None => Default::default(),
+        Some(j) => serde_json::from_str(j).map_err(|_| unreadable("policy_principals"))?,
+    };
+    StoredPolicy::bound(&p, PolicyKind::StoredBucket, bindings)
+        .map(Some)
+        .map_err(|_| unreadable("policy"))
+}
+
 pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     type Row = (
         String,
@@ -1118,10 +1221,6 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
             ))
         },
     )?;
-    let unreadable = |what: &str| {
-        tracing::error!("s3: bucket configuration unreadable ({what})");
-        Error::Internal(format!("bucket configuration unreadable: {what}"))
-    };
     let versioning = Versioning::parse(&v).ok_or_else(|| unreadable("versioning"))?;
     let object_lock = match lock {
         0 => false,
@@ -1148,21 +1247,11 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let events = events
         .map(|j| serde_json::from_str::<EventsConfig>(&j).map_err(|_| unreadable("events")))
         .transpose()?;
-    // Security settings fail closed like the rest: a policy that no longer
-    // parses must not turn into "no policy" (its Deny would be lost).
+    // Security settings fail closed like the rest.
     let encryption = encryption
         .map(|e| BucketEncryption::parse(&e).ok_or_else(|| unreadable("encryption")))
         .transpose()?;
-    let policy = policy
-        .map(|p| {
-            let bindings = match &principals {
-                None => Default::default(),
-                Some(j) => serde_json::from_str(j).map_err(|_| unreadable("policy_principals"))?,
-            };
-            StoredPolicy::bound(&p, PolicyKind::StoredBucket, bindings)
-                .map_err(|_| unreadable("policy"))
-        })
-        .transpose()?;
+    let policy = policy_from(policy, principals)?;
     let public_access_block = pab
         .map(|j| {
             serde_json::from_str::<PublicAccessBlock>(&j)

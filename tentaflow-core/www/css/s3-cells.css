@@ -1,0 +1,43 @@
+/* =============================================================================
+ * File: css/s3-cells.css
+ * Description: "Magazyn danych" styles for what a tf-table draws inside its
+ * shadow root, where s3.css does not reach. Linked with data-shadow-scope
+ * (js/components/shared-styles.js), so it never joins the document cascade.
+ * ========================================================================== */
+
+.icon { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
+
+/* The whole row opens what its name links to, so it answers the pointer. */
+.tf-table tbody tr:has(a) { cursor: pointer; }
+.tf-table tbody tr:has(a):hover a { color: var(--tf-accent-2); }
+.s3p-cell a, .s3p-cell b, .s3p-file a { font-size: 13px; font-weight: 600; color: var(--tf-text); text-decoration: none; overflow-wrap: anywhere; min-width: 0; }
+.s3p-cell a:focus-visible, .s3p-file a:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset: 2px; border-radius: 2px; }
+.s3p-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.s3p-cell span { font-size: 12px; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.s3p-go { display: flex; justify-content: flex-end; color: var(--tf-text-3); }
+.s3p-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* A name may have a thousand characters; the whole of it stands on the file's page. */
+.s3p-file a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.s3p-file > .icon { width: 17px; height: 17px; flex-shrink: 0; color: var(--tf-text-3); }
+.s3p-file > .icon.is-dir { color: var(--tf-accent-2); }
+.s3p-file .s3p-lock { display: inline-flex; color: var(--tf-text-3); }
+.s3p-file .s3p-lock .icon { width: 13px; height: 13px; }
+.s3p-file.is-gone a { color: var(--tf-text-3); text-decoration: line-through; }
+.s3p-room-cell { display: flex; flex-direction: column; gap: 6px; max-width: 230px; font-size: 12px; }
+
+/* A phone: one compact row instead of a card of labelled fields. The name with its state
+   stands first, the rest in one line under it; a label stays only where the value alone
+   says nothing. */
+@media (max-width: 720px) {
+  .tf-table tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; padding: 13px 14px; }
+  .tf-table tbody td { display: block; width: auto; padding: 0; order: 3; font-size: 12px; color: var(--tf-text-2); }
+  .tf-table tbody td:empty, .tf-table tbody td:has(.s3p-go) { display: none; }
+  .tf-table tbody tr::after { content: ''; order: 2; flex: 0 0 100%; height: 0; margin-top: -7px; }
+  .tf-table tbody td:has(.s3p-cell) { order: 1; flex: 1 1 0; min-width: 0; }
+  .tf-table tbody td:has(.s3p-file) { order: 1; flex: 1 1 100%; }
+  .tf-table tbody td:has(tf-chip) { order: 2; }
+  .tf-table tbody td:has(.s3p-room-cell) { flex: 1 1 100%; }
+  .tf-table tbody td[data-label]::before { display: none; }
+  .s3p-date::before { content: attr(data-before); }
+  .s3p-room-cell { max-width: none; width: 100%; }
+}

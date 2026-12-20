@@ -1502,12 +1502,13 @@ impl SyncRuntime {
         crate::sync::core_capture::clear_core_capture_journal(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
 
-        // Re-emit the CURRENT state of every core table as fresh INSERT captures.
+        // Re-emit the CURRENT state of every core table as INSERT captures.
         // `reseed_core_state_from_current_rows` writes the snapshot into the
-        // (now empty) capture journal with one freshly-minted, monotonic HLC per
-        // row; draining records them under the just-bumped epoch. Because the
-        // outbox was wiped by `reset_core_partitions`, this is repeatable: a
-        // crash-and-retry re-emits the same snapshot into an empty outbox.
+        // (now empty) capture journal, each row at the time of its last real
+        // change (a fresh one where that is not known); draining records them
+        // under the just-bumped epoch. Because the outbox was wiped by
+        // `reset_core_partitions`, this is repeatable: a crash-and-retry
+        // re-emits the same snapshot into an empty outbox.
         let emitted = repository::reseed_core_state_from_current_rows(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         crate::sync::core_capture::drain_pending_core_captures_with(

@@ -160,6 +160,8 @@ impl S3Route for AssumeRoleRoute {
         use http::StatusCode as S;
         if let Some(slot) = req.extensions.get::<Arc<AccessSlot>>() {
             slot.set_target("AssumeRole", None);
+            let key = req.credentials.as_ref().map(|c| c.access_key.as_str());
+            slot.set_checked(key);
         }
         // The answer carries a secret: never over plain HTTP, like SSE-C.
         let secure = req
@@ -213,9 +215,6 @@ impl S3Route for AssumeRoleRoute {
                 ));
             }
         };
-        if let Some(slot) = req.extensions.get::<Arc<AccessSlot>>() {
-            slot.set_access_key(cred.access_key.clone());
-        }
         let body: Bytes = match req
             .input
             .store_all_limited(ASSUME_ROLE_MAX_BODY as usize)

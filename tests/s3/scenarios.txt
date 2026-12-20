@@ -1,4 +1,4 @@
-# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5., restore.).
+# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5., restore., cluster.).
 # A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
 # a listed id without a RESULT line is a FAIL (did not run).
 # `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
@@ -111,3 +111,20 @@ restore.read                 ONLY tentaflow every version reads back with the sa
 restore.locks                ONLY tentaflow legal hold and retention as before, locked versions refuse deletion
 restore.upload               ONLY tentaflow an upload started before the copy completes on the restored node
 restore.sweeper              ONLY tentaflow only the exact paths listed before the start went (parts of the completed upload, the delete mark); no data file, database or open upload part
+
+# ---- One instance on three nodes (S3_SERVER=tentaflow S3_STAGES=cluster; plan section 9.3, S3-8)
+cluster.joining              ONLY tentaflow a paired node becomes a host by its settings alone and starts with the keys of the first host
+cluster.placement            ONLY tentaflow a bucket goes to the chosen node or the one with room; a node that is no host is named in the refusal
+cluster.forwarding           ONLY tentaflow objects through a node that does not keep the bucket, byte for byte
+cluster.rights-on-home       ONLY tentaflow rights, locks, quota, access log and audit apply on the home node, with the caller's address
+cluster.console              ONLY tentaflow the console's messages about a bucket of another node, its audit, and a key made on one node used on another
+cluster.broken-client        ONLY tentaflow a client gone in the middle of a forwarded upload leaves nothing visible
+cluster.entry-killed         ONLY tentaflow the entry node killed in the middle of an upload and a download
+cluster.home-killed          ONLY tentaflow the home node killed in the middle of an upload and a download
+cluster.names                ONLY tentaflow one bucket name made on two nodes at once, and while they cannot see each other
+cluster.name-given-back      ONLY tentaflow a bucket name one host refuses is free on the others at once
+cluster.stalled              ONLY tentaflow a client that reads none of its 64 downloads holds up nobody else and loses them
+cluster.crowd                ONLY tentaflow more unread downloads of several clients than the line carries hold up nobody else
+cluster.unpaired             ONLY tentaflow a node that was never paired gets no answer, key or secret, whatever its database says
+cluster.mesh-removal         ONLY tentaflow a host removed from the mesh in the middle of work loses its open connections and gets no new secret
+cluster.removal              ONLY tentaflow a host that is gone for good is removed with its settings, its buckets are named

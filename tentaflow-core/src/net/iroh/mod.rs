@@ -46,3 +46,10 @@ pub const ALPN_ARTIFACT: &[u8] = b"tentaflow-artifact/v1";
 /// i koniec, tu strumień trwa cały czas trwania roli leader/follower danej
 /// partycji i musi przetrwać wiele batchy bez ponownego handshake'u.
 pub const ALPN_BUS: &[u8] = b"tentaflow-bus/v1";
+
+/// ALPN of the S3 cluster mode (`s3::cluster`, stage S3-8): one bidi stream
+/// per S3 request that a node passes to the bucket's home node, the HTTP
+/// request and response heads as CBOR and both bodies raw. Its own ALPN, so
+/// object data never shares a connection with the mesh's commands, and so
+/// its connections carry their own windows, stream limit and idle timeout.
+pub const ALPN_S3: &[u8] = b"tentaflow-s3/v1";

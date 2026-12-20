@@ -1,7 +1,7 @@
 //! s3s `S3` implementation on top of [`Engine`]. All s3s DTO handling lives
 //! here and in `convert.rs`; the engine never sees s3s types.
 
-mod convert;
+pub(crate) mod convert;
 mod rules;
 
 use std::sync::Arc;
@@ -10,7 +10,9 @@ use s3s::dto::*;
 use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
 use crate::authz::{self, Caller, Question};
-use crate::platform::Principal;
+use crate::forward::Placement;
+use crate::local::Expected;
+use crate::platform::{self, AuthzRequest, Principal};
 use crate::policy::Facts;
 use crate::store::engine::{
     CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams, SseRequest,
@@ -20,7 +22,7 @@ use crate::store::lock::{
     parse_tagging_header, validate_bucket_tags, validate_object_tags, DefaultRetention, LockMode,
     LockRequest, Retention, Tags, Versioning,
 };
-use crate::store::meta::{ObjectMeta, ObjectRecord};
+use crate::store::meta::{Deletion, ObjectMeta, ObjectRecord};
 use crate::store::security::{BucketEncryption, PublicAccessBlock};
 use crate::store::sse::{CustomerKey, SseMode};
 use crate::store::Engine;
@@ -61,6 +63,8 @@ pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
 fn s3_config() -> s3s::config::S3Config {
     let mut c = s3s::config::S3Config::default();
     c.enable_sig_v2 = false;
+    // Forms do not get this far (`refused_at_the_door`); see `post_object`.
+    c.allow_post_signature = false;
     // Keep the wire Content-Length: a missing one is rejected (s3s #960).
     c.normalize_content_length = false;
     c.put_object_max_size = Some(5 << 30);
@@ -71,13 +75,23 @@ fn s3_config() -> s3s::config::S3Config {
     c
 }
 
-/// Runs `f` as its own task, so dropping the request future does not cancel it.
+/// Runs `f` as its own task, so dropping the request future does not cancel
+/// it. The task takes along what the request holds in its extensions (its
+/// places under the limits of its key and of the node) and counts as work on
+/// the volume, which a stopped engine keeps until the task is done.
 async fn detached<T: Send + 'static>(
+    engine: &Engine,
+    held: http::Extensions,
     f: impl std::future::Future<Output = crate::error::Result<T>> + Send + 'static,
 ) -> crate::error::Result<T> {
-    tokio::spawn(f)
-        .await
-        .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
+    let work = engine.work()?;
+    tokio::spawn(crate::authz::Decided::inherit(async move {
+        let out = f.await;
+        drop((held, work));
+        out
+    }))
+    .await
+    .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
 }
 
 /// The caller as the access check established it.
@@ -90,6 +104,11 @@ fn caller<T>(req: &S3Request<T>) -> Caller {
             session_policy: None,
             conn: Default::default(),
         })
+}
+
+/// What the console's own request is for, when it says so.
+fn expected<T>(req: &S3Request<T>) -> Expected {
+    req.extensions.get().cloned().unwrap_or_default()
 }
 
 /// Did the request come over TLS?
@@ -636,6 +655,7 @@ impl S3Engine {
                 bucket: Some(bucket),
                 key,
                 list_prefix: None,
+                away: false,
                 facts: Facts {
                     version_id: version_id.map(str::to_string),
                     ..Default::default()
@@ -646,6 +666,10 @@ impl S3Engine {
     }
 
     /// The destination is checked by `S3Access`; the copy source needs its own read check.
+    ///
+    /// A source another node keeps cannot be read from here. Its policy is
+    /// on that node too, so the copy is refused as unsupported only to a
+    /// caller whose own rights reach the source; anyone else learns nothing.
     async fn authorize_source(
         &self,
         c: &Caller,
@@ -653,6 +677,28 @@ impl S3Engine {
         key: &str,
         version_id: Option<&str>,
     ) -> S3Result<()> {
+        let platform = self.engine.platform();
+        if platform.placement(bucket).await.map_err(s3err)? != Placement::Here {
+            let grant = platform
+                .authorize_grant(&AuthzRequest {
+                    principal: c.principal.as_ref(),
+                    operation: "GetObject",
+                    bucket: Some(bucket),
+                    bucket_id: None,
+                    key: Some(key),
+                    prefix: None,
+                    source_ip: c.conn.ip,
+                })
+                .await
+                .map_err(s3err)?;
+            return Err(match grant {
+                platform::Grant::Allowed if c.session_policy.is_none() => S3Error::with_message(
+                    S3ErrorCode::NotImplemented,
+                    "The copy source is in a bucket kept on another node; copy it through the client.",
+                ),
+                _ => s3err(crate::Error::AccessDenied("Access Denied.".into())),
+            });
+        }
         self.check(c, "GetObject", bucket, Some(key), version_id)
             .await
             .map_err(s3err)
@@ -671,7 +717,8 @@ impl S3 for S3Engine {
         let prefix = req.input.prefix.clone();
         let mut buckets: Vec<_> = self
             .engine
-            .list_buckets()
+            .platform()
+            .list_all_buckets()
             .await
             .map_err(s3err)?
             .into_iter()
@@ -771,13 +818,24 @@ impl S3 for S3Engine {
     ) -> S3Result<S3Response<DeleteBucketOutput>> {
         let engine = self.engine.clone();
         let bucket = req.input.bucket.clone();
-        detached(async move { engine.delete_bucket(&bucket).await })
-            .await
-            .map_err(s3err)?;
+        detached(&self.engine, req.extensions, async move {
+            engine.delete_bucket(&bucket).await
+        })
+        .await
+        .map_err(s3err)?;
         Ok(S3Response::new(DeleteBucketOutput::default()))
     }
 
     // ---------------------------------------------------------------- objects
+
+    /// The upload of a browser's form is not offered. s3s would pass it to
+    /// `put_object` with its rights checked for the bucket only.
+    async fn post_object(
+        &self,
+        _req: S3Request<PostObjectInput>,
+    ) -> S3Result<S3Response<PostObjectOutput>> {
+        Err(S3Error::new(S3ErrorCode::NotImplemented))
+    }
 
     async fn put_object(
         &self,
@@ -1038,6 +1096,7 @@ impl S3 for S3Engine {
     ) -> S3Result<S3Response<DeleteObjectsOutput>> {
         let p = principal(&req)?;
         let c = caller(&req);
+        let mut expected = expected(&req);
         let i = req.input;
         if i.delete.objects.len() > 1000 {
             return Err(S3Error::with_message(
@@ -1046,20 +1105,28 @@ impl S3 for S3Engine {
             ));
         }
         let quiet = i.delete.quiet == Some(true);
-        let bypass = self
-            .bypass(&c, &i.bucket, None, i.bypass_governance_retention)
-            .await?;
         let mut errors = Vec::new();
         let mut keys = Vec::new();
         for o in i.delete.objects {
-            // `S3Access` checked DeleteObjects on the bucket; each key is
-            // checked as DeleteObject (bucket and session policies included).
+            // Each key is asked about as its own request would be, the
+            // GOVERNANCE bypass too: a policy may speak of some of them only.
             let vid = version_arg(o.version_id.as_ref());
             let allowed = self
                 .check(&c, "DeleteObject", &i.bucket, Some(&o.key), vid.as_deref())
                 .await;
             match allowed {
-                Ok(()) => keys.push((o.key, vid)),
+                Ok(()) => {
+                    let asked = i.bypass_governance_retention;
+                    let bypass = self.bypass(&c, &i.bucket, Some(&o.key), asked).await?;
+                    let named = (o.key, vid);
+                    let expects = expected.each.remove(&named);
+                    keys.push(Deletion {
+                        key: named.0,
+                        version_id: named.1,
+                        bypass,
+                        expects,
+                    });
+                }
                 Err(e) => {
                     let e = s3err(e);
                     errors.push(Error {
@@ -1071,13 +1138,17 @@ impl S3 for S3Engine {
                 }
             }
         }
+        let named: Vec<_> = keys
+            .iter()
+            .map(|d| (d.key.clone(), d.version_id.clone()))
+            .collect();
         let results = self
             .engine
-            .delete_objects(&i.bucket, keys, bypass, Some(&p))
+            .delete_objects(&i.bucket, keys, expected.versions, Some(&p))
             .await
             .map_err(s3err)?;
         let mut deleted = Vec::new();
-        for (key, vid, r) in results {
+        for ((key, vid), r) in named.into_iter().zip(results) {
             match r {
                 Ok(out) => {
                     if !quiet {
@@ -1344,7 +1415,7 @@ impl S3 for S3Engine {
             .get::<Principal>()
             .map(|p| p.owner_id.clone());
         let is_secure = secure(&req.extensions);
-        let i = req.input;
+        let (i, held) = (req.input, req.extensions);
         // SSE-C headers: required for an SSE-C upload (the engine checks
         // them against its key), refused for any other.
         let sse_c = customer_key(
@@ -1413,7 +1484,7 @@ impl S3 for S3Engine {
         // complete would leave the upload locked until the next restart.
         let engine = self.engine.clone();
         let (b, k, u) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone());
-        let out = detached(async move {
+        let out = detached(&self.engine, held, async move {
             engine
                 .complete_multipart(&b, &k, &u, requested, whole, cond, checks)
                 .await
@@ -2099,12 +2170,15 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<PutObjectTaggingInput>,
     ) -> S3Result<S3Response<PutObjectTaggingOutput>> {
+        let mut expected = expected(&req);
         let i = req.input;
         let tags = tags_from_dto(&i.tagging);
         validate_object_tags(&tags).map_err(s3err)?;
+        let vid = version_arg(i.version_id.as_ref());
+        let expects = expected.each.remove(&(i.key.clone(), vid.clone()));
         let vid = self
             .engine
-            .put_object_tags(&i.bucket, &i.key, version_arg(i.version_id.as_ref()), tags)
+            .put_object_tags(&i.bucket, &i.key, vid, tags, expects)
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(PutObjectTaggingOutput {
@@ -2116,15 +2190,13 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<DeleteObjectTaggingInput>,
     ) -> S3Result<S3Response<DeleteObjectTaggingOutput>> {
+        let mut expected = expected(&req);
         let i = req.input;
+        let vid = version_arg(i.version_id.as_ref());
+        let expects = expected.each.remove(&(i.key.clone(), vid.clone()));
         let vid = self
             .engine
-            .put_object_tags(
-                &i.bucket,
-                &i.key,
-                version_arg(i.version_id.as_ref()),
-                Tags::new(),
-            )
+            .put_object_tags(&i.bucket, &i.key, vid, Tags::new(), expects)
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(DeleteObjectTaggingOutput {

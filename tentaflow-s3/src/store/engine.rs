@@ -20,15 +20,18 @@ use super::lock::{
     BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
 };
 use super::meta::{
-    BucketStats, ConfigChange, DataRef, LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord,
-    PartRecord, PutResult, StoredChecksum, UploadRecord, WriteCond, WriteGate,
+    BucketStats, ConfigChange, ConfigCond, DataRef, DeleteResult, Deletion, Expects,
+    LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult, StoredChecksum,
+    UploadRecord, VersionSet, WriteCond, WriteGate,
 };
 use super::quota::{Counted, QuotaBook, QuotaHold};
 use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
 use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
-use crate::platform::{AccessRecord, AuditEvent, BucketRecord, Platform, Principal};
+use crate::platform::{
+    AccessRecord, AuditEvent, BucketRecord, OrphanWithdrawal, OutboxEntry, Platform, Principal,
+};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use rusqlite::types::Value;
 
@@ -278,6 +281,9 @@ pub(crate) struct BucketHandle {
     /// One delivery of the audit outbox at a time (an entry is delivered
     /// once per attempt, not once per concurrent caller).
     audit_delivery: tokio::sync::Mutex<()>,
+    /// One change of the policy at a time: who read it before changing it
+    /// compares and writes in one step.
+    policy_change: tokio::sync::Mutex<()>,
 }
 
 impl BucketHandle {
@@ -287,6 +293,7 @@ impl BucketHandle {
             db,
             settings: Mutex::new((0, None)),
             audit_delivery: tokio::sync::Mutex::new(()),
+            policy_change: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -341,10 +348,43 @@ pub struct Engine {
     trees: tokio::sync::Mutex<()>,
     /// One lock per upload with a Complete in flight, keyed `bucket_id/upload_id`.
     completing: CompletingMap,
-    /// Set by `close`: no bucket database is opened again afterwards, so a
+    /// Closed by `close`: no bucket database is opened again afterwards, so a
     /// request still in flight on a stopped instance cannot reopen one (and
     /// reset uploads another engine on the same volume is completing).
+    works: Arc<Works>,
+}
+
+/// The work under way on the volume that does not end with the request that
+/// asked for it. The volume lock is given back when the last of it is done:
+/// another engine never works on the volume beside it (review S3-8-1-2 B5).
+#[derive(Default)]
+struct Works {
     closed: std::sync::atomic::AtomicBool,
+    running: Mutex<usize>,
+    idle: parking_lot::Condvar,
+}
+
+impl Works {
+    fn closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Work counted by its engine ([`Engine::work`]) until dropped.
+pub struct Work {
+    works: Arc<Works>,
+    vol: Arc<Volume>,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let mut running = self.works.running.lock();
+        *running -= 1;
+        if *running == 0 && self.works.closed() {
+            self.vol.release();
+            self.works.idle.notify_all();
+        }
+    }
 }
 
 type CompletingMap = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
@@ -383,7 +423,7 @@ impl Engine {
             open_lock: tokio::sync::Mutex::new(()),
             trees: tokio::sync::Mutex::new(()),
             completing: Arc::new(Mutex::new(HashMap::new())),
-            closed: std::sync::atomic::AtomicBool::new(false),
+            works: Arc::default(),
             gate: Arc::new(tokio::sync::RwLock::new(())),
             quota: Arc::new(Mutex::new(QuotaBook::default())),
         }))
@@ -401,20 +441,84 @@ impl Engine {
         &self.config.region
     }
 
-    /// Closes all bucket databases (writers flush and checkpoint).
+    /// Closes all bucket databases (writers flush and checkpoint). The volume
+    /// is given back at once, or when the work still under way is done
+    /// ([`Engine::wait_idle`]).
     pub fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let own = {
+            let mut running = self.works.running.lock();
+            *running += 1;
+            self.works
+                .closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Work {
+                works: self.works.clone(),
+                vol: self.vol.clone(),
+            }
+        };
         let all: Vec<_> = self.buckets.lock().drain().collect();
         for (_, h) in all {
             h.db.close();
         }
-        self.vol.release();
+        drop(own);
+    }
+
+    /// Counts work that may outlive the request it belongs to: from before
+    /// it starts until the guard goes. A closed engine takes none.
+    pub fn work(&self) -> Result<Work> {
+        let mut running = self.works.running.lock();
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
+        *running += 1;
+        Ok(Work {
+            works: self.works.clone(),
+            vol: self.vol.clone(),
+        })
+    }
+
+    /// After [`Engine::close`]: waits until the last work is done and the
+    /// volume is given back. Blocks the thread. `false` = work still runs.
+    pub fn wait_idle(&self, limit: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + limit;
+        let mut running = self.works.running.lock();
+        while *running > 0 {
+            if self.works.idle.wait_until(&mut running, until).timed_out() {
+                return *running == 0;
+            }
+        }
+        true
+    }
+
+    /// Keeps the handle of a bucket under its name and returns the one it
+    /// takes the place of. On an engine closed meanwhile its database closes
+    /// like the others did.
+    fn keep_handle(&self, name: &str, h: Arc<BucketHandle>) -> Option<Arc<BucketHandle>> {
+        let mut g = self.buckets.lock();
+        if self.works.closed() {
+            drop(g);
+            h.db.close();
+            return None;
+        }
+        g.insert(name.to_string(), h)
     }
 
     // ---------------------------------------------------------------- buckets
 
+    /// The bucket `name`. Within a request only the one its rights were
+    /// decided for: a bucket made under that name since answers
+    /// `NoSuchBucket` ([`crate::authz::Decided`]).
     pub(crate) async fn bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        let h = self.open_bucket(name).await?;
+        if crate::authz::Decided::allows(name, &h.record.bucket_id) {
+            Ok(h)
+        } else {
+            Err(Error::NoSuchBucket)
+        }
+    }
+
+    async fn open_bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
+        if self.works.closed() {
             return Err(Error::Stopped);
         }
         if let Some(h) = self.buckets.lock().get(name) {
@@ -423,9 +527,8 @@ impl Engine {
         // One cold open at a time: opening resets interrupted completes,
         // which is only safe while no handle of that bucket exists.
         let _open = self.open_lock.lock().await;
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::Stopped);
-        }
+        // Shared with the blocking task, which ends on its own time.
+        let work = Arc::new(self.work()?);
         if let Some(h) = self.buckets.lock().get(name) {
             return Ok(h.clone());
         }
@@ -442,15 +545,17 @@ impl Engine {
         // Opening may migrate the database or reset interrupted completes:
         // writes, so during a quiesce only a database that needs neither
         // opens at once (reads go on); the others wait for the gate.
-        let key = self.audit_key();
+        let key = self.audit_key(&record.bucket_id);
         let open = |may_write: bool| {
-            let (path, gate) = (path.clone(), self.gate.clone());
+            let (path, gate, work) = (path.clone(), self.gate.clone(), work.clone());
             async move {
                 tokio::task::spawn_blocking(move || {
-                    MetaDb::open_existing(&path, strict, gate, may_write, key)
+                    let db = MetaDb::open_existing(&path, strict, gate, may_write, key);
+                    (db, work)
                 })
                 .await
                 .map_err(|e| Error::Internal(e.to_string()))?
+                .0
             }
         };
         let db = match self.gate.try_read() {
@@ -464,6 +569,11 @@ impl Engine {
             },
         };
         let mut g = self.buckets.lock();
+        if self.works.closed() {
+            drop(g);
+            db.close();
+            return Err(Error::Stopped);
+        }
         if self.dead.lock().contains(&record.bucket_id) {
             drop(g);
             db.close();
@@ -525,6 +635,7 @@ impl Engine {
         owner: &Principal,
         object_lock: bool,
     ) -> Result<BucketRecord> {
+        let work = Arc::new(self.work()?);
         let record = BucketRecord {
             name: name.to_string(),
             bucket_id: random_hex(16),
@@ -540,10 +651,12 @@ impl Engine {
         let p2 = path.clone();
         let gate = self.gate.clone();
         let w = self.write_permit().await?;
-        let key = self.audit_key();
-        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate, key))
+        let key = self.audit_key(&record.bucket_id);
+        let held = work.clone();
+        let db = tokio::task::spawn_blocking(move || (MetaDb::open(&p2, strict, gate, key), held))
             .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .0?;
         drop(w);
         // The database names its bucket, so it can be registered again from
         // the volume alone (restore, owner decision P12).
@@ -554,7 +667,7 @@ impl Engine {
         }
         let mut lock_config = None;
         if object_lock {
-            match db.set_config(ConfigChange::CreatedWithLock).await {
+            match db.set_config(ConfigChange::CreatedWithLock, None).await {
                 Ok(c) => lock_config = Some(c),
                 Err(e) => {
                     db.close();
@@ -569,13 +682,33 @@ impl Engine {
             return Err(e);
         }
         if let Some(c) = &lock_config {
-            self.platform.bucket_updated(name, c, Some(owner)).await?;
+            self.platform
+                .bucket_updated(&record, c, Some(owner))
+                .await?;
         }
-        self.buckets.lock().insert(
-            name.to_string(),
-            Arc::new(BucketHandle::new(record.clone(), db)),
-        );
+        let before = self.keep_handle(name, Arc::new(BucketHandle::new(record.clone(), db)));
+        // A bucket that had the name until another node's took it, opened
+        // here before that.
+        if let Some(old) = before {
+            old.db.close();
+        }
         Ok(record)
+    }
+
+    /// Closes the open handle of a bucket that is an orphan now (its name
+    /// went to another node's bucket): its database gets one writer.
+    fn close_orphan_handle(&self, bucket_id: &str) {
+        let held = {
+            let mut g = self.buckets.lock();
+            let name = g
+                .iter()
+                .find(|(_, h)| h.record.bucket_id == bucket_id)
+                .map(|(n, _)| n.clone());
+            name.and_then(|n| g.remove(&n))
+        };
+        if let Some(h) = held {
+            h.db.close();
+        }
     }
 
     /// A shared hold on the write gate for work outside the bucket writers
@@ -599,6 +732,7 @@ impl Engine {
     }
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
+        let _work = self.work()?;
         let h = self.bucket(name).await?;
         // The database goes with the bucket: its undelivered audit entries
         // go to the log first, or the delete is refused (review S3-6-3 W13).
@@ -610,6 +744,13 @@ impl Engine {
         // Emptiness check and closing are one step in the writer: a write
         // either commits before it (and the delete is refused) or fails after.
         h.db.close_if_empty().await?;
+        #[cfg(test)]
+        failpoints::after_close_if_empty(&self.vol).await;
+        // Nothing was removed yet, so a stop ends the delete here: the next
+        // engine on the volume keeps the bucket with what it takes since.
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
         let id = h.record.bucket_id.clone();
         // Intent before the registration goes, committed after it went
         // (owner decision P12, review S3-6-3 B4): only a committed mark lets
@@ -626,7 +767,7 @@ impl Engine {
                 "failpoint: crash after the delete intent".into(),
             ));
         }
-        if let Err(e) = self.platform.delete_bucket(name).await {
+        if let Err(e) = self.platform.delete_bucket(name, &id).await {
             self.keep_after_failed_delete(name, &h).await;
             return Err(e);
         }
@@ -838,6 +979,7 @@ impl Engine {
         principal: Option<&Principal>,
         moved_from: Option<&str>,
     ) -> Result<BucketRecord> {
+        let work = Arc::new(self.work()?);
         let _trees = self.trees.lock().await;
         let orphan = self.orphan_locked(&record.bucket_id).await?;
         if !orphan.database {
@@ -848,14 +990,23 @@ impl Engine {
         }
         orphan.refuse_untrusted()?;
         self.platform.check_adopt(&record, moved_from).await?;
+        self.close_orphan_handle(&record.bucket_id);
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
-        let (strict, gate, key) = (self.vol.strict(), self.gate.clone(), self.audit_key());
+        let (strict, gate, key) = (
+            self.vol.strict(),
+            self.gate.clone(),
+            self.audit_key(&record.bucket_id),
+        );
         let w = self.write_permit().await?;
         // A schema with triggers, views or virtual tables is refused here,
         // before the first write (audit S3-6-5 N38).
-        let db = tokio::task::spawn_blocking(move || MetaDb::open_orphan(&path, strict, gate, key))
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+        let held = work.clone();
+        let db = tokio::task::spawn_blocking(move || {
+            (MetaDb::open_orphan(&path, strict, gate, key), held)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?
+        .0?;
         drop(w);
         let h = Arc::new(BucketHandle::new(record.clone(), db));
         let policy = orphan.summary.as_ref().and_then(|s| s.policy.clone());
@@ -876,7 +1027,7 @@ impl Engine {
                         "policy_len": len,
                     }),
                 };
-                h.db.set_config_audited(ConfigChange::Policy(None), Some(ev))
+                h.db.set_config_audited(ConfigChange::Policy(None), None, Some(ev))
                     .await?;
                 h.settings_changed();
             }
@@ -898,6 +1049,7 @@ impl Engine {
                 };
                 h.db.set_config_audited(
                     ConfigChange::PublicAccessBlock(Some(PublicAccessBlock::ALL)),
+                    None,
                     Some(ev),
                 )
                 .await?;
@@ -951,18 +1103,14 @@ impl Engine {
         }
         let h = Arc::new(BucketHandle::new(stored.clone(), h.db.clone()));
         self.dead.lock().remove(&stored.bucket_id);
-        self.buckets.lock().insert(stored.name.clone(), h.clone());
+        self.keep_handle(&stored.name, h.clone());
         self.deliver_audit_logged(&h).await;
         // The host's copy of the settings. The bucket is registered either
         // way: a failure here is logged, and the next settings change or
         // start sends them again.
         match h.settings().await {
             Ok(cfg) => {
-                if let Err(e) = self
-                    .platform
-                    .bucket_updated(&stored.name, &cfg, principal)
-                    .await
-                {
+                if let Err(e) = self.platform.bucket_updated(&stored, &cfg, principal).await {
                     tracing::warn!(bucket = %stored.name, "s3: settings of a registered bucket not sent: {e}");
                 }
             }
@@ -1040,22 +1188,93 @@ impl Engine {
     /// Removes an orphan that [`Engine::check_orphan_purge`] allows: its
     /// database, data and upload trees. Audit entries waiting in its
     /// outbox are delivered (marked untrusted) first, or the removal is
-    /// refused (review S3-6-3 W13). A committed delete mark goes first, so
-    /// a crash or a failed unlink midway is finished by the sweeper; any
-    /// failure is reported, never a success with files left behind (W14).
+    /// refused (review S3-6-3 W13).
+    ///
+    /// A registration of the bucket may wait for its name and get it at any
+    /// moment (review S3-8-1 B2), so the steps are those of a delete: an
+    /// intent mark, which keeps the bucket from being opened; then the
+    /// waiting registration goes, only if it still waits
+    /// ([`Platform::withdraw_orphan`]); then the mark is committed and the
+    /// files go. A crash before the registration went leaves an intent, which
+    /// the next open of the bucket removes, or an orphan to ask for again; a
+    /// crash after the commit, or a failed unlink, is finished by the sweeper.
+    /// A bucket that has its name back keeps everything. Any failure is
+    /// reported, never a success with files left behind (W14).
     pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let _work = self.work()?;
         let _trees = self.trees.lock().await;
+        self.purgeable_locked(bucket_id).await?;
+        let marked = self.vol.delete_mark(bucket_id)?.is_some();
+        {
+            let _w = self.write_permit().await?;
+            self.vol.write_delete_intent(bucket_id)?;
+        }
+        #[cfg(test)]
+        failpoints::before_orphan_removal();
+        match self.withdraw_orphan_locked(bucket_id).await {
+            Ok((o, _w)) => {
+                self.vol.commit_delete(bucket_id)?;
+                // An open that started while the bucket had its name must
+                // not keep a handle of it.
+                {
+                    let _g = self.buckets.lock();
+                    self.dead.lock().insert(bucket_id.to_string());
+                }
+                self.close_orphan_handle(bucket_id);
+                remove_db_files(&self.vol.meta_dir().join(format!("{bucket_id}.db")))?;
+                self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
+                self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
+                self.vol.clear_delete_marks(bucket_id)?;
+                Ok(o)
+            }
+            Err(e) => {
+                // An intent of an earlier delete stays: it tells the
+                // administrator how far that one got.
+                if !marked {
+                    if let Err(left) = self.vol.clear_delete_marks(bucket_id) {
+                        tracing::error!(
+                            bucket_id,
+                            "s3: the delete mark of an orphan kept after a refused removal \
+                             cannot be removed: {left}"
+                        );
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The part of [`Engine::purge_orphan`] that can still be taken back,
+    /// with the intent mark on the volume: nothing opens the bucket now, so
+    /// what this reads of it is final. Returns the hold on the write gate the
+    /// registration went under, for the rest of the removal.
+    async fn withdraw_orphan_locked(
+        &self,
+        bucket_id: &str,
+    ) -> Result<(OrphanBucket, tokio::sync::RwLockReadGuard<'_, ()>)> {
+        self.close_orphan_handle(bucket_id);
+        let back = || {
+            Error::OperationAborted(format!(
+                "bucket {bucket_id} has its name back: nothing was removed"
+            ))
+        };
+        let live = self.platform.list_buckets().await?;
+        if live.iter().any(|b| b.bucket_id == bucket_id) {
+            return Err(back());
+        }
         let o = self.purgeable_locked(bucket_id).await?;
         let db_path = self.vol.meta_dir().join(format!("{bucket_id}.db"));
         if o.summary.as_ref().is_some_and(|s| s.audit_pending > 0) {
             let (strict, gate, p) = (self.vol.strict(), self.gate.clone(), db_path.clone());
-            let key = self.audit_key();
+            let key = self.audit_key(bucket_id);
             let w = self.write_permit().await?;
+            let held = self.work()?;
             let db = tokio::task::spawn_blocking(move || {
-                MetaDb::open_existing(&p, strict, gate, true, key)
+                (MetaDb::open_existing(&p, strict, gate, true, key), held)
             })
             .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .0?;
             drop(w);
             let name = o
                 .summary
@@ -1078,13 +1297,13 @@ impl Engine {
             h.db.close();
             r?;
         }
-        let _w = self.write_permit().await?;
-        self.vol.commit_delete(bucket_id)?;
-        remove_db_files(&db_path)?;
-        self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
-        self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
-        self.vol.clear_delete_marks(bucket_id)?;
-        Ok(o)
+        // Not held while the entries were delivered: their writer passes the
+        // same gate.
+        let w = self.write_permit().await?;
+        match self.platform.withdraw_orphan(bucket_id).await? {
+            OrphanWithdrawal::Withdrawn | OrphanWithdrawal::Unknown => Ok((o, w)),
+            OrphanWithdrawal::Registered => Err(back()),
+        }
     }
 
     // ----------------------------------------------------------------- quotas
@@ -1173,10 +1392,7 @@ impl Engine {
         config: Option<LifecycleConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        if let Some(c) = &config {
-            c.validate()?;
-        }
-        self.change_config(bucket, ConfigChange::Lifecycle(config), principal)
+        self.change_config(bucket, ConfigChange::Lifecycle(config), None, principal)
             .await
     }
 
@@ -1186,10 +1402,7 @@ impl Engine {
         config: Option<CorsConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        if let Some(c) = &config {
-            c.validate()?;
-        }
-        self.change_config(bucket, ConfigChange::Cors(config), principal)
+        self.change_config(bucket, ConfigChange::Cors(config), None, principal)
             .await
     }
 
@@ -1199,17 +1412,20 @@ impl Engine {
         config: Option<EventsConfig>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Events(config), principal)
+        self.change_config(bucket, ConfigChange::Events(config), None, principal)
             .await
     }
 
     // ------------------------------------------------- encryption, policy
 
-    /// The settings of a bucket (cached) for the per-request authorization;
-    /// `None` when the bucket does not exist.
-    pub async fn bucket_settings(&self, bucket: &str) -> Result<Option<Arc<BucketConfig>>> {
+    /// The id and the settings of a bucket (cached) for the per-request
+    /// authorization; `None` when the bucket does not exist.
+    pub async fn bucket_settings(
+        &self,
+        bucket: &str,
+    ) -> Result<Option<(String, Arc<BucketConfig>)>> {
         match self.bucket(bucket).await {
-            Ok(h) => h.settings().await.map(Some),
+            Ok(h) => Ok(Some((h.record.bucket_id.clone(), h.settings().await?))),
             Err(Error::NoSuchBucket) => Ok(None),
             Err(e) => Err(e),
         }
@@ -1228,6 +1444,7 @@ impl Engine {
             "s3.bucket.encryption",
             principal,
             serde_json::json!({ "encryption": setting.map(|e| e.as_str()).unwrap_or("default") }),
+            None,
         )
         .await
     }
@@ -1244,6 +1461,7 @@ impl Engine {
         action: &str,
         principal: Option<&Principal>,
         details: serde_json::Value,
+        cond: Option<ConfigCond>,
     ) -> Result<BucketConfig> {
         let h = self.bucket(bucket).await?;
         let ev = AuditEvent {
@@ -1254,12 +1472,12 @@ impl Engine {
             version_id: None,
             details,
         };
-        let cfg = h.db.set_config_audited(change, Some(ev)).await;
+        let cfg = h.db.set_config_audited(change, cond, Some(ev)).await;
         h.settings_changed();
         let cfg = cfg?;
         self.deliver_audit_logged(&h).await;
         self.platform
-            .bucket_updated(bucket, &cfg, principal)
+            .bucket_updated(&h.record, &cfg, principal)
             .await?;
         Ok(cfg)
     }
@@ -1280,7 +1498,7 @@ impl Engine {
             for super::meta::PendingAudit {
                 seq,
                 event: mut ev,
-                sealed,
+                mut seal,
             } in batch
             {
                 // An entry this engine did not queue (no valid seal: a row
@@ -1288,7 +1506,8 @@ impl Engine {
                 // an action a bucket never queues reaches the log only as
                 // an untrusted record of what the row said (audit S3-6-3
                 // N25).
-                if !sealed || !OUTBOX_ACTIONS.contains(&ev.action.as_str()) {
+                if seal.is_none() || !OUTBOX_ACTIONS.contains(&ev.action.as_str()) {
+                    let sealed = seal.take().is_some();
                     ev = AuditEvent {
                         action: "s3.volume.untrusted_audit_entry".into(),
                         principal: None,
@@ -1311,16 +1530,25 @@ impl Engine {
                     serde_json::Value::String(format!("{}/{seq}", h.record.bucket_id));
                 ev.details["source"] = serde_json::Value::String("bucket_outbox".into());
                 ev.details["bucket_id"] = serde_json::Value::String(h.record.bucket_id.clone());
-                self.platform.audit(ev).await?;
+                self.platform
+                    .audit_queued(
+                        OutboxEntry {
+                            bucket_id: &h.record.bucket_id,
+                            seq,
+                            seal: seal.as_deref(),
+                        },
+                        ev,
+                    )
+                    .await?;
                 h.db.ack_audit(seq).await?;
                 delivered += 1;
             }
         }
     }
 
-    /// The key sealing the audit entries of this instance's databases.
-    fn audit_key(&self) -> super::meta::AuditKey {
-        super::meta::AuditKey::derive(&self.platform.token_key())
+    /// The key sealing the audit entries queued in this bucket's database.
+    fn audit_key(&self, bucket_id: &str) -> super::meta::AuditKey {
+        super::meta::AuditKey::derive(&self.platform.node_secret(), bucket_id)
     }
 
     /// [`Engine::deliver_audit`] after a change that already committed with
@@ -1342,6 +1570,55 @@ impl Engine {
         bucket: &str,
         policy: Option<&str>,
         principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        self.store_bucket_policy(bucket, policy, principal, None)
+            .await
+    }
+
+    /// [`Self::put_bucket_policy`] in place of a policy that does not read:
+    /// `PreconditionFailed`, and nothing done, when it does.
+    pub async fn repair_bucket_policy(
+        &self,
+        bucket: &str,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        let cond = Some(ConfigCond::PolicyUnreadable);
+        self.store_bucket_policy(bucket, policy, principal, cond)
+            .await
+    }
+
+    /// [`Self::put_bucket_policy`] for somebody who read the policy before
+    /// and changes it: `None`, and nothing done, when it is not `expected`
+    /// any more.
+    pub async fn replace_bucket_policy(
+        &self,
+        bucket: &str,
+        expected: Option<&str>,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<Option<BucketConfig>> {
+        let h = self.bucket(bucket).await?;
+        let _one = h.policy_change.lock().await;
+        let now = h.db.config().await?.policy;
+        if now.as_ref().map(|p| p.text.as_str()) != expected {
+            return Ok(None);
+        }
+        self.store_bucket_policy(bucket, policy, principal, None)
+            .await
+            .map(Some)
+    }
+
+    async fn store_bucket_policy(
+        &self,
+        bucket: &str,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+        cond: Option<ConfigCond>,
     ) -> Result<BucketConfig> {
         let policy = match policy {
             None => None,
@@ -1386,6 +1663,7 @@ impl Engine {
             "s3.bucket.policy",
             principal,
             details,
+            cond,
         )
         .await
     }
@@ -1403,6 +1681,7 @@ impl Engine {
             "s3.bucket.public_access_block",
             principal,
             serde_json::json!({ "public_access_block": pab }),
+            None,
         )
         .await
     }
@@ -1725,6 +2004,7 @@ impl Engine {
             session_parent: None,
             session_name: None,
             session_issued: None,
+            forwarded_by: None,
         });
     }
 
@@ -1735,7 +2015,7 @@ impl Engine {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.works.closed() {
                 return;
             }
             let today = super::lifecycle::floor_midnight(now_ms());
@@ -1847,7 +2127,7 @@ impl Engine {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
         if p.lock.wants_compliance() {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         let enc = self.new_data_key(&h, &p.sse).await?;
         let seal = enc
@@ -1972,11 +2252,13 @@ impl Engine {
     /// Plan decision P4: COMPLIANCE retention only in a bucket the host marked
     /// as an archive without personal data. Asked fresh from the platform, not
     /// from the cached handle, so a cleared mark takes effect at once.
-    async fn require_compliance_archive(&self, bucket: &str) -> Result<()> {
+    async fn require_compliance_archive(&self, h: &BucketHandle) -> Result<()> {
+        // The mark of this bucket, not of one that has its name by now.
         let rec = self
             .platform
-            .get_bucket(bucket)
+            .get_bucket(&h.record.name)
             .await?
+            .filter(|r| r.bucket_id == h.record.bucket_id)
             .ok_or(Error::NoSuchBucket)?;
         if rec.compliance_archive {
             return Ok(());
@@ -2415,8 +2697,13 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<DeleteOutcome> {
         let h = self.bucket(bucket).await?;
-        self.delete_one(&h, key.to_string(), version_id, bypass, principal)
-            .await
+        let item = Deletion {
+            key: key.to_string(),
+            version_id,
+            bypass,
+            expects: None,
+        };
+        self.delete_one(&h, item, principal).await
     }
 
     /// Lifecycle expiration (S3-5): the same delete as a client's, through the
@@ -2428,51 +2715,55 @@ impl Engine {
         version_id: Option<String>,
     ) -> Result<DeleteOutcome> {
         let h = self.bucket(bucket).await?;
-        let r =
-            h.db.delete(
-                key.to_string(),
-                version_id,
-                false,
-                Origin::new(Via::Lifecycle, None),
-            )
-            .await?;
+        let item = Deletion {
+            key: key.to_string(),
+            version_id,
+            ..Default::default()
+        };
+        let origin = Origin::new(Via::Lifecycle, None);
+        let r = h.db.delete(item, origin).await?;
+        Ok(self.deleted(&h, r))
+    }
+
+    /// Drops the data a committed delete left without a version.
+    fn deleted(&self, h: &Arc<BucketHandle>, r: DeleteResult) -> DeleteOutcome {
         if let Some(old) = &r.removed {
-            self.remove_data(&h, old);
+            self.remove_data(h, old);
         }
-        Ok(DeleteOutcome {
+        DeleteOutcome {
             version_id: r.version_id,
             delete_marker: r.delete_marker,
-        })
+        }
     }
 
     async fn delete_one(
         &self,
         h: &Arc<BucketHandle>,
-        key: String,
-        version_id: Option<String>,
-        bypass: bool,
+        item: Deletion,
         principal: Option<&Principal>,
     ) -> Result<DeleteOutcome> {
-        // The writer may bypass only what was audited first: a lock set
-        // after the pre-read refuses the delete, and the client's retry sees
-        // it and audits it.
-        let audited = if bypass {
-            self.audit_bypass(h, &key, version_id.as_deref(), principal, "delete")
-                .await?
-        } else {
-            false
-        };
+        let item = self.audited(h, item, principal).await?;
         let origin = Origin::new(Via::Delete, principal.map(|p| p.owner_id.as_str()));
-        let r =
-            h.db.delete(key.clone(), version_id, audited, origin)
+        let r = h.db.delete(item, origin).await?;
+        Ok(self.deleted(h, r))
+    }
+
+    /// The writer may bypass only what was audited first: a lock set after
+    /// the pre-read refuses the delete, and the client's retry sees it and
+    /// audits it.
+    async fn audited(
+        &self,
+        h: &Arc<BucketHandle>,
+        mut item: Deletion,
+        principal: Option<&Principal>,
+    ) -> Result<Deletion> {
+        if item.bypass {
+            let version_id = item.version_id.as_deref();
+            item.bypass = self
+                .audit_bypass(h, &item.key, version_id, principal, "delete")
                 .await?;
-        if let Some(old) = &r.removed {
-            self.remove_data(h, old);
         }
-        Ok(DeleteOutcome {
-            version_id: r.version_id,
-            delete_marker: r.delete_marker,
-        })
+        Ok(item)
     }
 
     /// Before a request with `x-amz-bypass-governance-retention` removes or
@@ -2515,26 +2806,34 @@ impl Engine {
         Ok(true)
     }
 
-    /// DeleteObjects: `(key, version id)` pairs, each its own result.
+    /// DeleteObjects: each of the items has its own result, in their order.
+    /// With `versions` they are versions of one file, and nothing is deleted
+    /// (`PreconditionFailed`) when the file does not have those any more.
     pub async fn delete_objects(
         &self,
         bucket: &str,
-        items: Vec<(String, Option<String>)>,
-        bypass: bool,
+        items: Vec<Deletion>,
+        versions: Option<VersionSet>,
         principal: Option<&Principal>,
-    ) -> Result<Vec<(String, Option<String>, Result<DeleteOutcome>)>> {
+    ) -> Result<Vec<Result<DeleteOutcome>>> {
         let h = self.bucket(bucket).await?;
-        // All deletes are queued at once, so the writer commits them in a few batches.
-        let futs = items.into_iter().map(|(k, v)| {
-            let h = h.clone();
-            async move {
-                let r = self
-                    .delete_one(&h, k.clone(), v.clone(), bypass, principal)
-                    .await;
-                (k, v, r)
+        if let Some(versions) = versions {
+            let mut audited = Vec::with_capacity(items.len());
+            for item in items {
+                audited.push(self.audited(&h, item, principal).await?);
             }
-        });
-        Ok(futures::future::join_all(futs).await)
+            let origin = Origin::new(Via::Delete, principal.map(|p| p.owner_id.as_str()));
+            let done = h.db.delete_many(audited, versions, origin).await?;
+            return Ok(done
+                .into_iter()
+                .map(|r| r.map(|r| self.deleted(&h, r)))
+                .collect());
+        }
+        // All deletes are queued at once, so the writer commits them in a few batches.
+        let each = items
+            .into_iter()
+            .map(|item| self.delete_one(&h, item, principal));
+        Ok(futures::future::join_all(each).await)
     }
 
     /// ListObjectVersions; `version_id_marker` resumes inside `key_marker`.
@@ -2562,18 +2861,29 @@ impl Engine {
         self.bucket(bucket).await?.db.config().await
     }
 
-    async fn change_config(
+    /// Changes a part of the settings. `seen` (for the cleanup rules, the
+    /// CORS rules and the tags) is the revision of it that whoever asks has
+    /// read ([`super::meta::revision`]): `PreconditionFailed`, and nothing
+    /// done, when it is another one now.
+    pub async fn change_config(
         &self,
         bucket: &str,
         change: ConfigChange,
+        seen: Option<String>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
+        match &change {
+            ConfigChange::Lifecycle(Some(c)) => c.validate()?,
+            ConfigChange::Cors(Some(c)) => c.validate()?,
+            _ => {}
+        }
         let h = self.bucket(bucket).await?;
-        let cfg = h.db.set_config(change).await;
+        let cond = seen.map(ConfigCond::Revision);
+        let cfg = h.db.set_config(change, cond).await;
         h.settings_changed();
         let cfg = cfg?;
         self.platform
-            .bucket_updated(bucket, &cfg, principal)
+            .bucket_updated(&h.record, &cfg, principal)
             .await?;
         Ok(cfg)
     }
@@ -2584,7 +2894,7 @@ impl Engine {
         state: Versioning,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Versioning(state), principal)
+        self.change_config(bucket, ConfigChange::Versioning(state), None, principal)
             .await
     }
 
@@ -2595,9 +2905,10 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
         if default.is_some_and(|d| d.mode == LockMode::Compliance) {
-            self.require_compliance_archive(bucket).await?;
+            let h = self.bucket(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
-        self.change_config(bucket, ConfigChange::ObjectLock(default), principal)
+        self.change_config(bucket, ConfigChange::ObjectLock(default), None, principal)
             .await
     }
 
@@ -2607,7 +2918,7 @@ impl Engine {
         tags: Option<Tags>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        self.change_config(bucket, ConfigChange::Tags(tags), principal)
+        self.change_config(bucket, ConfigChange::Tags(tags), None, principal)
             .await
     }
 
@@ -2665,7 +2976,7 @@ impl Engine {
     ) -> Result<String> {
         let h = self.bucket(bucket).await?;
         if retention.is_some_and(|r| r.mode == LockMode::Compliance) {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         // As in `delete_one`: only an audited bypass reaches the writer.
         let audited = if bypass {
@@ -2758,9 +3069,11 @@ impl Engine {
         key: &str,
         version_id: Option<String>,
         tags: Tags,
+        expects: Option<Expects>,
     ) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        h.db.set_tags(key.to_string(), version_id, tags).await
+        h.db.set_tags(key.to_string(), version_id, tags, expects)
+            .await
     }
 
     pub async fn list_objects(
@@ -2775,16 +3088,20 @@ impl Engine {
 
     pub async fn seal_token(&self, bucket: &str, marker: &str) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        Ok(super::token::seal(
-            &self.platform.token_key(),
-            &h.record.bucket_id,
-            marker,
-        ))
+        let keys = self.platform.listing_keys().await?;
+        let key = keys
+            .first()
+            .ok_or_else(|| Error::Internal("no key for continuation tokens".into()))?;
+        Ok(super::token::seal(key, &h.record.bucket_id, marker))
     }
 
     pub async fn open_token(&self, bucket: &str, token: &str) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        super::token::open(&self.platform.token_key(), &h.record.bucket_id, token)
+        super::token::open(
+            &self.platform.listing_keys().await?,
+            &h.record.bucket_id,
+            token,
+        )
     }
 
     // -------------------------------------------------------------- multipart
@@ -2831,7 +3148,7 @@ impl Engine {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
         if lock.wants_compliance() {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         if !lock.is_empty() && !h.db.config().await?.object_lock {
             return Err(Error::InvalidRequest(
@@ -3096,7 +3413,7 @@ impl Engine {
         // P4 again at Complete: the archive mark may be gone since Create.
         if let Some((up, _)) = &upload {
             if up.lock.wants_compliance() {
-                self.require_compliance_archive(bucket).await?;
+                self.require_compliance_archive(&h).await?;
             }
             // SSE-C: only the holder of the upload's key may complete it.
             let customer = up.sse.as_ref().is_some_and(|s| s.mode == SseMode::Customer);
@@ -3128,7 +3445,10 @@ impl Engine {
         // Past this point the Complete runs to its end even when the client
         // goes away (hyper drops this future): an interrupted one would leave
         // the upload `completing`, and its retry would get 409 until the
-        // bucket database is reopened.
+        // bucket database is reopened. A stop closes the database: a Complete
+        // not stored by then takes its segments back, under the volume lock
+        // it still holds.
+        let work = self.work()?;
         let job = complete_locked(
             self.vol.clone(),
             h,
@@ -3145,6 +3465,7 @@ impl Engine {
             drop(turn);
             drop(slot);
             drop(hold);
+            drop(work);
             out
         })
         .await
@@ -3318,7 +3639,7 @@ impl Engine {
         }
         let dh = self.bucket(dst_bucket).await?;
         if p.lock.wants_compliance() {
-            self.require_compliance_archive(dst_bucket).await?;
+            self.require_compliance_archive(&dh).await?;
         }
         let (src, body, len) = self
             .open_copy_source(
@@ -4298,11 +4619,61 @@ async fn complete_locked(
 
 #[cfg(test)]
 pub(crate) mod failpoints {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    use tokio::sync::oneshot;
+
+    use super::Volume;
+
+    /// Where a delete of a bucket on that volume stops once.
+    type Barrier = (
+        std::path::PathBuf,
+        oneshot::Sender<()>,
+        oneshot::Receiver<()>,
+    );
+    static AFTER_CLOSE_IF_EMPTY: parking_lot::Mutex<Option<Barrier>> =
+        parking_lot::Mutex::new(None);
+
+    /// The next bucket delete on the volume at `root` stops between the
+    /// closing of the empty database and its first lasting step: the receiver
+    /// tells that it got there, the sender lets it go on.
+    pub fn stop_after_close_if_empty(
+        root: &std::path::Path,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (there, reached) = oneshot::channel();
+        let (go, on) = oneshot::channel();
+        *AFTER_CLOSE_IF_EMPTY.lock() = Some((root.to_path_buf(), there, on));
+        (reached, go)
+    }
+
+    pub async fn after_close_if_empty(vol: &Volume) {
+        let barrier = {
+            let mut b = AFTER_CLOSE_IF_EMPTY.lock();
+            b.take_if(|(root, ..)| root == vol.root())
+        };
+        if let Some((_, there, on)) = barrier {
+            let _ = there.send(());
+            let _ = on.await;
+        }
+    }
 
     thread_local! {
         static CRASH_BEFORE_COMMIT: Cell<bool> = const { Cell::new(false) };
         static CRASH_AFTER_DELETE_INTENT: Cell<bool> = const { Cell::new(false) };
+        static BEFORE_ORPHAN_REMOVAL: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Runs `f` once in the next orphan removal on this thread, between its
+    /// checks and the first step that cannot be taken back.
+    pub fn on_orphan_removal(f: impl FnOnce() + 'static) {
+        BEFORE_ORPHAN_REMOVAL.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub fn before_orphan_removal() {
+        if let Some(f) = BEFORE_ORPHAN_REMOVAL.with(|h| h.borrow_mut().take()) {
+            f()
+        }
     }
 
     /// Makes the next bucket delete on this thread stop right after its

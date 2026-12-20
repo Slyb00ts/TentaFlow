@@ -8,13 +8,18 @@
 // travels sealed per recipient over `SharedSecretsSync`, to the nodes that host
 // the instance. `last_used_at` stays local, like `api_keys.last_used_at`.
 //
+// What nodes write about one key is merged, never replaced by the last writer
+// (`merge_key`), and `s3_deleted_keys` keeps the id of every deleted one: a key
+// that was switched off, shortened or deleted does not come back with a row
+// another node still had (review S3-8-1 B1, B4).
+//
 // A service key acts through a dedicated general API key without a token
 // (`bus_bridges::NO_TOKEN_VERIFIER_PREFIX`, the bridge pattern): bucket ACL rows
 // name that key (`subject_type = 'api_key'`), so a rotated S3 key keeps its
 // grants. The API key goes with the last S3 key that uses it.
 // =============================================================================
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
@@ -31,6 +36,9 @@ pub const S3_BUCKET_ACL_TYPE: &str = "s3_bucket";
 /// `addon_config` key prefix of an instance's per-node settings; a node that
 /// has one hosts the instance.
 pub const S3_NODE_SETTINGS_PREFIX: &str = "__s3_node/";
+
+/// Field of those settings: when the node became a host (ms).
+const S3_HOST_SINCE: &str = "host_since";
 
 /// `addon_config` key holding the organization the instance belongs to:
 /// the one it was installed in (owner decision P16), recorded once.
@@ -87,6 +95,11 @@ pub struct DbS3Bucket {
     /// personal data). Absent in rows from nodes before v224.
     #[serde(default)]
     pub compliance_archive: bool,
+    /// When this registration of the name was made, never before the newest
+    /// operation its node had seen from the mesh: of two registrations of
+    /// one name made apart, the earlier one keeps it (S3-8).
+    #[serde(default)]
+    pub registered_at: i64,
 }
 
 impl DbS3Bucket {
@@ -99,7 +112,7 @@ impl DbS3Bucket {
 const BUCKET_COLUMNS: &str = "instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, \
      project_id, created_at, versioning, object_lock_enabled, default_retention_json, \
      lifecycle_json, policy_json, cors_json, sse_default, quota_bytes, quota_objects, tags_json, \
-     home_node, replica_node, generation, updated_at, compliance_archive";
+     home_node, replica_node, generation, updated_at, compliance_archive, registered_at";
 
 fn map_bucket_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3Bucket> {
     Ok(DbS3Bucket {
@@ -126,18 +139,18 @@ fn map_bucket_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3Bucket> {
         generation: r.get(20)?,
         updated_at: r.get(21)?,
         compliance_archive: r.get::<_, i64>(22)? != 0,
+        registered_at: r.get(23)?,
     })
 }
 
-/// Upsert of a whole bucket row; shared by the local write and the ledger apply.
-/// A row for the same name but another `bucket_id` (two hosting nodes created
-/// the name at once) changes nothing here: each node keeps serving its own
-/// bucket until the cluster mode (S3-8) settles the name.
-pub(crate) fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket) -> Result<()> {
+/// Upsert of the row of the registration that holds its name. A row for the
+/// same name but another `bucket_id` changes nothing here; the ledger apply
+/// settles such a conflict ([`s3_bucket_apply_tx`]).
+fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket) -> Result<()> {
     tx.execute(
         &format!(
             "INSERT INTO s3_buckets ({BUCKET_COLUMNS}) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24) \
              ON CONFLICT(instance_id, bucket) DO UPDATE SET \
              versioning = excluded.versioning, object_lock_enabled = excluded.object_lock_enabled, \
              default_retention_json = excluded.default_retention_json, \
@@ -173,9 +186,274 @@ pub(crate) fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket
             b.generation,
             b.updated_at,
             b.compliance_archive as i64,
+            b.registered_at,
         ],
     )?;
     Ok(())
+}
+
+/// The stamp of a registration made now: at least the newest clock seen in
+/// the mesh, so a node whose clock runs late does not take the name of an
+/// older bucket it has not heard of yet.
+pub fn s3_registration_stamp() -> i64 {
+    now_ms().max(crate::sync::runtime::core_hlc_now().wall_time_ms)
+}
+
+/// Where a registration is kept on this node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// It holds the name (`s3_buckets`).
+    Name,
+    /// Another registration holds the name (`s3_bucket_contenders`).
+    Contender,
+}
+
+fn registration_tx(
+    tx: &rusqlite::Connection,
+    bucket_id: &str,
+) -> Result<Option<(Held, DbS3Bucket)>> {
+    let held = tx
+        .query_row(
+            &format!("SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE bucket_id = ?1"),
+            rusqlite::params![bucket_id],
+            map_bucket_row,
+        )
+        .optional()?;
+    if let Some(row) = held {
+        return Ok(Some((Held::Name, row)));
+    }
+    let json: Option<String> = tx
+        .query_row(
+            "SELECT row_json FROM s3_bucket_contenders WHERE bucket_id = ?1",
+            rusqlite::params![bucket_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match json {
+        Some(j) => Some((Held::Contender, serde_json::from_str(&j)?)),
+        None => None,
+    })
+}
+
+fn contender_put_tx(tx: &rusqlite::Transaction<'_>, row: &DbS3Bucket) -> Result<()> {
+    tx.execute(
+        "INSERT INTO s3_bucket_contenders (bucket_id, instance_id, bucket, row_json) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(bucket_id) DO UPDATE SET instance_id = excluded.instance_id, \
+            bucket = excluded.bucket, row_json = excluded.row_json",
+        rusqlite::params![
+            row.bucket_id,
+            row.instance_id,
+            row.bucket,
+            serde_json::to_string(row)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn registration_remove_tx(tx: &rusqlite::Transaction<'_>, bucket_id: &str) -> Result<()> {
+    for table in ["s3_buckets", "s3_bucket_contenders"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE bucket_id = ?1"),
+            rusqlite::params![bucket_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The registrations waiting for a name another one holds, by instance
+/// (`None` = of every instance).
+fn contenders_tx(
+    tx: &rusqlite::Connection,
+    instance_id: Option<&str>,
+    bucket: Option<&str>,
+) -> Result<Vec<DbS3Bucket>> {
+    let mut stmt = tx.prepare(
+        "SELECT row_json FROM s3_bucket_contenders \
+         WHERE (?1 IS NULL OR instance_id = ?1) AND (?2 IS NULL OR bucket = ?2) \
+         ORDER BY instance_id, bucket, bucket_id",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![instance_id, bucket], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.iter()
+        .map(|j| serde_json::from_str(j).map_err(Into::into))
+        .collect()
+}
+
+/// Gives the name to the registration that wins it and keeps the others as
+/// contenders. The rule gives the same answer on every node: the earliest
+/// registration, then the smaller id. `true` = the holder changed.
+fn settle_name_tx(tx: &rusqlite::Transaction<'_>, instance_id: &str, bucket: &str) -> Result<bool> {
+    let contenders = contenders_tx(tx, Some(instance_id), Some(bucket))?;
+    if contenders.is_empty() {
+        return Ok(false);
+    }
+    let holder = tx
+        .query_row(
+            &format!(
+                "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
+            ),
+            rusqlite::params![instance_id, bucket],
+            map_bucket_row,
+        )
+        .optional()?;
+    let holder_id = holder.as_ref().map(|h| h.bucket_id.clone());
+    let winner = holder
+        .iter()
+        .chain(&contenders)
+        .min_by_key(|r| (r.registered_at, r.bucket_id.clone()))
+        .cloned()
+        .expect("at least one contender");
+    if holder_id.as_deref() == Some(winner.bucket_id.as_str()) {
+        return Ok(false);
+    }
+    registration_remove_tx(tx, &winner.bucket_id)?;
+    if let Some(old) = &holder {
+        registration_remove_tx(tx, &old.bucket_id)?;
+        contender_put_tx(tx, old)?;
+    }
+    s3_bucket_upsert_tx(tx, &winner)?;
+    audit_name_tx(tx, &winner, holder.as_ref())?;
+    Ok(true)
+}
+
+/// Audit of a bucket name more than one registration asked for: which one
+/// holds it now and which one does not.
+fn audit_name_tx(
+    tx: &rusqlite::Transaction<'_>,
+    holder: &DbS3Bucket,
+    displaced: Option<&DbS3Bucket>,
+) -> Result<()> {
+    let of = |r: &DbS3Bucket| {
+        serde_json::json!({
+            "bucket_id": r.bucket_id,
+            "home_node": r.home_node,
+            "owner": r.owner_subject(),
+            "registered_at": r.registered_at,
+        })
+    };
+    log_audit_tx(
+        tx,
+        None,
+        Some(&holder.instance_id),
+        if displaced.is_some() {
+            "s3.bucket.name_conflict"
+        } else {
+            "s3.bucket.name_restored"
+        },
+        Some(&format!("s3_bucket:{}", holder.bucket)),
+        Some(
+            &serde_json::json!({ "holder": of(holder), "displaced": displaced.map(of) })
+                .to_string(),
+        ),
+        None,
+        crate::sync::runtime::local_node_id().as_deref(),
+    )?;
+    Ok(())
+}
+
+/// Applies a registration a peer (or this node) wrote to the ledger. Two
+/// buckets created under one name on two nodes that did not see each other
+/// are both kept: one holds the name ([`settle_name_tx`]), the other waits,
+/// its data untouched on its node. Returns the rows changed.
+pub(crate) fn s3_bucket_apply_tx(
+    tx: &rusqlite::Transaction<'_>,
+    incoming: &DbS3Bucket,
+) -> Result<usize> {
+    if let Some((held, row)) = registration_tx(tx, &incoming.bucket_id)? {
+        if row.instance_id != incoming.instance_id {
+            tracing::warn!(bucket_id = %incoming.bucket_id, "s3: bucket id of another instance, refused");
+            return Ok(0);
+        }
+        if row.bucket != incoming.bucket {
+            // Registered again under another name (an adoption): the later
+            // registration of the same bucket counts.
+            if incoming.registered_at <= row.registered_at {
+                return Ok(0);
+            }
+            registration_remove_tx(tx, &row.bucket_id)?;
+            settle_name_tx(tx, &row.instance_id, &row.bucket)?;
+        } else {
+            if held == Held::Name {
+                s3_bucket_upsert_tx(tx, incoming)?;
+            } else {
+                contender_put_tx(
+                    tx,
+                    &DbS3Bucket {
+                        org_id: row.org_id,
+                        owner_kind: row.owner_kind,
+                        owner_id: row.owner_id,
+                        created_at: row.created_at,
+                        registered_at: row.registered_at,
+                        ..incoming.clone()
+                    },
+                )?;
+            }
+            settle_name_tx(tx, &incoming.instance_id, &incoming.bucket)?;
+            return Ok(1);
+        }
+    }
+    let holder = tx
+        .query_row(
+            &format!(
+                "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
+            ),
+            rusqlite::params![incoming.instance_id, incoming.bucket],
+            map_bucket_row,
+        )
+        .optional()?;
+    match holder {
+        None => s3_bucket_upsert_tx(tx, incoming)?,
+        Some(holder) => {
+            contender_put_tx(tx, incoming)?;
+            if !settle_name_tx(tx, &incoming.instance_id, &incoming.bucket)? {
+                audit_name_tx(tx, &holder, Some(incoming))?;
+            }
+        }
+    }
+    Ok(1)
+}
+
+/// Drops what this node keeps about the buckets and keys of an instance
+/// another node uninstalled. Nothing is written to the ledger: every node
+/// does this for itself.
+pub(crate) fn s3_instance_forget_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+) -> Result<()> {
+    for table in [
+        "s3_buckets",
+        "s3_bucket_contenders",
+        "s3_outbox_audits",
+        "s3_access_key_secrets",
+        "s3_access_keys",
+        "s3_deleted_keys",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE instance_id = ?1"),
+            [instance_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Removes one registration (a bucket deleted on its node); the name goes to
+/// the next registration waiting for it, if any.
+pub(crate) fn s3_bucket_unregister_tx(
+    tx: &rusqlite::Transaction<'_>,
+    row: &DbS3Bucket,
+) -> Result<usize> {
+    let held = registration_tx(tx, &row.bucket_id)?
+        .is_some_and(|(_, r)| r.instance_id == row.instance_id && r.bucket == row.bucket);
+    if !held {
+        return Ok(0);
+    }
+    registration_remove_tx(tx, &row.bucket_id)?;
+    settle_name_tx(tx, &row.instance_id, &row.bucket)?;
+    Ok(1)
 }
 
 /// One row of `s3_access_keys`. There is deliberately no secret field.
@@ -200,6 +478,10 @@ pub struct DbS3AccessKey {
     #[serde(skip)]
     pub last_used_at: Option<i64>,
     pub updated_at: i64,
+    /// When the status was last set, in an order all nodes share
+    /// ([`status_stamp`]); empty = the status the key was made with.
+    #[serde(default)]
+    pub status_version: String,
 }
 
 impl std::fmt::Debug for DbS3AccessKey {
@@ -226,7 +508,7 @@ impl DbS3AccessKey {
 
 const KEY_COLUMNS: &str = "access_key_id, instance_id, org_id, kind, user_id, project_id, \
      api_key_uid, name, scope_json, status, created_at, created_by, expires_at, last_used_at, \
-     updated_at";
+     updated_at, status_version";
 
 fn map_key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3AccessKey> {
     Ok(DbS3AccessKey {
@@ -245,18 +527,31 @@ fn map_key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3AccessKey> {
         expires_at: r.get(12)?,
         last_used_at: r.get(13)?,
         updated_at: r.get(14)?,
+        status_version: r.get(15)?,
     })
 }
 
-/// Upsert of a whole key row; `last_used_at` is never overwritten (local).
-pub(crate) fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey) -> Result<()> {
+fn key_tx(tx: &rusqlite::Connection, access_key_id: &str) -> Result<Option<DbS3AccessKey>> {
+    Ok(tx
+        .query_row(
+            &format!("SELECT {KEY_COLUMNS} FROM s3_access_keys WHERE access_key_id = ?1"),
+            rusqlite::params![access_key_id],
+            map_key_row,
+        )
+        .optional()?)
+}
+
+/// Writes a key row. Of a key that is here only its status and its end
+/// change: its identity, name and scope are those it was made with, and
+/// `last_used_at` is local.
+fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey) -> Result<()> {
     tx.execute(
         "INSERT INTO s3_access_keys (access_key_id, instance_id, org_id, kind, user_id, \
          project_id, api_key_uid, name, scope_json, status, created_at, created_by, expires_at, \
-         updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
-         ON CONFLICT(access_key_id) DO UPDATE SET name = excluded.name, \
-         scope_json = excluded.scope_json, status = excluded.status, \
-         expires_at = excluded.expires_at, updated_at = excluded.updated_at",
+         updated_at, status_version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) \
+         ON CONFLICT(access_key_id) DO UPDATE SET status = excluded.status, \
+         status_version = excluded.status_version, expires_at = excluded.expires_at, \
+         updated_at = excluded.updated_at",
         rusqlite::params![
             k.access_key_id,
             k.instance_id,
@@ -272,9 +567,101 @@ pub(crate) fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey
             k.created_by,
             k.expires_at,
             k.updated_at,
+            k.status_version,
         ],
     )?;
     Ok(())
+}
+
+/// The place of a status set now in the order of all nodes: later than the one
+/// it replaces, also when that came from a node whose clock runs ahead.
+fn status_stamp(held: &str) -> String {
+    let now = crate::sync::runtime::core_hlc_now();
+    let stamp = format!(
+        "{:020}.{:010}.{}",
+        now.wall_time_ms, now.logical, now.node_id
+    );
+    if stamp.as_str() > held {
+        stamp
+    } else {
+        format!("{held}+")
+    }
+}
+
+/// What is known of a key from two rows about it. Neither the order they came
+/// in nor the time either was written decides anything: the status is the one
+/// set last (off, when that cannot be told), the end is the earlier one, as
+/// nothing moves the end of a key back.
+fn merge_key(held: &DbS3AccessKey, other: &DbS3AccessKey) -> DbS3AccessKey {
+    let rank = |k: &DbS3AccessKey| (k.status_version.clone(), k.status != "active");
+    let status = if rank(other) > rank(held) {
+        other
+    } else {
+        held
+    };
+    DbS3AccessKey {
+        status: status.status.clone(),
+        status_version: status.status_version.clone(),
+        expires_at: match (held.expires_at, other.expires_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        },
+        updated_at: held.updated_at.max(other.updated_at),
+        ..held.clone()
+    }
+}
+
+/// Whether a key of this id was deleted. An id is never used twice, so nothing
+/// said about the key later counts.
+fn key_deleted_tx(tx: &rusqlite::Connection, access_key_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_deleted_keys WHERE access_key_id = ?1)",
+        [access_key_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Removes a key with its secret and keeps the mark that it was deleted.
+/// Returns the rows changed.
+fn s3_key_remove_tx(tx: &rusqlite::Transaction<'_>, row: &DbS3AccessKey) -> Result<usize> {
+    let mut n = 0;
+    for table in ["s3_access_keys", "s3_access_key_secrets"] {
+        n += tx.execute(
+            &format!("DELETE FROM {table} WHERE access_key_id = ?1"),
+            [&row.access_key_id],
+        )?;
+    }
+    n += tx.execute(
+        "INSERT INTO s3_deleted_keys (access_key_id, instance_id, org_id, deleted_at) \
+         VALUES (?1, ?2, ?3, ?4) ON CONFLICT(access_key_id) DO NOTHING",
+        rusqlite::params![row.access_key_id, row.instance_id, row.org_id, now_ms()],
+    )?;
+    Ok(n)
+}
+
+/// Applies what a peer (or this node) wrote to the ledger about a key, in any
+/// order of arrival. `later` = nothing the ledger said about the key here
+/// before is newer; it counts only for a key that is neither here nor marked:
+/// one deleted before there were marks stays away. Returns the rows changed.
+pub(crate) fn s3_key_apply_tx(
+    tx: &rusqlite::Transaction<'_>,
+    incoming: &DbS3AccessKey,
+    delete: bool,
+    later: bool,
+) -> Result<usize> {
+    if delete {
+        return s3_key_remove_tx(tx, incoming);
+    }
+    if key_deleted_tx(tx, &incoming.access_key_id)? {
+        return Ok(0);
+    }
+    let row = match key_tx(tx, &incoming.access_key_id)? {
+        Some(held) => merge_key(&held, incoming),
+        None if later => incoming.clone(),
+        None => return Ok(0),
+    };
+    s3_key_upsert_tx(tx, &row)?;
+    Ok(1)
 }
 
 /// One row of `s3_access_key_secrets`: the secret sealed with this node's
@@ -307,17 +694,32 @@ pub fn secret_context(instance_id: &str, org_id: &str, access_key_id: &str) -> V
 // Ledger capture
 // ---------------------------------------------------------------------------
 
-pub fn bucket_resource_id(instance_id: &str, bucket: &str) -> String {
-    crate::sync::resource_id::composite_resource_id(&[instance_id, bucket])
+/// One registration of a bucket: its own place in the last-writer order, so
+/// a late delete of an old bucket never touches a new one with its name.
+pub fn bucket_resource_id(instance_id: &str, bucket: &str, bucket_id: &str) -> String {
+    crate::sync::resource_id::composite_resource_id(&[instance_id, bucket, bucket_id])
 }
 
 pub fn key_resource_id(instance_id: &str, access_key_id: &str) -> String {
     crate::sync::resource_id::composite_resource_id(&[instance_id, access_key_id])
 }
 
-/// `resource_permissions.resource_id` of one bucket's ACL rows.
-pub fn acl_resource_id(instance_id: &str, bucket: &str) -> String {
-    format!("{instance_id}|{bucket}")
+/// Marks the bucket id in [`acl_resource_id`]; `:` is in no bucket name.
+pub const S3_ACL_BUCKET_ID_PREFIX: &str = "id:";
+
+/// `resource_permissions.resource_id` of one bucket's ACL rows. Bound to the
+/// bucket's id, not its name: a name can pass to another bucket (deleted and
+/// made again, or a conflict between two nodes), its grants must not.
+pub fn acl_resource_id(instance_id: &str, bucket_id: &str) -> String {
+    format!("{instance_id}|{S3_ACL_BUCKET_ID_PREFIX}{bucket_id}")
+}
+
+/// Whether an ACL resource id names a bucket by its id ([`acl_resource_id`]).
+pub fn is_acl_resource_id(resource_id: &str) -> bool {
+    resource_id
+        .split_once('|')
+        .and_then(|(instance, rest)| Some((instance, rest.strip_prefix(S3_ACL_BUCKET_ID_PREFIX)?)))
+        .is_some_and(|(instance, id)| !instance.is_empty() && !id.is_empty())
 }
 
 fn row_fields<T: serde::Serialize>(
@@ -340,7 +742,7 @@ fn capture_bucket_tx(
         tx,
         crate::sync::core_registry::CoreSyncResourceKind::S3Bucket,
         &row.org_id,
-        bucket_resource_id(&row.instance_id, &row.bucket),
+        bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id),
         action,
         row_fields(row)?,
         None,
@@ -365,26 +767,55 @@ fn capture_key_tx(
     Ok(())
 }
 
-/// Every bucket and key row, re-emitted by `reseed_core_state_from_current_rows`.
+/// The marks of deleted keys of the installed instances, as rows a delete
+/// entry carries: only the ids in them say anything.
+fn deleted_keys_tx(tx: &rusqlite::Connection) -> Result<Vec<DbS3AccessKey>> {
+    let mut stmt = tx.prepare(
+        "SELECT d.access_key_id, d.instance_id, d.org_id, d.deleted_at FROM s3_deleted_keys d \
+         JOIN addons a ON a.addon_id = d.instance_id \
+         JOIN organizations o ON o.org_id = d.org_id ORDER BY d.instance_id, d.access_key_id",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            let deleted_at: i64 = r.get(3)?;
+            Ok(DbS3AccessKey {
+                access_key_id: r.get(0)?,
+                instance_id: r.get(1)?,
+                org_id: r.get(2)?,
+                kind: "user".into(),
+                user_id: None,
+                project_id: None,
+                api_key_uid: None,
+                name: "deleted".into(),
+                scope_json: "{}".into(),
+                status: "inactive".into(),
+                created_at: deleted_at,
+                created_by: String::new(),
+                expires_at: Some(deleted_at),
+                last_used_at: None,
+                updated_at: deleted_at,
+                status_version: String::new(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The rows `reseed_core_state_from_current_rows` writes again: every key and
+/// every mark of a deleted one, and the buckets `node` keeps. A bucket of
+/// another node is that node's to write: what this one holds about it may be
+/// out of date.
 pub(crate) fn s3_reseed_tx(
     tx: &rusqlite::Transaction<'_>,
     kind: crate::sync::core_registry::CoreSyncResourceKind,
+    node: &str,
 ) -> Result<usize> {
     use crate::sync::core_registry::CoreSyncResourceKind as K;
-    use crate::sync::runtime::SqlWriteAction::Insert;
+    use crate::sync::runtime::SqlWriteAction::{Delete, Insert};
     let mut emitted = 0;
     match kind {
         K::S3Bucket => {
-            let rows = {
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets ORDER BY instance_id, bucket"
-                ))?;
-                let rows = stmt
-                    .query_map([], map_bucket_row)?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
-            for row in rows {
+            for row in registrations_of_tx(tx, None, node)? {
                 capture_bucket_tx(tx, &row, Insert)?;
                 emitted += 1;
             }
@@ -401,6 +832,10 @@ pub(crate) fn s3_reseed_tx(
             };
             for row in rows {
                 capture_key_tx(tx, &row, Insert)?;
+                emitted += 1;
+            }
+            for row in deleted_keys_tx(tx)? {
+                capture_key_tx(tx, &row, Delete)?;
                 emitted += 1;
             }
         }
@@ -532,22 +967,205 @@ pub fn s3_installed_instances(pool: &DbPool) -> Result<Vec<String>> {
     Ok(rows)
 }
 
-/// The nodes that host the instance: those with per-node settings.
-pub fn s3_instance_nodes(pool: &DbPool, instance_id: &str) -> Result<BTreeSet<String>> {
-    let conn = acquire_read(pool)?;
+fn hosts_of(conn: &rusqlite::Connection, instance_id: &str) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT key FROM addon_config WHERE addon_id = ?1 AND key LIKE ?2 || '%'",
+        "SELECT substr(key, length(?2) + 1) AS node, \
+                COALESCE(json_extract(value, '$.' || ?3), 0) AS since \
+         FROM addon_config \
+         WHERE addon_id = ?1 AND substr(key, 1, length(?2)) = ?2 \
+           AND NOT EXISTS (SELECT 1 FROM revoked_nodes r \
+                           WHERE r.node_id = substr(key, length(?2) + 1)) \
+         ORDER BY since, node",
     )?;
     let rows = stmt
         .query_map(
-            rusqlite::params![instance_id, S3_NODE_SETTINGS_PREFIX],
-            |r| r.get::<_, String>(0),
+            rusqlite::params![instance_id, S3_NODE_SETTINGS_PREFIX, S3_HOST_SINCE],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// The hosts of the instance, each with the time it became one: the nodes
+/// that have settings for it and were not removed from the mesh (owner
+/// decision P21: a paired node is trusted, and nothing is approved here).
+/// The order is the same on every node and starts with the earliest; a host
+/// from before the times were kept counts as 0.
+pub fn s3_hosts(pool: &DbPool, instance_id: &str) -> Result<Vec<(String, i64)>> {
+    hosts_of(&*acquire_read(pool)?, instance_id)
+}
+
+/// The nodes of [`s3_hosts`]. Only these get the instance's keys, keep its
+/// buckets and forward requests to one another.
+pub fn s3_instance_nodes(pool: &DbPool, instance_id: &str) -> Result<BTreeSet<String>> {
+    Ok(s3_hosts(pool, instance_id)?
         .into_iter()
-        .filter_map(|k| k.strip_prefix(S3_NODE_SETTINGS_PREFIX).map(str::to_string))
+        .map(|(node, _)| node)
         .collect())
+}
+
+/// The host that makes the first keys of the instance, the earliest one; the
+/// others wait for them. Two hosts would otherwise each write data under a
+/// key of their own.
+pub fn s3_first_host(pool: &DbPool, instance_id: &str) -> Result<Option<String>> {
+    Ok(s3_hosts(pool, instance_id)?
+        .into_iter()
+        .next()
+        .map(|(node, _)| node))
+}
+
+/// Stores the settings that make `node` a host of the instance, with their
+/// audit entry. The time it became one stays from the first time.
+pub fn s3_node_settings_set(
+    pool: &DbPool,
+    instance_id: &str,
+    node: &str,
+    mut settings: serde_json::Value,
+    actor_user_id: &str,
+) -> Result<()> {
+    with_writer_tx(pool, |tx| {
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let since: Option<i64> = tx
+            .query_row(
+                "SELECT COALESCE(json_extract(value, '$.' || ?3), 0) FROM addon_config \
+                 WHERE addon_id = ?1 AND key = ?2",
+                rusqlite::params![instance_id, key, S3_HOST_SINCE],
+                |r| r.get(0),
+            )
+            .optional()?;
+        settings[S3_HOST_SINCE] = since.unwrap_or_else(now_ms).into();
+        let value = settings.to_string();
+        upsert_addon_config_value_tx(tx, instance_id, &key, &value, false, Some(actor_user_id))?;
+        log_audit_tx(
+            tx,
+            Some(actor_user_id),
+            Some(instance_id),
+            "s3.instance.settings",
+            Some(&format!("s3_instance:{instance_id}")),
+            Some(&format!("node={node} settings={value}")),
+            None,
+            Some(node),
+        )
+    })?;
+    bump_s3_generation();
+    Ok(())
+}
+
+/// Removes a host that is gone for good: its settings go on every node, so
+/// nothing waits for it any more. Its buckets stay registered until an
+/// administrator brings their volume to another node. `false` = the node has
+/// no settings for the instance.
+pub fn s3_host_remove(
+    pool: &DbPool,
+    instance_id: &str,
+    node: &str,
+    actor_user_id: &str,
+    local_node: &str,
+) -> Result<bool> {
+    let removed = with_writer_tx(pool, |tx| {
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM addon_config WHERE addon_id = ?1 AND key = ?2)",
+            rusqlite::params![instance_id, key],
+            |r| r.get(0),
+        )?;
+        if known {
+            delete_addon_config_value_tx(tx, instance_id, &key)?;
+            log_audit_tx(
+                tx,
+                Some(actor_user_id),
+                Some(instance_id),
+                "s3.instance.host_remove",
+                Some(&format!("s3_instance:{instance_id}")),
+                Some(&serde_json::json!({ "node": node }).to_string()),
+                None,
+                Some(local_node),
+            )?;
+        }
+        Ok(known)
+    })?;
+    bump_s3_generation();
+    Ok(removed)
+}
+
+/// Writes what only this node may say about the instance to the ledger again
+/// when the ledger does not have it from this node: its buckets with their
+/// grants, and its host settings. That is so after an upgrade (before S3-8
+/// buckets were named otherwise) and when another node rewrote the ledger
+/// from its own rows. Returns the entries written.
+pub fn s3_publish_home_rows(pool: &DbPool, instance_id: &str, node: &str) -> Result<usize> {
+    use crate::sync::core_registry::CoreSyncResourceKind::AddonConfig;
+    use crate::sync::runtime::SqlWriteAction::Insert;
+    let author = crate::sync::runtime::core_hlc_now().node_id;
+    with_writer_tx(pool, |tx| {
+        let mine = |resource_type: &str, resource_id: &str| -> Result<bool> {
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
+                 WHERE resource_type = ?1 AND resource_id = ?2 AND hlc_node = ?3)",
+                rusqlite::params![resource_type, resource_id, author],
+                |r| r.get(0),
+            )?)
+        };
+        let mut written = 0;
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let settings: Option<String> = tx
+            .query_row(
+                "SELECT value FROM addon_config \
+                 WHERE addon_id = ?1 AND key = ?2 AND is_secret = 0",
+                rusqlite::params![instance_id, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let key_id = addon_config_resource_id(instance_id, &key);
+        if let Some(value) = settings {
+            if addon_is_syncable_tx(tx, instance_id)? && !mine("core.addon_config", &key_id)? {
+                record_core_capture_tx(
+                    tx,
+                    AddonConfig,
+                    key_id,
+                    Insert,
+                    addon_config_changed_fields(instance_id, &key, &value),
+                    None,
+                )?;
+                written += 1;
+            }
+        }
+        for row in registrations_of_tx(tx, Some(instance_id), node)? {
+            let id = bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id);
+            if mine("core.s3_bucket", &id)? {
+                continue;
+            }
+            capture_bucket_tx(tx, &row, Insert)?;
+            written += 1 + resource_permissions::publish_resource_tx(
+                tx,
+                S3_BUCKET_ACL_TYPE,
+                &acl_resource_id(instance_id, &row.bucket_id),
+            )?;
+        }
+        Ok(written)
+    })
+}
+
+/// The registrations of the buckets `node` keeps, those waiting for their
+/// name included, of one instance or of all.
+fn registrations_of_tx(
+    tx: &rusqlite::Connection,
+    instance_id: Option<&str>,
+    node: &str,
+) -> Result<Vec<DbS3Bucket>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {BUCKET_COLUMNS} FROM s3_buckets \
+         WHERE home_node = ?1 AND (?2 IS NULL OR instance_id = ?2) ORDER BY instance_id, bucket"
+    ))?;
+    let mut rows = stmt
+        .query_map(rusqlite::params![node, instance_id], map_bucket_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.extend(
+        contenders_tx(tx, instance_id, None)?
+            .into_iter()
+            .filter(|r| r.home_node == node),
+    );
+    Ok(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +1180,26 @@ pub fn s3_bucket_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3Bucket
     let rows = stmt
         .query_map(rusqlite::params![instance_id], map_bucket_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Home node and id of every bucket of the instance that `node` does not
+/// keep, by name.
+pub fn s3_buckets_elsewhere(
+    pool: &DbPool,
+    instance_id: &str,
+    node: &str,
+) -> Result<HashMap<String, (String, String)>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT bucket, home_node, bucket_id FROM s3_buckets \
+         WHERE instance_id = ?1 AND home_node <> ?2",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![instance_id, node], |r| {
+            Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
@@ -608,6 +1246,7 @@ pub fn s3_bucket_insert(
         }
         s3_bucket_upsert_tx(tx, row)?;
         capture_bucket_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)?;
+        outbox_memory_put_tx(tx, &row.instance_id, &row.bucket_id, 0, "")?;
         log_audit_tx(
             tx,
             actor_user_id,
@@ -660,6 +1299,8 @@ enum AdoptPlan {
     Keep(DbS3Bucket),
     /// Registered on a node that left the instance, confirmed: moves here.
     Move(DbS3Bucket),
+    /// Registered here under a name another bucket holds: takes a new name.
+    Rename(DbS3Bucket),
     /// Not registered: a new row.
     Insert,
 }
@@ -670,25 +1311,15 @@ fn adopt_plan(
     row: &DbS3Bucket,
     moved_from: Option<&str>,
 ) -> Result<AdoptPlan> {
-    let elsewhere: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM s3_buckets WHERE bucket_id = ?1 AND instance_id != ?2)",
-        rusqlite::params![row.bucket_id, row.instance_id],
-        |r| r.get(0),
-    )?;
-    if elsewhere {
+    let by_id = registration_tx(conn, &row.bucket_id)?;
+    if by_id
+        .as_ref()
+        .is_some_and(|(_, held)| held.instance_id != row.instance_id)
+    {
         return Ok(AdoptPlan::Refused(BucketAdopt::RegisteredElsewhere(
             "the bucket id is registered in another instance",
         )));
     }
-    let by_id = conn
-        .query_row(
-            &format!(
-                "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket_id = ?2"
-            ),
-            rusqlite::params![row.instance_id, row.bucket_id],
-            map_bucket_row,
-        )
-        .optional()?;
     let taken: Option<String> = conn
         .query_row(
             "SELECT bucket_id FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2",
@@ -700,28 +1331,24 @@ fn adopt_plan(
         return Ok(AdoptPlan::Refused(BucketAdopt::NameTaken));
     }
     Ok(match by_id {
-        Some(held) if held.bucket != row.bucket => AdoptPlan::Refused(
-            BucketAdopt::RegisteredElsewhere("the bucket id is registered under another name"),
-        ),
-        Some(held) if held.org_id != row.org_id => AdoptPlan::Refused(
+        Some((_, held)) if held.org_id != row.org_id => AdoptPlan::Refused(
             BucketAdopt::RegisteredElsewhere("the bucket is registered for another organization"),
         ),
-        Some(held) if held.home_node == row.home_node => AdoptPlan::Keep(held),
-        Some(held) => {
+        // Lost its name to a bucket another node made meanwhile: takes a
+        // free one, on its own node only.
+        Some((Held::Contender, held)) if held.home_node == row.home_node => AdoptPlan::Rename(held),
+        Some((_, held)) if held.bucket != row.bucket => AdoptPlan::Refused(
+            BucketAdopt::RegisteredElsewhere("the bucket id is registered under another name"),
+        ),
+        Some((_, held)) if held.home_node == row.home_node => AdoptPlan::Keep(held),
+        Some((_, held)) => {
             if moved_from != Some(held.home_node.as_str()) {
                 return Ok(AdoptPlan::Refused(BucketAdopt::MoveNotConfirmed(
                     held.home_node,
                 )));
             }
-            let hosts: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM addon_config WHERE addon_id = ?1 AND key = ?2)",
-                rusqlite::params![
-                    row.instance_id,
-                    format!("{S3_NODE_SETTINGS_PREFIX}{}", held.home_node)
-                ],
-                |r| r.get(0),
-            )?;
-            if hosts {
+            let hosts = hosts_of(conn, &row.instance_id)?;
+            if hosts.iter().any(|(node, _)| *node == held.home_node) {
                 AdoptPlan::Refused(BucketAdopt::HomeStillHosts(held.home_node))
             } else {
                 AdoptPlan::Move(held)
@@ -783,12 +1410,29 @@ pub fn s3_bucket_adopt(
                 capture_bucket_tx(tx, &held, crate::sync::runtime::SqlWriteAction::Update)?;
                 (held, Some(previous))
             }
+            AdoptPlan::Rename(held) => {
+                registration_remove_tx(tx, &held.bucket_id)?;
+                capture_bucket_tx(tx, &held, crate::sync::runtime::SqlWriteAction::Delete)?;
+                let renamed = DbS3Bucket {
+                    bucket: row.bucket.clone(),
+                    generation: held.generation + 1,
+                    updated_at: row.updated_at,
+                    registered_at: row.registered_at,
+                    ..held
+                };
+                s3_bucket_upsert_tx(tx, &renamed)?;
+                capture_bucket_tx(tx, &renamed, crate::sync::runtime::SqlWriteAction::Insert)?;
+                (renamed, None)
+            }
             AdoptPlan::Insert => {
                 s3_bucket_upsert_tx(tx, row)?;
                 capture_bucket_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)?;
                 (row.clone(), None)
             }
         };
+        // The copy on this volume may be another one than the node's last
+        // entry came from (a snapshot, a volume from elsewhere).
+        outbox_memory_forget_tx(tx, &stored.instance_id, &stored.bucket_id)?;
         log_audit_tx(
             tx,
             actor_user_id,
@@ -819,19 +1463,17 @@ pub fn s3_bucket_adopt(
     Ok(out)
 }
 
-/// The registration of a bucket id in an instance, on whichever node.
+/// The registration of a bucket id in an instance, on whichever node, also
+/// one whose name another bucket holds.
 pub fn s3_bucket_by_id(
     pool: &DbPool,
     instance_id: &str,
     bucket_id: &str,
 ) -> Result<Option<DbS3Bucket>> {
     let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket_id = ?2"
-    ))?;
-    Ok(stmt
-        .query_row(rusqlite::params![instance_id, bucket_id], map_bucket_row)
-        .optional()?)
+    Ok(registration_tx(&conn, bucket_id)?
+        .map(|(_, row)| row)
+        .filter(|row| row.instance_id == instance_id))
 }
 
 /// Removes a bucket row with its ACL rows. `None` when there is no such bucket.
@@ -839,9 +1481,10 @@ pub fn s3_bucket_delete(
     pool: &DbPool,
     instance_id: &str,
     bucket: &str,
+    bucket_id: &str,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
-) -> Result<Option<DbS3Bucket>> {
+    node: &str,
+) -> Result<BucketRemoval> {
     let out = with_writer_tx(pool, |tx| {
         let row = tx
             .query_row(
@@ -853,17 +1496,18 @@ pub fn s3_bucket_delete(
             )
             .optional()?;
         let Some(row) = row else {
-            return Ok(None);
+            return Ok(BucketRemoval::Unknown);
         };
-        tx.execute(
-            "DELETE FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2",
-            rusqlite::params![instance_id, bucket],
-        )?;
+        if row.bucket_id != bucket_id || row.home_node != node {
+            return Ok(BucketRemoval::Another);
+        }
+        s3_bucket_unregister_tx(tx, &row)?;
         capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Delete)?;
+        outbox_memory_forget_tx(tx, instance_id, &row.bucket_id)?;
         let acl = resource_permissions::delete_resource_tx(
             tx,
             S3_BUCKET_ACL_TYPE,
-            &acl_resource_id(instance_id, bucket),
+            &acl_resource_id(instance_id, &row.bucket_id),
         )?;
         log_audit_tx(
             tx,
@@ -876,14 +1520,201 @@ pub fn s3_bucket_delete(
                 row.bucket_id
             )),
             None,
-            node_id,
+            Some(node),
         )?;
-        Ok(Some(row))
+        Ok(BucketRemoval::Removed)
     })?;
-    if out.is_some() {
+    if out == BucketRemoval::Removed {
         bump_s3_generation();
     }
     Ok(out)
+}
+
+/// What [`s3_bucket_delete`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BucketRemoval {
+    Removed,
+    /// Nothing is registered under the name.
+    Unknown,
+    /// The name belongs to another bucket now, or the bucket to another
+    /// node: that registration stays.
+    Another,
+}
+
+/// What became of the registration of a bucket found on this node's volume
+/// whose files an administrator removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanRegistration {
+    /// It waited for a name another bucket holds, and is gone now.
+    Withdrawn,
+    Unknown,
+    /// The bucket has its name, or another node keeps it: it stays.
+    Live,
+}
+
+/// Withdraws the registration of a bucket of `node` that waits for its name,
+/// with its grants, so the bucket's files may go. One that got the name
+/// meanwhile stays, and so must the files (review S3-8-1 B2).
+pub fn s3_bucket_withdraw(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket_id: &str,
+    node: &str,
+) -> Result<OrphanRegistration> {
+    let out = with_writer_tx(pool, |tx| {
+        let row = match registration_tx(tx, bucket_id)? {
+            None => return Ok(OrphanRegistration::Unknown),
+            Some((Held::Contender, row))
+                if row.instance_id == instance_id && row.home_node == node =>
+            {
+                row
+            }
+            Some(_) => return Ok(OrphanRegistration::Live),
+        };
+        registration_remove_tx(tx, bucket_id)?;
+        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Delete)?;
+        resource_permissions::delete_resource_tx(
+            tx,
+            S3_BUCKET_ACL_TYPE,
+            &acl_resource_id(instance_id, bucket_id),
+        )?;
+        outbox_memory_forget_tx(tx, instance_id, bucket_id)?;
+        Ok(OrphanRegistration::Withdrawn)
+    })?;
+    if out == OrphanRegistration::Withdrawn {
+        bump_s3_generation();
+    }
+    Ok(out)
+}
+
+/// An audit entry a bucket queued in its own database and the engine now
+/// hands over.
+#[derive(Debug, Clone)]
+pub struct OutboxAudit<'a> {
+    pub instance_id: &'a str,
+    pub bucket_id: &'a str,
+    /// The entry's number in the bucket's database.
+    pub seq: i64,
+    /// Its seal; `None` = it did not check, and the details say so.
+    pub seal: Option<&'a str>,
+    pub user_id: Option<&'a str>,
+    pub action: &'a str,
+    pub resource: &'a str,
+    pub details: serde_json::Value,
+    pub node_id: &'a str,
+}
+
+/// Writes a queued audit entry and remembers it as the bucket's last one
+/// (audit S3-6-4 N39). The seal shows that an entry was not changed; only
+/// this memory, kept apart from the volume, shows that one is missing
+/// (`s3.audit.outbox_gap`) or came back (`s3.audit.outbox_repeat`: an old
+/// copy of the bucket's database; the entry is written again, marked). An
+/// entry written here whose removal from the queue did not happen (a crash
+/// in between) is not written twice.
+pub fn s3_outbox_audit(pool: &DbPool, e: &OutboxAudit<'_>) -> Result<()> {
+    with_writer_tx(pool, |tx| {
+        let write = |action: &str, details: &serde_json::Value| {
+            log_audit_tx(
+                tx,
+                e.user_id,
+                Some(e.instance_id),
+                action,
+                Some(e.resource),
+                Some(&details.to_string()),
+                None,
+                Some(e.node_id),
+            )
+        };
+        let note = |action: &str, last: i64| {
+            log_audit_tx(
+                tx,
+                None,
+                Some(e.instance_id),
+                action,
+                Some(e.resource),
+                Some(
+                    &serde_json::json!({
+                        "bucket_id": e.bucket_id,
+                        "last_written": last,
+                        "received": e.seq,
+                    })
+                    .to_string(),
+                ),
+                None,
+                Some(e.node_id),
+            )
+        };
+        let seal = e.seal.unwrap_or_default();
+        let held: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT last_seq, last_seal FROM s3_outbox_audits \
+                 WHERE instance_id = ?1 AND bucket_id = ?2",
+                rusqlite::params![e.instance_id, e.bucket_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match held {
+            Some((last, held)) if last == e.seq && held == seal => return Ok(()),
+            // The number of an entry without a valid seal says nothing,
+            // unless it is the next one.
+            Some((last, _)) if e.seal.is_none() && e.seq != last + 1 => {
+                write(e.action, &e.details)?;
+                return Ok(());
+            }
+            Some((last, _)) if e.seq <= last => {
+                note("s3.audit.outbox_repeat", last)?;
+                let mut details = e.details.clone();
+                details["repeated"] = true.into();
+                write(e.action, &details)?;
+                // The counter never goes back (review S3-8-1 R-7), or the
+                // next entry would look like a gap and the one after a
+                // returned copy of it like news.
+                return Ok(());
+            }
+            Some((last, _)) => {
+                if e.seq > last + 1 {
+                    note("s3.audit.outbox_gap", last)?;
+                }
+                write(e.action, &e.details)?;
+            }
+            None => {
+                write(e.action, &e.details)?;
+                if e.seal.is_none() {
+                    return Ok(());
+                }
+            }
+        }
+        outbox_memory_put_tx(tx, e.instance_id, e.bucket_id, e.seq, seal)
+    })
+}
+
+fn outbox_memory_put_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket_id: &str,
+    seq: i64,
+    seal: &str,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO s3_outbox_audits (instance_id, bucket_id, last_seq, last_seal) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(instance_id, bucket_id) DO UPDATE SET \
+            last_seq = excluded.last_seq, last_seal = excluded.last_seal",
+        rusqlite::params![instance_id, bucket_id, seq, seal],
+    )?;
+    Ok(())
+}
+
+fn outbox_memory_forget_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket_id: &str,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM s3_outbox_audits WHERE instance_id = ?1 AND bucket_id = ?2",
+        rusqlite::params![instance_id, bucket_id],
+    )?;
+    Ok(())
 }
 
 /// Bucket settings the engine keeps in the bucket database, mirrored here
@@ -904,27 +1735,43 @@ pub struct BucketSettings {
     pub sse_default: String,
 }
 
-/// Mirrors changed bucket settings with audit `s3.bucket.update`. `None`
-/// when there is no such bucket.
+/// The registration of the bucket `node` keeps under this id, for a change of
+/// it; `None` when there is none, or another node keeps the bucket. Never
+/// looked up by name: while a change runs the name can go to another bucket
+/// (review S3-8-1-2 B2), and an entry written here under that bucket's id
+/// would be newer than the delete its own node sends.
+fn kept_here_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket_id: &str,
+    node: &str,
+) -> Result<Option<(Held, DbS3Bucket)>> {
+    Ok(registration_tx(tx, bucket_id)?
+        .filter(|(_, row)| row.instance_id == instance_id && row.home_node == node))
+}
+
+/// Stores a changed registration where it is kept, with the name or among
+/// those waiting for it, and tells the other nodes.
+fn change_put_tx(tx: &rusqlite::Transaction<'_>, held: Held, row: &DbS3Bucket) -> Result<()> {
+    match held {
+        Held::Name => s3_bucket_upsert_tx(tx, row)?,
+        Held::Contender => contender_put_tx(tx, row)?,
+    }
+    capture_bucket_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)
+}
+
+/// Mirrors changed settings of a bucket `node` keeps, with audit
+/// `s3.bucket.update`. `None` when it keeps no such bucket (any more).
 pub fn s3_bucket_update_settings(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
+    bucket_id: &str,
     settings: &BucketSettings,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<Option<DbS3Bucket>> {
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(None);
         };
         let mirrored = |r: &DbS3Bucket| BucketSettings {
@@ -950,16 +1797,16 @@ pub fn s3_bucket_update_settings(
         row.sse_default = settings.sse_default.clone();
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.update",
-            Some(&format!("s3_bucket:{bucket}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
             Some(
                 &serde_json::json!({
+                    "bucket_id": row.bucket_id,
                     "versioning": row.versioning,
                     "object_lock": row.object_lock_enabled,
                     "default_retention": row.default_retention_json,
@@ -972,7 +1819,7 @@ pub fn s3_bucket_update_settings(
                 .to_string(),
             ),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(Some(row))
     })?;
@@ -982,37 +1829,33 @@ pub fn s3_bucket_update_settings(
     Ok(out)
 }
 
-/// Sets a bucket's own quota and the project it counts toward (S3-5), with
-/// audit `s3.bucket.quota`. `None` when there is no such bucket.
+/// Sets the own quota of a bucket `node` keeps and the project it counts
+/// toward (S3-5), with audit `s3.bucket.quota`. `None` when it keeps no such
+/// bucket (any more).
 #[allow(clippy::too_many_arguments)]
 pub fn s3_bucket_set_quota(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
-    quota_bytes: Option<u64>,
-    quota_objects: Option<u64>,
+    bucket_id: &str,
+    // Bytes and objects; `None` keeps both limits.
+    limits: Option<(Option<u64>, Option<u64>)>,
     // `None` keeps the bucket's project, `Some(None)` clears it.
     project_id: Option<Option<&str>>,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<Option<DbS3Bucket>> {
     let to_i64 = |v: Option<u64>| v.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(None);
         };
+        let (bytes, objects) = match limits {
+            None => (row.quota_bytes, row.quota_objects),
+            Some((bytes, objects)) => (to_i64(bytes), to_i64(objects)),
+        };
         let new = (
-            to_i64(quota_bytes),
-            to_i64(quota_objects),
+            bytes,
+            objects,
             match project_id {
                 None => row.project_id.clone(),
                 Some(p) => p.map(str::to_string),
@@ -1024,16 +1867,16 @@ pub fn s3_bucket_set_quota(
         (row.quota_bytes, row.quota_objects, row.project_id) = new;
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.quota",
-            Some(&format!("s3_bucket:{bucket}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
             Some(
                 &serde_json::json!({
+                    "bucket_id": row.bucket_id,
                     "quota_bytes": row.quota_bytes,
                     "quota_objects": row.quota_objects,
                     "project_id": row.project_id,
@@ -1041,7 +1884,7 @@ pub fn s3_bucket_set_quota(
                 .to_string(),
             ),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(Some(row))
     })?;
@@ -1060,27 +1903,19 @@ pub enum ArchiveSet {
     DefaultIsCompliance,
 }
 
-/// Sets or clears `compliance_archive`, with audit `s3.bucket.archive`.
-/// Versions already under COMPLIANCE keep it; only new ones are refused.
+/// Sets or clears `compliance_archive` of a bucket `node` keeps, with audit
+/// `s3.bucket.archive`. Versions already under COMPLIANCE keep it; only new
+/// ones are refused.
 pub fn s3_bucket_set_archive(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
+    bucket_id: &str,
     archive: bool,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<ArchiveSet> {
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(ArchiveSet::NoSuchBucket);
         };
         if row.compliance_archive == archive {
@@ -1097,17 +1932,19 @@ pub fn s3_bucket_set_archive(
         row.compliance_archive = archive;
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.archive",
-            Some(&format!("s3_bucket:{bucket}")),
-            Some(&format!("compliance_archive={archive}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
+            Some(&format!(
+                "compliance_archive={archive} bucket_id={}",
+                row.bucket_id
+            )),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(ArchiveSet::Done(row))
     })?;
@@ -1121,6 +1958,160 @@ pub fn s3_bucket_set_archive(
 // Access keys
 // ---------------------------------------------------------------------------
 
+/// One entry of a bucket's access list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AclRow {
+    /// `user` | `group` | `api_key`.
+    pub subject_type: String,
+    pub subject_id: String,
+    /// `read` | `write` | `admin`.
+    pub action: String,
+    /// `allow` | `deny`.
+    pub effect: String,
+}
+
+fn acl_rows(
+    conn: &rusqlite::Connection,
+    instance_id: &str,
+    bucket_id: &str,
+) -> Result<BTreeSet<AclRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT subject_type, subject_id, action, access_level FROM resource_permissions \
+         WHERE resource_type = ?1 AND resource_id = ?2",
+    )?;
+    let rows = stmt.query_map(
+        rusqlite::params![S3_BUCKET_ACL_TYPE, acl_resource_id(instance_id, bucket_id)],
+        |r| {
+            Ok(AclRow {
+                subject_type: r.get(0)?,
+                subject_id: r.get(1)?,
+                action: r.get(2)?,
+                effect: r.get(3)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The access list of a bucket.
+pub fn s3_acl_rows(pool: &DbPool, instance_id: &str, bucket_id: &str) -> Result<BTreeSet<AclRow>> {
+    acl_rows(&*acquire_read(pool)?, instance_id, bucket_id)
+}
+
+/// Puts one entry into a bucket's access list, with its audit entry.
+fn acl_put_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket: &str,
+    bucket_id: &str,
+    row: &AclRow,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<()> {
+    resource_permissions::set_with_action_tx(
+        tx,
+        S3_BUCKET_ACL_TYPE,
+        &acl_resource_id(instance_id, bucket_id),
+        &row.subject_type,
+        &row.subject_id,
+        &row.action,
+        &row.effect,
+    )?;
+    log_audit_tx(
+        tx,
+        actor_user_id,
+        Some(instance_id),
+        "s3.acl.set",
+        Some(&format!("s3_bucket:{bucket}")),
+        Some(&format!(
+            "{}:{} {} {}",
+            row.subject_type, row.subject_id, row.action, row.effect
+        )),
+        None,
+        node_id,
+    )?;
+    Ok(())
+}
+
+/// Turns the access list somebody read (`before`) into `after`. `false`, and
+/// nothing written, when it is not `before` any more or the bucket is gone.
+pub fn s3_acl_replace(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket: &DbS3Bucket,
+    before: &BTreeSet<AclRow>,
+    after: &BTreeSet<AclRow>,
+    actor_user_id: &str,
+    node_id: &str,
+) -> Result<bool> {
+    let written = with_writer_tx(pool, |tx| {
+        if !bucket_registered_tx(tx, instance_id, &bucket.bucket, &bucket.bucket_id)?
+            || acl_rows(tx, instance_id, &bucket.bucket_id)? != *before
+        {
+            return Ok(false);
+        }
+        let entry = |r: &AclRow| {
+            (
+                r.subject_type.clone(),
+                r.subject_id.clone(),
+                r.action.clone(),
+            )
+        };
+        let stays: BTreeSet<_> = after.iter().map(entry).collect();
+        for r in before.iter().filter(|r| !stays.contains(&entry(r))) {
+            resource_permissions::clear_with_action_tx(
+                tx,
+                S3_BUCKET_ACL_TYPE,
+                &acl_resource_id(instance_id, &bucket.bucket_id),
+                &r.subject_type,
+                &r.subject_id,
+                &r.action,
+            )?;
+            log_audit_tx(
+                tx,
+                Some(actor_user_id),
+                Some(instance_id),
+                "s3.acl.clear",
+                Some(&format!("s3_bucket:{}", bucket.bucket)),
+                Some(&format!("{}:{} {}", r.subject_type, r.subject_id, r.action)),
+                None,
+                Some(node_id),
+            )?;
+        }
+        for r in after.difference(before) {
+            acl_put_tx(
+                tx,
+                instance_id,
+                &bucket.bucket,
+                &bucket.bucket_id,
+                r,
+                Some(actor_user_id),
+                Some(node_id),
+            )?;
+        }
+        Ok(true)
+    })?;
+    if written {
+        bump_s3_generation();
+    }
+    Ok(written)
+}
+
+/// The name still stands for the bucket with this id.
+fn bucket_registered_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket: &str,
+    bucket_id: &str,
+) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_buckets \
+         WHERE instance_id = ?1 AND bucket = ?2 AND bucket_id = ?3)",
+        rusqlite::params![instance_id, bucket, bucket_id],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn s3_key_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3AccessKey>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
@@ -1128,6 +2119,25 @@ pub fn s3_key_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3AccessKey
     ))?;
     let rows = stmt
         .query_map(rusqlite::params![instance_id], map_key_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The keys of one kind a person has in the instance, oldest first.
+pub fn s3_keys_of_user(
+    pool: &DbPool,
+    instance_id: &str,
+    kind: &str,
+    user_id: &str,
+) -> Result<Vec<DbS3AccessKey>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {KEY_COLUMNS} FROM s3_access_keys \
+         WHERE instance_id = ?1 AND kind = ?2 AND user_id = ?3 \
+         ORDER BY created_at, access_key_id"
+    ))?;
+    let rows = stmt
+        .query_map(rusqlite::params![instance_id, kind, user_id], map_key_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -1153,6 +2163,7 @@ pub fn s3_key_insert(
     new_api_key: Option<&str>,
     audit_action: &str,
     audit_details: &str,
+    rights: &[KeyRight],
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<DbS3AccessKey> {
@@ -1197,19 +2208,7 @@ pub fn s3_key_insert(
             )?;
             row.api_key_uid = Some(key_uid);
         }
-        s3_key_upsert_tx(tx, &row)?;
-        tx.execute(
-            "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                row.access_key_id,
-                row.instance_id,
-                row.org_id,
-                encrypted_secret,
-                now_ms()
-            ],
-        )?;
-        capture_key_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Insert)?;
+        new_key_tx(tx, &row, encrypted_secret)?;
         log_audit_tx(
             tx,
             actor_user_id,
@@ -1220,38 +2219,194 @@ pub fn s3_key_insert(
             None,
             node_id,
         )?;
+        for right in rights {
+            let Some(uid) = &row.api_key_uid else {
+                anyhow::bail!("only a service key has rights of its own");
+            };
+            if !bucket_registered_tx(tx, &row.instance_id, &right.bucket, &right.bucket_id)? {
+                return Err(BucketGone(right.bucket.clone()).into());
+            }
+            for action in &right.actions {
+                let entry = AclRow {
+                    subject_type: "api_key".into(),
+                    subject_id: uid.clone(),
+                    action: action.clone(),
+                    effect: "allow".into(),
+                };
+                acl_put_tx(
+                    tx,
+                    &row.instance_id,
+                    &right.bucket,
+                    &right.bucket_id,
+                    &entry,
+                    actor_user_id,
+                    node_id,
+                )?;
+            }
+        }
         Ok(row)
     })?;
     bump_s3_generation();
     Ok(row)
 }
 
-/// Writes a changed key row (status, expiry, scope, name).
-pub fn s3_key_update(
-    pool: &DbPool,
+/// What a new service key may do in one bucket.
+pub struct KeyRight {
+    pub bucket: String,
+    pub bucket_id: String,
+    pub actions: Vec<String>,
+}
+
+/// A bucket somebody deleted while rights in it were being given.
+#[derive(Debug, thiserror::Error)]
+#[error("the bucket {0} is gone")]
+pub struct BucketGone(pub String);
+
+fn new_key_tx(
+    tx: &rusqlite::Transaction<'_>,
     row: &DbS3AccessKey,
-    audit_action: &str,
-    audit_details: &str,
+    encrypted_secret: &str,
+) -> Result<()> {
+    s3_key_upsert_tx(tx, row)?;
+    tx.execute(
+        "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            row.access_key_id,
+            row.instance_id,
+            row.org_id,
+            encrypted_secret,
+            now_ms()
+        ],
+    )?;
+    capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)
+}
+
+/// What became of a change of a key. The row is read in the transaction that
+/// changes it: the one its caller looked at may be gone or different by then.
+#[derive(Debug)]
+pub enum KeyChange {
+    Done(DbS3AccessKey),
+    /// No such key (any more).
+    Unknown,
+    /// The key is switched off, or was while the caller thought it was on.
+    Inactive,
+    /// The key ends at another time than the caller read: somebody else is
+    /// replacing it.
+    Changed,
+}
+
+/// Switches a key on or off. `was_active` is the status the caller judged the
+/// request by: a request that keeps a key on does not switch on one that was
+/// switched off since.
+pub fn s3_key_set_status(
+    pool: &DbPool,
+    access_key_id: &str,
+    active: bool,
+    was_active: bool,
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
-) -> Result<()> {
-    with_writer_tx(pool, |tx| {
-        s3_key_upsert_tx(tx, row)?;
-        capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)?;
+) -> Result<KeyChange> {
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut row) = key_tx(tx, access_key_id)? else {
+            return Ok(KeyChange::Unknown);
+        };
+        if active && row.status == "active" {
+            // Nothing to say: a new entry could outrank a disable on its way
+            // here from another node.
+            return Ok(KeyChange::Done(row));
+        }
+        if active && was_active {
+            return Ok(KeyChange::Inactive);
+        }
+        row.status = if active { "active" } else { "inactive" }.to_string();
+        row.status_version = status_stamp(&row.status_version);
+        row.updated_at = now_ms();
+        s3_key_upsert_tx(tx, &row)?;
+        capture_key_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(&row.instance_id),
-            audit_action,
-            Some(&format!("s3_key:{}", row.access_key_id)),
-            Some(audit_details),
+            if active {
+                "s3.key.enable"
+            } else {
+                "s3.key.disable"
+            },
+            Some(&format!("s3_key:{access_key_id}")),
+            Some(&format!("kind={} subject={}", row.kind, row.subject())),
             None,
             node_id,
         )?;
-        Ok(())
+        Ok(KeyChange::Done(row))
     })?;
     bump_s3_generation();
-    Ok(())
+    Ok(out)
+}
+
+/// Stores `new`, the successor of the key `old`, and ends the old key at `end`
+/// unless it ends before: both or neither. `Done` carries the old key as it is
+/// now. The end of the new key was decided by the end of the old one, so a key
+/// that ends at another time by now is not replaced.
+#[allow(clippy::too_many_arguments)]
+pub fn s3_key_rotate(
+    pool: &DbPool,
+    old: &DbS3AccessKey,
+    new: &DbS3AccessKey,
+    encrypted_secret: &str,
+    end: i64,
+    overlap_secs: u32,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<KeyChange> {
+    let seen_end = old.expires_at;
+    let old_id = old.access_key_id.as_str();
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut old) = key_tx(tx, old_id)? else {
+            return Ok(KeyChange::Unknown);
+        };
+        // A new key for an identity someone switched off would undo that.
+        if old.status != "active" {
+            return Ok(KeyChange::Inactive);
+        }
+        if old.expires_at != seen_end {
+            return Ok(KeyChange::Changed);
+        }
+        let audit = |key: &str, action: &str, details: String| {
+            log_audit_tx(
+                tx,
+                actor_user_id,
+                Some(&new.instance_id),
+                action,
+                Some(&format!("s3_key:{key}")),
+                Some(&details),
+                None,
+                node_id,
+            )
+        };
+        new_key_tx(tx, new, encrypted_secret)?;
+        audit(
+            &new.access_key_id,
+            "s3.key.rotate",
+            format!(
+                "rotated_from={old_id} overlap_secs={overlap_secs} expires_at_ms={}",
+                new.expires_at.map_or("-".to_string(), |e| e.to_string())
+            ),
+        )?;
+        let old_end = old.expires_at.map_or(end, |e| e.min(end));
+        old.expires_at = Some(old_end);
+        old.updated_at = now_ms();
+        s3_key_upsert_tx(tx, &old)?;
+        capture_key_tx(tx, &old, crate::sync::runtime::SqlWriteAction::Update)?;
+        audit(
+            old_id,
+            "s3.key.rotate_out",
+            format!("rotated_to={} expires_at_ms={old_end}", new.access_key_id),
+        )?;
+        Ok(KeyChange::Done(old))
+    })?;
+    bump_s3_generation();
+    Ok(out)
 }
 
 fn delete_key_tx(
@@ -1261,14 +2416,7 @@ fn delete_key_tx(
     node_id: Option<&str>,
     policies_out: &mut Vec<DbBusFieldPolicy>,
 ) -> Result<()> {
-    tx.execute(
-        "DELETE FROM s3_access_keys WHERE access_key_id = ?1",
-        rusqlite::params![row.access_key_id],
-    )?;
-    tx.execute(
-        "DELETE FROM s3_access_key_secrets WHERE access_key_id = ?1",
-        rusqlite::params![row.access_key_id],
-    )?;
+    s3_key_remove_tx(tx, row)?;
     capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Delete)?;
     let mut api_key_removed = false;
     if let Some(uid) = row.api_key_uid.as_deref().filter(|_| row.kind == "service") {
@@ -1327,14 +2475,7 @@ pub fn s3_key_delete(
 ) -> Result<Option<DbS3AccessKey>> {
     let mut policies = Vec::new();
     let out = with_writer_tx(pool, |tx| {
-        let row = tx
-            .query_row(
-                &format!("SELECT {KEY_COLUMNS} FROM s3_access_keys WHERE access_key_id = ?1"),
-                rusqlite::params![access_key_id],
-                map_key_row,
-            )
-            .optional()?;
-        let Some(row) = row else {
+        let Some(row) = key_tx(tx, access_key_id)? else {
             return Ok(None);
         };
         delete_key_tx(tx, &row, actor_user_id, node_id, &mut policies)?;
@@ -1397,17 +2538,30 @@ pub fn s3_secret_list_all(pool: &DbPool) -> Result<Vec<DbS3KeySecret>> {
 }
 
 /// Stores a secret received from a peer when this node holds the key row of
-/// the same instance and organization and no secret for it yet (a key's
-/// secret never changes; rotation makes a new key). `false` = not adopted.
+/// the same instance and organization, or has not heard of the key yet, and
+/// has no secret for it (a key's secret never changes; rotation makes a new
+/// key). The secret of a deleted key stays away. `false` = not adopted.
 pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
     let adopted = with_writer_tx(pool, |tx| {
+        if key_deleted_tx(tx, &secret.access_key_id)? {
+            return Ok(false);
+        }
         let key_here: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM s3_access_keys \
              WHERE access_key_id = ?1 AND instance_id = ?2 AND org_id = ?3)",
             rusqlite::params![secret.access_key_id, secret.instance_id, secret.org_id],
             |r| r.get(0),
         )?;
-        if !key_here {
+        // A key's secret may overtake its row, which comes through the ledger:
+        // it is kept for it. A key the ledger has spoken of and that is not
+        // here was deleted before deleted keys left a mark.
+        let spoken_of: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
+             WHERE resource_type = 'core.s3_access_key' AND resource_id = ?1)",
+            rusqlite::params![key_resource_id(&secret.instance_id, &secret.access_key_id)],
+            |r| r.get(0),
+        )?;
+        if !key_here && spoken_of {
             return Ok(false);
         }
         let n = tx.execute(
@@ -1439,7 +2593,7 @@ pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
 #[derive(Clone)]
 pub struct DbS3InstanceKey {
     pub instance_id: String,
-    /// `kek` | `sts`.
+    /// `kek` | `sts` | `token`.
     pub kind: String,
     pub key_id: String,
     pub encrypted_key: String,
@@ -1676,18 +2830,28 @@ pub fn s3_instance_purge(
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
+        let buckets: Vec<DbS3Bucket> = buckets
+            .into_iter()
+            .chain(contenders_tx(tx, Some(instance_id), None)?)
+            .collect();
         for b in &buckets {
-            tx.execute(
-                "DELETE FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2",
-                rusqlite::params![instance_id, b.bucket],
-            )?;
-            capture_bucket_tx(tx, b, crate::sync::runtime::SqlWriteAction::Delete)?;
+            registration_remove_tx(tx, &b.bucket_id)?;
+            // A bucket of another node is not this one's to delete from the
+            // registry; the others drop it with the instance
+            // ([`s3_instance_forget_tx`]).
+            if node_id == Some(b.home_node.as_str()) {
+                capture_bucket_tx(tx, b, crate::sync::runtime::SqlWriteAction::Delete)?;
+            }
             resource_permissions::delete_resource_tx(
                 tx,
                 S3_BUCKET_ACL_TYPE,
-                &acl_resource_id(instance_id, &b.bucket),
+                &acl_resource_id(instance_id, &b.bucket_id),
             )?;
         }
+        tx.execute(
+            "DELETE FROM s3_outbox_audits WHERE instance_id = ?1",
+            rusqlite::params![instance_id],
+        )?;
         // Secrets of keys whose rows were already gone.
         tx.execute(
             "DELETE FROM s3_access_key_secrets WHERE instance_id = ?1",
@@ -1726,6 +2890,47 @@ pub struct DbS3RemovedInstance {
     pub org_trusted: bool,
     pub removed_at: Option<i64>,
     pub keys: Vec<DbS3InstanceKey>,
+    /// A peer asked for these keys to be deleted.
+    pub pending_purge: Option<DbS3PendingPurge>,
+}
+
+/// How long the keys of a removed instance stay after a peer reported that
+/// an administrator purged them (audit S3-6-4 N36): time to notice and stop
+/// a purge nobody here wanted.
+pub const KEY_PURGE_GRACE_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// A purge of the keys of a removed instance a peer asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbS3PendingPurge {
+    pub from_node: String,
+    pub requested_at: i64,
+    pub delete_after: i64,
+    /// An administrator stopped it; the same request does not start it
+    /// again.
+    pub stopped_at: Option<i64>,
+    pub stopped_by: Option<String>,
+}
+
+fn pending_purge(
+    conn: &rusqlite::Connection,
+    instance_id: &str,
+) -> Result<Option<DbS3PendingPurge>> {
+    Ok(conn
+        .query_row(
+            "SELECT from_node, requested_at, delete_after, stopped_at, stopped_by \
+             FROM s3_pending_key_purges WHERE instance_id = ?1",
+            rusqlite::params![instance_id],
+            |r| {
+                Ok(DbS3PendingPurge {
+                    from_node: r.get(0)?,
+                    requested_at: r.get(1)?,
+                    delete_after: r.get(2)?,
+                    stopped_at: r.get(3)?,
+                    stopped_by: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 /// Who may see, export and purge the keys of a removed instance (owner
@@ -1775,6 +2980,7 @@ pub fn s3_removed_instance_list(pool: &DbPool) -> Result<Vec<DbS3RemovedInstance
         match out.last_mut() {
             Some(last) if last.instance_id == key.instance_id => last.keys.push(key),
             _ => out.push(DbS3RemovedInstance {
+                pending_purge: pending_purge(&conn, &key.instance_id)?,
                 instance_id: key.instance_id.clone(),
                 org_id,
                 org_trusted,
@@ -1809,25 +3015,31 @@ pub fn s3_removed_instance_purges_page(
     Ok(rows)
 }
 
-/// Applies a purge a peer sent: deletes this node's copies of the keys of
-/// a removed instance, with an audit entry naming the peer, and records the
-/// purge. Nothing happens while the instance is installed, nor for an
-/// instance whose keys this node does not hold. Returns the number of keys
-/// deleted.
-pub fn s3_removed_instance_purge_from_peer(
+fn installed_tx(tx: &rusqlite::Connection, instance_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2)",
+        rusqlite::params![S3_PACKAGE_ID, instance_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Takes a purge of a removed instance's keys a peer reported (audit S3-6-3
+/// N29). It deletes nothing at once (audit S3-6-4 N36): an administrator's
+/// mistake would otherwise make the data of every copy unreadable. The
+/// request is audited with the node's name, and the keys go after the grace
+/// period ([`s3_key_purges_due`]) unless an administrator stops it. `false` =
+/// nothing to do: the instance is installed, or neither its keys nor its
+/// removal are known here, or the request is known already.
+pub fn s3_key_purge_from_peer(
     pool: &DbPool,
     instance_id: &str,
     sender_node_id: &str,
-    node_id: Option<&str>,
-) -> Result<usize> {
-    let n = with_writer_tx(pool, |tx| {
-        let installed: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2)",
-            rusqlite::params![S3_PACKAGE_ID, instance_id],
-            |r| r.get(0),
-        )?;
-        if installed {
-            return Ok(0);
+    node_id: &str,
+    now_ms: i64,
+) -> Result<bool> {
+    with_writer_tx(pool, |tx| {
+        if installed_tx(tx, instance_id)? {
+            return Ok(false);
         }
         let ids = removed_key_ids_tx(tx, instance_id)?;
         let recorded: bool = tx.query_row(
@@ -1835,26 +3047,144 @@ pub fn s3_removed_instance_purge_from_peer(
             rusqlite::params![instance_id],
             |r| r.get(0),
         )?;
-        if ids.is_empty() && !recorded {
-            return Ok(0);
+        if ids.is_empty() && !recorded || pending_purge(tx, instance_id)?.is_some() {
+            return Ok(false);
         }
-        delete_removed_instance_tx(tx, instance_id, &format!("peer:{sender_node_id}"))?;
+        let delete_after = now_ms + KEY_PURGE_GRACE_MS;
+        tx.execute(
+            "INSERT INTO s3_pending_key_purges (instance_id, from_node, requested_at, delete_after) \
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![instance_id, sender_node_id, now_ms, delete_after],
+        )?;
         log_audit_tx(
             tx,
             None,
             Some(instance_id),
-            "s3.removed_instance.keys_purge",
+            "s3.removed_instance.purge_requested",
             Some(&format!("s3_instance:{instance_id}")),
-            Some(&serde_json::json!({ "keys": ids, "from_node": sender_node_id }).to_string()),
+            Some(
+                &serde_json::json!({
+                    "keys": ids,
+                    "from_node": sender_node_id,
+                    "delete_after": delete_after,
+                })
+                .to_string(),
+            ),
             None,
-            node_id,
+            Some(node_id),
         )?;
-        Ok(ids.len())
-    })?;
-    if n > 0 {
+        Ok(true)
+    })
+}
+
+/// Carries out the peers' purges whose grace period is over. Returns the
+/// instances whose keys were deleted.
+pub fn s3_key_purges_due(pool: &DbPool, node_id: &str, now_ms: i64) -> Result<Vec<String>> {
+    let due: Vec<String> = {
+        let conn = acquire_read(pool)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT instance_id FROM s3_pending_key_purges \
+             WHERE stopped_at IS NULL AND delete_after <= ?1 ORDER BY instance_id",
+        )?;
+        let rows = stmt
+            .query_map(rusqlite::params![now_ms], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    let mut done = Vec::new();
+    for instance_id in due {
+        let deleted = with_writer_tx(pool, |tx| {
+            let Some(p) = pending_purge(tx, &instance_id)?
+                .filter(|p| p.stopped_at.is_none() && p.delete_after <= now_ms)
+            else {
+                return Ok(false);
+            };
+            if installed_tx(tx, &instance_id)? {
+                // Installed again meanwhile: its keys are in use.
+                tx.execute(
+                    "DELETE FROM s3_pending_key_purges WHERE instance_id = ?1",
+                    rusqlite::params![instance_id],
+                )?;
+                return Ok(false);
+            }
+            let ids = removed_key_ids_tx(tx, &instance_id)?;
+            delete_removed_instance_tx(tx, &instance_id, &format!("peer:{}", p.from_node))?;
+            log_audit_tx(
+                tx,
+                None,
+                Some(&instance_id),
+                "s3.removed_instance.keys_purge",
+                Some(&format!("s3_instance:{instance_id}")),
+                Some(
+                    &serde_json::json!({
+                        "keys": ids,
+                        "from_node": p.from_node,
+                        "requested_at": p.requested_at,
+                    })
+                    .to_string(),
+                ),
+                None,
+                Some(node_id),
+            )?;
+            Ok(true)
+        })?;
+        if deleted {
+            done.push(instance_id);
+        }
+    }
+    if !done.is_empty() {
         bump_s3_generation();
     }
-    Ok(n)
+    Ok(done)
+}
+
+/// Stops a purge a peer asked for: the keys stay here until an
+/// administrator purges them on this node. `false` when there is none to
+/// stop, or `scope` may not act on the keys.
+pub fn s3_key_purge_stop(
+    pool: &DbPool,
+    instance_id: &str,
+    scope: RemovedScope<'_>,
+    actor_user_id: &str,
+    node_id: &str,
+) -> Result<bool> {
+    with_writer_tx(pool, |tx| {
+        let (org_id, org_trusted) = removed_org_tx(tx, instance_id)?;
+        if !scope.admits(org_id.as_deref(), org_trusted) {
+            return Ok(false);
+        }
+        let stopped = tx.execute(
+            "UPDATE s3_pending_key_purges SET stopped_at = ?2, stopped_by = ?3 \
+             WHERE instance_id = ?1 AND stopped_at IS NULL",
+            rusqlite::params![instance_id, now_ms(), actor_user_id],
+        )? > 0;
+        if stopped {
+            log_audit_tx(
+                tx,
+                Some(actor_user_id),
+                Some(instance_id),
+                "s3.removed_instance.purge_stopped",
+                Some(&format!("s3_instance:{instance_id}")),
+                None,
+                None,
+                Some(node_id),
+            )?;
+        }
+        Ok(stopped)
+    })
+}
+
+/// The organization recorded for a removed instance, and whether the record
+/// vouches for it.
+fn removed_org_tx(tx: &rusqlite::Connection, instance_id: &str) -> Result<(Option<String>, bool)> {
+    Ok(tx
+        .query_row(
+            "SELECT org_id, org_trusted FROM s3_removed_instances WHERE instance_id = ?1",
+            rusqlite::params![instance_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, false)))
 }
 
 fn removed_key_ids_tx(tx: &rusqlite::Transaction<'_>, instance_id: &str) -> Result<Vec<String>> {
@@ -1879,10 +3209,12 @@ fn delete_removed_instance_tx(
         "DELETE FROM s3_instance_keys WHERE instance_id = ?1",
         rusqlite::params![instance_id],
     )?;
-    tx.execute(
-        "DELETE FROM s3_removed_instances WHERE instance_id = ?1",
-        rusqlite::params![instance_id],
-    )?;
+    for table in ["s3_removed_instances", "s3_pending_key_purges"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE instance_id = ?1"),
+            rusqlite::params![instance_id],
+        )?;
+    }
     tx.execute(
         "INSERT INTO s3_removed_instance_purges (instance_id, purged_at, purged_by) \
          VALUES (?1, ?2, ?3) \
@@ -1907,12 +3239,7 @@ pub fn s3_removed_instance_purge(
     node_id: Option<&str>,
 ) -> Result<Option<usize>> {
     let n = with_writer_tx(pool, |tx| {
-        let installed: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2)",
-            rusqlite::params![S3_PACKAGE_ID, instance_id],
-            |r| r.get(0),
-        )?;
-        if installed {
+        if installed_tx(tx, instance_id)? {
             anyhow::bail!(
                 "instance {instance_id} is installed: its keys are not those of a removed instance"
             );
@@ -1921,14 +3248,7 @@ pub fn s3_removed_instance_purge(
         if ids.is_empty() {
             return Ok(None);
         }
-        let (org_id, org_trusted): (Option<String>, bool) = tx
-            .query_row(
-                "SELECT org_id, org_trusted FROM s3_removed_instances WHERE instance_id = ?1",
-                rusqlite::params![instance_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .unwrap_or((None, false));
+        let (org_id, org_trusted) = removed_org_tx(tx, instance_id)?;
         if !scope.admits(org_id.as_deref(), org_trusted) {
             return Ok(None);
         }
@@ -1985,23 +3305,4 @@ pub fn s3_host_announcement_record_tx(
         )?;
     }
     Ok(added)
-}
-
-/// The host announcements of an instance seen since `since_ms`: (node, seen at).
-pub fn s3_host_announcements(
-    pool: &DbPool,
-    instance_id: &str,
-    since_ms: i64,
-) -> Result<Vec<(String, i64)>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT node_id, seen_at FROM s3_host_announcements \
-         WHERE instance_id = ?1 AND seen_at >= ?2 ORDER BY seen_at, node_id",
-    )?;
-    let rows = stmt
-        .query_map(rusqlite::params![instance_id, since_ms], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
 }

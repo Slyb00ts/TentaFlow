@@ -139,7 +139,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // instance - same HLC-LWW gate as `BusFieldPolicy`.
             | CoreSyncResourceKind::BusBridge
             // S3 buckets and keys are changed from any node hosting the
-            // instance; a key's revocation must win over an older write.
+            // instance. What is written about one key is merged whatever its
+            // order (`key_merged` in `apply_core_operation`).
             | CoreSyncResourceKind::S3Bucket
             | CoreSyncResourceKind::S3AccessKey
             // A cluster is edited from any node in it, and removing a member is
@@ -300,7 +301,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     let max_merged = descriptor.kind == CoreSyncResourceKind::AddonConfig
         && operation.body.action != ActionType::Delete
         && field_string(operation, "key").is_ok_and(|k| crate::s3::security::is_monotone_key(&k));
-    if lww_tracked && !max_merged && !wins(&tx)? {
+    // So are the rows about one S3 key (`s3_key_apply_tx`): a node that wrote
+    // its old row anew must not bring a revoked key back.
+    let key_merged = descriptor.kind == CoreSyncResourceKind::S3AccessKey;
+    let newest = !lww_tracked || wins(&tx)?;
+    if !newest && !max_merged && !key_merged {
         let merged = if descriptor.kind == CoreSyncResourceKind::BusSchemaSubject {
             merge_losing_bus_schema_subject(&tx, operation)?
         } else {
@@ -452,8 +457,12 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::BusSchemaSubject => apply_bus_schema_subject(&tx, operation)?,
         CoreSyncResourceKind::BusSchemaVersion => apply_bus_schema_version(&tx, operation)?,
         CoreSyncResourceKind::BusBridge => apply_bus_bridge(&tx, operation)?,
-        CoreSyncResourceKind::S3Bucket => apply_s3_bucket(&tx, operation)?,
-        CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation)?,
+        CoreSyncResourceKind::S3Bucket => {
+            let applied = apply_s3_bucket(&tx, operation)?;
+            authorized = applied.is_some();
+            applied.unwrap_or(0)
+        }
+        CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation, newest)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
         CoreSyncResourceKind::ProviderAccount => apply_provider_account(&tx, operation)?,
@@ -490,7 +499,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         }
     };
 
-    if lww_tracked && authorized && !max_merged {
+    if lww_tracked && newest && authorized && !max_merged {
         upsert_resource_version(
             &tx,
             &operation.body.resource_type,
@@ -657,6 +666,23 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         )
     {
         crate::db::repository::s3::bump_s3_generation();
+    }
+    // The name of a deleted bucket is free at once on every node, for that
+    // bucket's reservation only (review S3-8-1 R-6).
+    if authorized
+        && descriptor.kind == CoreSyncResourceKind::S3Bucket
+        && operation.body.action == ActionType::Delete
+    {
+        if let Ok(row) = s3_bucket_row(operation) {
+            crate::s3::cluster::forget_claim(&row.instance_id, &row.bucket, &row.bucket_id);
+        }
+    }
+    // A node became a host of an S3 instance, or stopped being one.
+    if rows > 0 && descriptor.kind == CoreSyncResourceKind::AddonConfig {
+        let key = field_string(operation, "key")?;
+        if key.starts_with(crate::db::repository::s3::S3_NODE_SETTINGS_PREFIX) {
+            crate::s3::hosts_changed(pool, &field_string(operation, "addon_id")?);
+        }
     }
     if descriptor.kind == CoreSyncResourceKind::BusTopic
         || (descriptor.kind == CoreSyncResourceKind::ResourcePermission
@@ -1005,6 +1031,8 @@ fn apply_addon_instance(
                 rusqlite::params![addon_id],
             )
             .map_err(sql_error)?;
+            crate::db::repository::s3::s3_instance_forget_tx(tx, addon_id)
+                .map_err(|e| store_error("s3 instance removal", e))?;
             tx.execute(
                 "DELETE FROM addons WHERE addon_id = ?1",
                 rusqlite::params![addon_id],
@@ -1094,10 +1122,42 @@ fn apply_addon_config(
                     rusqlite::params![addon_id, key, value],
                 )
                 .map_err(sql_error)?;
-            // A node that announces itself as a host of an S3 instance gets
-            // its data keys (SharedSecretsSync); the first announcement of
-            // each node is recorded and audited, so the console can show it
-            // (audit S3-6-2 N4, until the cluster work of S3-8).
+            // Two nodes recorded different organizations for one instance:
+            // the one held stays (above) and the difference is audited, so
+            // it does not stay unnoticed (audit S3-6-4 N39).
+            if rows == 0 && key == crate::db::repository::s3::S3_ORG_KEY {
+                let held: String = tx
+                    .query_row(
+                        "SELECT value FROM addon_config WHERE addon_id = ?1 AND key = ?2",
+                        rusqlite::params![addon_id, key],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_error)?;
+                tracing::warn!(addon_id = %addon_id, held = %held,
+                    actor = %operation.body.actor_node_id,
+                    "s3: a peer recorded another organization for the instance, not taken over");
+                crate::db::repository::log_audit_tx(
+                    tx,
+                    None,
+                    Some(&addon_id),
+                    "s3.instance.org_conflict",
+                    Some(&format!("s3_instance:{addon_id}")),
+                    Some(
+                        &serde_json::json!({
+                            "held": held,
+                            "offered": value,
+                            "from_node": operation.body.actor_node_id,
+                        })
+                        .to_string(),
+                    ),
+                    None,
+                    None,
+                )
+                .map_err(|e| SyncLedgerError::Runtime(format!("{e:#}")))?;
+            }
+            // A node that becomes a host of an S3 instance gets its data
+            // keys (SharedSecretsSync); the first time is recorded and
+            // audited, so the console can show it (audit S3-6-2 N4).
             if let Some(node) = key.strip_prefix(crate::db::repository::s3::S3_NODE_SETTINGS_PREFIX)
             {
                 crate::db::repository::s3::s3_host_announcement_record_tx(
@@ -1251,6 +1311,14 @@ fn apply_resource_permission(
         return Err(SyncLedgerError::Runtime(format!(
             "resource_permission: subject_type 'addon' is only valid on a topic, got '{resource_type}'"
         )));
+    }
+    // Grants on a bucket are bound to its id. One bound to a name comes from
+    // a node before S3-8; the bucket's home writes it again under the id.
+    if resource_type == crate::db::repository::s3::S3_BUCKET_ACL_TYPE
+        && !crate::db::repository::s3::is_acl_resource_id(&resource_id)
+    {
+        tracing::debug!(resource = %resource_id, "s3: grant bound to a bucket name, skipped");
+        return Ok(0);
     }
     // A topic's access entry names its topic through the ACL's composite
     // `(instance_id, org_id, topic)` id (`bus_authorizer::topic_acl_resource_id`).
@@ -1635,9 +1703,9 @@ fn apply_user_group(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute("DELETE FROM user_groups WHERE id = ?1", rusqlite::params![id])
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::UserGroup, id).map_err(sql_error)
+        }
     }
 }
 
@@ -2497,15 +2565,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
     // The wire is_system flag is never trusted either: no node legitimately
     // produces an is_system=true op (flow captures always send false, the seed
     // writes raw SQL without capture), so Insert/Update below coerce it to 0.
-    let local_is_system: Option<bool> = tx
-        .query_row(
-            "SELECT is_system FROM flows WHERE id = ?1",
-            rusqlite::params![id],
-            |row| Ok(row.get::<_, i64>(0)? != 0),
-        )
-        .optional()
-        .map_err(sql_error)?;
-    if local_is_system == Some(true) {
+    if is_system_flow(tx, id).map_err(sql_error)? {
         tracing::warn!(
             flow_id = %id,
             action = ?operation.body.action,
@@ -2569,9 +2629,47 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute("DELETE FROM flows WHERE id = ?1", rusqlite::params![id])
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::Flow, id).map_err(sql_error)
+        }
+    }
+}
+
+fn is_system_flow(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM flows WHERE id = ?1 AND is_system <> 0)";
+    tx.query_row(sql, [id], |row| row.get(0))
+}
+
+/// What a replicated deletion of one row removes, by the id the row has in
+/// `core_resource_versions`. A deletion reaches a node as an operation or inside
+/// a baseline (`core_baseline::remove_what_the_donor_deleted`) and has to do the
+/// same both ways, so the kinds a baseline deletes by are here.
+pub(crate) fn delete_replicated_row(
+    tx: &rusqlite::Transaction<'_>,
+    kind: CoreSyncResourceKind,
+    id: &str,
+) -> rusqlite::Result<usize> {
+    match kind {
+        // Seeded by every node for itself, see `apply_flow`.
+        CoreSyncResourceKind::Flow if is_system_flow(tx, id)? => Ok(0),
+        CoreSyncResourceKind::Flow => tx.execute("DELETE FROM flows WHERE id = ?1", [id]),
+        CoreSyncResourceKind::FlowModelBinding => {
+            tx.execute("DELETE FROM flow_model_bindings WHERE id = ?1", [id])
+        }
+        CoreSyncResourceKind::UserGroup => {
+            tx.execute("DELETE FROM user_groups WHERE id = ?1", [id])
+        }
+        CoreSyncResourceKind::SyncResourceAcl => {
+            match super::resource_id::decode_segments(id).as_deref() {
+                Some(key @ [_, _, _, _]) => tx.execute(
+                    "DELETE FROM sync_resource_acl \
+                     WHERE org_id = ?1 AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
+                    rusqlite::params_from_iter(key),
+                ),
+                _ => Ok(0),
+            }
+        }
+        _ => Ok(0),
     }
 }
 
@@ -2615,12 +2713,10 @@ fn apply_flow_model_binding(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM flow_model_bindings WHERE id = ?1",
-                rusqlite::params![id],
-            )
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::FlowModelBinding, id)
+                .map_err(sql_error)
+        }
     }
 }
 
@@ -3009,13 +3105,16 @@ fn apply_sync_resource_acl(
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM sync_resource_acl \
-                 WHERE org_id = ?1 AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
-                rusqlite::params![org_id, addon_id, resource_type, resource_id],
-            )
-            .map_err(sql_error),
+        ActionType::Delete => {
+            let key = super::resource_id::scoped_acl_resource_id(
+                &org_id,
+                &addon_id,
+                &resource_type,
+                &resource_id,
+            );
+            delete_replicated_row(tx, CoreSyncResourceKind::SyncResourceAcl, &key)
+                .map_err(sql_error)
+        }
     }
 }
 
@@ -5556,7 +5655,9 @@ fn apply_bus_bridge(
 }
 
 /// Whether this node keeps the rows of S3 instance `instance_id`: the
-/// operation is its own, or the instance is installed here.
+/// operation is its own, or the instance is installed here, or has not
+/// arrived yet. A row that overtook its instance is shown with it (review
+/// S3-8-1 R-2); one of an instance that was removed is dropped.
 fn s3_instance_is_local(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -5568,58 +5669,75 @@ fn s3_instance_is_local(
         return Ok(true);
     }
     tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2)",
+        "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2) \
+             OR NOT EXISTS(SELECT 1 FROM core_resource_versions \
+                           WHERE resource_type = 'core.addon_instance' AND resource_id = ?2)",
         rusqlite::params![crate::db::repository::s3::S3_PACKAGE_ID, instance_id],
         |row| row.get(0),
     )
     .map_err(sql_error)
 }
 
-/// Materializes a replicated `core.s3_bucket` op into `s3_buckets`
-/// (migration v222). Whole row as one JSON field; the name, id, owner and
-/// creation stamp are never overwritten. A delete removes only the row: its
-/// ACL rows replicate as their own `core.resource_permission` tombstones.
+fn s3_bucket_row(operation: &SyncOperation) -> LedgerResult<crate::db::repository::s3::DbS3Bucket> {
+    serde_json::from_str(&field_string(operation, "row_json")?)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_bucket payload: {e}")))
+}
+
+/// Materializes a replicated `core.s3_bucket` op: one registration of a
+/// bucket name, whole row as one JSON field (`s3_bucket_apply_tx` settles two
+/// registrations of one name). The id, owner and creation stamp are never
+/// overwritten. A delete removes only the registration: its grants replicate
+/// as their own `core.resource_permission` tombstones.
+///
+/// Only the node that keeps a bucket writes about it: what another one holds
+/// may be out of date. `None` = such an entry. It is not applied and takes no
+/// place in the last-writer order, so it never outranks the home node's own.
 fn apply_s3_bucket(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
-) -> LedgerResult<usize> {
-    use crate::db::repository::s3::{bucket_resource_id, s3_bucket_upsert_tx, DbS3Bucket};
-    let row_json = field_string(operation, "row_json")?;
-    let row: DbS3Bucket = serde_json::from_str(&row_json)
-        .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_bucket payload: {e}")))?;
-    if !s3_instance_is_local(tx, operation, &row.instance_id)? {
-        return Ok(0);
-    }
-    if bucket_resource_id(&row.instance_id, &row.bucket) != operation.body.resource_id {
+) -> LedgerResult<Option<usize>> {
+    use crate::db::repository::s3::{
+        bucket_resource_id, s3_bucket_apply_tx, s3_bucket_unregister_tx,
+    };
+    let row = s3_bucket_row(operation)?;
+    let claimed = &operation.body.resource_id;
+    if bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id) != *claimed {
+        // Before S3-8 the id was the name alone; the bucket's home writes
+        // such a row again under the present id.
+        if crate::sync::resource_id::decode_segments(claimed).is_some_and(|s| s.len() == 2) {
+            return Ok(Some(0));
+        }
         return Err(SyncLedgerError::Runtime(
             "s3_bucket composite id mismatch".to_string(),
         ));
     }
-    let n = match operation.body.action {
-        ActionType::Insert | ActionType::Update => {
-            s3_bucket_upsert_tx(tx, &row).map_err(|e| store_error("s3_bucket apply", e))?;
-            1
-        }
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2 AND bucket_id = ?3",
-                rusqlite::params![row.instance_id, row.bucket, row.bucket_id],
-            )
-            .map_err(sql_error)?,
-    };
-    Ok(n)
+    if row.home_node != operation.body.actor_node_id {
+        tracing::debug!(bucket = %row.bucket, author = %operation.body.actor_node_id,
+            home = %row.home_node, "s3: entry about a bucket another node keeps, skipped");
+        return Ok(None);
+    }
+    if !s3_instance_is_local(tx, operation, &row.instance_id)? {
+        return Ok(Some(0));
+    }
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => s3_bucket_apply_tx(tx, &row),
+        ActionType::Delete => s3_bucket_unregister_tx(tx, &row),
+    }
+    .map(Some)
+    .map_err(|e| store_error("s3_bucket apply", e))
 }
 
 /// Materializes a replicated `core.s3_access_key` op into `s3_access_keys`
 /// (migration v222). The row has no secret field and a payload carrying a
-/// secret-like key is refused; kind, owner and creation stamp are never
-/// overwritten, `last_used_at` stays local, and a delete takes the key's local
-/// secret with it.
+/// secret-like key is refused. What is here of the key and what arrives are
+/// merged, and a delete is final (`s3_key_apply_tx`); `newest` = the ledger
+/// has said nothing later about the key here.
 fn apply_s3_access_key(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
+    newest: bool,
 ) -> LedgerResult<usize> {
-    use crate::db::repository::s3::{key_resource_id, s3_key_upsert_tx, DbS3AccessKey};
+    use crate::db::repository::s3::{key_resource_id, s3_key_apply_tx, DbS3AccessKey};
     let row_json = field_string(operation, "row_json")?;
     let raw: serde_json::Value = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_access_key payload: {e}")))?;
@@ -5641,25 +5759,8 @@ fn apply_s3_access_key(
             "s3_access_key composite id mismatch".to_string(),
         ));
     }
-    let n = match operation.body.action {
-        ActionType::Insert | ActionType::Update => {
-            s3_key_upsert_tx(tx, &row).map_err(|e| store_error("s3_access_key apply", e))?;
-            1
-        }
-        ActionType::Delete => {
-            tx.execute(
-                "DELETE FROM s3_access_key_secrets WHERE access_key_id = ?1",
-                rusqlite::params![row.access_key_id],
-            )
-            .map_err(sql_error)?;
-            tx.execute(
-                "DELETE FROM s3_access_keys WHERE access_key_id = ?1",
-                rusqlite::params![row.access_key_id],
-            )
-            .map_err(sql_error)?
-        }
-    };
-    Ok(n)
+    let delete = operation.body.action == ActionType::Delete;
+    s3_key_apply_tx(tx, &row, delete, newest).map_err(|e| store_error("s3_access_key apply", e))
 }
 
 /// Materializes a replicated `core.bus_schema_subject` op into
@@ -12788,6 +12889,20 @@ mod tests {
             config_value(&db, instance, "__s3_org").as_deref(),
             Some("org-lab")
         );
+        // The refused one does not go unnoticed (audit S3-6-4 N39).
+        let conflict: String = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = 's3.instance.org_conflict'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            conflict.contains("org-lab") && conflict.contains("org-evil"),
+            "{conflict}"
+        );
         let cipher = crate::crypto::SettingsCipher::new(&[4u8; 32]);
         crate::s3::security::create_first(&db, &cipher, instance, "kek").unwrap();
         let mut delete = matrix_operation(
@@ -12815,19 +12930,18 @@ mod tests {
     fn a_new_s3_host_is_recorded_and_audited_once() {
         let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
         let instance = "s3-aaaaaaaa";
-        for (wall, bind) in [(10, "0.0.0.0:9000"), (20, "0.0.0.0:9001")] {
+        for (wall, settings) in [(10, r#"{"bind":":9000"}"#), (20, r#"{"bind":":9001"}"#)] {
             apply_core_operation(
                 &db,
                 &at_wall_time(
-                    addon_config_op(instance, "__s3_node/node-c", bind, "node-c"),
+                    addon_config_op(instance, "__s3_node/node-c", settings, "node-c"),
                     wall,
                 ),
             )
             .unwrap();
         }
-        let seen = repository::s3::s3_host_announcements(&db, instance, 1).unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, "node-c");
+        let hosts = repository::s3::s3_instance_nodes(&db, instance).unwrap();
+        assert_eq!(hosts, ["node-c".to_string()].into());
         let audited: Vec<String> = db
             .read()
             .unwrap()
@@ -12839,6 +12953,1125 @@ mod tests {
             .collect();
         assert_eq!(audited.len(), 1, "{audited:?}");
         assert!(audited[0].contains("node-c"));
+    }
+
+    const S3: &str = "s3-aaaaaaaa";
+
+    fn s3_row(
+        bucket: &str,
+        id: &str,
+        home: &str,
+        registered_at: i64,
+    ) -> repository::s3::DbS3Bucket {
+        repository::s3::DbS3Bucket {
+            instance_id: S3.into(),
+            bucket: bucket.into(),
+            bucket_id: id.into(),
+            org_id: "org-lab".into(),
+            owner_kind: "user".into(),
+            owner_id: format!("u-{home}"),
+            project_id: None,
+            created_at: registered_at,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: home.into(),
+            replica_node: None,
+            generation: 1,
+            updated_at: registered_at,
+            compliance_archive: false,
+            registered_at,
+        }
+    }
+
+    /// What `actor` writes to the ledger about the bucket of `row`.
+    fn s3_op(
+        row: &repository::s3::DbS3Bucket,
+        actor: &str,
+        action: ActionType,
+        wall: i64,
+    ) -> SyncOperation {
+        let mut op = matrix_operation(
+            "core.s3_bucket",
+            "s3_buckets",
+            "bucket",
+            &[S3],
+            action,
+            field_map(&[(
+                "row_json",
+                FieldValue::String(serde_json::to_string(row).unwrap()),
+            )]),
+        );
+        op.body.resource_id =
+            repository::s3::bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id);
+        op.body.org_id = row.org_id.clone();
+        op.body.actor_node_id = actor.into();
+        op.body.hlc_timestamp.node_id = actor.into();
+        at_wall_time(op, wall)
+    }
+
+    /// A node with the instance installed, hosted by `hosts`.
+    fn s3_node(hosts: &[&str]) -> crate::db::DbPool {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        s3_install(&db);
+        for node in hosts {
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO addon_config (addon_id, key, value, is_secret) \
+                     VALUES (?1, '__s3_node/' || ?2, '{}', 0)",
+                    rusqlite::params![S3, node],
+                )
+                .unwrap();
+        }
+        db
+    }
+
+    fn s3_install(db: &crate::db::DbPool) {
+        let conn = db.write().unwrap();
+        conn.execute(
+            "INSERT INTO addons (addon_id, name, version, package_id) VALUES (?1, 'S3', '1', ?2)",
+            rusqlite::params![S3, repository::s3::S3_PACKAGE_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+             VALUES ('org-lab', 'org-lab', 'org-lab', datetime('now'))",
+            [],
+        )
+        .unwrap();
+    }
+
+    fn s3_names(db: &crate::db::DbPool) -> Vec<repository::s3::DbS3Bucket> {
+        repository::s3::s3_bucket_list(db, S3).unwrap()
+    }
+
+    /// The registration of a bucket is written by the node that keeps it. A
+    /// row another node still holds from before (it rewrote the ledger from
+    /// its own database) changes nothing, however late it is written, and does
+    /// not outrank what the home node wrote.
+    #[test]
+    fn a_stale_row_of_another_node_never_replaces_the_home_nodes_own() {
+        let db = s3_node(&["node-a", "node-b"]);
+        let apply = |op: SyncOperation| {
+            apply_core_operation(&db, &op).unwrap();
+        };
+        let stale = s3_row("results", "id-results", "node-a", 100);
+        let mut own = stale.clone();
+        own.versioning = "enabled".into();
+        apply(s3_op(&stale, "node-a", ActionType::Insert, 10));
+        apply(s3_op(&own, "node-a", ActionType::Update, 20));
+        for action in [ActionType::Insert, ActionType::Update, ActionType::Delete] {
+            apply(s3_op(&stale, "node-b", action, 100));
+            assert_eq!(s3_names(&db), std::slice::from_ref(&own));
+        }
+        // Written before the stale one, delivered after it.
+        own.object_lock_enabled = true;
+        apply(s3_op(&own, "node-a", ActionType::Update, 30));
+        assert_eq!(s3_names(&db), std::slice::from_ref(&own));
+        apply(s3_op(&own, "node-a", ActionType::Delete, 40));
+        assert!(s3_names(&db).is_empty());
+    }
+
+    /// Review S3-8-1 R-6: a delete that arrives frees the name this node
+    /// keeps for exactly that bucket, and only when the delete counts.
+    #[test]
+    fn a_delete_that_arrives_frees_the_name_kept_for_that_bucket() {
+        use crate::s3::cluster::{claim_here, forget_claim};
+        let db = s3_node(&["node-a", "node-b"]);
+        let apply = |op: SyncOperation| {
+            apply_core_operation(&db, &op).unwrap();
+        };
+        let name = "kept-name-r6";
+        let first = s3_row(name, "id-first", "node-a", 100);
+        assert!(claim_here(S3, name, "node-a", "id-first"));
+        apply(s3_op(&first, "node-a", ActionType::Insert, 10));
+        apply(s3_op(&first, "node-b", ActionType::Delete, 20));
+        assert!(
+            !claim_here(S3, name, "node-b", "id-second"),
+            "a delete that did not count freed the name"
+        );
+        apply(s3_op(&first, "node-a", ActionType::Delete, 30));
+        assert!(
+            claim_here(S3, name, "node-b", "id-second"),
+            "the name of a deleted bucket is still kept"
+        );
+        // The delete of the first bucket says nothing about the second.
+        apply(s3_op(&first, "node-a", ActionType::Delete, 40));
+        assert!(
+            !claim_here(S3, name, "node-a", "id-third"),
+            "an old delete freed the name of another bucket"
+        );
+        forget_claim(S3, name, "id-second");
+    }
+
+    /// A node that writes the ledger anew from its rows writes only its own
+    /// buckets and host settings: what it holds about the others may be out
+    /// of date. A node whose entry somebody else wrote says it again itself.
+    #[test]
+    fn a_rebuilt_ledger_names_every_bucket_by_its_own_node() {
+        use repository::s3::{bucket_resource_id, s3_publish_home_rows};
+        let here = crate::s3::local_node_id();
+        let db = s3_node(&[&here, "node-b"]);
+        let rows = [
+            s3_row("mine", "id-mine", &here, 10),
+            s3_row("theirs", "id-theirs", "node-b", 20),
+            // Waits for the name `theirs`.
+            s3_row("theirs", "id-waits", &here, 30),
+        ];
+        for (i, row) in rows.iter().enumerate() {
+            let op = s3_op(row, &row.home_node, ActionType::Insert, 10 + i as i64);
+            apply_core_operation(&db, &op).unwrap();
+        }
+        let written = |kind: &str| -> Vec<String> {
+            let conn = db.read().unwrap();
+            let mut st = conn
+                .prepare(
+                    "SELECT resource_id FROM __tentaflow_core_sync_captures \
+                     WHERE resource_type = ?1 ORDER BY resource_id",
+                )
+                .unwrap();
+            let ids = st
+                .query_map([kind], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            ids
+        };
+        {
+            let conn = db.write().unwrap();
+            // Only an installed package's settings replicate.
+            conn.execute(
+                "INSERT INTO addon_packages (package_id, version, manifest_json) \
+                 VALUES (?1, '1', '{}')",
+                [repository::s3::S3_PACKAGE_ID],
+            )
+            .unwrap();
+            conn.execute("UPDATE addons SET package_version = '1'", [])
+                .unwrap();
+        }
+        repository::reseed_core_state_from_current_rows(&db).unwrap();
+        let id = |r: &repository::s3::DbS3Bucket| bucket_resource_id(S3, &r.bucket, &r.bucket_id);
+        let mut own = vec![id(&rows[0]), id(&rows[2])];
+        own.sort();
+        let buckets = written("core.s3_bucket");
+        let hosts: Vec<String> = written("core.addon_config")
+            .into_iter()
+            .filter(|k| k.contains("__s3_node/"))
+            .collect();
+        assert_eq!(buckets, own);
+        assert_eq!(hosts, [format!("{S3}:__s3_node/{here}")]);
+        // The others' rows are still here.
+        assert_eq!(s3_names(&db).len(), 2);
+
+        // An older build wrote this node's entries in its own name.
+        let clear = |sql: &str| {
+            db.write().unwrap().execute(sql, []).unwrap();
+        };
+        clear("DELETE FROM __tentaflow_core_sync_captures");
+        clear("UPDATE core_resource_versions SET hlc_node = 'node-b'");
+        s3_publish_home_rows(&db, S3, &here).unwrap();
+        assert_eq!(written("core.s3_bucket"), own, "not written again");
+        clear("DELETE FROM __tentaflow_core_sync_captures");
+        s3_publish_home_rows(&db, S3, &here).unwrap();
+        assert!(written("core.s3_bucket").is_empty(), "written twice");
+    }
+
+    /// Review S3-8-1 R-2: a bucket that arrives before the instance is
+    /// installed here appears once it is; one deleted meanwhile does not. A
+    /// key's secret that overtakes the key is kept for it; that of a key
+    /// deleted before is not.
+    #[test]
+    fn what_arrives_before_the_instance_appears_with_it() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let apply = |op: &SyncOperation| {
+            apply_core_operation(&db, op).unwrap();
+        };
+        let kept = s3_row("kept", "id-kept", "node-a", 10);
+        let gone = s3_row("gone", "id-gone", "node-a", 11);
+        apply(&s3_op(&kept, "node-a", ActionType::Insert, 10));
+        apply(&s3_op(&gone, "node-a", ActionType::Insert, 11));
+        apply(&s3_op(&gone, "node-a", ActionType::Delete, 12));
+        let mut install = matrix_operation(
+            "core.addon_instance",
+            "addons",
+            "addon_id",
+            &[S3],
+            ActionType::Insert,
+            field_map(&[
+                ("name", FieldValue::String("S3".into())),
+                ("version", FieldValue::String("1".into())),
+                (
+                    "package_id",
+                    FieldValue::String(repository::s3::S3_PACKAGE_ID.into()),
+                ),
+                ("manifest_json", FieldValue::String("{}".into())),
+            ]),
+        );
+        install.body.resource_id = S3.into();
+        apply(&at_wall_time(install, 20));
+        assert_eq!(s3_names(&db), std::slice::from_ref(&kept));
+        let secret = |key: &str| {
+            let secret = repository::s3::DbS3KeySecret {
+                access_key_id: key.into(),
+                instance_id: S3.into(),
+                org_id: "org-lab".into(),
+                encrypted_secret: "sealed".into(),
+                set_at_ms: 5,
+            };
+            repository::s3::s3_secret_adopt(&db, &secret).unwrap()
+        };
+        assert!(secret("AKNEW"));
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO core_resource_versions \
+                 VALUES ('core.s3_access_key', ?1, 10, 0, 'node-a')",
+                [repository::s3::key_resource_id(S3, "AKGONE")],
+            )
+            .unwrap();
+        assert!(!secret("AKGONE"));
+        // What arrives after the instance was removed stays away.
+        let mut remove = matrix_operation(
+            "core.addon_instance",
+            "addons",
+            "addon_id",
+            &[S3],
+            ActionType::Delete,
+            field_map(&[]),
+        );
+        remove.body.resource_id = S3.into();
+        apply(&at_wall_time(remove, 30));
+        assert!(s3_names(&db).is_empty());
+        let late = s3_row("late", "id-late", "node-a", 12);
+        apply(&s3_op(&late, "node-a", ActionType::Insert, 13));
+        assert!(s3_names(&db).is_empty());
+    }
+
+    /// What `actor` writes to the ledger about an access key. The fields are
+    /// given as JSON, so a row of another build can be written too.
+    fn s3_key_op(
+        row: &serde_json::Value,
+        actor: &str,
+        action: ActionType,
+        wall: i64,
+    ) -> SyncOperation {
+        let mut op = matrix_operation(
+            "core.s3_access_key",
+            "s3_access_keys",
+            "access_key_id",
+            &[S3, row["access_key_id"].as_str().unwrap()],
+            action,
+            field_map(&[("row_json", FieldValue::String(row.to_string()))]),
+        );
+        op.body.org_id = "org-lab".into();
+        op.body.actor_node_id = actor.into();
+        op.body.hlc_timestamp.node_id = actor.into();
+        at_wall_time(op, wall)
+    }
+
+    fn s3_key_row(id: &str, changed: &[(&str, serde_json::Value)]) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "access_key_id": id, "instance_id": S3, "org_id": "org-lab", "kind": "user",
+            "user_id": "u-1", "project_id": null, "api_key_uid": null, "name": "k",
+            "scope_json": "{}", "status": "active", "created_at": 10, "created_by": "u-1",
+            "expires_at": null, "updated_at": 10, "status_version": "",
+        });
+        for (field, value) in changed {
+            row[*field] = value.clone();
+        }
+        row
+    }
+
+    fn s3_key_secret(db: &crate::db::DbPool, id: &str) -> bool {
+        let secret = repository::s3::DbS3KeySecret {
+            access_key_id: id.into(),
+            instance_id: S3.into(),
+            org_id: "org-lab".into(),
+            encrypted_secret: "sealed".into(),
+            set_at_ms: 5,
+        };
+        repository::s3::s3_secret_adopt(db, &secret).unwrap()
+    }
+
+    /// The entries `db` would send now, as written by `node`; the journal is
+    /// empty afterwards.
+    fn s3_sent(db: &crate::db::DbPool, node: &str) -> Vec<SyncOperation> {
+        let mut out = Vec::new();
+        crate::sync::core_capture::drain_pending_core_captures_with(db, usize::MAX, |c| {
+            let mut op = rollup_operation(&c.resource_id, c.changed_fields);
+            op.body.org_id = c.org_id;
+            op.body.resource_type = c.resource_type;
+            op.body.table_name = c.table_name;
+            op.body.primary_key = c.primary_key;
+            op.body.action = match c.action {
+                crate::sync::runtime::SqlWriteAction::Insert => ActionType::Insert,
+                crate::sync::runtime::SqlWriteAction::Update => ActionType::Update,
+                crate::sync::runtime::SqlWriteAction::Delete => ActionType::Delete,
+            };
+            op.body.actor_node_id = node.into();
+            op.body.hlc_timestamp = c.hlc;
+            op.body.hlc_timestamp.node_id = node.into();
+            out.push(op);
+            Ok(Some(OperationId::from_hash([7; 32])))
+        })
+        .unwrap();
+        out
+    }
+
+    /// Applies the entries `about` a key in every order, each order to a key of
+    /// its own, and gives `check` the key. Its id ends with the order.
+    fn s3_key_in_every_order(
+        about: impl Fn(&str) -> [SyncOperation; 4],
+        check: impl Fn(&crate::db::DbPool, &str),
+    ) {
+        fn orders(left: &[usize]) -> Vec<Vec<usize>> {
+            if left.is_empty() {
+                return vec![Vec::new()];
+            }
+            let first = |&i: &usize| {
+                let rest: Vec<usize> = left.iter().copied().filter(|&o| o != i).collect();
+                orders(&rest)
+                    .into_iter()
+                    .map(move |o| [vec![i], o].concat())
+            };
+            left.iter().flat_map(first).collect()
+        }
+        let db = s3_node(&["node-a", "node-b"]);
+        for order in orders(&[0, 1, 2, 3]) {
+            let id = format!("AK{}{}{}{}", order[0], order[1], order[2], order[3]);
+            let ops = about(&id);
+            for i in order {
+                apply_core_operation(&db, &ops[i]).unwrap();
+            }
+            check(&db, &id);
+        }
+    }
+
+    /// Review S3-8-1 B1, B4: a key switched off on one node while another one
+    /// shortens it (a rotation that began before), and whose first row a
+    /// third node writes anew much later, is off and ends early on every
+    /// node, whatever the order. An enable later than the disable counts.
+    #[test]
+    fn a_key_switched_off_stays_off_whatever_the_order() {
+        let about = |id: &str| {
+            let made = s3_key_row(id, &[]);
+            let off = s3_key_row(
+                id,
+                &[
+                    ("status", "inactive".into()),
+                    ("status_version", "00000000000000000020.0000000000.b".into()),
+                ],
+            );
+            let rotated = s3_key_row(id, &[("expires_at", 500.into())]);
+            [
+                s3_key_op(&made, "node-a", ActionType::Insert, 10),
+                s3_key_op(&off, "node-b", ActionType::Update, 20),
+                s3_key_op(&rotated, "node-a", ActionType::Update, 30),
+                s3_key_op(&made, "node-c", ActionType::Insert, 1000),
+            ]
+        };
+        s3_key_in_every_order(about, |db, id| {
+            let held = || repository::s3::s3_key_get(db, id).unwrap().unwrap();
+            assert_eq!(held().status, "inactive", "{id} came back");
+            assert_eq!(held().expires_at, Some(500), "{id}");
+            let on = s3_key_row(
+                id,
+                &[("status_version", "00000000000000000040.0000000000.b".into())],
+            );
+            apply_core_operation(db, &s3_key_op(&on, "node-b", ActionType::Update, 40)).unwrap();
+            assert_eq!(held().status, "active", "a later enable of {id} was lost");
+        });
+    }
+
+    /// Review S3-8-1 B4, audit A5: a deleted key is deleted on every node,
+    /// whatever is written about it later and whatever the clocks say, and its
+    /// secret does not come back either.
+    #[test]
+    fn a_deleted_key_never_comes_back_whatever_the_order() {
+        let about = |id: &str| {
+            let made = s3_key_row(id, &[]);
+            let rotated = s3_key_row(id, &[("expires_at", 500.into())]);
+            [
+                s3_key_op(&made, "node-a", ActionType::Insert, 10),
+                s3_key_op(&made, "node-b", ActionType::Delete, 20),
+                s3_key_op(&rotated, "node-a", ActionType::Update, 30),
+                s3_key_op(&made, "node-c", ActionType::Insert, 1000),
+            ]
+        };
+        s3_key_in_every_order(about, |db, id| {
+            let held = repository::s3::s3_key_get(db, id).unwrap();
+            assert!(held.is_none(), "{id} came back");
+            assert!(!s3_key_secret(db, id), "the secret of {id} came back");
+        });
+    }
+
+    /// Review S3-8-1 B1: node A, which has not heard of what node B did to two
+    /// keys, writes its ledger anew from its rows. Both keys stay as B left
+    /// them. What A itself deleted before the rebuild, and had not sent yet,
+    /// reaches B with it.
+    #[test]
+    fn a_rebuilt_ledger_brings_no_revoked_key_back() {
+        let (a, b) = (
+            s3_node(&["node-a", "node-b"]),
+            s3_node(&["node-a", "node-b"]),
+        );
+        for id in ["AKOFF", "AKDEL", "AKMINE"] {
+            let row: repository::s3::DbS3AccessKey =
+                serde_json::from_value(s3_key_row(id, &[])).unwrap();
+            repository::s3::s3_key_insert(&a, row, "sealed", None, "t", "", &[], None, None)
+                .unwrap();
+        }
+        let deliver = |ops: Vec<SyncOperation>, to: &crate::db::DbPool| {
+            for op in ops
+                .iter()
+                .filter(|op| op.body.resource_type == "core.s3_access_key")
+            {
+                apply_core_operation(to, op).unwrap();
+            }
+        };
+        deliver(s3_sent(&a, "node-a"), &b);
+        for id in ["AKOFF", "AKDEL", "AKMINE"] {
+            assert!(s3_key_secret(&b, id), "{id}");
+        }
+        let off = s3_key_row(
+            "AKOFF",
+            &[
+                ("status", "inactive".into()),
+                ("status_version", format!("{:020}", i64::MAX).into()),
+            ],
+        );
+        let now = crate::sync::runtime::core_hlc_now().wall_time_ms + 1;
+        apply_core_operation(&b, &s3_key_op(&off, "node-b", ActionType::Update, now)).unwrap();
+        repository::s3::s3_key_delete(&b, "AKDEL", None, None).unwrap();
+        repository::s3::s3_key_delete(&a, "AKMINE", None, None).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sync::core_capture::clear_core_capture_journal(&a).unwrap();
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        deliver(s3_sent(&a, "node-a"), &b);
+        let held = |id: &str| repository::s3::s3_key_get(&b, id).unwrap();
+        assert_eq!(
+            held("AKOFF").unwrap().status,
+            "inactive",
+            "switched on again"
+        );
+        assert!(held("AKDEL").is_none(), "a deleted key came back");
+        assert!(!s3_key_secret(&b, "AKDEL"), "its secret came back");
+        assert!(held("AKMINE").is_none(), "a delete was lost in the rebuild");
+        assert!(!s3_key_secret(&b, "AKMINE"));
+    }
+
+    /// Review S3-8-1 B1, for every kind of row: a rebuilt ledger states a row
+    /// at the time of its last real change. A node that has not heard of a
+    /// grant taken back elsewhere does not give it back to the others.
+    #[test]
+    fn a_rebuilt_ledger_states_rows_at_the_time_they_changed() {
+        use repository::resource_permissions::set_with_action;
+        let (a, b) = (s3_node(&["node-a"]), s3_node(&["node-a"]));
+        let kind = repository::s3::S3_BUCKET_ACL_TYPE;
+        let bucket = repository::s3::acl_resource_id(S3, "id-1");
+        let set = |db: &crate::db::DbPool, level: &str| {
+            set_with_action(db, kind, &bucket, "user", "u-1", "read", level).unwrap()
+        };
+        let grants = |ops: Vec<SyncOperation>| -> Vec<SyncOperation> {
+            ops.into_iter()
+                .filter(|op| op.body.resource_type == "core.resource_permission")
+                .collect()
+        };
+        let level = |db: &crate::db::DbPool| -> String {
+            db.read()
+                .unwrap()
+                .query_row(
+                    "SELECT access_level FROM resource_permissions WHERE resource_id = ?1",
+                    [&bucket],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        set(&a, "allow");
+        let first = grants(s3_sent(&a, "node-a"));
+        assert_eq!(first.len(), 1);
+        apply_core_operation(&b, &first[0]).unwrap();
+        set(&b, "deny");
+        assert_eq!(level(&b), "deny");
+
+        crate::sync::core_capture::clear_core_capture_journal(&a).unwrap();
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        let again = grants(s3_sent(&a, "node-a"));
+        assert_eq!(again.len(), 1);
+        assert_eq!(
+            again[0].body.hlc_timestamp, first[0].body.hlc_timestamp,
+            "the rebuild changed the time of the row"
+        );
+        apply_core_operation(&b, &again[0]).unwrap();
+        assert_eq!(level(&b), "deny", "the rebuild gave a withdrawn grant back");
+        // A change after the rebuild is later than both.
+        set(&a, "allow");
+        let third = grants(s3_sent(&a, "node-a"));
+        apply_core_operation(&b, &third[0]).unwrap();
+        assert_eq!(level(&b), "allow");
+    }
+
+    /// SYNC-FINDINGS 4 and 8: a node that takes over the baseline of another
+    /// one states the rows again. What the donor removes or changes while the
+    /// import runs, or had removed before, stays so, and what the donor sends
+    /// afterwards still counts on the node that joined.
+    #[test]
+    fn a_joining_node_brings_back_nothing_the_donor_removed() {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        use repository as db;
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (donor, joiner) = (new_node(), new_node());
+        let params = flow_with_description;
+        let flow = db::create_flow(&donor, &params("0")).unwrap();
+        let before = db::create_flow_model_binding(&donor, &flow, "gone-before", 1).unwrap();
+        let during = db::create_flow_model_binding(&donor, &flow, "gone-during", 1).unwrap();
+        let user = db::create_user_account(&donor, "member", "hash", "m", "").unwrap();
+        let group = db::create_group(&donor, "first", "").unwrap();
+        db::add_user_to_group(&donor, &group, &user).unwrap();
+        let old_group = db::create_group(&donor, "old", "").unwrap();
+        let edit = |times: std::ops::RangeInclusive<i64>| {
+            for version in times {
+                db::update_flow_with_snapshot(&donor, &flow, version, &params("n"), None).unwrap();
+            }
+        };
+        edit(1..=1);
+        let history = |node: &crate::db::DbPool| -> Vec<String> {
+            // All of it: the list the console shows ends with the newest few.
+            let all = "SELECT id FROM flow_versions WHERE flow_id = ?1 ORDER BY version_num DESC";
+            let conn = node.read().unwrap();
+            let mut stmt = conn.prepare(all).unwrap();
+            let ids = stmt.query_map([&flow], |r| r.get(0)).unwrap();
+            ids.map(|id| id.unwrap()).collect()
+        };
+        let pruned = history(&donor).pop().unwrap();
+        deliver(s3_sent(&donor, "donor"), &joiner);
+        assert_eq!(history(&joiner), std::slice::from_ref(&pruned));
+
+        // The joiner does not hear of these.
+        db::delete_flow_model_binding(&donor, &before).unwrap();
+        db::delete_group(&donor, &old_group).unwrap();
+        edit(2..=1 + db::FLOW_VERSIONS_KEEP);
+        assert!(!history(&donor).contains(&pruned));
+        s3_sent(&donor, "donor");
+        // Both databases stamp with the clock of this process, so the node the
+        // donor's writes come from has to be named.
+        let own = "UPDATE core_resource_versions SET hlc_node = 'donor'";
+        donor.write().unwrap().execute(own, []).unwrap();
+        let epoch = crate::sync::ledger::BaselineEpoch {
+            counter: 3,
+            origin_node: "donor".into(),
+        };
+        let snapshot = capture_baseline_snapshot(&donor, epoch).unwrap();
+        db::delete_flow_model_binding(&donor, &during).unwrap();
+        db::remove_user_from_group(&donor, &group, &user).unwrap();
+        db::update_group(&donor, &group, "second", "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        import_baseline(&joiner, &snapshot, "donor", "zz-joiner").unwrap();
+        let removed = db::get_flow_model_binding(&joiner, &before).unwrap();
+        assert!(removed.is_none());
+        crate::sync::core_capture::clear_core_capture_journal(&joiner).unwrap();
+        db::reseed_core_state_from_current_rows(&joiner).unwrap();
+        let has_old_group = |node: &crate::db::DbPool| -> bool {
+            let row = "SELECT EXISTS(SELECT 1 FROM user_groups WHERE id = ?1)";
+            let conn = node.read().unwrap();
+            conn.query_row(row, [&old_group], |r| r.get(0)).unwrap()
+        };
+        assert!(!has_old_group(&joiner));
+        let state = |node: &crate::db::DbPool| -> (Vec<String>, i64, String) {
+            let bindings = db::list_flow_model_bindings(node).unwrap();
+            let conn = node.read().unwrap();
+            let members = "SELECT COUNT(*) FROM group_members WHERE group_id = ?1";
+            let name = "SELECT name FROM user_groups WHERE id = ?1";
+            (
+                bindings
+                    .into_iter()
+                    .map(|b| b.id)
+                    .filter(|id| [&before, &during].contains(&id))
+                    .collect(),
+                conn.query_row(members, [&group], |r| r.get(0)).unwrap(),
+                conn.query_row(name, [&group], |r| r.get(0)).unwrap(),
+            )
+        };
+        let kept = history(&donor);
+        let since = s3_sent(&donor, "donor");
+        deliver(s3_sent(&joiner, "zz-joiner"), &donor);
+        let want = (Vec::new(), 0, "second".to_string());
+        assert_eq!(state(&donor), want, "the joining node brought a row back");
+        assert_eq!(history(&donor), kept);
+        assert!(!has_old_group(&donor));
+        deliver(since, &joiner);
+        assert_eq!(state(&joiner), want, "a change of the donor's was refused");
+    }
+
+    /// Delivers the operations one after another. What has to wait for another
+    /// row is tried again, as the inbox does.
+    fn deliver(mut ops: Vec<SyncOperation>, to: &crate::db::DbPool) {
+        for _ in 0..3 {
+            ops.retain(|op| {
+                let applied = apply_core_operation(to, op);
+                matches!(applied, Err(SyncLedgerError::DeferredOrdering(_)))
+            });
+        }
+    }
+
+    /// What `node` wrote since the last time, as `name` sends it. All databases
+    /// here stamp with the clock of one process, which knows none of them, so
+    /// the versions these writes left get the name of their node as well.
+    fn sent_by(node: &crate::db::DbPool, name: &str) -> Vec<SyncOperation> {
+        let ops = s3_sent(node, name);
+        let conn = node.write().unwrap();
+        for op in &ops {
+            let hlc = &op.body.hlc_timestamp;
+            conn.execute(
+                "UPDATE core_resource_versions SET hlc_node = ?1 WHERE resource_type = ?2 \
+                 AND resource_id = ?3 AND hlc_wall = ?4 AND hlc_logical = ?5",
+                rusqlite::params![
+                    name,
+                    op.body.resource_type,
+                    op.body.resource_id,
+                    hlc.wall_time_ms,
+                    hlc.logical
+                ],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        ops
+    }
+
+    fn flow_with_description(description: &'static str) -> crate::db::models::FlowParams<'static> {
+        crate::db::models::FlowParams {
+            name: "flow",
+            description: Some(description),
+            is_default: false,
+            service_type: None,
+            flow_json: "{}",
+            status: "active",
+            published_model_name: None,
+            actor_user_id: None,
+        }
+    }
+
+    /// `to` takes the baseline `from` gives: the import, and the ledger written
+    /// anew after it.
+    fn adopt(from: (&crate::db::DbPool, &str), to: (&crate::db::DbPool, &str), counter: u64) {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        let epoch = BaselineEpoch {
+            counter,
+            origin_node: from.1.into(),
+        };
+        let snapshot = capture_baseline_snapshot(from.0, epoch).unwrap();
+        import_baseline(to.0, &snapshot, from.1, to.1).unwrap();
+        crate::sync::core_capture::clear_core_capture_journal(to.0).unwrap();
+        repository::reseed_core_state_from_current_rows(to.0).unwrap();
+    }
+
+    /// One row of each kind a baseline deletes by, and the history of the flow.
+    struct DeletedByBaseline {
+        flow: String,
+        binding: String,
+        group: String,
+    }
+
+    impl DeletedByBaseline {
+        const ACL: [&'static str; 4] = [DEFAULT_ORG_ID, "addon-x", "record", "r-1"];
+
+        /// Makes the rows on `node`.
+        fn create(node: &crate::db::DbPool) -> Self {
+            use repository as db;
+            let flow = db::create_flow(node, &flow_with_description("first")).unwrap();
+            let second = flow_with_description("second");
+            db::update_flow_with_snapshot(node, &flow, 1, &second, None).unwrap();
+            let rows = Self {
+                binding: db::create_flow_model_binding(node, &flow, "model-x", 1).unwrap(),
+                group: db::create_group(node, "group", "first").unwrap(),
+                flow,
+            };
+            Self::write_acl(node, "own");
+            rows
+        }
+
+        fn write_acl(node: &crate::db::DbPool, scope: &str) {
+            let [org, addon, kind, id] = Self::ACL;
+            repository::upsert_sync_resource_acl(
+                node, org, addon, kind, id, None, None, None, None, scope,
+            )
+            .unwrap();
+        }
+
+        /// The binding goes with its flow.
+        fn delete(&self, node: &crate::db::DbPool) {
+            let [org, addon, kind, id] = Self::ACL;
+            repository::delete_flow(node, &self.flow).unwrap();
+            repository::delete_group(node, &self.group).unwrap();
+            repository::delete_sync_resource_acl(node, org, addon, kind, id).unwrap();
+        }
+
+        /// Changes every row but the binding.
+        fn change(&self, node: &crate::db::DbPool) {
+            let params = flow_with_description("changed");
+            repository::update_flow_with_snapshot(node, &self.flow, 2, &params, None).unwrap();
+            repository::update_group(node, &self.group, "group", "changed").unwrap();
+            Self::write_acl(node, "all");
+        }
+
+        /// What `node` has of each row, `None` for one it does not have: the
+        /// description of the flow, of the group, the scope of the access entry,
+        /// the binding, and how many versions of the flow there are.
+        fn on(&self, node: &crate::db::DbPool) -> ([Option<String>; 4], i64) {
+            let conn = node.read().unwrap();
+            let [org, addon, kind, id] = Self::ACL;
+            let one = |sql: &str, key: &[&str]| -> Option<String> {
+                let key = rusqlite::params_from_iter(key);
+                conn.query_row(sql, key, |r| r.get(0)).optional().unwrap()
+            };
+            let rows = [
+                one("SELECT description FROM flows WHERE id = ?1", &[&self.flow]),
+                one(
+                    "SELECT description FROM user_groups WHERE id = ?1",
+                    &[&self.group],
+                ),
+                one(
+                    "SELECT visibility_scope FROM sync_resource_acl WHERE org_id = ?1 \
+                     AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4",
+                    &[org, addon, kind, id],
+                ),
+                one(
+                    "SELECT model_pattern FROM flow_model_bindings WHERE id = ?1",
+                    &[&self.binding],
+                ),
+            ];
+            let history = "SELECT COUNT(*) FROM flow_versions WHERE flow_id = ?1";
+            (
+                rows,
+                conn.query_row(history, [&self.flow], |r| r.get(0)).unwrap(),
+            )
+        }
+
+        fn rows(of: [&str; 4], history: i64) -> ([Option<String>; 4], i64) {
+            (of.map(|row| Some(row.to_string())), history)
+        }
+        const NONE: ([Option<String>; 4], i64) = ([None, None, None, None], 0);
+    }
+
+    /// Review S3-8-1-3 N3: what the donor deleted goes with its baseline from
+    /// the node that still had it, so the next baseline, given by that node,
+    /// does not bring it to a third one. The deletion is known there as well: a
+    /// late copy of the old rows is refused.
+    #[test]
+    fn what_a_donor_deleted_does_not_travel_on_with_the_next_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b, c) = (new_node(), new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        let old = sent_by(&a, "node-a");
+        deliver(old.clone(), &b);
+        let all = DeletedByBaseline::rows(["second", "first", "own", "model-x"], 1);
+        assert_eq!(shared.on(&b), all);
+
+        shared.delete(&a);
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        assert_eq!(
+            shared.on(&b),
+            DeletedByBaseline::NONE,
+            "kept by the second node"
+        );
+        adopt((&b, "node-b"), (&c, "node-c"), 4);
+        assert_eq!(
+            shared.on(&c),
+            DeletedByBaseline::NONE,
+            "brought to the third node"
+        );
+        deliver(old, &c);
+        assert_eq!(
+            shared.on(&c),
+            DeletedByBaseline::NONE,
+            "a late copy was taken"
+        );
+    }
+
+    /// Review S3-8-1-3 N3: the last change wins against a deletion that comes
+    /// with a baseline like against one that comes alone. A row changed after
+    /// the donor deleted it stays as it is, with the version of its change, and
+    /// the donor takes it back.
+    #[test]
+    fn a_row_changed_after_the_donor_deleted_it_outlives_the_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        shared.delete(&a);
+        shared.change(&b);
+        sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let changed = DeletedByBaseline::rows(["changed", "changed", "all", "model-x"], 2);
+        assert_eq!(shared.on(&b), changed);
+        deliver(sent_by(&b, "node-b"), &a);
+        let (rows, _) = shared.on(&a);
+        assert_eq!(
+            rows[..3],
+            changed.0[..3],
+            "the change lost to an older deletion"
+        );
+    }
+
+    /// A flow that ran on this node has run history, which holds on to its row.
+    /// The baseline is taken all the same, and the flow stays what it was: older
+    /// than its deletion. It is not brought back to the donor, and the deletion
+    /// takes it once the history is gone.
+    #[test]
+    fn a_flow_with_run_history_does_not_stop_a_baseline_that_deletes_it() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        let run = "INSERT INTO flow_executions (flow_id, status) VALUES (?1, 'success')";
+        b.write().unwrap().execute(run, [&shared.flow]).unwrap();
+        shared.delete(&a);
+        let deletions = sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let (rows, history) = shared.on(&b);
+        let want = [Some("second".into()), None, None, Some("model-x".into())];
+        assert_eq!((rows, history), (want, 1));
+        deliver(sent_by(&b, "node-b"), &a);
+        assert_eq!(
+            shared.on(&a),
+            DeletedByBaseline::NONE,
+            "brought back to the donor"
+        );
+        b.write()
+            .unwrap()
+            .execute("DELETE FROM flow_executions", [])
+            .unwrap();
+        deliver(deletions, &b);
+        assert_eq!(
+            shared.on(&b),
+            DeletedByBaseline::NONE,
+            "the deletion was refused"
+        );
+    }
+
+    /// SYNC-FINDINGS 15: a node that writes its ledger anew states the
+    /// operator flag at the time it was set. A node taken off the list
+    /// meanwhile is not put back on it, and an older change of the flag that
+    /// arrives late does not win here either.
+    #[test]
+    fn a_rebuilt_ledger_states_the_operator_flag_at_the_time_it_was_set() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        for db in [&a, &b] {
+            let mut conn = repository::acquire_for_baseline(db).unwrap();
+            let tx = conn.transaction().unwrap();
+            for node in ["node-a", "node-b"] {
+                seed_node(&tx, node, true);
+            }
+            seed_node(&tx, "node-x", false);
+            tx.commit().unwrap();
+        }
+        let flag = |value: bool, author: &str, wall: i64| {
+            let fields = field_map(&[("operator", FieldValue::Bool(value))]);
+            at_wall_time(
+                node_operation("node-x", author, ActionType::Update, fields),
+                wall,
+            )
+        };
+        let on = |db: &crate::db::DbPool| {
+            let mut conn = repository::acquire_for_baseline(db).unwrap();
+            let tx = conn.transaction().unwrap();
+            node_is_operator(&tx, "node-x").unwrap()
+        };
+        for db in [&a, &b] {
+            apply_core_operation(db, &flag(true, "node-b", 1000)).unwrap();
+        }
+        apply_core_operation(&b, &flag(false, "node-b", 3000)).unwrap();
+
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        for op in s3_sent(&a, "node-a") {
+            if op.body.resource_type == "core.sync_node" {
+                let _ = apply_core_operation(&b, &op);
+            }
+        }
+        assert!(!on(&b), "the rebuild put a node back on the operator list");
+        apply_core_operation(&a, &flag(false, "node-b", 900)).unwrap();
+        assert!(on(&a), "an older change of the flag won");
+        apply_core_operation(&a, &flag(false, "node-b", 3000)).unwrap();
+        assert!(!on(&a), "the later change of the flag was refused");
+    }
+
+    /// Review S3-8-1-2 B2: a settings change of a bucket ends after an
+    /// earlier bucket of another node took the name. It belongs to the bucket
+    /// that was changed, which waits for its name now. Nothing is written
+    /// about the other one, so the delete its own node sends still counts,
+    /// and the waiting bucket has the name again, with the change.
+    #[tokio::test]
+    async fn settings_stay_with_their_bucket_when_another_one_takes_the_name() {
+        use crate::s3::platform::{CorePlatform, MembershipFn};
+        let db = s3_node(&["node-b"]);
+        let membership: std::sync::Arc<MembershipFn> =
+            std::sync::Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None));
+        let platform = CorePlatform::new(
+            db.clone(),
+            S3.into(),
+            "node-b".into(),
+            Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(
+                &[7u8; 32],
+            ))),
+            std::sync::Arc::new(crate::addon::permissions::PermissionChecker::new(
+                db.clone(),
+            )),
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let engine = tentaflow_s3::store::Engine::open(
+            tentaflow_s3::store::EngineConfig::new(dir.path().canonicalize().unwrap()),
+            std::sync::Arc::new(platform),
+        )
+        .unwrap();
+        let owner = tentaflow_s3::Principal {
+            owner_id: "user:u-1".into(),
+            tenant: Some("org-lab".into()),
+            ..Default::default()
+        };
+        let mine = engine.create_bucket("data", &owner, false).await.unwrap();
+        let theirs = s3_row("data", "id-theirs", "node-a", 5);
+        apply_core_operation(&db, &s3_op(&theirs, "node-a", ActionType::Insert, 10)).unwrap();
+        assert_eq!(s3_names(&db), std::slice::from_ref(&theirs));
+
+        // The request took the bucket's handle before the name went.
+        engine
+            .put_bucket_versioning("data", tentaflow_s3::store::lock::Versioning::Enabled, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            s3_names(&db),
+            std::slice::from_ref(&theirs),
+            "the settings of one bucket were written into another"
+        );
+        let waits = repository::s3::s3_bucket_by_id(&db, S3, &mine.bucket_id);
+        assert_eq!(waits.unwrap().unwrap().versioning, "enabled");
+
+        apply_core_operation(&db, &s3_op(&theirs, "node-a", ActionType::Delete, 20)).unwrap();
+        let names = s3_names(&db);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(
+            (names[0].bucket_id.as_str(), names[0].versioning.as_str()),
+            (mine.bucket_id.as_str(), "enabled")
+        );
+        engine.close();
+    }
+
+    /// S3-8 K8.1: two buckets made under one name on two nodes that did not
+    /// see each other. Whatever order the operations arrive in, the earlier
+    /// registration holds the name and the other waits with its data; it gets
+    /// the name when the holder is deleted. No other node changes a bucket.
+    #[test]
+    fn a_bucket_name_made_on_two_nodes_settles_the_same_way_everywhere() {
+        use repository::s3::{bucket_resource_id, s3_bucket_list, DbS3Bucket, S3_PACKAGE_ID};
+        let instance = "s3-aaaaaaaa";
+        let row = |home: &str, registered_at: i64| DbS3Bucket {
+            instance_id: instance.into(),
+            bucket: "data".into(),
+            bucket_id: format!("id-{home}"),
+            org_id: "org-lab".into(),
+            owner_kind: "user".into(),
+            owner_id: format!("u-{home}"),
+            project_id: None,
+            created_at: registered_at,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: home.into(),
+            replica_node: None,
+            generation: 1,
+            updated_at: registered_at,
+            compliance_archive: false,
+            registered_at,
+        };
+        let op = |row: &DbS3Bucket, actor: &str, action: ActionType| {
+            let mut op = matrix_operation(
+                "core.s3_bucket",
+                "s3_buckets",
+                "bucket",
+                &[instance],
+                action,
+                field_map(&[(
+                    "row_json",
+                    FieldValue::String(serde_json::to_string(row).unwrap()),
+                )]),
+            );
+            op.body.resource_id = bucket_resource_id(instance, &row.bucket, &row.bucket_id);
+            op.body.actor_node_id = actor.into();
+            op
+        };
+        let (late, early) = (row("node-a", 20), row("node-b", 10));
+        for order in [[&late, &early], [&early, &late]] {
+            let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+            let mut conn = db.write().unwrap();
+            conn.execute(
+                "INSERT INTO addons (addon_id, name, version, package_id) VALUES (?1, 'S3', '1', ?2)",
+                rusqlite::params![instance, S3_PACKAGE_ID],
+            )
+            .unwrap();
+            let mut apply = |op: &SyncOperation| {
+                let tx = conn.transaction().unwrap();
+                let n = apply_s3_bucket(&tx, op).unwrap().unwrap_or(0);
+                tx.commit().unwrap();
+                n
+            };
+            for row in order {
+                apply(&op(row, &row.home_node, ActionType::Insert));
+            }
+            // Another node writes about node-b's bucket.
+            let mut stale = early.clone();
+            stale.policy_json = Some("{}".into());
+            for action in [ActionType::Update, ActionType::Delete] {
+                assert_eq!(apply(&op(&stale, "node-a", action)), 0);
+            }
+            drop(conn);
+            let holds = || {
+                let rows = s3_bucket_list(&db, instance).unwrap();
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                rows[0].clone()
+            };
+            assert_eq!(holds(), early);
+            // The holder's own node deletes it: the one that waited is next.
+            let mut conn = db.write().unwrap();
+            let tx = conn.transaction().unwrap();
+            apply_s3_bucket(&tx, &op(&early, "node-b", ActionType::Delete)).unwrap();
+            tx.commit().unwrap();
+            drop(conn);
+            assert_eq!(holds(), late);
+            let audited: i64 = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = 's3.bucket.name_conflict'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(audited, 1);
+        }
     }
 }
 

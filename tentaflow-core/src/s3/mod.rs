@@ -13,11 +13,16 @@
 //       (`quota.rs`), space templates (`templates.rs`) and the write pause
 //       for array snapshots (`quiesce`, plan §6.8). S3-6 adds the instance
 //       keys (KEK, STS) with the background re-wrap after a KEK rotation and
-//       the instance security settings (`security.rs`).
+//       the instance security settings (`security.rs`). S3-8 runs one
+//       instance on several nodes: every node of the mesh with settings for
+//       it is a host, each bucket has one home node, and the others pass its
+//       requests on (`cluster.rs`).
 // =============================================================================
 
 pub mod access_log;
 pub mod archive;
+pub mod cluster;
+pub mod console;
 pub mod events;
 pub mod key_bundle;
 pub mod keys;
@@ -37,6 +42,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3NodeSettings;
+use tentaflow_s3::forward::S3Service;
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
 use tentaflow_s3::store::volume::Durability;
 use tentaflow_s3::store::{Engine, EngineConfig};
@@ -68,6 +74,7 @@ pub fn default_settings(volume_path: String) -> S3NodeSettings {
         region: "us-east-1".into(),
         tls_cert_path: None,
         tls_key_path: None,
+        public_url: None,
         durability: "strict".into(),
         access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
         access_log_archive_days: archive::DEFAULT_ARCHIVE_DAYS,
@@ -113,6 +120,20 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     let empty = |p: &Option<String>| p.as_deref().is_none_or(str::is_empty);
     if empty(&s.tls_cert_path) != empty(&s.tls_key_path) {
         bail!("tls_cert_path and tls_key_path go together");
+    }
+    if let Some(u) = s.public_url.as_deref().filter(|u| !u.is_empty()) {
+        let plain = url::Url::parse(u).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.host_str().is_some()
+                && u.path() == "/"
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.username().is_empty()
+                && u.password().is_none()
+        });
+        if !plain {
+            bail!("public_url must be https://name or https://name:port");
+        }
     }
     if !(1..=3650).contains(&s.access_log_retention_days) {
         bail!("access_log_retention_days must be 1-3650");
@@ -366,6 +387,7 @@ pub fn node_settings(
 }
 
 /// Stores settings (replicated with the instance) and audits the change.
+/// This makes the node a host of the instance.
 pub fn set_node_settings(
     db: &DbPool,
     instance_id: &str,
@@ -390,32 +412,23 @@ pub fn set_node_settings(
             bail!("instance {other} already listens on that address");
         }
     }
-    let value = serde_json::to_string(settings)?;
-    repository::upsert_addon_config_value(
-        db,
-        instance_id,
-        &settings_key(node_id),
-        &value,
-        false,
-        Some(actor_user_id),
-    )?;
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        "s3.instance.settings",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&format!("node={node_id} settings={value}")),
-        None,
-        Some(node_id),
-    )?;
-    Ok(())
+    let settings = serde_json::to_value(settings)?;
+    repo::s3_node_settings_set(db, instance_id, node_id, settings, actor_user_id)
 }
 
 /// An instance serving on this node.
 pub struct Running {
     pub settings: S3NodeSettings,
     pub engine: Arc<Engine>,
+    /// Serves the requests other nodes pass on, as the listeners do theirs.
+    service: S3Service,
+    guests: cluster::Guests,
+    /// Places for the uploads other nodes pass on to this instance.
+    uploads: Arc<tokio::sync::Semaphore>,
+    /// The share of them each owner has, over all their keys and links.
+    upload_owners: Arc<tentaflow_s3::relay::KeyShares>,
+    /// The part of it each link has.
+    upload_links: Arc<tentaflow_s3::relay::KeyShares>,
     pub platform: Arc<platform::CorePlatform>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
@@ -597,6 +610,10 @@ pub fn resume(db: &DbPool, instance_id: &str, actor: &str) -> Result<bool> {
 /// How long a stop waits for the listeners to drain their connections
 /// (`ServerOptions::shutdown_grace` plus slack) before cutting them.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+/// How long a stop waits after that for work that does not end with its
+/// request (a bucket being removed, an upload being put together) to finish
+/// or give up. Until it has, the volume is not given to another engine.
+const WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Running>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -608,6 +625,13 @@ static LIFECYCLE: Mutex<()> = Mutex::new(());
 
 pub fn running(instance_id: &str) -> Option<Arc<Running>> {
     RUNNING.lock().get(instance_id).cloned()
+}
+
+/// The running instance for a request of another node. Counted under the same
+/// lock a stop takes the instance away with, so a stop waits for every one
+/// it did not prevent (review S3-8-1 R-8).
+pub fn guest(instance_id: &str) -> Option<cluster::Guest> {
+    RUNNING.lock().get(instance_id).map(cluster::Guest::enter)
 }
 
 pub fn all_running() -> Vec<(String, Arc<Running>)> {
@@ -622,9 +646,11 @@ pub fn last_error(instance_id: &str) -> Option<String> {
     LAST_ERROR.lock().get(instance_id).cloned()
 }
 
-/// The 32-byte key sealing listing continuation tokens, kept in the instance
-/// data dir (node-local; the cluster mode of S3-8 shares it).
-fn token_key(data_dir: &Path) -> Result<[u8; 32]> {
+/// The 32-byte secret of this node's installation of the instance, kept in
+/// the instance data dir and never shared: it seals the audit entries queued
+/// in the bucket databases. (The file keeps the name it got when it also
+/// sealed the listing tokens; those have an instance key now.)
+fn node_secret(data_dir: &Path) -> Result<[u8; 32]> {
     let path = data_dir.join("token.key");
     if let Ok(bytes) = std::fs::read(&path) {
         if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
@@ -671,8 +697,52 @@ fn tls_paths(settings: &S3NodeSettings) -> Result<(PathBuf, PathBuf)> {
     }
 }
 
+/// The public half of the listener's certificate.
+pub struct Certificate {
+    pub pem: String,
+    pub sha256: String,
+    pub not_after_ms: i64,
+    pub self_signed: bool,
+}
+
+/// What the listener shows its clients. Only the certificates are taken from
+/// the file: the private key may be in it as well.
+pub fn certificate(settings: &S3NodeSettings) -> Result<Certificate> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let (path, _) = tls_paths(settings)?;
+    let file = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    let chain = rustls_pemfile::certs(&mut file.as_slice()).collect::<Result<Vec<_>, _>>()?;
+    let first = chain
+        .first()
+        .ok_or_else(|| anyhow!("{} holds no certificate", path.display()))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(first.as_ref())
+        .map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let mut pem = String::new();
+    for der in &chain {
+        let text = base64::engine::general_purpose::STANDARD.encode(der);
+        pem.push_str("-----BEGIN CERTIFICATE-----\n");
+        for line in text.as_bytes().chunks(64) {
+            pem.push_str(&String::from_utf8_lossy(line));
+            pem.push('\n');
+        }
+        pem.push_str("-----END CERTIFICATE-----\n");
+    }
+    Ok(Certificate {
+        pem,
+        sha256: hex::encode(Sha256::digest(first)),
+        not_after_ms: cert.validity().not_after.timestamp() * 1000,
+        self_signed: cert.subject() == cert.issuer(),
+    })
+}
+
 fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionChecker> {
-    crate::addon::permissions::global_permission_checker().unwrap_or_else(|| {
+    // Tests run side by side: the checker of the process is of whichever of
+    // them made an addon manager last, with a database of its own.
+    let shared = (!cfg!(test))
+        .then(crate::addon::permissions::global_permission_checker)
+        .flatten();
+    shared.unwrap_or_else(|| {
         let checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
             db.clone(),
         ));
@@ -684,8 +754,57 @@ fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionC
     })
 }
 
+/// A node became a host of the instance or stopped being one, or keys of the
+/// instance arrived: this node starts, or stops when its own settings are
+/// gone, and the keys go to the other hosts now, not on the next round. Off
+/// the caller's thread: a start opens the volume, a stop drains the requests.
+pub fn hosts_changed(db: &DbPool, instance_id: &str) {
+    repo::bump_s3_generation();
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let (db, id) = (db.clone(), instance_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let enabled = repository::get_addon(&db, &id)
+            .map(|a| a.is_some_and(|a| a.is_enabled))
+            .unwrap_or(false);
+        if !enabled {
+            return;
+        }
+        let started = instance_data_dir(&id).and_then(|dir| start(&db, &id, &dir));
+        if let Err(e) = started {
+            tracing::error!("s3 instance {id}: after a change of its hosts: {e:#}");
+        }
+        if let Ok(mesh) = cluster::mesh() {
+            handle.block_on(mesh.push_shared_secrets_to_trusted(None));
+        }
+    });
+}
+
+/// Why a new host does not start yet: the instance's keys come from its first
+/// host and have not arrived. `None` = nothing to wait for. A node that keeps
+/// buckets starts in any case, or a restart while the first host is down
+/// would take them away.
+fn waits_for_keys(db: &DbPool, instance_id: &str, node_id: &str) -> Result<Option<String>> {
+    let first = repo::s3_first_host(db, instance_id)?;
+    let Some(first) = first.filter(|first| first != node_id) else {
+        return Ok(None);
+    };
+    let ready = !repo::s3_instance_key_list(db, Some(instance_id))?.is_empty()
+        || repo::s3_bucket_list(db, instance_id)?
+            .iter()
+            .any(|b| b.home_node == node_id);
+    Ok((!ready).then(|| {
+        format!(
+            "this node waits for the instance's keys from node {first}, its first host, and \
+             starts by itself once they arrive"
+        )
+    }))
+}
+
 /// Starts the instance on this node, or restarts it when its settings
-/// changed. `Ok(false)` = this node does not host the instance (no settings).
+/// changed. `Ok(false)` = this node does not serve the instance: it has no
+/// settings for it, or waits for its keys ([`last_error`] says so).
 pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
     let _guard = LIFECYCLE.lock();
     let node_id = local_node_id();
@@ -694,6 +813,19 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
         LAST_ERROR.lock().remove(instance_id);
         return Ok(false);
     };
+    let written = repo::s3_publish_home_rows(db, instance_id, &node_id)?;
+    if written > 0 {
+        tracing::info!("s3 instance {instance_id}: {written} own ledger entries written again");
+    }
+    if let Some(cipher) = crate::addon::native_apps::global_settings_cipher() {
+        security::ensure_first_keys(db, &cipher, instance_id)?;
+    }
+    if let Some(why) = waits_for_keys(db, instance_id, &node_id)? {
+        stop_locked(instance_id);
+        tracing::info!("s3 instance {instance_id}: not started: {why}");
+        LAST_ERROR.lock().insert(instance_id.to_string(), why);
+        return Ok(false);
+    }
     if running(instance_id).is_some_and(|r| r.settings == settings) {
         return Ok(true);
     }
@@ -735,7 +867,7 @@ fn start_locked(
     let root = check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
-    let token_key = token_key(data_dir)?;
+    let node_secret = node_secret(data_dir)?;
     let log_path = data_dir.join("access_log.db");
     let log = access_log::AccessLog::open(
         &log_path,
@@ -753,7 +885,7 @@ fn start_locked(
         cipher,
         permission_checker(db),
         Arc::new(platform::project_membership),
-        token_key,
+        node_secret,
         Some(log.clone()),
     ));
     let mut cfg = EngineConfig::new(&root);
@@ -805,7 +937,7 @@ fn start_locked(
     }
     let plain_endpoint = settings.plain_bind.as_ref().map(|b| format!("http://{b}"));
     if let Some(listener) = plain_listener {
-        let (svc, p, rx) = (service, engine.clone(), rx);
+        let (svc, p, rx) = (service.clone(), engine.clone(), rx);
         let id = instance_id.to_string();
         let done = done_tx.clone();
         tasks.push(handle.spawn(async move {
@@ -849,6 +981,11 @@ fn start_locked(
     Ok(Running {
         settings,
         engine,
+        service,
+        guests: cluster::Guests::default(),
+        uploads: Arc::new(tokio::sync::Semaphore::new(cluster::UPLOADS)),
+        upload_owners: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_OWNER),
+        upload_links: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_LINK),
         platform,
         log,
         endpoint,
@@ -912,10 +1049,19 @@ fn stop_locked(instance_id: &str) {
             }
         }
     }
+    if !run.guests.leave(deadline) {
+        tracing::warn!("s3 instance {instance_id}: requests of other nodes were cut");
+    }
     for t in run.tasks.lock().drain(..) {
         t.abort();
     }
     run.engine.close();
+    if !run.engine.wait_idle(WORK_WAIT) {
+        tracing::error!(
+            "s3 instance {instance_id}: work on the volume still runs; the volume is free \
+             once it ends"
+        );
+    }
     run.log.close();
     tracing::info!("s3 instance {instance_id}: stopped");
 }
@@ -945,6 +1091,7 @@ mod tests {
             region: "us-east-1".into(),
             tls_cert_path: None,
             tls_key_path: None,
+            public_url: None,
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
@@ -982,6 +1129,7 @@ mod tests {
             generation: 1,
             updated_at: 1,
             compliance_archive: false,
+            registered_at: 1,
         };
         repo::s3_bucket_insert(&db, &row, None, None).unwrap();
 
@@ -995,5 +1143,67 @@ mod tests {
             "nothing written to the path"
         );
         assert!(running(instance).is_none());
+    }
+
+    /// Reviews S3-8-1 R-8 and S3-8-1-2 B5: a stop, also the one inside a
+    /// change of the port, waits for the requests of other nodes and for the
+    /// work on the volume that outlives its request, and takes none
+    /// meanwhile; only then another engine gets the volume.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_waits_for_guests_and_for_work_on_the_volume() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let dir = tempfile::tempdir().unwrap();
+        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        let instance = "s3-0000eeee";
+        let started = |bind: &str| {
+            let settings = S3NodeSettings {
+                volume_path: dir.path().join("volume").display().to_string(),
+                bind: bind.into(),
+                plain_bind: None,
+                region: "us-east-1".into(),
+                tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
+                tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
+                public_url: None,
+                durability: "relaxed".into(),
+                access_log_retention_days: 30,
+                access_log_archive_days: 365,
+            };
+            repository::upsert_addon_config_value(
+                &db,
+                instance,
+                &settings_key(&local_node_id()),
+                &serde_json::to_string(&settings).unwrap(),
+                false,
+                None,
+            )
+            .unwrap();
+            let (db, data) = (db.clone(), dir.path().join("data"));
+            tokio::task::spawn_blocking(move || start(&db, instance, &data).unwrap())
+        };
+        let moment = std::time::Duration::from_millis(400);
+        assert!(started("127.0.0.2:0").await.unwrap());
+        let first = running(instance).unwrap();
+
+        // Both are under way when the port changes.
+        let visiting = guest(instance).unwrap();
+        let work = first.engine.work().unwrap();
+        let moved = started("127.0.0.3:0");
+        tokio::time::sleep(moment).await;
+        assert!(guest(instance).is_none() && !moved.is_finished());
+        assert!(first.engine.work().is_ok(), "stopped under a guest");
+        drop(visiting);
+        tokio::time::sleep(moment).await;
+        assert!(!moved.is_finished(), "another engine got the volume");
+        assert!(first.engine.work().is_err());
+        drop(work);
+        assert!(moved.await.unwrap());
+        let second = running(instance).unwrap();
+        assert_ne!(first.endpoint, second.endpoint);
+        tokio::task::spawn_blocking(move || stop(instance))
+            .await
+            .unwrap();
+        assert!(second.engine.work().is_err() && guest(instance).is_none());
     }
 }

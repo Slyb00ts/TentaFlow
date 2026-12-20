@@ -253,6 +253,22 @@ impl Volume {
         Ok(vol)
     }
 
+    /// Bytes an ordinary process may still write to the volume's file
+    /// system.
+    #[cfg(unix)]
+    pub fn free_bytes(&self) -> io::Result<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(self.root.as_os_str().as_bytes())?;
+        // SAFETY: `statvfs` is plain data, and the call writes it before it
+        // returns 0.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        #[allow(clippy::unnecessary_cast)]
+        Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

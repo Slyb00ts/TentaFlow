@@ -8,7 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
-- Migracje v238 (`bus_topic_ack_guarantee`) i v239 (`erasure_jobs`).
+- Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
+  (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
+  `s3_cluster`, trzeba założyć od nowa.
 - Węzły można aktualizować po jednym, także gdy są organizacje inne niż
   domyślna. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji tylko jako
   rekord zastępczy, więc jej nie widzi. Po aktualizacji, przy pierwszym
@@ -21,6 +23,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
 - Nowy węzeł nadal nie przyjmie stanu bazowego od dawcy, który ma więcej niż
   jedną aktywną organizację.
+- Węzeł przyłączany do sieci przejmuje wersje wierszy dawcy. Przepływ,
+  powiązanie modelu, grupa i wpis dostępu, które dawca usunął później, niż
+  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy na razie zostaje
+  na przyłączanym węźle (`SYNC-FINDINGS.md`, punkt 23).
+
+### S3
+
+- Serwer S3 w TentaFlow (`tentaflow-s3`): podpisy SigV4, wysyłka wieloczęściowa,
+  adresy podpisane z góry, wersje obiektów, blokada obiektów, cykl życia,
+  limity, CORS i reguły dostępu do bucketów.
+- Tryb klastra: jedna instancja S3 obsługiwana przez kilka węzłów, nowy host
+  wymaga zatwierdzenia, żądania do obiektów z innego węzła są przekazywane
+  do węzła, który je przechowuje (v240).
+- Konsola S3: buckety, pliki, klucze programów, dostęp, sprzątanie, ochrona,
+  etykiety i CORS. Gdy dwie osoby zmieniają to samo, okno pokazuje obie wersje
+  i pozwala wybrać. Okno nowego bucketu z danymi pacjentów ostrzega przed
+  dyskiem bez szyfrowania.
 
 ### TentaBus
 

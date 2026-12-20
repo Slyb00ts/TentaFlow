@@ -124,6 +124,10 @@ pub struct StoredRecord {
     /// AssumeRole: the session key it issued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_issued: Option<String>,
+    /// Node the client sent the request to, when it was not this one
+    /// (S3-8); it vouches for `remote_ip`. Absent like the session fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_by: Option<String>,
 }
 
 impl StoredRecord {
@@ -147,6 +151,7 @@ impl StoredRecord {
             session_parent: r.session_parent,
             session_name: r.session_name,
             session_issued: r.session_issued,
+            forwarded_by: r.forwarded_by,
         }
     }
 
@@ -188,6 +193,10 @@ impl StoredRecord {
             s(out, self.session_parent.as_deref());
             s(out, self.session_name.as_deref());
             s(out, self.session_issued.as_deref());
+        }
+        if self.forwarded_by.is_some() {
+            out.push(3);
+            s(out, self.forwarded_by.as_deref());
         }
     }
 }
@@ -307,8 +316,8 @@ pub fn open_db(path: &Path) -> Result<Connection> {
          PRAGMA busy_timeout = 5000;",
     )?;
     conn.execute_batch(SCHEMA)?;
-    // S3-6 (audit D10): session columns, added to logs created before.
-    for col in SESSION_COLUMNS {
+    // Columns added after S3-5, for logs created before.
+    for col in ADDED_COLUMNS {
         let present: bool = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('records') WHERE name = ?1",
@@ -323,7 +332,13 @@ pub fn open_db(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-const SESSION_COLUMNS: [&str; 3] = ["session_parent", "session_name", "session_issued"];
+/// Of S3-6 (audit D10) and S3-8.
+const ADDED_COLUMNS: [&str; 4] = [
+    "session_parent",
+    "session_name",
+    "session_issued",
+    "forwarded_by",
+];
 
 fn writer(
     mut conn: Connection,
@@ -432,9 +447,10 @@ pub(super) fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> R
         let mut st = tx.prepare_cached(
             "INSERT INTO records (batch_id, seq, time_ms, node_id, request_id, access_key, \
              principal, operation, bucket, object_key, status, error_code, bytes_in, bytes_out, \
-             duration_us, remote_ip, user_agent, session_parent, session_name, session_issued) \
+             duration_us, remote_ip, user_agent, session_parent, session_name, session_issued, \
+             forwarded_by) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-             ?18, ?19, ?20)",
+             ?18, ?19, ?20, ?21)",
         )?;
         for (seq, r) in records.iter().enumerate() {
             st.execute(params![
@@ -458,6 +474,7 @@ pub(super) fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> R
                 r.session_parent,
                 r.session_name,
                 r.session_issued,
+                r.forwarded_by,
             ])?;
         }
     }
@@ -519,7 +536,7 @@ pub fn verify(conn: &Connection) -> Result<(u64, Option<ChainBreak>)> {
     let mut rows = conn.prepare(
         "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
          object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent, \
-         session_parent, session_name, session_issued \
+         session_parent, session_name, session_issued, forwarded_by \
          FROM records WHERE batch_id = ?1 ORDER BY seq",
     )?;
     let list: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = batches
@@ -630,7 +647,7 @@ pub fn export_day(
     let mut rec_st = conn.prepare(
         "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
          object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent, \
-         session_parent, session_name, session_issued \
+         session_parent, session_name, session_issued, forwarded_by \
          FROM records WHERE batch_id = ?1 ORDER BY seq",
     )?;
     let mut total = 0u64;
@@ -775,6 +792,7 @@ fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRecord> {
         session_parent: r.get(15)?,
         session_name: r.get(16)?,
         session_issued: r.get(17)?,
+        forwarded_by: r.get(18)?,
     })
 }
 
@@ -810,6 +828,7 @@ mod tests {
             session_parent: None,
             session_name: None,
             session_issued: None,
+            forwarded_by: None,
         }
     }
 
@@ -962,11 +981,14 @@ mod tests {
         let mut assume = rec(3);
         assume.operation = Some("AssumeRole".into());
         assume.session_issued = Some("TSAAAA11111111111111".into());
+        let mut forwarded = rec(4);
+        forwarded.forwarded_by = Some("n2".into());
         append_batch(
             &mut conn,
             &[
                 StoredRecord::from_access("n1", session),
                 StoredRecord::from_access("n1", assume),
+                StoredRecord::from_access("n1", forwarded),
             ],
         )
         .unwrap();
@@ -987,6 +1009,7 @@ mod tests {
                 (None, None, None),
                 (Some("TFKEY".into()), Some("spark-job".into()), None),
                 (None, None, Some("TSAAAA11111111111111".into())),
+                (None, None, None),
             ]
         );
 
@@ -1001,6 +1024,9 @@ mod tests {
         let text = String::from_utf8(e.ndjson.clone()).unwrap();
         assert!(text.contains("\"session_name\":\"spark-job\""), "{text}");
         let tampered = text.replacen("spark-job", "other-job", 1);
+        assert!(verify_export(tampered.as_bytes()).is_err());
+        assert!(text.contains("\"forwarded_by\":\"n2\""), "{text}");
+        let tampered = text.replacen("\"forwarded_by\":\"n2\"", "\"forwarded_by\":\"n3\"", 1);
         assert!(verify_export(tampered.as_bytes()).is_err());
 
         conn.execute(

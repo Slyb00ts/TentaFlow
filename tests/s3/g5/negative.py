@@ -631,6 +631,23 @@ def policy_rechecks():
         if (r := refused(lambda: ses.delete_object(Bucket=lb3, Key="g", VersionId=vid,
                                                    BypassGovernanceRetention=True))) is not None:
             f.append(f"session without s3:BypassGovernanceRetention deleted with the bypass: {r}")
+        # A policy that speaks of some files lets a batch delete those, and
+        # only those; the bypass is asked about for each.
+        c = sts.assume_role(RoleArn=ROLE, RoleSessionName="one-folder", DurationSeconds=900,
+                            Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+                                "Effect": "Allow",
+                                "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+                                "Resource": [f"arn:aws:s3:::{lb3}/in/*", f"arn:aws:s3:::{lb3}/g"]}]}))["Credentials"]
+        ses = client(c["AccessKeyId"], c["SecretAccessKey"], c["SessionToken"])
+        some = [{"Key": k, "VersionId": s3.put_object(Bucket=lb3, Key=k, Body=b"x")["VersionId"]}
+                for k in ("in/a", "out/a")]
+        res = ses.delete_objects(Bucket=lb3, BypassGovernanceRetention=True,
+                                 Delete={"Objects": some + [{"Key": "g", "VersionId": vid}]})
+        deleted = [d["Key"] for d in res.get("Deleted", [])]
+        errors = sorted((e["Key"], e["Code"]) for e in res.get("Errors", []))
+        if deleted != ["in/a"] or errors != [("g", "AccessDenied"), ("out/a", "AccessDenied")]:
+            f.append(f"a batch of a session with one folder: deleted {deleted}, errors {errors}")
+        s3.delete_object(Bucket=lb3, Key="out/a", VersionId=some[1]["VersionId"])
     finally:
         s3.delete_object(Bucket=lb3, Key="g", VersionId=vid, BypassGovernanceRetention=True)
         s3.delete_bucket(Bucket=lb3)
@@ -639,7 +656,7 @@ def policy_rechecks():
 
 scenario("g5.policy-rechecks",
          "403 for a denied copy source (Copy, UploadPartCopy) and one denied key of DeleteObjects; "
-         "no bypass from a session policy without it", policy_rechecks)
+         "no bypass from a session policy without it; a batch within a session's one folder", policy_rechecks)
 
 
 def sse_c_plain_reads():

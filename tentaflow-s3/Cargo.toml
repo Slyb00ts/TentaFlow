@@ -15,6 +15,7 @@ bench-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
 
 [dependencies]
 s3s = { workspace = true }
+s3s-sigv4 = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true }
@@ -54,4 +55,5 @@ parking_lot = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }

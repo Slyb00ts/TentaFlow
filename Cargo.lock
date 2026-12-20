@@ -16336,6 +16336,7 @@ dependencies = [
  "rusqlite",
  "rustls",
  "s3s",
+ "s3s-sigv4",
  "serde",
  "serde_json",
  "sha1 0.11.0",

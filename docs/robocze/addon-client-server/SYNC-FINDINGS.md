@@ -30,10 +30,13 @@ Propozycja: najpierw aktualizować dawcę albo dodać do migawki `valid_until` i
 Miejsce: `sync/core_baseline.rs:2266`.
 
 **4. Migawka cofa usunięcie zrobione u dawcy w trakcie przyłączania (recenzja 1, #2).**
-Kiedy: dawca usuwa wiersz po zrobieniu migawki, a przed zakończeniem importu u dołączającego.
-Skutek: dołączający wysyła wiersz ze świeższym czasem i usunięcie przegrywa na wszystkich węzłach.
-Propozycja: przenosić w migawce oryginalne wersje wierszy i nie wysyłać zaimportowanych jako nowych.
-Miejsce: `db/repository.rs:5351` (`reseed_core_state_from_current_rows`).
+Naprawione 18.12.2026 (S3-8): migawka niesie wersje wierszy dawcy (`row_versions`), a dołączający podaje
+zaimportowane wiersze dalej z tymi wersjami, nie ze świeżym czasem. Wiersz, który u dawcy nie ma wersji,
+i migawka od dawcy ze starszą wersją dają świeży czas jak dotąd.
+Stan 19.12.2026: zamknięte z tymi dwoma wyjątkami. Wiersz, który ostatnio zapisał inny węzeł, idzie przy
+ponownym rozesłaniu tuż poniżej swojej wersji i pod identyfikatorem rozsyłającego. Przy rodzajach, których
+nie ma w migawce, to rozjeżdża węzły, zob. punkt 21.
+Miejsce: `sync/core_baseline.rs` (`take_over_row_versions`), `db/repository.rs` (`reseed_at_stored_versions`).
 
 **5. Usunięcie rodzica nie zostawia śladu po dzieciach (recenzja 1, #9).**
 Kiedy: węzeł, grupa lub konto znika, baza kaskadowo kasuje przypisania i członkostwa, a rodzic wraca pod
@@ -60,11 +63,19 @@ Propozycja: wyznaczać zwycięzcę po wersji w obrębie `model_pattern` i zapisa
 Miejsce: `sync/core_materializer.rs:2472`, `db/repository.rs:8342`.
 
 **8. Przyłączenie węzła rozsyła powiązania i historię, które dawca wcześniej usunął (recenzja 2, #7).**
-Kiedy: dawca usunął powiązanie albo przyciął historię przepływu, a dołączający nadal ma te wiersze.
-Skutek: wracają do całej sieci jako nowe. Nie dotyczy to uprawnień, te W11 uzgadnia.
-Propozycja: przy imporcie usuwać powiązania, których dawca nie podaje, a historii sprzed przyłączenia nie
-wysyłać.
-Miejsce: `sync/core_baseline.rs:1497` (uzgadnianie obejmuje tylko uprawnienia), `sync/core_baseline.rs:2074`.
+Naprawione 18.12.2026 (S3-8): wersje z migawki obejmują też wiersze usunięte u dawcy, więc powiązanie
+usunięte u dawcy znika przy imporcie, a historia przepływu idzie dalej z czasem powstania i przegrywa z
+późniejszym przycięciem.
+Od 19.12.2026 przepływ, powiązanie, grupa i wpis dostępu (`sync_resource_acl`) usunięte u dawcy znikają też
+na dołączającym węźle, jeżeli ich wersja jest tam starsza od usunięcia. Usuwa je ta sama funkcja co
+replikowane usunięcie. Zostają dwa przypadki. Wiersz zmieniony na dołączającym później niż usunięcie zostaje
+z własną wersją. Przepływ z historią uruchomień zostaje, bo trzyma go klucz obcy, i to ze starszą wersją, więc
+nie wygrywa u nikogo, kto zna usunięcie. Trzeci węzeł, który bierze migawkę tylko od tego węzła, dostaje go
+jednak jako żywy. Organizacja i rola usunięte u dawcy zostają na dołączającym węźle, ale nie wracają do sieci:
+usunięcie organizacji jest stanem, roli nic nie usuwa. Konto usunięte u dawcy do sieci wraca: punkt 23. Dzieci
+wiersza zachowanego jako nowszy: punkt 24. Wiersz trzymany kluczem obcym bez własnej wersji: punkt 25.
+Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`),
+`sync/core_materializer.rs` (`delete_replicated_row`).
 
 **9. Każdy start nadpisuje powiązania przepływów RAG (recenzja 2, #8).**
 Kiedy: administrator zmieni priorytet, przepływ albo usunie powiązanie wbudowanego wyszukiwania, a potem
@@ -111,11 +122,10 @@ Propozycja: odrzucać operacje z czasem niemożliwie odległym i odmówić zapis
 Miejsce: `sync/hlc.rs:130`.
 
 **15. Ponowne rozesłanie danych nie stempluje flagi operatora.**
-Kiedy: po przyłączeniu węzła `SyncNode` jest wysyłany z polem `operator`, ale wersja trafia tylko do
-ogólnego miejsca wiersza, nie do osobnego miejsca tej flagi.
-Skutek: spóźniona starsza zmiana flagi może wygrać z wysłaną.
-Propozycja: stemplować oba miejsca, tak jak zwykły zapis profilu.
-Miejsce: `db/repository.rs:5544`.
+Naprawione 18.12.2026 (S3-8): flaga operatora idzie osobną operacją, z czasem jej ostatniej zmiany.
+Stan 19.12.2026: zamknięte. Flagę ostatnio zmienioną na innym węźle rozesłanie podaje tuż poniżej jej wersji,
+pod własnym identyfikatorem, tak jak wiersze w punkcie 21.
+Miejsce: `db/repository.rs` (`reseed_core_state_from_current_rows`, `K::SyncNode`).
 
 **16. Mesh nie sprawdza wersji protokołu.**
 Kiedy: w sieci pracują węzły z różnymi wersjami. `SCHEMA_VERSION` porównuje tylko WebSocket panelu i
@@ -136,11 +146,9 @@ Propozycja: poprawić oba wywołania i dodać pakiet do sprawdzania w CI.
 Miejsce: `tentaflow-cli/src/commands/audit.rs:54`, `tentaflow-cli/src/commands/policy.rs:478`.
 
 **18. Czerwony test katalogu dla `rag_subqueries`.**
-Kiedy: zawsze, na zatwierdzonym kodzie. Blok jest we wbudowanym przepływie, a nie ma go na listach typów
-bloków.
-Skutek: `every_seeded_node_type_has_modality_decision` nie przechodzi.
-Propozycja: dopisać blok do właściwej listy.
-Miejsce: `services/catalog/provider.rs:472` i `services/catalog/provider.rs:913`.
+Naprawione 19.12.2026 (S3-8): blok jest na liście bloków, które przekazują dalej to, co dostały (obok
+`rag_followup`). Raz woła model i podaje dalej tekst podzapytań.
+Miejsce: `services/catalog/provider.rs` (`MODALITY_PASSTHROUGH_NODE_TYPES`).
 
 **19. Test `v4l2_rejects_non_device_path` jest czerwony na macOS.**
 Kiedy: zawsze poza Linuksem. Funkcja najpierw odmawia z powodu systemu, a test oczekuje odmowy z powodu
@@ -156,3 +164,84 @@ Skutek: losowo czerwony `test_oauth_get_token_*` ("bad key/tag"), osobno zawsze 
 czytają klucz z prawdziwego katalogu danych użytkownika, a gdy go nie ma, tworzą go tam.
 Propozycja: użyć `test_home_lock` i katalogu tymczasowego, jak w `addon/fs_sandbox.rs`.
 Miejsce: `addon/host_functions/oauth.rs:579`, `addon/oauth_master_key.rs:86`.
+
+## Uzgadnianie epok (przegląd S3-8, runda 3)
+
+Oba punkty dotyczą węzłów, które już były w jednej sieci, a jeden z nich podniósł epokę (zmiana środowiska
+tam i z powrotem). Po ponownym połączeniu węzeł z inną epoką bierze migawkę od nadawcy operacji. Punkt 21
+wynika z rundy S3-8, błąd z punktu 22 występuje tak samo na `origin/main`. Żaden nie jest naprawiony.
+
+**21. Po odbudowie ten sam alias modelu prowadzi na dwóch węzłach do dwóch modeli.**
+Kiedy: A i C zmieniają cel tego samego aliasu na X i Y w tej samej milisekundzie, A ma większy identyfikator,
+więc (t, 0, A) wygrywa z (t, 0, C). B dostaje X od A, A znika, zanim dotrze do C, a C nie zdążył wysłać Y do B.
+B podnosi epokę i rozsyła stan od nowa. Alias, który zapisał A, ogłasza jako (t-1, 4294967295, B), choć u
+siebie trzyma (t, 0, A). C przyjmuje epokę B, a aliasów nie ma w migawce, więc C rozsyła swoje Y z (t, 0, C).
+Skutek: na C ogłoszenie B jest starsze od Y, na B Y jest starsze od X. B na stałe kieruje alias do X, C do Y,
+ponowienie niczego nie zmienia. Tak samo może się rozjechać każdy rodzaj spoza migawki, który ostatnio zapisał
+inny węzeł.
+Propozycja: przy ponownym rozesłaniu podawać zapisaną wersję bez zmian, z identyfikatorem autora, a nie
+nadawcy. Porównanie wymaga wersji ściśle większej, więc taka operacja nie wygra remisu z tym samym zapisem ani
+z usunięciem przyniesionym przez migawkę, przed czym dziś chroni obniżenie. Trzeba sprawdzić, czy przyjęcie
+operacji nie wymaga, żeby wersja nosiła identyfikator nadawcy. Druga droga: dodać takie rodzaje do migawki
+razem z wersjami.
+Miejsce: `db/repository.rs` (`reseed_at_stored_versions`), `sync/core_materializer.rs` (`incoming_hlc_wins`),
+`sync/core_baseline.rs` (`BASELINE_TABLE_NAMES`).
+
+**22. Przyjęcie epoki innego węzła kasuje potwierdzoną edycję przepływu.**
+Kiedy: A i B mają przepływ F. Rozłączony A podnosi epokę jak w punkcie 21, F nie zmienia. Na B użytkownik
+zapisuje nowy graf F i dostaje sukces, tylko B ma tę zmianę. Po połączeniu różnica epok każe B pobrać
+migawkę A. Import wstawia wiersze dawcy z nadpisaniem po id bez porównania wersji, potem B przejmuje wersję A,
+czyści partycje i dziennik, a odbudowa czyta już stary graf.
+Skutek: edycja B znika bez śladu poza historią przepływu i żaden węzeł jej nie ogłosi. Samo nadpisanie
+treści było przed S3-8; przejęcie wersji dawcy nie odróżnia pierwszego przyłączenia od uzgadniania epok w
+istniejącej sieci.
+Propozycja: przy imporcie pominąć wiersz dawcy, którego wersja jest starsza od lokalnej, i zostawić
+lokalny z jego wersją (jak wiersze zatrzymane w `remove_what_the_donor_deleted`), tak żeby odbudowa ogłosiła
+edycję. Albo przy uzgadnianiu epok najpierw wymienić niewysłane operacje, a migawkę brać dopiero potem.
+Miejsce: `sync/core_baseline.rs` (`upsert_donor_rows`, `take_over_row_versions`), `sync/runtime.rs`
+(różnica epok przy przyjmowaniu operacji, `adopt_donor_baseline_epoch`).
+
+## Przyłączenie węzła po poprawce N3 (przegląd 20.12.2026)
+
+Przegląd: `PRZEGLAD-S3-N3-SYNC.md` w katalogu planu lakehouse, kod z `e06018206`.
+
+**23. Konto usunięte u dawcy trafia żywe na trzeci węzeł.**
+Kiedy: A i B mają konto U z członkostwem, C go nie ma, B jest odłączony. A usuwa U (`delete_user_account`
+zapisuje wersję usunięcia), zmienia środowisko i wraca. B bierze migawkę A: U w niej nie ma, jest wersja jego
+usunięcia. Import kont nie usuwa, `end_what_the_donor_removed` pomija U, bo dawca go nie ma, pętla kont
+lokalnych dopisuje U do organizacji dawcy (`attach_local_user_to_donor_org`), a `take_over_row_versions` daje
+mu wersję usunięcia. C przyłącza się do B i dostaje U z `password_hash`, `is_active` i członkostwem, z wersją
+równą usunięciu.
+Skutek: usunięte konto loguje się na B i C. Ani powtórzone usunięcie, ani kolejna migawka z A tego nie cofną,
+bo wersje są równe. Na `main` przed scaleniem S3 to samo konto wracało nawet do A.
+Propozycja: po scalaniu po e-mailu usunąć albo wyłączyć konto, którego wersja u dawcy nie ma wiersza i jest
+nowsza od lokalnej, razem z jego członkostwami, kluczami, przypisaniami i udostępnieniami, i nie dopisywać go
+do organizacji dawcy. Konto zmienione tu później zostaje z własną wersją.
+Miejsce: `sync/core_baseline.rs` (pętla kont lokalnych, `attach_local_user_to_donor_org`,
+`remove_what_the_donor_deleted`, `take_over_row_versions`), `db/repository.rs` (`delete_user_account`).
+
+**24. Wiersz zachowany jako nowszy wraca do dawcy bez dzieci, które dawca skasował kaskadowo.**
+Kiedy: A i B mają przepływ F z powiązaniem K oraz grupę G z członkiem M, B jest odłączony. A usuwa F i G.
+Zapisuje usunięcie tylko rodzica, a K, historia F i (G, M) znikają kaskadowo, choć ich wersje zostają u A.
+B w tym czasie zmienia F i G. Po zmianie środowiska B bierze migawkę A. F i G zostają z wersją B, K i (G, M)
+dostają wersje A. Odbudowa B oddaje A wiersze F i G, a K i (G, M) podaje z wersją równą albo niższą, więc A
+je odrzuca.
+Skutek: A ma F bez K i G bez M, B i węzły biorące migawkę od B mają K i M. Alias modelu kieruje różnie na
+różnych węzłach, a M ma prawa grupy tylko na części węzłów. Rozjazd się nie zbiega. Jeżeli A zmienił K przed
+usunięciem F, B kasuje K, choć F zostaje.
+Propozycja: dzieci wiersza zachowanego jako nowszy, usunięte u dawcy tylko kaskadowo, zostawić i podać z
+wersją podniesioną ponad wersję dawcy. Albo zapisywać w `delete_flow` i `delete_group` także usunięcie dzieci.
+Test `a_row_changed_after_the_donor_deleted_it_outlives_the_baseline` ma porównywać u dawcy wszystkie wiersze
+i historię, a nie tylko `rows[..3]`.
+Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`),
+`db/repository.rs` (`delete_flow`, `delete_group`, `reseed_at_stored_versions`).
+
+**25. Wiersz trzymany kluczem obcym bez własnej wersji dostaje wersję usunięcia.**
+Kiedy: na B jest przepływ bez wpisu w `core_resource_versions` (na przykład z seeda, przed pierwszą
+odbudową) z historią uruchomień albo grupa wskazana jako domyślna grupa SSO. A go usunął. Przy imporcie klucz
+obcy zatrzymuje usunięcie, wiersz nie trafia do zachowanych, a `take_over_row_versions` zapisuje mu wersję
+usunięcia.
+Skutek: wiersz żyje z wersją usunięcia, jak w N3. Węzeł biorący migawkę od B dostaje go żywego, a później
+ani migawka z A, ani powtórzone usunięcie go nie usuną.
+Propozycja: zostawionemu wierszowi bez własnej wersji zapisać wersję tuż poniżej usunięcia.
+Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`).

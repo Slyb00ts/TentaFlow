@@ -6,8 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use tokio::sync::oneshot;
 
 use super::{
-    cbor_de, cbor_ser, load_config, part_from_row, upload_from_row, DataRef, DeleteResult,
-    ObjectRecord, PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
+    cbor_de, cbor_ser, load_config, load_policy, part_from_row, upload_from_row, DataRef,
+    DeleteResult, Deletion, Expects, ObjectRecord, PartRecord, PutResult, RetentionChange,
+    UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
 use crate::platform::AuditEvent;
@@ -52,6 +53,16 @@ pub enum ConfigChange {
     Policy(Option<StoredPolicy>),
     /// PutPublicAccessBlock / DeletePublicAccessBlock.
     PublicAccessBlock(Option<PublicAccessBlock>),
+}
+
+/// What a settings change is for. The writer checks it in the transaction
+/// that makes the change, and refuses with `PreconditionFailed`.
+#[derive(Debug, Clone)]
+pub enum ConfigCond {
+    /// The part that changes still has this [`super::revision`].
+    Revision(String),
+    /// The stored policy does not read.
+    PolicyUnreadable,
 }
 
 /// One re-wrapped data key (KEK rotation, plan §7.6): the writer replaces it
@@ -109,9 +120,14 @@ pub(super) enum Op {
         origin: Origin,
     },
     Delete {
-        key: String,
-        version_id: Option<String>,
-        bypass_governance: bool,
+        item: Deletion,
+        origin: Origin,
+    },
+    /// Deletions of versions of one file, all or none of them begun: none
+    /// when the file does not have the versions any more.
+    DeleteMany {
+        items: Vec<Deletion>,
+        versions: VersionSet,
         origin: Origin,
     },
     Lifecycle(LifecycleTarget),
@@ -127,6 +143,7 @@ pub(super) enum Op {
     SetConfig {
         change: ConfigChange,
         audit: Option<AuditEvent>,
+        cond: Option<ConfigCond>,
     },
     /// The writer completes `audit` with the version id and the old and
     /// new retention.
@@ -152,6 +169,7 @@ pub(super) enum Op {
         key: String,
         version_id: Option<String>,
         tags: Tags,
+        expects: Option<Expects>,
     },
     CreateUpload(UploadRecord),
     PutPart {
@@ -193,6 +211,7 @@ pub(super) enum Op {
 pub(super) enum OpResult {
     Put(PutResult),
     Deleted(DeleteResult),
+    DeletedMany(Vec<Result<DeleteResult>>),
     Config(BucketConfig),
     Retention(RetentionChange),
     /// Version id of the version a metadata change applied to.
@@ -244,35 +263,41 @@ pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
-fn seal_input(time_ms: i64, json: &str) -> Vec<u8> {
-    let mut v = time_ms.to_be_bytes().to_vec();
+fn seal_input(seq: i64, time_ms: i64, json: &str) -> Vec<u8> {
+    let mut v = seq.to_be_bytes().to_vec();
+    v.extend_from_slice(&time_ms.to_be_bytes());
     v.extend_from_slice(json.as_bytes());
     v
 }
 
 /// The stored form of a queued audit entry: the entry's JSON with a seal
-/// over it and its time (audit S3-6-3 N25).
+/// over it, its number and its time (audits S3-6-3 N25, S3-6-5 N39).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Sealed {
     sealed: String,
     mac: String,
 }
 
-/// (entry JSON, seal checks). A row of an older build (plain JSON) or with
-/// a seal that does not check is returned unsealed.
-pub(super) fn unseal(key: &[u8; 32], time_ms: i64, stored: &str) -> (String, bool) {
+/// (entry JSON, its seal). A row of an older build or with a seal that does
+/// not check is returned without one.
+pub(super) fn unseal(
+    key: &[u8; 32],
+    seq: i64,
+    time_ms: i64,
+    stored: &str,
+) -> (String, Option<String>) {
     match serde_json::from_str::<Sealed>(stored) {
         Ok(s) => {
             let ok = hex::decode(&s.mac).is_ok_and(|m| {
                 use hmac::{Hmac, Mac};
                 let mut v = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
                     .expect("HMAC takes any key size");
-                v.update(&seal_input(time_ms, &s.sealed));
+                v.update(&seal_input(seq, time_ms, &s.sealed));
                 v.verify_slice(&m).is_ok()
             });
-            (s.sealed, ok)
+            (s.sealed, ok.then_some(s.mac))
         }
-        Err(_) => (stored.to_string(), false),
+        Err(_) => (stored.to_string(), None),
     }
 }
 
@@ -417,13 +442,25 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             lock,
             origin,
         } => put(tx, rec, &cond, &lock, &origin, seq, now).map(OpResult::Put),
-        Op::Delete {
-            key,
-            version_id,
-            bypass_governance,
+        Op::Delete { item, origin } => delete(tx, item, &origin, seq, now).map(OpResult::Deleted),
+        Op::DeleteMany {
+            items,
+            versions,
             origin,
-        } => delete(tx, &key, version_id, bypass_governance, &origin, seq, now)
-            .map(OpResult::Deleted),
+        } => {
+            check_versions(tx, &versions)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                tx.execute_batch("SAVEPOINT item")?;
+                let r = delete(tx, item, &origin, seq, now);
+                tx.execute_batch(match r {
+                    Ok(_) => "RELEASE item",
+                    Err(_) => "ROLLBACK TO item; RELEASE item",
+                })?;
+                out.push(r);
+            }
+            Ok(OpResult::DeletedMany(out))
+        }
         Op::Lifecycle(target) => lifecycle(tx, target, seq, now).map(OpResult::Lifecycle),
         Op::AckEvents(up_to) => {
             tx.execute("DELETE FROM events WHERE seq <= ?1", [up_to])?;
@@ -434,7 +471,14 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             Ok(OpResult::Done)
         }
         Op::Checkpoint => unreachable!("handled by run"),
-        Op::SetConfig { change, audit } => {
+        Op::SetConfig {
+            change,
+            audit,
+            cond,
+        } => {
+            if let Some(cond) = &cond {
+                check_config(tx, &change, cond)?;
+            }
             let previous_policy = match (&change, &audit) {
                 (ConfigChange::Policy(_), Some(_)) => {
                     tx.query_row("SELECT policy FROM bucket_config WHERE id = 1", [], |r| {
@@ -544,8 +588,12 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             key,
             version_id,
             tags,
+            expects,
         } => {
             let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            if let Some(e) = &expects {
+                check_version(tx, &key, Some(s), e)?;
+            }
             let blob = (!tags.is_empty()).then(|| cbor_ser(&tags));
             tx.execute(
                 "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
@@ -753,6 +801,68 @@ fn check_cond(tx: &Transaction<'_>, key: &str, cond: &WriteCond) -> Result<()> {
     }
 }
 
+/// Whether the version meant is the expected one; `seq` `None` = there is
+/// none.
+fn check_version(
+    tx: &Transaction<'_>,
+    key: &str,
+    seq: Option<i64>,
+    expects: &Expects,
+) -> Result<()> {
+    let same = match (expects, seq) {
+        (_, None) => false,
+        (Expects::Write(want), Some(s)) => *want == s,
+        (Expects::File { version_id, etag }, Some(s)) => {
+            let (vid, tag): (String, Option<String>) = tx.query_row(
+                "SELECT version_id, etag FROM versions WHERE key = ?1 AND seq = ?2",
+                params![key, s],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            version_id.as_ref().is_none_or(|v| *v == vid)
+                && etag.as_ref().is_none_or(|e| Some(e) == tag.as_ref())
+        }
+    };
+    same.then_some(()).ok_or(Error::PreconditionFailed)
+}
+
+/// Whether the file has the versions still, and no others when they were
+/// all. Sequence numbers are never used twice in a bucket.
+fn check_versions(tx: &Transaction<'_>, set: &VersionSet) -> Result<()> {
+    let now: std::collections::BTreeSet<i64> = tx
+        .prepare_cached("SELECT seq FROM versions WHERE key = ?1")?
+        .query_map([&set.key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let kept = set.seqs.iter().all(|s| now.contains(s));
+    let grown = set.all && now.len() != set.seqs.len();
+    if kept && !grown {
+        Ok(())
+    } else {
+        Err(Error::PreconditionFailed)
+    }
+}
+
+/// Whether the settings are still what a change of them is for.
+fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) -> Result<()> {
+    let same = match cond {
+        ConfigCond::Revision(want) => {
+            let cfg = load_config(tx)?;
+            *want
+                == match change {
+                    ConfigChange::Tags(_) => super::revision(&cfg.tags),
+                    ConfigChange::Lifecycle(_) => super::revision(&cfg.lifecycle),
+                    ConfigChange::Cors(_) => super::revision(&cfg.cors),
+                    _ => return Err(Error::Internal("a revision of a part that has none".into())),
+                }
+        }
+        ConfigCond::PolicyUnreadable => match load_policy(tx) {
+            Ok(_) => false,
+            Err(e) if super::unreadable_part(&e).is_some() => true,
+            Err(e) => return Err(e),
+        },
+    };
+    same.then_some(()).ok_or(Error::PreconditionFailed)
+}
+
 // ------------------------------------------------------------ Object Lock
 
 /// The lock of one version. Columns that do not form a valid lock refuse
@@ -824,14 +934,20 @@ fn ensure_removable(
 fn write_audit(tx: &Transaction<'_>, ev: &AuditEvent, now: i64) -> Result<()> {
     let json = serde_json::to_string(ev).map_err(|e| Error::Internal(e.to_string()))?;
     let key = AUDIT_KEY.with(|k| k.get());
+    // The seal covers the row's number, so the row is there first.
+    tx.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, '')",
+        params![now],
+    )?;
+    let seq = tx.last_insert_rowid();
     let stored = serde_json::to_string(&Sealed {
-        mac: hex::encode(mac(&key, &seal_input(now, &json))),
+        mac: hex::encode(mac(&key, &seal_input(seq, now, &json))),
         sealed: json,
     })
     .map_err(|e| Error::Internal(e.to_string()))?;
     tx.execute(
-        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
-        params![now, stored],
+        "UPDATE audit_outbox SET event = ?2 WHERE seq = ?1",
+        params![seq, stored],
     )?;
     Ok(())
 }
@@ -989,6 +1105,7 @@ fn insert_version(
     rec: &ObjectRecord,
     retention: Option<Retention>,
     legal_hold: bool,
+    written_by: Option<&str>,
 ) -> Result<()> {
     let m = &rec.meta;
     let (calg, cty, cval) = match &rec.checksum {
@@ -1005,9 +1122,9 @@ fn insert_version(
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts) \
+         sse_parts, written_by) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
     )?
     .execute(params![
         rec.key,
@@ -1040,6 +1157,7 @@ fn insert_version(
         sse.and_then(|e| e.kek_id.as_deref()),
         sse.and_then(|e| e.key_check.as_deref()),
         sse.and_then(|e| e.parts.as_ref()).map(cbor_ser),
+        written_by,
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1240,7 +1358,7 @@ fn put(
         _ => "null".into(),
     };
     rec.is_delete_marker = false;
-    insert_version(tx, &rec, retention, hold)?;
+    insert_version(tx, &rec, retention, hold, origin.actor.as_deref())?;
     refresh_latest(tx, &rec.key, now)?;
     emit(
         tx,
@@ -1262,13 +1380,23 @@ fn put(
 
 fn delete(
     tx: &Transaction<'_>,
-    key: &str,
-    version_id: Option<String>,
-    bypass: bool,
+    item: Deletion,
     origin: &Origin,
     seq: &mut i64,
     now: i64,
 ) -> Result<DeleteResult> {
+    let Deletion {
+        key,
+        version_id,
+        bypass,
+        expects,
+    } = item;
+    let key = key.as_str();
+    if let (Some(e), None) = (&expects, &version_id) {
+        let current = "SELECT seq FROM current WHERE key = ?1";
+        let current = tx.query_row(current, [key], |r| r.get(0)).optional()?;
+        check_version(tx, key, current, e)?;
+    }
     if let Some(vid) = version_id {
         let row: Option<(i64, bool)> = tx
             .query_row(
@@ -1284,6 +1412,9 @@ fn delete(
                 ..Default::default()
             });
         };
+        if let Some(e) = &expects {
+            check_version(tx, key, Some(s), e)?;
+        }
         let bypassed = ensure_removable(tx, key, s, bypass, now)?;
         let (removed, bytes) = remove_version(tx, key, s)?;
         refresh_latest(tx, key, now)?;
@@ -1354,7 +1485,7 @@ fn delete(
         tags: Vec::new(),
         sse: None,
     };
-    insert_version(tx, &marker, None, false)?;
+    insert_version(tx, &marker, None, false, origin.actor.as_deref())?;
     refresh_latest(tx, key, now)?;
     emit(
         tx,
@@ -1426,7 +1557,11 @@ fn lifecycle(
             if !latest || marker || !due || !rule.matches(&key, &tags_of(tags), size) {
                 return Ok(None);
             }
-            delete(tx, &key, None, false, &origin, seq, now).map(Some)
+            let item = Deletion {
+                key,
+                ..Default::default()
+            };
+            delete(tx, item, &origin, seq, now).map(Some)
         }
         LifecycleTarget::Noncurrent {
             key,
@@ -1456,7 +1591,12 @@ fn lifecycle(
                     return Ok(None);
                 }
             }
-            delete(tx, &key, Some(vid), false, &origin, seq, now).map(Some)
+            let item = Deletion {
+                key,
+                version_id: Some(vid),
+                ..Default::default()
+            };
+            delete(tx, item, &origin, seq, now).map(Some)
         }
         LifecycleTarget::ExpiredMarker { key, seq: s, rule } => {
             let Some((latest, marker, _, _, _, vid, _)) = row(&key, s)? else {
@@ -1470,7 +1610,12 @@ fn lifecycle(
             if !latest || !marker || only != 1 || !key.starts_with(rule.key_prefix()) {
                 return Ok(None);
             }
-            delete(tx, &key, Some(vid), false, &origin, seq, now).map(Some)
+            let item = Deletion {
+                key,
+                version_id: Some(vid),
+                ..Default::default()
+            };
+            delete(tx, item, &origin, seq, now).map(Some)
         }
     }
 }

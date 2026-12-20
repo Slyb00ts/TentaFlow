@@ -389,6 +389,7 @@ pub use message_body::{
     DeploymentSummary,
     EngineRecommendRequest,
     EngineRecommendResponse,
+    ErrorReason,
     FlowCreateRequest,
     FlowDetail,
     FlowExecutionSummary,

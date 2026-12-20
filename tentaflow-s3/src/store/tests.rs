@@ -16,7 +16,7 @@ use super::engine::{
 use super::io::BodyStream;
 use super::list::{VersionEntry, VersionParams};
 use super::lock::{DefaultRetention, LockMode, LockRequest, Retention, Versioning, DAY_MS};
-use super::meta::{ObjectMeta, WriteCond};
+use super::meta::{Deletion, Expects, ObjectMeta, VersionSet, WriteCond};
 use super::volume::now_ms;
 use crate::error::Error;
 use crate::platform::{Principal, StaticPlatform};
@@ -43,6 +43,16 @@ fn owner() -> Principal {
         owner_id: "owner".into(),
         display_name: "owner".into(),
         ..Default::default()
+    }
+}
+
+/// One item of a batch deletion that names a version.
+fn version_of(key: &str, version: &str, bypass: bool) -> Deletion {
+    Deletion {
+        key: key.into(),
+        version_id: Some(version.into()),
+        bypass,
+        expects: None,
     }
 }
 
@@ -829,12 +839,12 @@ async fn object_lock_guards_every_removal_path() {
         &e.delete_object("b", "h", Some(h.clone()), true, None).await
     ));
     let batch = vec![
-        ("g".to_string(), Some(g.clone())),
-        ("c".to_string(), Some(c.clone())),
-        ("h".to_string(), Some(h.clone())),
+        version_of("g", &g, false),
+        version_of("c", &c, false),
+        version_of("h", &h, false),
     ];
-    let res = e.delete_objects("b", batch, false, None).await.unwrap();
-    assert!(res.iter().all(|(_, _, r)| denied(r)), "DeleteObjects");
+    let res = e.delete_objects("b", batch, None, None).await.unwrap();
+    assert!(res.iter().all(denied), "DeleteObjects");
     assert!(denied(&e.lifecycle_delete("b", "g", Some(g.clone())).await));
     // A COMPLIANCE retention is never shortened or removed.
     assert!(denied(
@@ -903,9 +913,9 @@ async fn unreadable_lock_metadata_refuses_removal() {
             &e.delete_object("b", "k", Some(v.clone()), bypass, None)
                 .await
         ));
-        let batch = vec![("k".to_string(), Some(v.clone()))];
-        let res = e.delete_objects("b", batch, bypass, None).await.unwrap();
-        assert!(denied(&res[0].2));
+        let batch = vec![version_of("k", &v, bypass)];
+        let res = e.delete_objects("b", batch, None, None).await.unwrap();
+        assert!(denied(&res[0]));
     }
     assert!(denied(&e.lifecycle_delete("b", "k", Some(v)).await));
     assert!(matches!(
@@ -1776,7 +1786,7 @@ async fn security_changes_commit_with_their_audit_entry() {
         .put_bucket_encryption("b", Some(BucketEncryption::Off), None)
         .await
         .is_err());
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert!(cfg.policy.is_none(), "unaudited policy stayed");
     assert!(cfg.public_access_block.is_none(), "unaudited PAB stayed");
     assert!(cfg.encryption.is_none(), "unaudited opt-out stayed");
@@ -1905,7 +1915,7 @@ async fn a_stored_policy_that_no_longer_parses_can_be_replaced() {
             assert!(e.bucket_settings("b").await.is_err());
             assert_eq!(e.unreadable_settings().await.unwrap().len(), 1);
             e.put_bucket_policy("b", replacement, None).await.unwrap();
-            let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+            let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
             assert_eq!(cfg.policy.as_ref().map(|p| p.text.as_str()), replacement);
             let ev = platform.audited().pop().unwrap();
             assert_eq!(ev.details["previous_policy"], broken);
@@ -2178,6 +2188,7 @@ async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
              ALTER TABLE bucket_config DROP COLUMN encryption;
              ALTER TABLE bucket_config DROP COLUMN policy;
              ALTER TABLE bucket_config DROP COLUMN public_access_block;
+             ALTER TABLE versions DROP COLUMN written_by;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -2347,7 +2358,10 @@ async fn sweeper_keeps_unknown_buckets_and_they_can_be_registered_again() {
     // finish it.
     let gone = e.create_bucket("gone", &owner(), false).await.unwrap();
     e.volume().write_delete_intent(&gone.bucket_id).unwrap();
-    e.platform().delete_bucket("gone").await.unwrap();
+    e.platform()
+        .delete_bucket("gone", &gone.bucket_id)
+        .await
+        .unwrap();
     e.volume().commit_delete(&gone.bucket_id).unwrap();
     std::fs::create_dir_all(e.volume().bucket_data_dir(&gone.bucket_id).join("aa")).unwrap();
     e.close();
@@ -2429,6 +2443,78 @@ async fn an_orphan_is_purged_by_hand_only_when_nothing_is_locked() {
     let mut want = vec![stray_id.to_string(), locked.bucket_id.clone()];
     want.sort();
     assert_eq!(left, want);
+    e.close();
+}
+
+/// Review S3-8-1 B2: while an orphan is being removed its bucket gets its
+/// name back. The removal stops, the data stays and the bucket serves it;
+/// nothing on the volume marks it for the sweeper.
+#[tokio::test]
+async fn an_orphan_that_gets_its_name_back_during_the_removal_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(1000, 3);
+    let record = {
+        let e = open(dir.path(), 5 << 20);
+        let r = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_object("b", "k", body(&data), put(&data))
+            .await
+            .unwrap();
+        e.close();
+        r
+    };
+    std::fs::remove_file(dir.path().join("registry.json")).unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let back = record.clone();
+    super::engine::failpoints::on_orphan_removal(move || {
+        futures::executor::block_on(crate::platform::Platform::create_bucket(&*platform, back))
+            .unwrap();
+    });
+    let purged = e.purge_orphan(&record.bucket_id).await;
+    assert!(
+        matches!(purged, Err(Error::OperationAborted(_))),
+        "{purged:?}"
+    );
+    assert_eq!(read_all(&e, "b", "k").await, data);
+    e.put_object("b", "k2", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(e.volume().delete_mark(&record.bucket_id).unwrap(), None);
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(read_all(&e, "b", "k2").await, data);
+    e.close();
+}
+
+/// Review S3-8-1 B1: a delete removes the registration of the bucket it
+/// emptied, never of another one that took the name meanwhile; the files of
+/// the emptied bucket stay until it is asked for again.
+#[tokio::test]
+async fn a_delete_never_unregisters_another_bucket_of_the_same_name() {
+    use crate::platform::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let old = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.head_bucket("b").await.unwrap();
+    let other = crate::platform::BucketRecord {
+        bucket_id: "0123456789abcdef0123456789abcdef".into(),
+        ..old.clone()
+    };
+    platform.delete_bucket("b", &old.bucket_id).await.unwrap();
+    platform.create_bucket(other.clone()).await.unwrap();
+    let refused = e.delete_bucket("b").await;
+    assert!(
+        matches!(refused, Err(Error::OperationAborted(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        platform.get_bucket("b").await.unwrap().unwrap().bucket_id,
+        other.bucket_id
+    );
+    assert!(e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", old.bucket_id))
+        .exists());
+    assert_eq!(e.volume().delete_mark(&old.bucket_id).unwrap(), None);
     e.close();
 }
 
@@ -2539,8 +2625,8 @@ impl crate::platform::Platform for PausedRegistry {
         }
         self.inner.create_bucket(record).await
     }
-    async fn delete_bucket(&self, name: &str) -> crate::error::Result<()> {
-        self.inner.delete_bucket(name).await
+    async fn delete_bucket(&self, name: &str, bucket_id: &str) -> crate::error::Result<()> {
+        self.inner.delete_bucket(name, bucket_id).await
     }
     async fn check_adopt(
         &self,
@@ -2569,8 +2655,11 @@ impl crate::platform::Platform for PausedRegistry {
             }
         }
     }
-    fn token_key(&self) -> [u8; 32] {
-        self.inner.token_key()
+    fn node_secret(&self) -> [u8; 32] {
+        self.inner.node_secret()
+    }
+    async fn listing_keys(&self) -> crate::Result<Vec<[u8; 32]>> {
+        self.inner.listing_keys().await
     }
     fn access_admit(&self) -> bool {
         self.inner.access_admit()
@@ -3276,7 +3365,7 @@ async fn an_adopted_bucket_brings_untrusted_audit_and_no_public_access() {
     assert!(audited
         .iter()
         .any(|a| a.action == "s3.volume.adopt.public_access_block"));
-    let cfg = e.bucket_settings("c").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("c").await.unwrap().unwrap().1;
     assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
     assert!(cfg.policy.is_none());
     let set_aside: Vec<_> = audited
@@ -3374,7 +3463,7 @@ async fn an_orphan_whose_schema_could_keep_its_policy_is_not_adopted() {
         e.close();
         b
     };
-    platform.delete_bucket("b").await.unwrap();
+    platform.delete_bucket("b", &b.bucket_id).await.unwrap();
     let db = vol
         .join(".tfs3")
         .join("meta")
@@ -3467,6 +3556,7 @@ async fn an_orphan_whose_schema_could_keep_its_policy_is_not_adopted() {
         .await
         .unwrap()
         .unwrap()
+        .1
         .policy
         .is_none());
     assert!(matches!(
@@ -3557,7 +3647,7 @@ async fn an_adoption_registers_only_what_the_database_kept() {
 
     rebuild(None, "");
     e.adopt_orphan(b.clone(), None, None).await.unwrap();
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
     assert!(audited("s3.volume.adopt.public_access_block"));
     e.close();
@@ -3699,12 +3789,12 @@ async fn a_registry_inside_a_volume_not_made_yet_keeps_its_token_key() {
         )
     };
     let p = platform();
-    let key = p.token_key();
+    let key = p.node_secret();
     let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
     e.create_bucket("b", &owner(), false).await.unwrap();
     e.close();
     let p = platform();
-    assert_eq!(p.token_key(), key);
+    assert_eq!(p.node_secret(), key);
     let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
     assert_eq!(e.list_buckets().await.unwrap().len(), 1);
     e.close();
@@ -4028,6 +4118,102 @@ async fn a_forged_outbox_row_reaches_the_log_only_as_untrusted() {
     e.close();
 }
 
+/// Audit S3-6-5 N39: the seal of a queued entry covers its bucket and its
+/// number, so a genuine entry put into another bucket's outbox, or queued
+/// once more in its own, is delivered as untrusted.
+#[tokio::test]
+async fn a_moved_or_repeated_outbox_entry_is_untrusted() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    let c = e.create_bucket("c", &owner(), false).await.unwrap();
+    platform.fail_audit(true);
+    e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+        .await
+        .unwrap();
+    let (time_ms, stored): (i64, String) = raw_db(&e, &b.bucket_id)
+        .query_row("SELECT time_ms, event FROM audit_outbox", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    for id in [&b.bucket_id, &c.bucket_id] {
+        raw_db(&e, id)
+            .execute(
+                "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+                rusqlite::params![time_ms, stored],
+            )
+            .unwrap();
+    }
+    platform.fail_audit(false);
+    e.sweep(Duration::ZERO).await.unwrap();
+    let mut seen: Vec<(String, String)> = platform
+        .audited()
+        .into_iter()
+        .map(|a| (a.bucket, a.action))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("b", "s3.bucket.public_access_block"),
+            ("b", "s3.volume.untrusted_audit_entry"),
+            ("c", "s3.volume.untrusted_audit_entry"),
+        ]
+        .map(|(b, a)| (b.to_string(), a.to_string()))
+    );
+    e.close();
+}
+
+/// Between the decision about a bucket and the operation another bucket can
+/// take its name (S3-8): the request reaches the bucket it was allowed to
+/// use or none.
+#[tokio::test]
+async fn a_request_never_reaches_a_bucket_made_after_its_decision() {
+    use crate::authz::{authorize, Decided, Question};
+    let dir = tempfile::tempdir().unwrap();
+    let (e, _platform) = open_platform(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let caller = crate::authz::Caller {
+        principal: Some(owner()),
+        session_policy: None,
+        conn: Default::default(),
+    };
+    let ask = |bucket: &'static str| Question {
+        operation: "HeadBucket",
+        bucket: Some(bucket),
+        ..Default::default()
+    };
+    Decided::of(None)
+        .scope(async {
+            authorize(&e, &caller, ask("b")).await.unwrap();
+            authorize(&e, &caller, ask("c")).await.unwrap();
+            // In between, outside this request.
+            let other = {
+                let e = e.clone();
+                tokio::spawn(async move {
+                    e.delete_bucket("b").await.unwrap();
+                    e.create_bucket("b", &owner(), false).await.unwrap();
+                    e.create_bucket("c", &owner(), false).await.unwrap();
+                })
+            };
+            other.await.unwrap();
+            for bucket in ["b", "c"] {
+                assert!(matches!(
+                    e.head_bucket(bucket).await,
+                    Err(Error::NoSuchBucket)
+                ));
+            }
+            assert!(matches!(
+                authorize(&e, &caller, ask("b")).await,
+                Err(Error::NoSuchBucket)
+            ));
+        })
+        .await;
+    e.head_bucket("b").await.unwrap();
+    e.close();
+}
+
 /// Review S3-6-3 D7: a bucket database of S3-6 before its fixes (schema
 /// v5: no record of its registration, no audit outbox, no bound policy
 /// principals) found on a volume is registered again under a name given
@@ -4066,6 +4252,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
             "DROP TABLE identity;
              DROP TABLE audit_outbox;
              ALTER TABLE bucket_config DROP COLUMN policy_principals;
+             ALTER TABLE versions DROP COLUMN written_by;
              PRAGMA user_version = 5;",
         )
         .unwrap();
@@ -4085,7 +4272,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
     assert_eq!(stored.bucket_id, rec.bucket_id);
     assert_eq!(read_all(&e, "b", "held").await, held);
     assert!(e.get_object_legal_hold("b", "held", None).await.unwrap());
-    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap().1;
     assert!(cfg.object_lock && cfg.policy.is_none(), "{cfg:?}");
     let audited = platform.audited();
     let set_aside: Vec<_> = audited
@@ -4148,4 +4335,260 @@ async fn a_volume_that_cannot_be_written_keeps_its_identity() {
         super::volume::identity(&vol).unwrap().unwrap().instance_id,
         "s3-b"
     );
+}
+
+/// What the console says about a deleted file: who deleted it, which version
+/// a restore brings back and until when; and about a version the lock keeps.
+#[tokio::test]
+async fn version_states_name_the_deleter_the_hidden_version_and_its_end() {
+    use super::lifecycle::{due_after, LifecycleConfig, LifecycleRule, NoncurrentExpiration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let rule = LifecycleRule {
+        id: "old".into(),
+        enabled: true,
+        prefix: None,
+        filter: None,
+        expiration: None,
+        noncurrent: Some(NoncurrentExpiration {
+            days: 30,
+            newer_versions: None,
+        }),
+        abort_mpu_days: None,
+    };
+    let cfg = LifecycleConfig { rules: vec![rule] };
+    e.put_bucket_lifecycle("b", Some(cfg), None).await.unwrap();
+
+    for data in [&b"one"[..], &b"second"[..]] {
+        e.put_object("b", "a", body(data), locked(data, None, false))
+            .await
+            .unwrap();
+    }
+    e.put_object(
+        "b",
+        "held",
+        body(b"x"),
+        locked(b"x", Some(LockMode::Governance), true),
+    )
+    .await
+    .unwrap();
+    let marker = e
+        .delete_object("b", "a", None, false, Some(&owner()))
+        .await
+        .unwrap()
+        .version_id
+        .unwrap();
+
+    let asked = vec![
+        ("a".to_string(), None),
+        ("held".to_string(), None),
+        ("a".to_string(), Some("nothing".to_string())),
+    ];
+    let mut got = e.version_states("b", asked).await.unwrap().into_iter();
+    let a = got.next().flatten().unwrap();
+    assert_eq!(
+        (a.version_id.as_str(), a.written_by.as_deref()),
+        (marker.as_str(), Some("owner"))
+    );
+    let hidden = a.hidden.unwrap();
+    assert_eq!(hidden.size, 6);
+    assert_eq!(
+        hidden.removed_at_ms,
+        Some(due_after(a.last_modified_ms, 30))
+    );
+    let held = got.next().flatten().unwrap();
+    assert!(held.legal_hold && held.retention.is_some());
+    assert_eq!((held.removed_at_ms, held.hidden), (None, None));
+    assert_eq!(got.next().unwrap(), None);
+}
+
+/// Versions of one file go in one step, and only while the file has the
+/// versions somebody counted: one written since is not taken with them, nor
+/// is any other, however late it comes.
+#[tokio::test]
+async fn counted_versions_are_deleted_only_while_they_are_all_there_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let write = |data: &'static [u8], hold: bool| {
+        let e = e.clone();
+        async move {
+            let done = e.put_object("b", "a", body(data), locked(data, None, hold));
+            done.await.unwrap().version_id.unwrap()
+        }
+    };
+    let set = |ids: Vec<String>, all: bool| {
+        let e = e.clone();
+        async move {
+            let asked = ids.into_iter().map(|v| ("a".to_string(), Some(v)));
+            let found = e.version_states("b", asked.collect()).await.unwrap();
+            VersionSet {
+                key: "a".into(),
+                seqs: found.into_iter().map(|s| s.unwrap().seq).collect(),
+                all,
+            }
+        }
+    };
+    let left = || async {
+        let s = e.bucket_stats("b").await.unwrap();
+        (s.objects, s.versions)
+    };
+    let items = |ids: &[&String]| ids.iter().map(|v| version_of("a", v, false)).collect();
+    let (one, held) = (write(b"one", false).await, write(b"held", true).await);
+    let counted = set(vec![one.clone(), held.clone()], true).await;
+    let two = write(b"two", false).await;
+    let done = e.delete_objects("b", items(&[&one, &held]), Some(counted.clone()), None);
+    assert!(matches!(done.await, Err(Error::PreconditionFailed)));
+    assert_eq!(left().await, (1, 3));
+
+    // Those that were named are there still, whatever else is.
+    let named = VersionSet {
+        all: false,
+        ..counted
+    };
+    let done = e.delete_objects("b", items(&[&one, &held]), Some(named.clone()), None);
+    let done = done.await.unwrap();
+    assert!(done[0].is_ok() && denied(&done[1]), "{done:?}");
+    assert_eq!(left().await, (1, 2), "one refusal undid the others");
+    assert!(read_version(&e, "a", &one).await.is_err());
+    assert_eq!(read_version(&e, "a", &held).await.unwrap(), b"held");
+    let done = e.delete_objects("b", items(&[&held]), Some(named), None);
+    assert!(matches!(done.await, Err(Error::PreconditionFailed)));
+
+    // The file itself, deleted as by anybody, under the same condition.
+    let counted = set(vec![held, two], true).await;
+    let file = || {
+        vec![Deletion {
+            key: "a".into(),
+            ..Default::default()
+        }]
+    };
+    let hidden = e.delete_objects("b", file(), Some(counted.clone()), None);
+    assert!(hidden.await.unwrap()[0].as_ref().unwrap().delete_marker);
+    let again = e.delete_objects("b", file(), Some(counted), None).await;
+    assert!(matches!(again, Err(Error::PreconditionFailed)));
+}
+
+/// The check and the write are one step: whoever deletes the file they saw,
+/// while somebody writes a new one, never deletes the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deletion_never_falls_on_a_newer_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    for versions in [Versioning::Suspended, Versioning::Enabled] {
+        e.put_bucket_versioning("b", versions, None).await.unwrap();
+        let mut outcomes = [0, 0];
+        // Each side that came first waits longer the next time, so that they
+        // go on meeting.
+        let mut wait = Duration::from_micros(100);
+        for round in 0..200 {
+            let key = format!("{versions:?}/{round}");
+            let old = e.put_object("b", &key, body(b"old"), put(b"old")).await;
+            let seen = Deletion {
+                key: key.clone(),
+                expects: Some(Expects::File {
+                    version_id: None,
+                    etag: Some(old.unwrap().etag),
+                }),
+                ..Default::default()
+            };
+            let writer = {
+                let (e, key) = (e.clone(), key.clone());
+                tokio::spawn(async move {
+                    let new = e.put_object("b", &key, body(b"new"), put(b"new"));
+                    new.await.unwrap();
+                })
+            };
+            std::thread::sleep(wait);
+            let gone = e.delete_objects("b", vec![seen], None, None).await;
+            match &gone.unwrap()[0] {
+                Ok(_) => {
+                    outcomes[0] += 1;
+                    wait = wait * 5 / 4 + Duration::from_micros(10);
+                }
+                Err(Error::PreconditionFailed) => {
+                    outcomes[1] += 1;
+                    wait = wait * 4 / 5;
+                }
+                Err(other) => panic!("{other}"),
+            }
+            writer.await.unwrap();
+            let now = try_read(&e, &key, GetParams::default()).await;
+            assert_eq!(now.unwrap(), b"new", "{key}");
+        }
+        assert!(
+            outcomes.iter().all(|n| *n > 0),
+            "{versions:?}: {outcomes:?}"
+        );
+    }
+}
+
+/// Of those who save a part of the settings as they read it, one does; each
+/// part has a state of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_of_many_who_change_the_same_settings_does() {
+    use super::meta::{revision, ConfigChange};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let cfg = e.bucket_config("b").await.unwrap();
+    let (tags, cors) = (revision(&cfg.tags), revision(&cfg.cors));
+    let save = |n: usize| {
+        let (e, seen) = (e.clone(), tags.clone());
+        let mine = vec![("who".to_string(), n.to_string())];
+        tokio::spawn(async move {
+            let change = ConfigChange::Tags(Some(mine));
+            e.change_config("b", change, Some(seen), None).await
+        })
+    };
+    let all = futures::future::join_all((0..8).map(save)).await;
+    let mut saved = Vec::new();
+    for (n, r) in all.into_iter().enumerate() {
+        match r.unwrap() {
+            Ok(cfg) => saved.push((n, cfg)),
+            Err(Error::PreconditionFailed) => {}
+            Err(other) => panic!("{other}"),
+        }
+    }
+    let (n, after) = saved.remove(0);
+    assert!(saved.is_empty(), "somebody's change was lost");
+    let now = e.bucket_config("b").await.unwrap();
+    assert_eq!(now.tags.as_deref().unwrap()[0].1, n.to_string());
+    assert_eq!(revision(&now.tags), revision(&after.tags));
+    assert_ne!(revision(&now.tags), tags);
+    let other = ConfigChange::Cors(None);
+    e.change_config("b", other, Some(cors), None).await.unwrap();
+}
+
+/// A repair of a policy that does not read leaves alone one that does.
+#[tokio::test]
+async fn a_repair_leaves_a_readable_policy_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    let id = e.create_bucket("b", &owner(), false).await.unwrap();
+    let id = id.bucket_id;
+    let deny = |folder: &str| {
+        format!(
+            r#"{{"Statement":[{{"Effect":"Deny","Principal":"*","Action":"s3:GetObject",
+               "Resource":"arn:aws:s3:::b/{folder}/*"}}]}}"#
+        )
+    };
+    let (theirs, mine) = (deny("theirs"), deny("mine"));
+    let text = || async { e.bucket_config("b").await.map(|c| c.policy.map(|p| p.text)) };
+    let refused = |r: crate::error::Result<_>| matches!(r, Err(Error::PreconditionFailed));
+    assert!(refused(e.repair_bucket_policy("b", None, None).await));
+    e.put_bucket_policy("b", Some(&theirs), None).await.unwrap();
+    for policy in [Some(mine.as_str()), None] {
+        assert!(refused(e.repair_bucket_policy("b", policy, None).await));
+        assert_eq!(text().await.unwrap().as_deref(), Some(theirs.as_str()));
+    }
+    let spoil = "UPDATE bucket_config SET policy = '{' WHERE id = 1";
+    raw_db(&e, &id).execute(spoil, []).unwrap();
+    assert!(text().await.is_err());
+    let repaired = e.repair_bucket_policy("b", Some(&mine), None).await;
+    repaired.unwrap();
+    assert_eq!(text().await.unwrap().as_deref(), Some(mine.as_str()));
 }
