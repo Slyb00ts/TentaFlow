@@ -254,7 +254,7 @@ test('the window says which copy is being added and that it waits for it, and ca
   assert.ok(cancel.hasAttribute('disabled'), 'the outcome of a change being made is not known yet');
   release();
   await tick();
-  assert.equal(progress(), 'Dodawanie kopii 1 z 2, czekam, aż nowa dogoni…');
+  assert.equal(progress(), 'Dodawanie kopii 1 z 2: nowa kopia pobiera wiadomości…');
   assert.equal(cancel.hasAttribute('disabled'), false);
   assert.equal(cancel.textContent, 'Przerwij');
   cluster.catchUp(0);
@@ -377,7 +377,7 @@ test('the notice after filling the copies names the topic in a whole sentence', 
   // Regression (TB-08): the topic sat inside the plural forms and the notice showed them raw.
   assert.equal(
     T('partitions.filled_text', { count: '3', n: 3, topic: 'zlecenia-rtg' }),
-    '3 partycje topiku zlecenia-rtg dostały nowe kopie. Liczą się do potwierdzeń, gdy dogonią node prowadzący.',
+    '3 partycje topiku zlecenia-rtg dostały nowe kopie. Zaczną chronić zapisy, gdy pobiorą wszystkie wiadomości.',
   );
   assert.match(T('partitions.filled_text', { count: '1', n: 1, topic: 'orders' }), /^1 partycja topiku orders dostała nowe kopie\./);
 });
