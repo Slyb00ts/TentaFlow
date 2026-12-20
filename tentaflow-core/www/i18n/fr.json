@@ -15809,6 +15809,7 @@
         "failed": "Suppression : erreur sur le serveur {name}",
         "waiting_node": "Suppression : en attente du serveur {name}",
         "waiting_database": "Suppression : en attente de l’administrateur de la base",
+      "action_members": "Membres et rôles",
         "done": "Supprimée"
       },
       "add": {
@@ -15913,6 +15914,27 @@
         "where": "Base de données : {place}.",
         "download": "Télécharger le fichier",
         "confirm": "Je confirme l’exécution",
+      "members": {
+        "title": "Membres de {name}",
+        "lead": "Les personnes qui travaillent dans {name} et leurs rôles. Un changement s’applique tout de suite.",
+        "none": "Cette organisation n’a pas encore de membres.",
+        "add_user": "Personne",
+        "add_role": "Rôle",
+        "add": "Ajouter à l’organisation",
+        "add_nobody": "Tous les comptes sont déjà dans cette organisation",
+        "remove": "Retirer de l’organisation",
+        "role_of": "Rôle : {name}",
+        "added": "Ajouté : {name}, rôle : {role}",
+        "removed": "Retiré de l’organisation : {name}",
+        "role_changed": "{name} a maintenant le rôle : {role}",
+        "role": {
+          "org_admin": "Administrateur de l’organisation",
+          "org_operator": "Opérateur",
+          "org_viewer": "Lecture seule",
+          "dpo": "Délégué à la protection des données",
+          "supervisor": "Supervision"
+        }
+      },
         "note": "TentaFlow ne vérifiera pas cette base et se fie à votre confirmation. Elle est inscrite au journal d’audit sous votre nom.",
         "confirmed": "Confirmation enregistrée"
       },
@@ -15924,7 +15946,11 @@
         "name_mismatch": "Le nom ne correspond pas. Rien n’a été supprimé.",
         "blocked": "Cette organisation ne peut pas être supprimée maintenant. Rien n’a été supprimé. Fermez la fenêtre et rouvrez-la pour voir la raison.",
         "still_writing": "Tous les serveurs n’ont pas encore cessé d’écrire des données de cette organisation : il est trop tôt pour le script. Fermez la fenêtre : le tableau indique quel serveur est attendu.",
-        "database_not_waiting": "Cette base n’attend plus de confirmation."
+        "database_not_waiting": "Cette base n’attend plus de confirmation.",
+        "deleted": "Cette organisation est supprimée. Rien n’a été modifié.",
+        "role_unknown": "Ce rôle n’existe pas. Rien n’a été modifié.",
+        "user_not_found": "Ce compte n’existe plus. Fermez la fenêtre et rouvrez-la.",
+        "member_self": "Vous ne pouvez pas vous retirer vous-même de l’organisation. Demandez-le à un autre administrateur."
       }
     }
   },

@@ -93,7 +93,9 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   );
   assert.match(rows[2], /Usuwanie: czeka na serwer serwer-b/);
   assert.deepEqual(cells(table(root, 'deleted')).map((r) => /Stara.*Usunięta/.test(r)), [true]);
-  const [locked, remove, progress] = buttonsOf(table(root, 'current'));
+  const buttons = buttonsOf(table(root, 'current'));
+  assert.deepEqual(buttons.map((b) => b.dataset.act), ['members', 'delete', 'members', 'delete', 'progress']);
+  const [, locked, , remove, progress] = buttons;
   assert.ok(locked.hasAttribute('disabled'));
   assert.equal(locked.title, 'Organizacji domyślnej nie można usunąć');
   assert.equal(remove.dataset.act, 'delete');
@@ -126,7 +128,7 @@ test('deleting names the organization by its id and waits for the answer of the 
     iamOrganizationDeletionPreviewRequest: () => new Promise((resolve) => { answer = resolve; }),
     iamDeleteOrganizationRequest: {},
   });
-  buttonsOf(table(root, 'current'))[0].click();
+  buttonsOf(table(root, 'current')).find((b) => b.dataset.act === 'delete').click();
   await settle();
   const win = document.querySelector('tf-window');
   const button = win.querySelector('[data-action="confirm"]');
@@ -157,7 +159,7 @@ test('what stands in the way is said, and nothing can be typed or pressed', asyn
       preview: preview({ blockers: [{ kind: 's3_instance', subject: 'Archiwum' }, { kind: 'node_unsupported', subject: 'serwer-b' }] }),
     },
   });
-  buttonsOf(table(root, 'current'))[0].click();
+  buttonsOf(table(root, 'current')).find((b) => b.dataset.act === 'delete').click();
   await settle();
   const win = document.querySelector('tf-window');
   const reasons = [...win.querySelectorAll('[data-role="blockers"] li')].map((li) => norm(li.textContent));
@@ -222,6 +224,70 @@ test('the script waits for the last server that may still write, and two databas
   assert.equal(buttonsOf(table(root, 'steps')).filter((b) => b.dataset.act === 'script').length, 0);
   const ready = M.progressRows({ ...progress, stillWriting: null });
   assert.deepEqual(ready.map((row) => row.script), [false, false, true, true]);
+});
+
+test('members are added, given another role and taken out, and a refusal is said in the window', async () => {
+  const roles = ['org_admin', 'org_operator', 'org_viewer', 'dpo', 'supervisor'];
+  let members = [{ userId: 'u-anna', username: 'anna', displayName: 'Anna Nowak', role: 'org_admin' }];
+  const root = await open({}, {
+    iamOrganizationsOverviewRequest: { orgs: [org('org-2', 'Szpital')] },
+    iamOrganizationMembersRequest: () => ({ members, roles }),
+    iamListUsersRequest: {
+      users: [
+        { id: 'u-anna', username: 'anna', displayName: 'Anna Nowak', isActive: true },
+        { id: 'u-jan', username: 'jan', displayName: '', isActive: true },
+        { id: 'u-old', username: 'old', displayName: 'Dawny', isActive: false },
+      ],
+    },
+    iamSetOrganizationMemberRequest: ({ userId, role }) => {
+      const rest = members.filter((m) => m.userId !== userId);
+      members = [...rest, { userId, username: userId.slice(2), displayName: '', role }];
+      return {};
+    },
+    iamRemoveOrganizationMemberRequest: ({ userId }) => {
+      if (userId === 'u-anna') throw new Error('protocol error Conflict: organizations.member_self: you cannot remove yourself');
+      members = members.filter((m) => m.userId !== userId);
+      return {};
+    },
+  });
+  buttonsOf(table(root, 'current')).find((b) => b.dataset.act === 'members').click();
+  await settle();
+  const win = document.querySelector('tf-window');
+  assert.equal(win._titleEl.textContent, 'Członkowie organizacji Szpital');
+  const names = () => [...win.querySelectorAll('.tb-member-name')].map((el) => [...el.children].map((part) => part.textContent).join(' '));
+  assert.deepEqual(names(), ['Anna Nowak anna']);
+  const user = win.querySelector('[data-role="user"]');
+  assert.equal(user.value, 'u-jan', 'only an active account outside the organization can be added');
+  assert.equal(win.querySelector('[data-role="role"]').value, 'org_viewer');
+
+  win.querySelector('[data-role="add"] [data-act="add"]').click();
+  await settle();
+  assert.deepEqual(calls.find(([kind]) => kind === 'iamSetOrganizationMemberRequest'), ['iamSetOrganizationMemberRequest', { orgId: 'org-2', userId: 'u-jan', role: 'org_viewer' }]);
+  assert.deepEqual(names(), ['Anna Nowak anna', 'jan']);
+  assert.ok(win.querySelector('[data-role="add"] [data-act="add"]').hasAttribute('disabled'), 'nobody is left to add');
+
+  const janRole = win.querySelector('[data-user="u-jan"] [data-role="member-role"]');
+  janRole.dispatchEvent(new window.CustomEvent('change', { bubbles: true, detail: { value: 'org_operator' } }));
+  await settle();
+  assert.ok(calls.some(([kind, p]) => kind === 'iamSetOrganizationMemberRequest' && p.userId === 'u-jan' && p.role === 'org_operator'));
+
+  win.querySelector('[data-user="u-anna"] [data-act="remove"]').click();
+  await settle();
+  const error = win.querySelector('[data-role="error"]');
+  assert.equal(error.hidden, false);
+  assert.equal(norm(error.textContent), 'Nie możesz usunąć z organizacji samego siebie. Poproś o to innego administratora.');
+  assert.deepEqual(names(), ['Anna Nowak anna', 'jan']);
+
+  win.querySelector('[data-user="u-jan"] [data-act="remove"]').click();
+  await settle();
+  assert.equal(error.hidden, true);
+  assert.deepEqual(names(), ['Anna Nowak anna']);
+
+  const listed = calls.filter(([kind]) => kind === 'iamOrganizationsOverviewRequest').length;
+  win.querySelector('[data-act="close"]').click();
+  await new Promise((r) => setTimeout(r, 300)); // the window fades out before it leaves the page
+  await settle();
+  assert.equal(calls.filter(([kind]) => kind === 'iamOrganizationsOverviewRequest').length, listed + 1, 'the list is read again after a change');
 });
 
 test('a number that may be too low is never shown as exact', () => {

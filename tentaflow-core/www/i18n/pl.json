@@ -15809,6 +15809,7 @@
         "failed": "Usuwanie: błąd na serwerze {name}",
         "waiting_node": "Usuwanie: czeka na serwer {name}",
         "waiting_database": "Usuwanie: czeka na administratora bazy",
+      "action_members": "Członkowie i role",
         "done": "Usunięta"
       },
       "add": {
@@ -15913,6 +15914,27 @@
         "where": "Baza: {place}.",
         "download": "Pobierz plik",
         "confirm": "Potwierdzam wykonanie",
+      "members": {
+        "title": "Członkowie organizacji {name}",
+        "lead": "Osoby, które pracują w organizacji {name}, i ich role. Zmiana działa od razu.",
+        "none": "Ta organizacja nie ma jeszcze członków.",
+        "add_user": "Osoba",
+        "add_role": "Rola",
+        "add": "Dodaj do organizacji",
+        "add_nobody": "Wszystkie konta są już w tej organizacji",
+        "remove": "Usuń z organizacji",
+        "role_of": "Rola: {name}",
+        "added": "Dodano: {name}, rola: {role}",
+        "removed": "Usunięto z organizacji: {name}",
+        "role_changed": "{name} ma teraz rolę: {role}",
+        "role": {
+          "org_admin": "Administrator organizacji",
+          "org_operator": "Operator",
+          "org_viewer": "Tylko podgląd",
+          "dpo": "Inspektor ochrony danych",
+          "supervisor": "Nadzór"
+        }
+      },
         "note": "TentaFlow nie sprawdzi tej bazy, więc opiera się na Twoim potwierdzeniu. Zapisze się ono w dzienniku audytu z Twoją nazwą.",
         "confirmed": "Zapisano potwierdzenie"
       },
@@ -15924,7 +15946,11 @@
         "name_mismatch": "Nazwa się nie zgadza. Niczego nie usunięto.",
         "blocked": "Tej organizacji nie można teraz usunąć. Niczego nie usunięto. Zamknij okno i otwórz je ponownie, aby zobaczyć powód.",
         "still_writing": "Nie wszystkie serwery przestały zapisywać dane tej organizacji, więc skrypt jest jeszcze za wcześnie. Zamknij okno: tabela pokaże, na który serwer czekamy.",
-        "database_not_waiting": "Ta baza nie czeka już na potwierdzenie."
+        "database_not_waiting": "Ta baza nie czeka już na potwierdzenie.",
+        "deleted": "Ta organizacja jest usunięta. Niczego nie zmieniono.",
+        "role_unknown": "Nie ma takiej roli. Niczego nie zmieniono.",
+        "user_not_found": "Nie ma już takiego konta. Zamknij okno i otwórz je ponownie.",
+        "member_self": "Nie możesz usunąć z organizacji samego siebie. Poproś o to innego administratora."
       }
     }
   },

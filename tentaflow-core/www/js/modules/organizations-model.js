@@ -76,6 +76,14 @@ export function unansweredText(orgs) {
   return [said('unanswered', 'held.unanswered'), said('outdated', 'held.outdated')].filter(Boolean).join(' ');
 }
 
+const ROLES = ['org_admin', 'org_operator', 'org_viewer', 'dpo', 'supervisor'];
+
+/** A role by the name a person understands; one this page has no words for, as the server named it. */
+export const roleText = (role) => (ROLES.includes(role) ? O(`members.role.${role}`) : role);
+
+/** A member by name: the display name, else the login, else the id of an account this server does not know. */
+export const memberName = (member) => member.displayName || member.username || member.userId;
+
 /** The rows deleted from a database so far. */
 function rowsDeletedText(database) {
   const n = Number(database.rowsDeleted) || 0;
@@ -188,7 +196,10 @@ export function requestedText({ requestedBy, requestedAtMs }) {
   return requestedBy ? O('progress.requested', { user: requestedBy, when: at }) : O('progress.requested_nobody', { when: at });
 }
 
-const ERRORS = ['not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting'];
+const ERRORS = [
+  'not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting',
+  'deleted', 'role_unknown', 'user_not_found', 'member_self',
+];
 
 /**
  * A refusal in plain words: the server starts its message with

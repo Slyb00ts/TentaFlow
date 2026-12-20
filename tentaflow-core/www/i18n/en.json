@@ -15809,6 +15809,7 @@
         "failed": "Deletion: error on server {name}",
         "waiting_node": "Deletion: waiting for server {name}",
         "waiting_database": "Deletion: waiting for the database administrator",
+      "action_members": "Members and roles",
         "done": "Deleted"
       },
       "add": {
@@ -15913,6 +15914,27 @@
         "where": "Database: {place}.",
         "download": "Download the file",
         "confirm": "I confirm it was run",
+      "members": {
+        "title": "Members of {name}",
+        "lead": "The people who work in {name} and their roles. A change takes effect at once.",
+        "none": "This organization has no members yet.",
+        "add_user": "Person",
+        "add_role": "Role",
+        "add": "Add to the organization",
+        "add_nobody": "Every account is in this organization already",
+        "remove": "Remove from the organization",
+        "role_of": "Role: {name}",
+        "added": "Added: {name}, role: {role}",
+        "removed": "Removed from the organization: {name}",
+        "role_changed": "{name} now has the role: {role}",
+        "role": {
+          "org_admin": "Organization administrator",
+          "org_operator": "Operator",
+          "org_viewer": "View only",
+          "dpo": "Data protection officer",
+          "supervisor": "Supervisor"
+        }
+      },
         "note": "TentaFlow will not check this database, so it relies on your confirmation. It is recorded in the audit log under your name.",
         "confirmed": "Confirmation saved"
       },
@@ -15924,7 +15946,11 @@
         "name_mismatch": "The name does not match. Nothing was deleted.",
         "blocked": "This organization cannot be deleted now. Nothing was deleted. Close the window and open it again to see why.",
         "still_writing": "Not every server has stopped writing data of this organization, so it is too early for the script. Close the window: the table shows which server we are waiting for.",
-        "database_not_waiting": "This database is no longer waiting for a confirmation."
+        "database_not_waiting": "This database is no longer waiting for a confirmation.",
+        "deleted": "This organization is deleted. Nothing was changed.",
+        "role_unknown": "There is no such role. Nothing was changed.",
+        "user_not_found": "That account no longer exists. Close the window and open it again.",
+        "member_self": "You cannot remove yourself from the organization. Ask another administrator to do it."
       }
     }
   },

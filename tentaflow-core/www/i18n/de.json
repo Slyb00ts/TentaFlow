@@ -15809,6 +15809,7 @@
         "failed": "Löschung: Fehler auf Server {name}",
         "waiting_node": "Löschung: wartet auf Server {name}",
         "waiting_database": "Löschung: wartet auf den Datenbankadministrator",
+      "action_members": "Mitglieder und Rollen",
         "done": "Gelöscht"
       },
       "add": {
@@ -15913,6 +15914,27 @@
         "where": "Datenbank: {place}.",
         "download": "Datei herunterladen",
         "confirm": "Ausführung bestätigen",
+      "members": {
+        "title": "Mitglieder von {name}",
+        "lead": "Die Personen, die in {name} arbeiten, und ihre Rollen. Eine Änderung gilt sofort.",
+        "none": "Diese Organisation hat noch keine Mitglieder.",
+        "add_user": "Person",
+        "add_role": "Rolle",
+        "add": "Zur Organisation hinzufügen",
+        "add_nobody": "Alle Konten sind bereits in dieser Organisation",
+        "remove": "Aus der Organisation entfernen",
+        "role_of": "Rolle: {name}",
+        "added": "Hinzugefügt: {name}, Rolle: {role}",
+        "removed": "Aus der Organisation entfernt: {name}",
+        "role_changed": "{name} hat jetzt die Rolle: {role}",
+        "role": {
+          "org_admin": "Administrator der Organisation",
+          "org_operator": "Operator",
+          "org_viewer": "Nur Ansicht",
+          "dpo": "Datenschutzbeauftragter",
+          "supervisor": "Aufsicht"
+        }
+      },
         "note": "TentaFlow prüft diese Datenbank nicht und verlässt sich auf Ihre Bestätigung. Sie wird mit Ihrem Namen im Audit-Protokoll vermerkt.",
         "confirmed": "Bestätigung gespeichert"
       },
@@ -15924,7 +15946,11 @@
         "name_mismatch": "Der Name stimmt nicht überein. Es wurde nichts gelöscht.",
         "blocked": "Diese Organisation kann jetzt nicht gelöscht werden. Es wurde nichts gelöscht. Schließen und öffnen Sie das Fenster erneut, um den Grund zu sehen.",
         "still_writing": "Noch nicht alle Server haben aufgehört, Daten dieser Organisation zu schreiben, daher ist es für das Skript zu früh. Schließen Sie das Fenster: Die Tabelle zeigt, auf welchen Server gewartet wird.",
-        "database_not_waiting": "Diese Datenbank wartet nicht mehr auf eine Bestätigung."
+        "database_not_waiting": "Diese Datenbank wartet nicht mehr auf eine Bestätigung.",
+        "deleted": "Diese Organisation ist gelöscht. Es wurde nichts geändert.",
+        "role_unknown": "Diese Rolle gibt es nicht. Es wurde nichts geändert.",
+        "user_not_found": "Dieses Konto gibt es nicht mehr. Schließen Sie das Fenster und öffnen Sie es erneut.",
+        "member_self": "Sie können sich nicht selbst aus der Organisation entfernen. Bitten Sie einen anderen Administrator darum."
       }
     }
   },

@@ -46,4 +46,13 @@ test('every request of the page is a message the protocol knows', { skip }, () =
     sent('iamConfirmDatabaseClearedRequest', { orgId: 'org-2', targetId: 'db1' }),
     { _variant: 'IamBody.ReqConfirmDatabaseCleared', orgId: 'org-2', targetId: 'db1' },
   );
+  assert.deepEqual(sent('iamOrganizationMembersRequest', { orgId: 'org-2' }), { _variant: 'IamBody.ReqOrganizationMembers', orgId: 'org-2' });
+  assert.deepEqual(
+    sent('iamSetOrganizationMemberRequest', { orgId: 'org-2', userId: 'u7', role: 'org_viewer' }),
+    { _variant: 'IamBody.ReqSetOrganizationMember', orgId: 'org-2', userId: 'u7', role: 'org_viewer' },
+  );
+  assert.deepEqual(
+    sent('iamRemoveOrganizationMemberRequest', { orgId: 'org-2', userId: 'u7' }),
+    { _variant: 'IamBody.ReqRemoveOrganizationMember', orgId: 'org-2', userId: 'u7' },
+  );
 });

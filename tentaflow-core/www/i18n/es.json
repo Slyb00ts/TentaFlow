@@ -15809,6 +15809,7 @@
         "failed": "Eliminación: error en el servidor {name}",
         "waiting_node": "Eliminación: espera al servidor {name}",
         "waiting_database": "Eliminación: espera al administrador de la base de datos",
+      "action_members": "Miembros y roles",
         "done": "Eliminada"
       },
       "add": {
@@ -15913,6 +15914,27 @@
         "where": "Base de datos: {place}.",
         "download": "Descargar el archivo",
         "confirm": "Confirmo que se ejecutó",
+      "members": {
+        "title": "Miembros de {name}",
+        "lead": "Las personas que trabajan en {name} y sus roles. Un cambio se aplica al momento.",
+        "none": "Esta organización todavía no tiene miembros.",
+        "add_user": "Persona",
+        "add_role": "Rol",
+        "add": "Añadir a la organización",
+        "add_nobody": "Todas las cuentas ya están en esta organización",
+        "remove": "Quitar de la organización",
+        "role_of": "Rol: {name}",
+        "added": "Añadido: {name}, rol: {role}",
+        "removed": "Quitado de la organización: {name}",
+        "role_changed": "{name} tiene ahora el rol: {role}",
+        "role": {
+          "org_admin": "Administrador de la organización",
+          "org_operator": "Operador",
+          "org_viewer": "Solo lectura",
+          "dpo": "Delegado de protección de datos",
+          "supervisor": "Supervisión"
+        }
+      },
         "note": "TentaFlow no comprobará esta base de datos, así que se basa en tu confirmación. Queda en el registro de auditoría con tu nombre.",
         "confirmed": "Confirmación guardada"
       },
@@ -15924,7 +15946,11 @@
         "name_mismatch": "El nombre no coincide. No se ha eliminado nada.",
         "blocked": "Esta organización no se puede eliminar ahora. No se ha eliminado nada. Cierra la ventana y ábrela de nuevo para ver el motivo.",
         "still_writing": "No todos los servidores han dejado de escribir datos de esta organización, así que aún es pronto para el script. Cierra la ventana: la tabla muestra a qué servidor esperamos.",
-        "database_not_waiting": "Esta base de datos ya no espera confirmación."
+        "database_not_waiting": "Esta base de datos ya no espera confirmación.",
+        "deleted": "Esta organización está eliminada. No se ha cambiado nada.",
+        "role_unknown": "Ese rol no existe. No se ha cambiado nada.",
+        "user_not_found": "Esa cuenta ya no existe. Cierra la ventana y vuelve a abrirla.",
+        "member_self": "No puedes quitarte a ti mismo de la organización. Pídeselo a otro administrador."
       }
     }
   },
