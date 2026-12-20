@@ -9,10 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 ### Uwagi do aktualizacji
 
 - Migracje v238 (`bus_topic_ack_guarantee`) i v239 (`erasure_jobs`).
-- Instalację z kilkoma węzłami, w której są organizacje inne niż domyślna,
-  aktualizuj tak: zatrzymaj wszystkie węzły, zanim uruchomisz pierwszy z nową
-  wersją. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji jako rekord
-  zastępczy i potwierdza go, a po aktualizacji nikt go już nie wyśle ponownie.
+- Węzły można aktualizować po jednym, także gdy są organizacje inne niż
+  domyślna. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji tylko jako
+  rekord zastępczy, więc jej nie widzi. Po aktualizacji, przy pierwszym
+  połączeniu z innym zaktualizowanym węzłem, dostaje od niego jeden raz pełne
+  operacje w miejsce rekordów zastępczych. Organizacja pojawia się na nim, gdy
+  zaktualizowany jest on i węzeł, który ją ma; nie trzeba zatrzymywać
+  pozostałych węzłów.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
