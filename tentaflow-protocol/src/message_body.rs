@@ -7949,6 +7949,10 @@ pub struct OrganizationOverview {
     /// `topics`, `bytes` and `nodes`.
     #[serde(default)]
     pub unanswered: Vec<String>,
+    /// Labels of the nodes that answered from an older build, which cannot
+    /// say what they hold: missing from the numbers as well, but running.
+    #[serde(default)]
+    pub outdated: Vec<String>,
 }
 
 /// How far the deletion of an organization is, over every node.

@@ -63,10 +63,17 @@ export function heldText(data) {
   return parts.length ? parts.join(', ') : O('held.nothing');
 }
 
-/** What the numbers of the list lack: the servers that did not answer. Empty when every one did. */
+/**
+ * What the numbers of the list lack: the servers that did not answer, and
+ * those that run an older version, which cannot say what they hold. Empty
+ * when every one answered.
+ */
 export function unansweredText(orgs) {
-  const names = [...new Set(orgs.flatMap((org) => org.unanswered || []))];
-  return names.length ? O('held.unanswered', { n: names.length, names: names.join(', ') }) : '';
+  const said = (field, key) => {
+    const names = [...new Set(orgs.flatMap((org) => org[field] || []))];
+    return names.length ? O(key, { n: names.length, names: names.join(', ') }) : '';
+  };
+  return [said('unanswered', 'held.unanswered'), said('outdated', 'held.outdated')].filter(Boolean).join(' ');
 }
 
 /** The rows deleted from a database so far. */

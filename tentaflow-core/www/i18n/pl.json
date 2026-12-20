@@ -15868,7 +15868,8 @@
         "journal_rows": "{count} {n|wpis|wpisy|wpisów} dziennika",
         "statistics_rows": "{count} {n|wiersz|wiersze|wierszy} statystyk",
         "rows": "{count} {n|wiersz|wiersze|wierszy}",
-        "unanswered": "Brak danych z {n|serwera|serwerów|serwerów} {names}: {n|jest wyłączony albo nie odpowiada|są wyłączone albo nie odpowiadają|są wyłączone albo nie odpowiadają}. Topiki i dane w tabeli nie obejmują tego, co {n|jest na nim|jest na nich|jest na nich}."
+        "unanswered": "Brak danych z {n|serwera|serwerów|serwerów} {names}: {n|jest wyłączony albo nie odpowiada|są wyłączone albo nie odpowiadają|są wyłączone albo nie odpowiadają}. Topiki i dane w tabeli nie obejmują tego, co {n|jest na nim|jest na nich|jest na nich}.",
+        "outdated": "{n|Serwer|Serwery|Serwery} {names} {n|ma|mają|mają} starszą wersję TentaFlow i nie {n|mówi|mówią|mówią}, co na {n|nim|nich|nich} jest. Zaktualizuj {n|go|je|je}."
       },
       "progress": {
         "title": "Usuwanie organizacji {name}",

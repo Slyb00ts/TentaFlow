@@ -72,7 +72,7 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
     iamOrganizationsOverviewRequest: {
       orgs: [
         org('org-default', 'TentaFlow', { isDefault: true }),
-        org('org-2', 'Szpital', { unanswered: ['serwer-b'] }),
+        org('org-2', 'Szpital', { unanswered: ['serwer-b'], outdated: ['serwer-c'] }),
         org('org-3', 'Przychodnia', { deletion: { state: 'waiting_node', subject: 'serwer-b' } }),
         org('org-4', 'Stara', { deletion: { state: 'done', subject: '' } }),
       ],
@@ -88,7 +88,8 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   assert.doesNotMatch(rows[1], /Brak danych/);
   assert.equal(
     norm(root.querySelector('[data-role="unanswered"] tf-alert').getAttribute('message')),
-    'Brak danych z serwera serwer-b: jest wyłączony albo nie odpowiada. Topiki i dane w tabeli nie obejmują tego, co jest na nim.',
+    'Brak danych z serwera serwer-b: jest wyłączony albo nie odpowiada. Topiki i dane w tabeli nie obejmują tego, co jest na nim. '
+      + 'Serwer serwer-c ma starszą wersję TentaFlow i nie mówi, co na nim jest. Zaktualizuj go.',
   );
   assert.match(rows[2], /Usuwanie: czeka na serwer serwer-b/);
   assert.deepEqual(cells(table(root, 'deleted')).map((r) => /Stara.*Usunięta/.test(r)), [true]);

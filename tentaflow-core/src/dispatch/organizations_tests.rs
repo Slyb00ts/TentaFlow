@@ -503,6 +503,25 @@ fn a_node_that_said_it_was_done_stays_done_when_it_is_off() {
     assert_eq!(word(vec![done("a"), off()]), ("done".to_string(), None));
 }
 
+/// Regression (TB-08 review, D7): a node with an older build was counted among
+/// those that are off or do not answer, and the page said so of a running one.
+#[test]
+fn a_node_with_an_older_build_is_not_called_off() {
+    let (unanswered, outdated) = silent_nodes(&[
+        cleared("a", "done", vec![]),
+        node("stary", Answer::Unsupported),
+        node(
+            "wylaczony",
+            Answer::Off {
+                last_seen_ms: None,
+                why: None,
+            },
+        ),
+    ]);
+    assert_eq!(unanswered, ["wylaczony"]);
+    assert_eq!(outdated, ["stary"]);
+}
+
 #[test]
 fn an_old_node_and_keys_kept_on_another_one_stand_in_the_way() {
     let blocker = |kind: &str, subject: &str| OrganizationBlocker {

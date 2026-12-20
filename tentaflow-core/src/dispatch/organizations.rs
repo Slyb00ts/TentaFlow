@@ -586,11 +586,7 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
     })
     .await?;
     let nodes = ask_every_node(ctx, None).await?;
-    let unanswered: Vec<String> = nodes
-        .iter()
-        .filter(|node| !matches!(node.answer, Answer::Ok(_)))
-        .map(|node| node.label.clone())
-        .collect();
+    let (unanswered, outdated) = silent_nodes(&nodes);
     Ok(orgs
         .into_iter()
         .map(|(org, members)| {
@@ -625,12 +621,30 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
                     .collect(),
                 deletion,
                 unanswered: unanswered.clone(),
+                outdated: outdated.clone(),
                 org_id: org.org_id,
                 name: org.name,
                 created_at: org.created_at,
             }
         })
         .collect())
+}
+
+/// The labels of the nodes missing from the numbers: those that are off or did
+/// not answer, and those that run a build too old to be asked. An old one is
+/// running, and the page says to update it rather than that it is off.
+fn silent_nodes(nodes: &[Node]) -> (Vec<String>, Vec<String>) {
+    let labels = |wanted: fn(&Answer) -> bool| {
+        nodes
+            .iter()
+            .filter(|node| wanted(&node.answer))
+            .map(|node| node.label.clone())
+            .collect::<Vec<_>>()
+    };
+    (
+        labels(|answer| matches!(answer, Answer::Off { .. })),
+        labels(|answer| matches!(answer, Answer::Unsupported)),
+    )
 }
 
 async fn create(ctx: &HandlerContext, name: &str) -> Result<String, ProtocolError> {

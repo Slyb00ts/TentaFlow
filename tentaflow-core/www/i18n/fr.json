@@ -15868,7 +15868,8 @@
         "journal_rows": "{count} {n|entrée|entrées|entrées} de journal",
         "statistics_rows": "{count} {n|ligne|lignes|lignes} de statistiques",
         "rows": "{count} {n|ligne|lignes|lignes}",
-        "unanswered": "Aucune donnée {n|du serveur|des serveurs|des serveurs} {names} : {n|il est éteint ou ne répond pas|ils sont éteints ou ne répondent pas|ils sont éteints ou ne répondent pas}. Les topics et les données du tableau ne comprennent pas ce {n|qu’il garde|qu’ils gardent|qu’ils gardent}."
+        "unanswered": "Aucune donnée {n|du serveur|des serveurs|des serveurs} {names} : {n|il est éteint ou ne répond pas|ils sont éteints ou ne répondent pas|ils sont éteints ou ne répondent pas}. Les topics et les données du tableau ne comprennent pas ce {n|qu’il garde|qu’ils gardent|qu’ils gardent}.",
+        "outdated": "{n|Le serveur|Les serveurs|Les serveurs} {names} {n|a|ont|ont} une version plus ancienne de TentaFlow et ne {n|dit|disent|disent} pas ce {n|qu’il garde|qu’ils gardent|qu’ils gardent}. {n|Mettez-le|Mettez-les|Mettez-les} à jour."
       },
       "progress": {
         "title": "Suppression de l’organisation {name}",
