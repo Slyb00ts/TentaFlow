@@ -15798,7 +15798,7 @@
       "col_data": "Données",
       "col_nodes": "Serveurs",
       "col_state": "État",
-      "default": "Par défaut",
+      "default_name": "Organisation par défaut",
       "created": "Créée le {date}",
       "default_locked": "L’organisation par défaut ne peut pas être supprimée",
       "action_delete": "Supprimer l’organisation",

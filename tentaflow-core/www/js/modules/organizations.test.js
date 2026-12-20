@@ -80,7 +80,9 @@ test('the list keeps the deleted ones apart and locks the default one', async ()
   });
   const rows = cells(table(root, 'current'));
   assert.equal(rows.length, 3);
-  assert.match(rows[0], /TentaFlow.*Domyślna · Utworzona 01\.12\.2026/);
+  // The default organization is named in the reader's language, not by the English name in the database.
+  assert.match(rows[0], /^Organizacja domyślna\s*Utworzona 01\.12\.2026/);
+  assert.doesNotMatch(rows[0], /TentaFlow/);
   assert.match(rows[1], /331 MB.*Aktywna/);
   // Regression (TB-08 S3): said once above the list, not in a narrow column of every row.
   assert.doesNotMatch(rows[1], /Brak danych/);

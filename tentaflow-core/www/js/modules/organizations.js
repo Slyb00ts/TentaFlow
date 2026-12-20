@@ -18,8 +18,8 @@ import { openRetypeDialog } from '/js/lib/retype-dialog.js';
 import { T, fmtCount, fmtBytes } from '/js/modules/tentabus/format.js';
 import { openChangeWindow, windowEl } from '/js/modules/tentabus/windows.js';
 import {
-  O, blockerText, errorText, namesText, overallNotice, previewRows, progressRows, requestedText, splitOrganizations, stateOf, sublineOf,
-  unansweredText,
+  O, blockerText, errorText, nameOf, namesText, overallNotice, previewRows, progressRows, requestedText, splitOrganizations, stateOf,
+  sublineOf, unansweredText,
 } from '/js/modules/organizations-model.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
@@ -135,7 +135,7 @@ function listShellHtml() {
 
 function listRow(org) {
   return {
-    name: `${title(org.name)}${sub(sublineOf(org))}`,
+    name: `${title(nameOf(org))}${sub(sublineOf(org))}`,
     members: Number(org.members),
     topics: fmtCount(Number(org.topics)),
     bytes: fmtBytes(Number(org.bytes)),

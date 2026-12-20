@@ -15798,7 +15798,7 @@
       "col_data": "Daten",
       "col_nodes": "Server",
       "col_state": "Status",
-      "default": "Standard",
+      "default_name": "Standardorganisation",
       "created": "Erstellt am {date}",
       "default_locked": "Die Standardorganisation kann nicht gelöscht werden",
       "action_delete": "Organisation löschen",

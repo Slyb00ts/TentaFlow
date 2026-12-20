@@ -8102,6 +8102,42 @@ mod tests {
         });
     }
 
+    /// Regression (TB-08 screens): an organization from another node got the
+    /// instant it arrived as its creation time, in another form than one made
+    /// here (`datetime('now')`), and the list, ordered by it, put the default
+    /// organization last.
+    #[test]
+    fn an_organization_from_another_node_keeps_when_it_was_created() {
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((245, 244));
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            ship_captures(&source.runtime, &receiver.runtime);
+            let created = |db: &DbPool| {
+                let text = crate::services::org::repo::get_organization(db, &org_id)
+                    .expect("read organization")
+                    .expect("organization")
+                    .created_at;
+                chrono::DateTime::parse_from_rfc3339(&text)
+                    .unwrap_or_else(|e| panic!("{text}: {e}"))
+            };
+            let (made, received) = (created(&source.runtime.db), created(&receiver.runtime.db));
+            assert!(
+                (received - made).num_seconds().abs() <= 1,
+                "made {made}, received {received}"
+            );
+        });
+    }
+
     #[test]
     fn pull_redacts_unsubscribed_op_and_advances_chain() {
         // Regression for the per-node chain serving deadlock: one authority chain

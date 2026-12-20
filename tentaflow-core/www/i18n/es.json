@@ -15798,7 +15798,7 @@
       "col_data": "Datos",
       "col_nodes": "Servidores",
       "col_state": "Estado",
-      "default": "Predeterminada",
+      "default_name": "Organización predeterminada",
       "created": "Creada el {date}",
       "default_locked": "La organización predeterminada no se puede eliminar",
       "action_delete": "Eliminar organización",

@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { T, fmtCount, fmtBytes, fmtDate, fmtDayTime } from '/js/modules/tentabus/format.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 
 export const O = (key, params) => T(`orgs.${key}`, params);
 
@@ -28,13 +29,15 @@ export function splitOrganizations(orgs) {
   return { current: orgs.filter((org) => !gone(org)), deleted: orgs.filter(gone) };
 }
 
-/** The line under the name: what sets the default one apart, and when it was added. */
+/** The name an organization is shown by: the default one in the reader's language, whatever it is called in the database. */
+export const nameOf = (org) => orgDisplayName(org.orgId, org.name);
+
+/** The line under the name: when it was added. */
 export function sublineOf(org) {
   // The server stores a UTC time without a zone.
   const text = String(org.createdAt || '');
   const at = Date.parse(/[zZ]$|[+-]\d\d:\d\d$/.test(text) ? text : `${text.replace(' ', 'T')}Z`);
-  const created = Number.isFinite(at) ? O('created', { date: fmtDate(at) }) : '';
-  return [org.isDefault ? O('default') : '', created].filter(Boolean).join(' · ');
+  return Number.isFinite(at) ? O('created', { date: fmtDate(at) }) : '';
 }
 
 /** A number that may be too low: a server could not read everything, or was cut off while deleting. */

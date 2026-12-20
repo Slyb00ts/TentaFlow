@@ -25,6 +25,7 @@ import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { setAttr, setText, patchHtml, setClass } from '/js/lib/dom-patch.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
@@ -236,6 +237,12 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
 // (tor U task 5; mirrors the earlier `me.role === 'admin'` guess it replaces,
 // but erring the opposite direction on failure).
 const NO_CAPABILITIES = { canRead: false, canWrite: false, canAdmin: false, isSiteAdmin: false, orgId: '', orgName: null };
+
+/** The organization the instance answers for, by the name the reader sees; `null` while unknown. */
+function capabilityOrgName() {
+  const { orgId, orgName } = state.capabilities || {};
+  return orgName ? orgDisplayName(orgId, orgName) : null;
+}
 
 // `busCall('busCapabilitiesRequest')` resolves to `{ capabilities: { canRead,
 // canWrite, canAdmin, isSiteAdmin, ... } }` (`BusPayload::CapabilitiesResponse
@@ -1992,7 +1999,7 @@ async function openAccessWindow(name, action, button) {
   const keyCtx = {
     where,
     instanceLabel: state.instanceLabel,
-    orgName: state.capabilities.orgName,
+    orgName: capabilityOrgName(),
     origin: window.location.origin,
     describeError: describeBusError,
     onSaved,
@@ -2236,7 +2243,7 @@ async function openHashKeyWindow(name) {
   if (!canAdmin() || state.view?.name !== name) return;
   const instanceId = requireInstanceId(state.instanceId);
   const still = () => state.instanceId === instanceId && state.view?.name === name;
-  const orgName = state.capabilities?.orgName || null;
+  const orgName = capabilityOrgName();
   const fail = (err) => {
     if (!still()) return;
     state.detailNotice = { section: 'hiding', tone: 'danger', title: T('hiding.key.failed_title'), text: describeBusError(err) };

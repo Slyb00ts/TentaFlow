@@ -15798,7 +15798,7 @@
       "col_data": "Dane",
       "col_nodes": "Serwery",
       "col_state": "Stan",
-      "default": "Domyślna",
+      "default_name": "Organizacja domyślna",
       "created": "Utworzona {date}",
       "default_locked": "Organizacji domyślnej nie można usunąć",
       "action_delete": "Usuń organizację",

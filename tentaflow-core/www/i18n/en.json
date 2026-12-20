@@ -15798,7 +15798,7 @@
       "col_data": "Data",
       "col_nodes": "Servers",
       "col_state": "State",
-      "default": "Default",
+      "default_name": "Default organization",
       "created": "Created {date}",
       "default_locked": "The default organization cannot be deleted",
       "action_delete": "Delete organization",

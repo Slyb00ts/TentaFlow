@@ -38,6 +38,7 @@
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, setAttr, setRowsIfChanged } from '/js/lib/dom-patch.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 import { T, fmtCount, fmtDate, fmtDayTime, contentKind, declaresBinary } from '/js/modules/tentabus/format.js';
 import { schemaKind, schemaFormatLabel } from '/js/modules/tentabus/schemas.js';
 import { showHidden } from '/js/modules/tentabus/hidden-characters.js';
@@ -1034,7 +1035,7 @@ function paintKeyCard(host, view, data, blocked) {
   const card = host.querySelector('[data-role="key-card"]');
   card.hidden = blocked;
   const canAdmin = view.capabilities?.canAdmin === true;
-  const lines = keyNote({ canAdmin, orgName: view.capabilities?.orgName || null, key: data.hashKey ?? null });
+  const lines = keyNote({ canAdmin, orgName: view.capabilities?.orgName ? orgDisplayName(view.capabilities.orgId, view.capabilities.orgName) : null, key: data.hashKey ?? null });
   patchHtml(card.querySelector('[data-role="key-text"]'), lines.map((l) => `<div>${escapeHtml(l)}</div>`).join(''));
   const info = data.hashKey?.info ?? null;
   const button = card.querySelector('[data-role="key-button"]');

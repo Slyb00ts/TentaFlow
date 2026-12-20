@@ -1440,11 +1440,14 @@ fn apply_organization(
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
     match operation.body.action {
+        // Created when the node that made it wrote the operation, in the form
+        // `repo::create_organization` writes: the list is ordered by it.
         ActionType::Insert => tx
             .execute(
                 "INSERT INTO organizations \
                  (org_id, name, slug, contact_email, dpo_contact, retention_policy_json, status, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now')) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, \
+                         strftime('%Y-%m-%dT%H:%M:%SZ', ?8 / 1000, 'unixepoch')) \
                  ON CONFLICT(org_id) DO UPDATE SET \
                  name = excluded.name, slug = excluded.slug, contact_email = excluded.contact_email, \
                  dpo_contact = excluded.dpo_contact, retention_policy_json = excluded.retention_policy_json, \
@@ -1457,6 +1460,7 @@ fn apply_organization(
                     field_optional_string(operation, "dpo_contact")?,
                     field_optional_string(operation, "retention_policy_json")?,
                     organization_status(operation)?.unwrap_or_else(|| "active".to_string()),
+                    operation.body.hlc_timestamp.wall_time_ms,
                 ],
             )
             .map_err(sql_error),
