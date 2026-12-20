@@ -8105,7 +8105,8 @@ mod tests {
     /// Regression (TB-08 screens): an organization from another node got the
     /// instant it arrived as its creation time, in another form than one made
     /// here (`datetime('now')`), and the list, ordered by it, put the default
-    /// organization last.
+    /// organization last. It gets the time its node wrote down; an operation
+    /// recorded without that time gives the time it was written.
     #[test]
     fn an_organization_from_another_node_keeps_when_it_was_created() {
         with_tmp_home(|| {
@@ -8121,19 +8122,32 @@ mod tests {
             )
             .expect("organization")
             .org_id;
+            let recorded_before = HybridLogicalTimestamp {
+                wall_time_ms: 1_765_000_000_000,
+                ..test_hlc()
+            };
+            source
+                .runtime
+                .record_core_capture(org_capture(
+                    "org-recorded-before",
+                    "Przychodnia",
+                    recorded_before,
+                ))
+                .expect("capture");
             ship_captures(&source.runtime, &receiver.runtime);
-            let created = |db: &DbPool| {
-                let text = crate::services::org::repo::get_organization(db, &org_id)
+            let created = |db: &DbPool, org_id: &str| {
+                crate::services::org::repo::get_organization(db, org_id)
                     .expect("read organization")
                     .expect("organization")
-                    .created_at;
-                chrono::DateTime::parse_from_rfc3339(&text)
-                    .unwrap_or_else(|e| panic!("{text}: {e}"))
+                    .created_at
             };
-            let (made, received) = (created(&source.runtime.db), created(&receiver.runtime.db));
-            assert!(
-                (received - made).num_seconds().abs() <= 1,
-                "made {made}, received {received}"
+            assert_eq!(
+                created(&receiver.runtime.db, &org_id),
+                created(&source.runtime.db, &org_id)
+            );
+            assert_eq!(
+                created(&receiver.runtime.db, "org-recorded-before"),
+                "2025-12-06T05:46:40Z"
             );
         });
     }

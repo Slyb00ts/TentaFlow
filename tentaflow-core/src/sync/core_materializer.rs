@@ -1440,14 +1440,16 @@ fn apply_organization(
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
     match operation.body.action {
-        // Created when the node that made it wrote the operation, in the form
-        // `repo::create_organization` writes: the list is ordered by it.
+        // Created when the node that made it says (`created_at`), as it wrote it
+        // down: the list is ordered by it. An operation recorded without it, by
+        // an earlier build, gives the time it was written, in the form
+        // `repo::create_organization` uses.
         ActionType::Insert => tx
             .execute(
                 "INSERT INTO organizations \
                  (org_id, name, slug, contact_email, dpo_contact, retention_policy_json, status, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, \
-                         strftime('%Y-%m-%dT%H:%M:%SZ', ?8 / 1000, 'unixepoch')) \
+                         COALESCE(?8, strftime('%Y-%m-%dT%H:%M:%SZ', ?9 / 1000, 'unixepoch'))) \
                  ON CONFLICT(org_id) DO UPDATE SET \
                  name = excluded.name, slug = excluded.slug, contact_email = excluded.contact_email, \
                  dpo_contact = excluded.dpo_contact, retention_policy_json = excluded.retention_policy_json, \
@@ -1460,6 +1462,7 @@ fn apply_organization(
                     field_optional_string(operation, "dpo_contact")?,
                     field_optional_string(operation, "retention_policy_json")?,
                     organization_status(operation)?.unwrap_or_else(|| "active".to_string()),
+                    field_optional_string(operation, "created_at")?,
                     operation.body.hlc_timestamp.wall_time_ms,
                 ],
             )

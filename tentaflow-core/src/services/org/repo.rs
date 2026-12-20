@@ -172,20 +172,23 @@ pub fn create_organization(
             crate::compliance::repository::ensure_org_defaults(&tx, &org_id).map_err(map_db)?;
             crate::db::repository::capture_seeded_compliance_defaults(&tx, &org_id)
                 .map_err(map_db)?;
+            let mut fields = organization_changed_fields(
+                Some(name),
+                Some(slug),
+                Some(contact_email),
+                Some(dpo_contact),
+                Some(retention_policy_json),
+                Some("active"),
+            );
+            // Every node writes down the time it was made here, not when it arrived.
+            fields.insert("created_at".to_string(), field_string(&created_at));
             record_core_capture_tx(
                 &tx,
                 &org_id,
                 crate::sync::core_registry::CoreSyncResourceKind::Organization,
                 org_id.clone(),
                 crate::sync::runtime::SqlWriteAction::Insert,
-                organization_changed_fields(
-                    Some(name),
-                    Some(slug),
-                    Some(contact_email),
-                    Some(dpo_contact),
-                    Some(retention_policy_json),
-                    Some("active"),
-                ),
+                fields,
                 _created_by_user_id.map(|id| id.to_string()),
             )?;
             tx.commit().map_err(map_db)?;

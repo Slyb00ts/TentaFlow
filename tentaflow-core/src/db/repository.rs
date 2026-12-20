@@ -5420,7 +5420,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::Organization => {
                 let mut stmt = tx.prepare(
                     "SELECT org_id, name, slug, contact_email, dpo_contact, \
-                            retention_policy_json, status FROM organizations",
+                            retention_policy_json, status, created_at FROM organizations",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -5432,10 +5432,11 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                             r.get::<_, Option<String>>(4)?,
                             r.get::<_, Option<String>>(5)?,
                             r.get::<_, String>(6)?,
+                            r.get::<_, String>(7)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                for (org_id, name, slug, email, dpo, retention, status) in rows {
+                for (org_id, name, slug, email, dpo, retention, status, created_at) in rows {
                     let fields = organization_reseed_fields(
                         &name,
                         &slug,
@@ -5443,6 +5444,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         dpo.as_deref(),
                         retention.as_deref(),
                         &status,
+                        &created_at,
                     );
                     record_core_capture_for_org_tx(
                         &tx,
@@ -7679,6 +7681,7 @@ fn organization_reseed_fields(
     dpo_contact: Option<&str>,
     retention_policy_json: Option<&str>,
     status: &str,
+    created_at: &str,
 ) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
     let mut fields = BTreeMap::new();
     fields.insert("name".to_string(), field_string(name));
@@ -7696,6 +7699,7 @@ fn organization_reseed_fields(
         field_optional_string(retention_policy_json),
     );
     fields.insert("status".to_string(), field_string(status));
+    fields.insert("created_at".to_string(), field_string(created_at));
     fields
 }
 
