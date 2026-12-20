@@ -71,9 +71,9 @@ na dołączającym węźle, jeżeli ich wersja jest tam starsza od usunięcia. U
 replikowane usunięcie. Zostają dwa przypadki. Wiersz zmieniony na dołączającym później niż usunięcie zostaje
 z własną wersją. Przepływ z historią uruchomień zostaje, bo trzyma go klucz obcy, i to ze starszą wersją, więc
 nie wygrywa u nikogo, kto zna usunięcie. Trzeci węzeł, który bierze migawkę tylko od tego węzła, dostaje go
-jednak jako żywy. Konto, organizacja i rola usunięte u dawcy nie wracają do sieci, ale na dołączającym węźle
-zostają: migawka ich nie kasuje (konto mogło przejść w inne o tym samym e-mailu, usunięcie organizacji jest
-stanem, roli nic nie usuwa).
+jednak jako żywy. Organizacja i rola usunięte u dawcy zostają na dołączającym węźle, ale nie wracają do sieci:
+usunięcie organizacji jest stanem, roli nic nie usuwa. Konto usunięte u dawcy do sieci wraca: punkt 23. Dzieci
+wiersza zachowanego jako nowszy: punkt 24. Wiersz trzymany kluczem obcym bez własnej wersji: punkt 25.
 Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`),
 `sync/core_materializer.rs` (`delete_replicated_row`).
 
@@ -200,3 +200,48 @@ lokalny z jego wersją (jak wiersze zatrzymane w `remove_what_the_donor_deleted`
 edycję. Albo przy uzgadnianiu epok najpierw wymienić niewysłane operacje, a migawkę brać dopiero potem.
 Miejsce: `sync/core_baseline.rs` (`upsert_donor_rows`, `take_over_row_versions`), `sync/runtime.rs`
 (różnica epok przy przyjmowaniu operacji, `adopt_donor_baseline_epoch`).
+
+## Przyłączenie węzła po poprawce N3 (przegląd 20.12.2026)
+
+Przegląd: `PRZEGLAD-S3-N3-SYNC.md` w katalogu planu lakehouse, kod z `e06018206`.
+
+**23. Konto usunięte u dawcy trafia żywe na trzeci węzeł.**
+Kiedy: A i B mają konto U z członkostwem, C go nie ma, B jest odłączony. A usuwa U (`delete_user_account`
+zapisuje wersję usunięcia), zmienia środowisko i wraca. B bierze migawkę A: U w niej nie ma, jest wersja jego
+usunięcia. Import kont nie usuwa, `end_what_the_donor_removed` pomija U, bo dawca go nie ma, pętla kont
+lokalnych dopisuje U do organizacji dawcy (`attach_local_user_to_donor_org`), a `take_over_row_versions` daje
+mu wersję usunięcia. C przyłącza się do B i dostaje U z `password_hash`, `is_active` i członkostwem, z wersją
+równą usunięciu.
+Skutek: usunięte konto loguje się na B i C. Ani powtórzone usunięcie, ani kolejna migawka z A tego nie cofną,
+bo wersje są równe. Na `main` przed scaleniem S3 to samo konto wracało nawet do A.
+Propozycja: po scalaniu po e-mailu usunąć albo wyłączyć konto, którego wersja u dawcy nie ma wiersza i jest
+nowsza od lokalnej, razem z jego członkostwami, kluczami, przypisaniami i udostępnieniami, i nie dopisywać go
+do organizacji dawcy. Konto zmienione tu później zostaje z własną wersją.
+Miejsce: `sync/core_baseline.rs` (pętla kont lokalnych, `attach_local_user_to_donor_org`,
+`remove_what_the_donor_deleted`, `take_over_row_versions`), `db/repository.rs` (`delete_user_account`).
+
+**24. Wiersz zachowany jako nowszy wraca do dawcy bez dzieci, które dawca skasował kaskadowo.**
+Kiedy: A i B mają przepływ F z powiązaniem K oraz grupę G z członkiem M, B jest odłączony. A usuwa F i G.
+Zapisuje usunięcie tylko rodzica, a K, historia F i (G, M) znikają kaskadowo, choć ich wersje zostają u A.
+B w tym czasie zmienia F i G. Po zmianie środowiska B bierze migawkę A. F i G zostają z wersją B, K i (G, M)
+dostają wersje A. Odbudowa B oddaje A wiersze F i G, a K i (G, M) podaje z wersją równą albo niższą, więc A
+je odrzuca.
+Skutek: A ma F bez K i G bez M, B i węzły biorące migawkę od B mają K i M. Alias modelu kieruje różnie na
+różnych węzłach, a M ma prawa grupy tylko na części węzłów. Rozjazd się nie zbiega. Jeżeli A zmienił K przed
+usunięciem F, B kasuje K, choć F zostaje.
+Propozycja: dzieci wiersza zachowanego jako nowszy, usunięte u dawcy tylko kaskadowo, zostawić i podać z
+wersją podniesioną ponad wersję dawcy. Albo zapisywać w `delete_flow` i `delete_group` także usunięcie dzieci.
+Test `a_row_changed_after_the_donor_deleted_it_outlives_the_baseline` ma porównywać u dawcy wszystkie wiersze
+i historię, a nie tylko `rows[..3]`.
+Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`),
+`db/repository.rs` (`delete_flow`, `delete_group`, `reseed_at_stored_versions`).
+
+**25. Wiersz trzymany kluczem obcym bez własnej wersji dostaje wersję usunięcia.**
+Kiedy: na B jest przepływ bez wpisu w `core_resource_versions` (na przykład z seeda, przed pierwszą
+odbudową) z historią uruchomień albo grupa wskazana jako domyślna grupa SSO. A go usunął. Przy imporcie klucz
+obcy zatrzymuje usunięcie, wiersz nie trafia do zachowanych, a `take_over_row_versions` zapisuje mu wersję
+usunięcia.
+Skutek: wiersz żyje z wersją usunięcia, jak w N3. Węzeł biorący migawkę od B dostaje go żywego, a później
+ani migawka z A, ani powtórzone usunięcie go nie usuną.
+Propozycja: zostawionemu wierszowi bez własnej wersji zapisać wersję tuż poniżej usunięcia.
+Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`).
