@@ -510,6 +510,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             CoreSyncResourceKind::NodeUserAssignment => {
                 db::bump_every_sync_permission_epoch_with_conn(&tx)
             }
+            CoreSyncResourceKind::SyncPolicy => match (
+                optional_present_string(operation, "org_id")?,
+                optional_present_string(operation, "addon_id")?,
+            ) {
+                (Some(org_id), Some(addon_id)) => {
+                    db::bump_sync_policy_epochs_with_conn(&tx, &org_id, &addon_id)
+                }
+                // An update or a removal names only the policy, which may be
+                // anyone's.
+                _ => db::bump_every_sync_permission_epoch_with_conn(&tx),
+            },
             CoreSyncResourceKind::UserAccount
                 if account_rights(&tx, &operation.body.resource_id)? != rights_before =>
             {

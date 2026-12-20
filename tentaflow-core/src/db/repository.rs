@@ -1003,16 +1003,19 @@ pub(crate) fn bump_every_sync_permission_epoch_with_conn(
 /// Set once `bump_permission_epochs_once_for_core_policy_fallback` has run here.
 const CORE_POLICY_FALLBACK_EPOCHS_KEY: &str = "sync.core_policy_fallback_epochs_bumped";
 
-/// Once per node, at start: moves the permission epoch of every organization.
+/// Once per node, at start: moves the permission epoch of every organization
+/// but the default one.
 ///
 /// Before an organization without core sync policies of its own fell back to
 /// those of the default organization (`get_effective_sync_policy_with_conn`),
 /// its core operations had no target. A peer that pulled the chain holds them
 /// as redacted placeholders, and nothing sends them again: the authority-side
-/// backfill looks only at organizations whose epoch moved. Moving every epoch
-/// once makes it check every operation against today's targets and send it in
-/// full, and the receiver upgrades its placeholder. The marker keeps the next
-/// start from doing it again. Answers whether the epochs moved.
+/// backfill looks only at organizations whose epoch moved. Moving their epochs
+/// once makes it check those operations against today's targets and send them
+/// in full, and the receiver upgrades its placeholder. The default organization
+/// had its policies all along, so its epoch stays: moving it would send its
+/// whole history to every peer again. The marker keeps the next start from
+/// doing it again. Answers whether the epochs moved.
 pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Result<bool> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -1024,7 +1027,17 @@ pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Re
     if done {
         return Ok(false);
     }
-    bump_every_sync_permission_epoch_with_conn(&tx)?;
+    let org_ids: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT org_id FROM organizations WHERE org_id <> ?1")?;
+        let ids = stmt.query_map(
+            rusqlite::params![crate::services::org::DEFAULT_ORG_ID],
+            |row| row.get(0),
+        )?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    for org_id in &org_ids {
+        bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    }
     tx.execute(
         "INSERT INTO settings (key, value) VALUES (?1, '1')",
         rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
@@ -16195,9 +16208,29 @@ pub fn upsert_sync_policy(
         fields,
         None,
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    bump_sync_policy_epochs_with_conn(&tx, org_id, addon_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// What a changed sync policy, local or applied from a peer, moves. A core
+/// policy of the default organization is also the policy of every organization
+/// without core policies of its own (`get_effective_sync_policy_with_conn`), so
+/// it moves every epoch: their cached targets go, and a wider policy sends
+/// their operations to the nodes it now lets in. Any other policy moves the
+/// epoch of its own organization.
+pub(crate) fn bump_sync_policy_epochs_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+) -> Result<()> {
+    if org_id == crate::services::org::DEFAULT_ORG_ID
+        && addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+    {
+        bump_every_sync_permission_epoch_with_conn(conn)
+    } else {
+        bump_sync_permission_epoch_with_conn(conn, org_id).map(|_| ())
+    }
 }
 
 /// Pobiera najbardziej szczegolna aktywna polityke dla zasobu.
