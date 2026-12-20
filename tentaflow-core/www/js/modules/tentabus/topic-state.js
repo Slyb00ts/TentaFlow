@@ -3,16 +3,19 @@
 // Read only. Four tiles from the live stats snapshot and the topic's own
 // partitions (the time of the oldest message kept), the alerts of this topic
 // with a button to the place where each is dealt with - the same rules as
-// the overview's alerts, so a topic flagged here is the one Przegląd names -
-// and the consumers reading it, each leading to its page. Everything here is
+// the overview's alerts (missing copies and replication that does not run
+// too), so a topic flagged here is the one Przegląd names - and the
+// consumers reading it, each leading to its page. Everything here is
 // painted in place on every poll: the skeleton never changes for a given set
 // of alerts and consumers.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { patchHtml, patchKeyedList, paintStatCards, setAttr, setText } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes, fmtDate, fmtSince, fmtLagSeconds, consumerLabel, isKeyGroup } from '/js/modules/tentabus/format.js';
-import { computeAlerts, isLagging } from '/js/modules/tentabus/alerts.js';
+import { computeAlerts, isLagging, shortOfCopies } from '/js/modules/tentabus/alerts.js';
 import { userRate } from '/js/modules/tentabus/model.js';
+import { nodeNamer } from '/js/modules/tentabus/node-label.js';
+import { fillPlan } from '/js/modules/tentabus/partitions.js';
 import { replicaNoteHtml } from '/js/modules/tentabus/replica-note.js';
 import { storageFacts } from '/js/modules/tentabus/topic-settings.js';
 import '/js/components/tf-stat-card.js';
@@ -62,18 +65,36 @@ export function topicConsumers(groups) {
 }
 
 /**
- * The alerts of one topic: its consumers that fall behind or wait paused,
+ * The alerts of one topic: replication that does not run on this node, the
+ * copies its partitions lack, its consumers that fall behind or wait paused,
  * its unprocessed messages of the last hour, and replicas of its partitions
- * behind their leader.
+ * behind their leader. The copies alert says where the copies are now and
+ * where the missing ones would go (`fillPlan`, the plan of "Uzupełnij
+ * kopie"), so this page, Przegląd and the window tell one story.
  */
-export function topicAlerts({ topic, stats, replicaLags, lagSeries, nowMs }) {
+export function topicAlerts({ topic, stats, replicaLags, lagSeries, replicaTopics, replication, nodes, nowMs }) {
+  const own = (replicaTopics || []).filter((r) => r.topic === topic);
+  const short = shortOfCopies(own)[0]?.partitions || [];
   return computeAlerts({
     groups: (stats?.groups || []).filter((g) => g.topic === topic),
     topics: (stats?.topics || []).filter((t) => t.topic === topic),
     replicaLags: (replicaLags || []).filter((r) => r.topic === topic),
     lagSeries: lagSeries || new Map(),
+    replicaTopics: own,
+    replication: replication || null,
     nowMs,
-  });
+  }).map((a) => (a.kind === 'short-of-copies' ? { ...a, ...copiesPlace(short, nodes) } : a));
+}
+
+/** Where the copies of the short partitions are now, and the nodes "Uzupełnij kopie" would add them on. */
+function copiesPlace(short, nodes) {
+  const name = nodeNamer(nodes);
+  const plan = fillPlan(short, nodes);
+  const names = (ids) => [...new Set(ids)].map(name).sort((a, b) => a.localeCompare(b));
+  return {
+    holders: names(short.flatMap((p) => p.replicas)),
+    targets: names(plan.flatMap((e) => e.added)),
+  };
 }
 
 function tiles(host, k) {
@@ -139,6 +160,10 @@ function alertSkeleton(a, canAdmin) {
   } else if (a.kind === 'dlq') {
     go = 'data-go="dlq"';
     action = T(canAdmin ? 'detail.state.act_dlq_admin' : 'detail.state.act_dlq');
+  } else if (a.kind === 'short-of-copies' && canAdmin) {
+    // The same window the partitions section and Przegląd lead to.
+    go = 'data-go="fill-copies"';
+    action = T('partitions.fill_button');
   } else {
     go = 'data-go="section" data-section="partitions"';
     action = T('detail.state.act_partitions');
@@ -153,9 +178,25 @@ function alertSkeleton(a, canAdmin) {
     </div>`;
 }
 
-function alertTexts(a, nowMs) {
+function alertTexts(a, nowMs, canAdmin) {
   const waiting = (n) => T('alerts.waiting', { count: fmtCount(n), n });
   switch (a.kind) {
+    case 'replication-down':
+      return {
+        title: T(a.state === 'mesh_failed' ? 'alerts.replication_mesh_title' : 'alerts.replication_init_title'),
+        m1: T('alerts.replication_meta', { count: fmtCount(a.attempts), n: a.attempts }),
+        m2: a.sinceMs ? T('alerts.replication_since', { duration: fmtSince(a.sinceMs, nowMs) }) : '',
+      };
+    case 'short-of-copies':
+      return {
+        title: T('partitions.short_title'),
+        m1: T(a.holders.length ? 'detail.state.short_where' : 'detail.state.short_none', {
+          count: fmtCount(a.partitions), n: a.partitions, copies: fmtCount(a.copies), configured: fmtCount(a.configured), nodes: a.holders.join(', '),
+        }),
+        m2: !canAdmin ? T('detail.state.short_reader')
+          : a.targets.length ? T('detail.state.short_fill', { nodes: a.targets.join(', ') })
+            : T('detail.state.short_nowhere'),
+      };
     case 'lagging':
       return {
         title: T('alerts.lagging_title', { group: a.label }),
@@ -195,7 +236,7 @@ function consumerSkeleton(c) {
 
 /** Builds the section once and paints its numbers; call again on every poll. */
 export function paintStateSection(host, view) {
-  const { topic, stats, partitions, replicaLags, lagSeries, access, nowMs } = view;
+  const { topic, stats, partitions, replicaLags, lagSeries, replicaTopics, replication, nodes, access, nowMs } = view;
   if (host.__tbState !== 'built') {
     host.__tbState = 'built';
     patchHtml(host, `
@@ -221,7 +262,7 @@ export function paintStateSection(host, view) {
   const topicStats = (stats?.topics || []).find((t) => t.topic === name) || null;
   tiles(host.querySelector('[data-role="kpi"]'), stateKpis({ topicStats, stats, partitions, groups, nowMs }));
 
-  const alerts = topicAlerts({ topic: name, stats, replicaLags, lagSeries, nowMs });
+  const alerts = topicAlerts({ topic: name, stats, replicaLags, lagSeries, replicaTopics, replication, nodes, nowMs });
   // A pattern the registry would refuse today makes every write fail, whatever the traffic says.
   if (view.schemaProblem) {
     const p = view.schemaProblem;
@@ -233,7 +274,7 @@ export function paintStateSection(host, view) {
   alerts.forEach((a, i) => {
     const el = alertsHost.children[i];
     if (!el) return;
-    const t = alertTexts(a, nowMs);
+    const t = alertTexts(a, nowMs, canAdmin);
     setText(el.querySelector('[data-role="title"]'), t.title);
     setText(el.querySelector('[data-role="m1"]'), t.m1 || '');
     setText(el.querySelector('[data-role="m2"]'), t.m2 || '');

@@ -29,7 +29,7 @@ import { orgDisplayName } from '/js/lib/org-name.js';
 import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
-import { shellCounts, instanceNodes, userTopics, userRate, busHealth } from '/js/modules/tentabus/model.js';
+import { shellCounts, instanceNodes, userTopics, userRate, busHealth, busStatus } from '/js/modules/tentabus/model.js';
 import { laggingReplicas, isLagging, lagSeriesKey, shortOfCopies } from '/js/modules/tentabus/alerts.js';
 import { drawOverview, pushOverviewSample, CHART_WINDOW_SECS } from '/js/modules/tentabus/overview.js';
 import { createStatsStream, STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
@@ -802,11 +802,12 @@ function syncLocation() {
   }));
 }
 
-// The chip of a bus that answers: a node that does not, or a copy still catching up, is a warning, not a plain "Działa".
+// The chip of a bus that answers (`busStatus`): replication that does not run, a node that does not answer,
+// missing copies or a copy still catching up is never a plain "Działa".
 function statsStatus(health) {
-  if (health.down > 0) return { tone: 'warn', label: T('shell.status_degraded', { count: fmtCount(health.down), n: health.down }) };
-  if (health.catchingUp) return { tone: 'warn', label: T('shell.status_catching_up') };
-  return { tone: 'ok', label: T('shell.status_ok') };
+  const { replication, replicaTopics } = state.shell;
+  const { tone, key, count } = busStatus({ health, replication, replicaTopics });
+  return { tone, label: T(`shell.status_${key}`, count == null ? {} : { count: fmtCount(count), n: count }) };
 }
 
 // Header card, tab counters and the stale state - everything a poll moves in
@@ -1829,6 +1830,7 @@ const detailContext = {
       capabilities: state.capabilities,
       nodes: sh.nodes || [],
       replicaTopics: sh.replicaTopics,
+      replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
       notice: state.detailNotice,
