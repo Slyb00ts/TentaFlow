@@ -13653,11 +13653,13 @@ mod tests {
         repository::reseed_core_state_from_current_rows(to.0).unwrap();
     }
 
-    /// One row of each kind a baseline deletes by, and the history of the flow.
+    /// One row of each kind a baseline deletes by, the history of the flow and
+    /// the member of the group.
     struct DeletedByBaseline {
         flow: String,
         binding: String,
         group: String,
+        member: String,
     }
 
     impl DeletedByBaseline {
@@ -13672,8 +13674,11 @@ mod tests {
             let rows = Self {
                 binding: db::create_flow_model_binding(node, &flow, "model-x", 1).unwrap(),
                 group: db::create_group(node, "group", "first").unwrap(),
+                member: db::create_user_account(node, "member", "hash", "Member", "m@x.io")
+                    .unwrap(),
                 flow,
             };
+            db::add_user_to_group(node, &rows.group, &rows.member).unwrap();
             Self::write_acl(node, "own");
             rows
         }
@@ -13704,8 +13709,9 @@ mod tests {
 
         /// What `node` has of each row, `None` for one it does not have: the
         /// description of the flow, of the group, the scope of the access entry,
-        /// the binding, and how many versions of the flow there are.
-        fn on(&self, node: &crate::db::DbPool) -> ([Option<String>; 4], i64) {
+        /// the binding, the member of the group, and how many versions of the
+        /// flow there are.
+        fn on(&self, node: &crate::db::DbPool) -> ([Option<String>; 5], i64) {
             let conn = node.read().unwrap();
             let [org, addon, kind, id] = Self::ACL;
             let one = |sql: &str, key: &[&str]| -> Option<String> {
@@ -13727,6 +13733,12 @@ mod tests {
                     "SELECT model_pattern FROM flow_model_bindings WHERE id = ?1",
                     &[&self.binding],
                 ),
+                one(
+                    "SELECT u.username FROM group_members m \
+                     JOIN user_accounts u ON u.id = m.user_id \
+                     WHERE m.group_id = ?1 AND m.user_id = ?2",
+                    &[&self.group, &self.member],
+                ),
             ];
             let history = "SELECT COUNT(*) FROM flow_versions WHERE flow_id = ?1";
             (
@@ -13735,10 +13747,10 @@ mod tests {
             )
         }
 
-        fn rows(of: [&str; 4], history: i64) -> ([Option<String>; 4], i64) {
+        fn rows(of: [&str; 5], history: i64) -> ([Option<String>; 5], i64) {
             (of.map(|row| Some(row.to_string())), history)
         }
-        const NONE: ([Option<String>; 4], i64) = ([None, None, None, None], 0);
+        const NONE: ([Option<String>; 5], i64) = ([None, None, None, None, None], 0);
     }
 
     /// Review S3-8-1-3 N3: what the donor deleted goes with its baseline from
@@ -13752,7 +13764,7 @@ mod tests {
         let shared = DeletedByBaseline::create(&a);
         let old = sent_by(&a, "node-a");
         deliver(old.clone(), &b);
-        let all = DeletedByBaseline::rows(["second", "first", "own", "model-x"], 1);
+        let all = DeletedByBaseline::rows(["second", "first", "own", "model-x", "member"], 1);
         assert_eq!(shared.on(&b), all);
 
         shared.delete(&a);
@@ -13779,7 +13791,9 @@ mod tests {
     /// Review S3-8-1-3 N3: the last change wins against a deletion that comes
     /// with a baseline like against one that comes alone. A row changed after
     /// the donor deleted it stays as it is, with the version of its change, and
-    /// the donor takes it back.
+    /// the donor takes it back. Review of N3, U2: with what went only with it
+    /// there, the binding and the history of the flow and the member of the
+    /// group.
     #[test]
     fn a_row_changed_after_the_donor_deleted_it_outlives_the_baseline() {
         let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
@@ -13791,15 +13805,50 @@ mod tests {
         sent_by(&a, "node-a");
 
         adopt((&a, "node-a"), (&b, "node-b"), 3);
-        let changed = DeletedByBaseline::rows(["changed", "changed", "all", "model-x"], 2);
+        let changed = ["changed", "changed", "all", "model-x", "member"];
+        let changed = DeletedByBaseline::rows(changed, 2);
         assert_eq!(shared.on(&b), changed);
         deliver(sent_by(&b, "node-b"), &a);
-        let (rows, _) = shared.on(&a);
         assert_eq!(
-            rows[..3],
-            changed.0[..3],
+            shared.on(&a),
+            changed,
             "the change lost to an older deletion"
         );
+    }
+
+    /// Review of N3, U2: the donor changed the binding and took the member out
+    /// of the group before it deleted both parents, and this node heard of
+    /// neither. What it holds of them is older than what the donor wrote last,
+    /// which may have been their removal, so they go here too. The parents
+    /// changed here come back to the donor without them, and both nodes agree.
+    #[test]
+    fn what_the_donor_wrote_later_about_a_child_goes_with_the_outliving_parent() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        repository::update_flow_model_binding(&a, &shared.binding, &shared.flow, "model-x", 2)
+            .unwrap();
+        repository::remove_user_from_group(&a, &shared.group, &shared.member).unwrap();
+        shared.delete(&a);
+        shared.change(&b);
+        sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let changed = |row: &str| Some(row.to_string());
+        let want = (
+            [
+                changed("changed"),
+                changed("changed"),
+                changed("all"),
+                None,
+                None,
+            ],
+            2,
+        );
+        assert_eq!(shared.on(&b), want);
+        deliver(sent_by(&b, "node-b"), &a);
+        assert_eq!(shared.on(&a), want, "the nodes do not agree");
     }
 
     /// A flow that ran on this node has run history, which holds on to its row.
@@ -13819,7 +13868,13 @@ mod tests {
 
         adopt((&a, "node-a"), (&b, "node-b"), 3);
         let (rows, history) = shared.on(&b);
-        let want = [Some("second".into()), None, None, Some("model-x".into())];
+        let want = [
+            Some("second".into()),
+            None,
+            None,
+            Some("model-x".into()),
+            None,
+        ];
         assert_eq!((rows, history), (want, 1));
         deliver(sent_by(&b, "node-b"), &a);
         assert_eq!(
@@ -13836,6 +13891,161 @@ mod tests {
             shared.on(&b),
             DeletedByBaseline::NONE,
             "the deletion was refused"
+        );
+    }
+
+    /// Review of N3, U3: a row that a seed wrote has no version, and one that
+    /// another holds on to stays although the donor deleted it. It stays just
+    /// below the deletion, not at it, so the deletion takes it once nothing
+    /// holds on to it: a flow with run history and a group an SSO provider
+    /// puts new accounts in.
+    #[test]
+    fn a_held_row_without_a_version_of_its_own_stays_below_its_deletion() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        deliver(sent_by(&a, "node-a"), &b);
+        let held = [
+            ("core.flow", &shared.flow),
+            ("core.user_group", &shared.group),
+        ];
+        {
+            let conn = b.write().unwrap();
+            for (kind, id) in held {
+                let unversioned =
+                    "DELETE FROM core_resource_versions WHERE resource_type = ?1 AND resource_id = ?2";
+                conn.execute(unversioned, [kind, id.as_str()]).unwrap();
+            }
+            let run = "INSERT INTO flow_executions (flow_id, status) VALUES (?1, 'success')";
+            conn.execute(run, [&shared.flow]).unwrap();
+            let sso = "INSERT INTO sso_providers (name, provider_type, client_id, \
+                       client_secret_encrypted, discovery_url, default_group_id) \
+                       VALUES ('sso', 'oidc', 'client', 'secret', 'https://sso.invalid', ?1)";
+            conn.execute(sso, [&shared.group]).unwrap();
+        }
+        shared.delete(&a);
+        let deletions = sent_by(&a, "node-a");
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let (rows, _) = shared.on(&b);
+        let kept = [Some("second".to_string()), Some("first".to_string())];
+        assert_eq!(rows[..2], kept);
+        let version = |node: &crate::db::DbPool, kind: &str, id: &str| {
+            let conn = node.read().unwrap();
+            stored_resource_version(&conn, kind, id).unwrap().unwrap()
+        };
+        for (kind, id) in held {
+            let (here, deleted) = (version(&b, kind, id), version(&a, kind, id));
+            assert!(
+                here < deleted,
+                "{kind} stays at {here:?}, deleted at {deleted:?}"
+            );
+        }
+        {
+            let conn = b.write().unwrap();
+            conn.execute("DELETE FROM flow_executions", []).unwrap();
+            conn.execute("DELETE FROM sso_providers", []).unwrap();
+        }
+        deliver(deletions, &b);
+        assert_eq!(
+            shared.on(&b),
+            DeletedByBaseline::NONE,
+            "the deletion was refused"
+        );
+    }
+
+    /// The account the tests of a deleted account work with, with its
+    /// membership of the default organization.
+    fn leaver(node: &crate::db::DbPool, password_hash: &str) -> String {
+        let account = repository::NewUserAccount {
+            username: "leaver",
+            password_hash,
+            display_name: "Leaver",
+            email: "leaver@x.io",
+            role: "user",
+        };
+        repository::create_user_account_with_rights(node, &account, &[]).unwrap()
+    }
+
+    /// Whether `node` has the account `id`, and how many memberships it has.
+    fn account_on(node: &crate::db::DbPool, id: &str) -> (bool, i64) {
+        let conn = node.read().unwrap();
+        let account = "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE id = ?1)";
+        let memberships = "SELECT COUNT(*) FROM org_memberships WHERE user_id = ?1";
+        (
+            conn.query_row(account, [id], |r| r.get(0)).unwrap(),
+            conn.query_row(memberships, [id], |r| r.get(0)).unwrap(),
+        )
+    }
+
+    /// Review of N3, U1: an account the donor deleted goes with the baseline
+    /// from the node that still had it, and with it its membership. The next
+    /// baseline that node gives does not bring the account to a third node, so
+    /// it cannot sign in there.
+    #[test]
+    fn an_account_the_donor_deleted_does_not_travel_on_with_the_next_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b, c) = (new_node(), new_node(), new_node());
+        let password = crate::crypto::hash_password("secret").unwrap();
+        let id = leaver(&a, &password);
+        deliver(sent_by(&a, "node-a"), &b);
+        // An account that came with an operation has no password here. One
+        // that came with a baseline has it, and so does this one now.
+        repository::update_user_account_password(&b, &id, &password).unwrap();
+        let signs_in = |node: &crate::db::DbPool| {
+            let signed = repository::verify_user_account_password(node, "leaver", "secret");
+            signed.unwrap().is_some()
+        };
+        assert!(signs_in(&b));
+        assert_eq!(account_on(&b, &id), (true, 1));
+
+        repository::delete_user_account(&a, &id, None).unwrap();
+        sent_by(&a, "node-a");
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        assert_eq!(account_on(&b, &id), (false, 0), "kept by the second node");
+        adopt((&b, "node-b"), (&c, "node-c"), 4);
+        assert_eq!(account_on(&c, &id), (false, 0), "brought to the third node");
+        assert!(!signs_in(&c), "it signs in on the third node");
+    }
+
+    /// Review of N3, U1: an account changed after the donor deleted it stays
+    /// with the version of its change, like a row of the kinds a baseline
+    /// deletes by, and joins the donor's organization like the other accounts
+    /// of this node. The donor takes both back.
+    #[test]
+    fn an_account_changed_after_the_donor_deleted_it_outlives_the_baseline() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let id = leaver(&a, "hash");
+        deliver(sent_by(&a, "node-a"), &b);
+        repository::delete_user_account(&a, &id, None).unwrap();
+        sent_by(&a, "node-a");
+        repository::update_user_account(&b, &id, "Changed", "leaver@x.io", true).unwrap();
+        let version = |node: &crate::db::DbPool| {
+            let conn = node.read().unwrap();
+            stored_resource_version(&conn, "core.user_account", &id).unwrap()
+        };
+        let changed = version(&b);
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        let name = |node: &crate::db::DbPool| -> Option<String> {
+            let conn = node.read().unwrap();
+            let sql = "SELECT display_name FROM user_accounts WHERE id = ?1";
+            conn.query_row(sql, [&id], |r| r.get(0)).optional().unwrap()
+        };
+        assert_eq!(name(&b).as_deref(), Some("Changed"));
+        assert_eq!(account_on(&b, &id), (true, 1));
+        assert_eq!(version(&b), changed, "the account lost its own version");
+        deliver(sent_by(&b, "node-b"), &a);
+        assert_eq!(
+            name(&a).as_deref(),
+            Some("Changed"),
+            "the change lost to an older deletion"
+        );
+        assert_eq!(
+            account_on(&a, &id),
+            (true, 1),
+            "the membership stayed behind"
         );
     }
 
