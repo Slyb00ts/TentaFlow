@@ -39,11 +39,13 @@ fn opt_text(value: Option<&str>) -> FieldValue {
 }
 
 /// Ledger scope of every capture here. This is the PARTITION org, not the
-/// account's own organisation: `ensure_default_core_sync_policies` seeds its
-/// policies under the default org, and a capture minted under any other org
-/// would find no policy, resolve to zero targets and never leave the outbox.
-/// The row's real `org_id` travels in the fields, and that is what the receiver
-/// writes. Same decision as Code Studio and Flow Builder.
+/// account's own organisation: the default organization's core policies and
+/// access rows decide which nodes receive it, the same nodes for every
+/// organization. Under the account's own organization its policies and access
+/// rows would decide instead (one with a `local_only` policy keeps everything
+/// at home), so moving the scope would change who gets these rows. The row's
+/// real `org_id` travels in the fields, and that is what the receiver writes.
+/// Same decision as Code Studio and Flow Builder.
 const CAPTURE_ORG_ID: &str = crate::services::org::DEFAULT_ORG_ID;
 
 struct AccountCaptureRow {
