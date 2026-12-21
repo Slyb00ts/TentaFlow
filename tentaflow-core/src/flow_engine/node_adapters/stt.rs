@@ -144,6 +144,8 @@ impl NodeAdapter for SttNodeAdapter {
         let req = SttRequest {
             model,
             audio: blob_ref.clone(),
+            nemotron_transcript: envelope.meta.get("nemotron_transcript")
+                .and_then(|value| value.as_str()).map(str::to_owned),
             language: language.clone(),
             prompt,
             temperature,

@@ -786,10 +786,20 @@ pub struct AddonCallProvenance {
     pub call: ui_session::CallId,
     /// Background calls can publish windows too, without a UI lane ticket.
     background_store: std::sync::OnceLock<u64>,
+    meeting_grant: Option<std::sync::Arc<MeetingGrant>>,
     /// The code generation of the module the worker runs. It stays with the
     /// worker across callers and background work, so a shell sent from a job
     /// or `render_to` is checked against the code that produced it.
     pub code_generation: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MeetingGrant {
+    addon: String,
+    org: String,
+    owner: String,
+    note: String,
+    readers: std::collections::BTreeSet<String>,
 }
 
 impl AddonCallProvenance {
@@ -811,6 +821,7 @@ impl AddonCallProvenance {
             started_at: ui_session::CompletionMark::now(),
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
+            meeting_grant: None,
             code_generation: 0,
         }
     }
@@ -827,6 +838,7 @@ impl AddonCallProvenance {
             started_at: ui_session::CompletionMark::now(),
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
+            meeting_grant: None,
             code_generation: 0,
         }
     }
@@ -861,6 +873,7 @@ impl AddonCallProvenance {
             started_at: ui_session::CompletionMark::now(),
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
+            meeting_grant: None,
             code_generation: 0,
         }
     }
@@ -880,6 +893,7 @@ impl AddonCallProvenance {
             started_at: ui_session::CompletionMark::now(),
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
+            meeting_grant: None,
             code_generation: 0,
         }
     }
@@ -1749,6 +1763,7 @@ fn pick_aliases_to_activate<'a>(
 /// principala (CR-006: `user_id=None` + `is_system_call=true`).
 #[derive(Clone, Copy)]
 enum CallIdentity<'a> {
+    MeetingOwner(&'a str),
     User(&'a str),
     System,
 }
@@ -5720,6 +5735,39 @@ impl AddonManager {
         status
     }
 
+    /// Only the meeting publisher may request a note with a host-selected id and ACL.
+    pub(crate) fn publish_minutes(
+        &self,
+        addon_id: &str,
+        user_id: &str,
+        org_id: &str,
+        params: &serde_json::Value,
+    ) -> Result<()> {
+        let mut provenance = AddonCallProvenance::addon();
+        provenance.meeting_grant = Some(std::sync::Arc::new(MeetingGrant {
+            addon: addon_id.into(),
+            org: org_id.into(),
+            owner: user_id.into(),
+            note: serde_json::from_value(params["note_id"].clone())?,
+            readers: serde_json::from_value(params["readers"].clone())?,
+        }));
+        let reply = self.call_tool_inner(
+            addon_id,
+            "meeting.publish_minutes",
+            tool_params_from_json(params)?,
+            CallIdentity::MeetingOwner(user_id),
+            false,
+            provenance,
+            None,
+            org_id,
+            CallLimit::deadline(std::time::Duration::from_secs(60)),
+        )?;
+        let result = tool_result_to_json(&reply)?;
+        anyhow::ensure!(result["ok"] == true && result["note_id"] == params["note_id"],
+            "Notes did not confirm meeting publication");
+        Ok(())
+    }
+
     /// Calls an addon tool (LLM tool calling) for `user_id` in `org_id`, the
     /// organization whose data the call acts on; only a worker of that
     /// organization serves it. The worker is taken from the pool under a short
@@ -5924,17 +5972,19 @@ impl AddonManager {
         org_id: &str,
         limit: CallLimit,
     ) -> Result<tentaflow_sdk_spec::Value> {
+        let meeting = matches!(identity, CallIdentity::MeetingOwner(_));
+        anyhow::ensure!(meeting == (tool_name == "meeting.publish_minutes"), "Reserved meeting action");
         // System calls carry no principal; user calls carry their user_id.
         let acquire_user = match identity {
             CallIdentity::System => None,
-            CallIdentity::User(uid) => Some(uid.to_string()),
+            CallIdentity::User(uid) | CallIdentity::MeetingOwner(uid) => Some(uid.to_string()),
         };
         let system = matches!(identity, CallIdentity::System);
         // For audit + request JSON, system calls are tagged "system" (clearly a
         // system-originated call, not a real principal); user calls carry the uid.
         let audit_user = match identity {
             CallIdentity::System => "system",
-            CallIdentity::User(uid) => uid,
+            CallIdentity::User(uid) | CallIdentity::MeetingOwner(uid) => uid,
         };
         info!(
             "Wywolanie narzedzia '{}.{}' przez user_id={} (system={})",
@@ -5949,7 +5999,9 @@ impl AddonManager {
             // Panel actions and jobs share the guest's tool entry point.
             // Only a host-issued panel stamp can select the UI permission.
             // A tool invoked by a model remains a tool regardless of name.
-            let permission = if let Some(stamp) = &call_provenance.ui {
+            let permission = if meeting {
+                "ui"
+            } else if let Some(stamp) = &call_provenance.ui {
                 use ui_session::UiCallKind;
                 let suffix = match stamp.kind {
                     UiCallKind::Action | UiCallKind::StreamCompletion => tool_name

@@ -45,9 +45,6 @@ pub struct MeetingConfig {
     #[serde(default)]
     pub enable_dht_discovery: bool,
 
-    /// Nazwa urzadzenia audio PulseAudio (None = domyslne)
-    pub audio_device: Option<String>,
-
     /// Sciezka do modelu Silero VAD ONNX (None = prosty detektor RMS)
     pub vad_model_path: Option<String>,
 
@@ -85,21 +82,9 @@ pub struct MeetingConfig {
     #[serde(default = "default_bot_video_enabled")]
     pub bot_video_enabled: bool,
 
-    /// Co ile sekund summarizer generuje podsumowanie z rolling bufferu
-    /// transkrypcji i wysyla MeetingEvent do routera.
+    /// Frequency of live updates. Shutdown also flushes short batches.
     #[serde(default = "default_summarization_interval_sec")]
     pub summarization_interval_sec: u64,
-
-    /// Ile minut historii transkrypcji trzymamy w rolling bufferze. Starsze wpisy
-    /// sa odrzucane. LLM dostaje okno z ostatnich N minut - bez tego dlugie
-    /// spotkania dawalyby context overflow.
-    #[serde(default = "default_transcript_buffer_minutes")]
-    pub transcript_buffer_minutes: u64,
-
-    /// Minimalna liczba wpisow transkrypcji w bufferze zanim summarizer
-    /// uruchomi LLM. Zapobiega generowaniu na pustce (1-2 zdania → slaby JSON).
-    #[serde(default = "default_summarization_min_entries")]
-    pub summarization_min_entries: usize,
 
     /// Jezyk prompta transcription_summarization (pl/en/de/es/fr). Dopasowany
     /// do seeda w DB - patrz tentaflow-core/src/db/seed.rs.
@@ -116,7 +101,7 @@ fn default_chunk_duration() -> u32 {
 }
 
 fn default_silence_threshold() -> u32 {
-    500
+    750
 }
 
 fn default_vad_rms_threshold() -> f32 {
@@ -137,14 +122,6 @@ fn default_summarization_alias() -> String {
 
 fn default_summarization_interval_sec() -> u64 {
     60
-}
-
-fn default_transcript_buffer_minutes() -> u64 {
-    10
-}
-
-fn default_summarization_min_entries() -> usize {
-    3
 }
 
 fn default_meeting_language() -> String {
@@ -202,7 +179,6 @@ impl MeetingConfig {
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(false),
             enable_dht_discovery: std::env::var("ENABLE_DHT_DISCOVERY")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(false),
-            audio_device: std::env::var("AUDIO_DEVICE").ok(),
             vad_model_path: std::env::var("VAD_MODEL_PATH")
                 .ok()
                 .or_else(default_vad_model_path),
@@ -217,7 +193,7 @@ impl MeetingConfig {
             chunk_duration_ms: std::env::var("CHUNK_DURATION_MS")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(250),
             silence_threshold_ms: std::env::var("SILENCE_THRESHOLD_MS")
-                .ok().and_then(|v| v.parse().ok()).unwrap_or(500),
+                .ok().and_then(|v| v.parse().ok()).unwrap_or_else(default_silence_threshold),
             vad_rms_threshold: std::env::var("VAD_RMS_THRESHOLD")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(100.0),
             // Default true: the canvas avatar is the visible identity of the
@@ -228,10 +204,6 @@ impl MeetingConfig {
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(true),
             summarization_interval_sec: std::env::var("SUMMARIZATION_INTERVAL_SEC")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(60),
-            transcript_buffer_minutes: std::env::var("TRANSCRIPT_BUFFER_MINUTES")
-                .ok().and_then(|v| v.parse().ok()).unwrap_or(10),
-            summarization_min_entries: std::env::var("SUMMARIZATION_MIN_ENTRIES")
-                .ok().and_then(|v| v.parse().ok()).unwrap_or(3),
             meeting_language: std::env::var("MEETING_LANGUAGE")
                 .unwrap_or_else(|_| "pl".to_string()),
         };

@@ -74,14 +74,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(self.ProjectAttachmentWorker.respond(event));
     return;
   }
-  if (req.method !== 'GET') return;
-  if (
-    url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/ws/') ||
-    url.pathname.startsWith('/wt/')
-  ) {
-    return;
-  }
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // The dashboard routes by hash. A cached login screen on any other
+  // navigation would hide network and certificate failures from Safari.
+  const shellRequest = url.pathname === '/' || url.pathname === '/index.html';
+  if (req.mode === 'navigate' && !shellRequest) return;
+  if (/^\/(?:api\/|ws\/|wt\/|v1\/|health$|ready$)/.test(url.pathname)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_VERSION);
     const cached = await cache.match(req);
@@ -101,8 +99,8 @@ self.addEventListener('fetch', (event) => {
         cache.put(req, fresh.clone());
       }
       return fresh;
-    } catch {
-      // Offline - SPA fallback na index.html dla routingu klienta.
+    } catch (error) {
+      if (!shellRequest || req.mode !== 'navigate') throw error;
       const shell = await cache.match('/index.html');
       if (shell) return shell;
       return new Response('Offline', { status: 503 });

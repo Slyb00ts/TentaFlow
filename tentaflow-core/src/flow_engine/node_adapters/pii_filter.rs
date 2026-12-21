@@ -239,7 +239,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                             let over_cap = state.content.len() >= max_chars
                                 || state.reasoning.len() >= max_chars;
                             let has_finish = chunk.finish_reason.is_some();
-                            if content_terminator || reasoning_terminator || over_cap || has_finish
+                            if content_terminator || reasoning_terminator || over_cap || has_finish || chunk.flush_speech
                             {
                                 let drained_content = std::mem::take(&mut state.content);
                                 let drained_reasoning = std::mem::take(&mut state.reasoning);
@@ -251,6 +251,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                                     Some(apply_rules_to_text(&drained_reasoning, &compiled))
                                 };
                                 let out_chunk = LlmStreamChunk {
+                                    flush_speech: chunk.flush_speech,
                                     choice_index: idx,
                                     text_delta: content_cleaned,
                                     reasoning_delta: reasoning_cleaned,
@@ -277,6 +278,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                             // a post-finish usage tail) counted 0 tokens.
                             if chunk.usage.is_some() || chunk.perf.is_some() {
                                 let tail = LlmStreamChunk {
+                                    flush_speech: chunk.flush_speech,
                                     choice_index: idx,
                                     text_delta: String::new(),
                                     reasoning_delta: None,

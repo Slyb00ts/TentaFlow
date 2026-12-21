@@ -206,7 +206,7 @@ export function createAudioView(host, handlers) {
      * its own text, and after `startsInMs` they light up one by one across the
      * chunk's real duration.
      */
-    playChunk({ text, startsInMs, durationMs }, msg) {
+    playChunk({ text, startsInMs, durationMs, timeline }, msg) {
       if (!msg || !text) return;
       const raw = msg.text || '';
       const words = splitWords(extractPlainText(raw));
@@ -217,21 +217,31 @@ export function createAudioView(host, handlers) {
       if (to <= from) return;
       // Words the text has not reached yet are weighted like an average word.
       const spoken = Array.from({ length: to - from }, (_, i) => words[from + i] || 'xxxxx');
-      const offsets = wordOffsets(spoken, durationMs);
+      // Until the last PCM frame arrives the total duration is unknown.
+      // Estimate it at 17 characters/s, then use the measured playback time.
+      const estimate = timeline ? text.length * 1000 / 17 : durationMs;
+      const offsets = wordOffsets(spoken, estimate);
       later(() => {
         const fresh = !state.speech || state.speech.msgId !== msg.id;
         state.speech = { msgId: msg.id, from, to, word: from };
         // The answer is re-rendered word by word only once speech starts.
         if (fresh) api.render(); else paintSpeech();
-        offsets.forEach((ms, i) => {
-          if (i === 0) return;
-          later(() => {
-            const sp = state.speech;
-            if (!sp || sp.msgId !== msg.id || sp.from !== from) return;
-            sp.word = from + i;
-            paintSpeech();
-          }, ms);
-        });
+        const started = performance.now();
+        const advance = (i) => {
+          const sp = state.speech;
+          if (!sp || sp.msgId !== msg.id || sp.from !== from || i >= offsets.length) return;
+          const total = timeline?.complete ? timeline.durationMs : estimate;
+          const due = offsets[i] * total / estimate;
+          const remaining = due - (performance.now() - started);
+          if (remaining > 1 || (timeline && !timeline.complete && due >= timeline.durationMs)) {
+            later(() => advance(i), remaining > 1 ? remaining : 50);
+            return;
+          }
+          sp.word = from + i;
+          paintSpeech();
+          later(() => advance(i + 1), 0);
+        };
+        advance(1);
       }, startsInMs);
     },
 

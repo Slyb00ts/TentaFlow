@@ -453,6 +453,24 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             FlowOrigin::Chat,
             actor,
         );
+        if invoke.service_type == "chat" {
+            if let Some(uid) = actor_id.as_deref() {
+                match crate::db::repository::get_user_assistant(&ctx.state.db, uid) {
+                    Ok(Some(assistant)) => envelope.set_assistant(&assistant),
+                    Ok(None) if invoke.output_audio => envelope.set_assistant("jarvis"),
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "Cannot load chat assistant");
+                        let _ = push_end(&sub, Some(MessageBody::FlowInvokeEndBody(FlowInvokeEnd {
+                            finish_reason: "error".into(),
+                            error: Some("Cannot load chat assistant".into()),
+                            text: None,
+                        })));
+                        return;
+                    }
+                }
+            }
+        }
         meta.session_id = invoke.session_id.clone();
         meta.user_id = actor_id.clone();
         // Joinable with `request_id` - both are built from the minted key, so

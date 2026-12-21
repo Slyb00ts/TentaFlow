@@ -83,8 +83,17 @@ impl NodeAdapter for CombineNodeAdapter {
 
         // Puste czlony odfiltrowane - inaczej audio (renderowane do "") albo
         // Empty payload zostawialy wiszace separatory w prompcie LLM.
+        // A meeting's trigger carries history, while STT carries the current
+        // request. Keep the metadata and variable merge order independent of
+        // presentation: the STT branch also owns the raw transcript.
+        let current = |input: &NodeInput| {
+            let meta = &input.envelope.meta;
+            meta.contains_key("meeting_id") && meta.contains_key("stt_transcript")
+        };
         let parts: Vec<String> = sorted
             .iter()
+            .filter(|input| !current(input))
+            .chain(sorted.iter().filter(|input| current(input)))
             .map(|inp| envelope_text(&inp.envelope))
             .filter(|s| !s.is_empty())
             .collect();
@@ -196,6 +205,23 @@ mod tests {
             from_port: from_port.into(),
             envelope: Arc::new(env),
         }
+    }
+
+    #[tokio::test]
+    async fn meeting_history_precedes_current_speech_without_losing_transcript() {
+        let mut speech = input_with_vars("s1", "full", &[]);
+        let env = Arc::make_mut(&mut speech.envelope);
+        env.meta.insert("meeting_id".into(), "meeting".into());
+        env.meta.insert("stt_transcript".into(), "Jarvis, summarize".into());
+        env.payload = FlowValue::Text("Jarvis, summarize".into());
+        let mut history = input_with_vars("t1", "text", &[]);
+        Arc::make_mut(&mut history.envelope).payload = FlowValue::Text("History".into());
+        let out = CombineNodeAdapter::new()
+            .execute(&combine_node(Some("\n")), &[speech, history], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(envelope_text(&out), "History\nJarvis, summarize");
+        assert_eq!(out.meta["stt_transcript"], "Jarvis, summarize");
     }
 
     #[tokio::test]

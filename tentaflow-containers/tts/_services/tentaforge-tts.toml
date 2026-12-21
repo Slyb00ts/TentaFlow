@@ -1,5 +1,5 @@
 # TentaForge text to speech - the engine of llm/_services/tentaforge.toml serving
-# Supertonic-3 and the Polish Piper voice. One process a deployed model, started by the same launcher
+# VoxCPM2, Supertonic-3 and the Polish Piper voice. One process a deployed model, started by the same launcher
 # (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
 # catalogue, which it downloads and checks against a pinned SHA-256 itself.
 #
@@ -11,8 +11,8 @@
 id = "tentaforge-tts"
 category = "tts"
 name = "TentaForge TTS"
-description_pl = "Supertonic-3 i polski głos Piper na silniku TentaForge: AMD RDNA4, NVIDIA, Apple GPU i CPU."
-description_en = "Supertonic-3 and the Polish Piper voice on the TentaForge engine: AMD RDNA4, NVIDIA, the Apple GPU and the CPU."
+description_pl = "VoxCPM2, Supertonic-3 i polski głos Piper na silniku TentaForge: AMD RDNA4, NVIDIA, Apple GPU i CPU."
+description_en = "VoxCPM2, Supertonic-3 and the Polish Piper voice on the TentaForge engine: AMD RDNA4, NVIDIA, the Apple GPU and the CPU."
 homepage = "https://github.com/Slyb00ts/TentaForge"
 license = "Apache-2.0"
 default_port = 8000
@@ -22,7 +22,7 @@ preset_only = false
 local_bearer = true
 
 [engine.accepted_request_fields]
-speech = ["model", "input", "response_format", "speed", "language"]
+speech = ["model", "input", "response_format", "speed", "language", "reference_audio", "seed", "stream"]
 
 [deploy.native]
 platforms = ["linux", "macos"]
@@ -78,6 +78,30 @@ repo = "supertonic-3"
 voice = "M1"
 
 [[model_preset]]
+id = "tentaforge-supertonic-3-m2"
+display_name = "Supertonic v3 (M2)"
+repo = "supertonic-3"
+voice = "M2"
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-m3"
+display_name = "Supertonic v3 (M3)"
+repo = "supertonic-3"
+voice = "M3"
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-m4"
+display_name = "Supertonic v3 (M4)"
+repo = "supertonic-3"
+voice = "M4"
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-m5"
+display_name = "Supertonic v3 (M5)"
+repo = "supertonic-3"
+voice = "M5"
+
+[[model_preset]]
 id = "tentaforge-supertonic-3-f1"
 display_name = "Supertonic v3 (F1)"
 repo = "supertonic-3"
@@ -87,3 +111,13 @@ voice = "F1"
 id = "tentaforge-piper-pl-darkman"
 display_name = "Piper - polski (Darkman)"
 repo = "piper-pl_pl-darkman-medium"
+
+[[model_preset]]
+id = "voxcpm2"
+display_name = "VoxCPM2 (Q8_0)"
+repo = "voxcpm2"
+
+[[model_preset]]
+id = "voxcpm2-q4-k"
+display_name = "VoxCPM2 (Q4_K)"
+repo = "voxcpm2-q4_k"

@@ -210,6 +210,7 @@ pub async fn meeting_session_start(
                 .is_some()
         });
     let start = StartSessionRequest {
+        org_id: ctx.org_context.as_ref().ok_or_else(|| bad_request("org context required"))?.org_id.clone(),
         meeting_url: r.meeting_url.clone(),
         title: if r.title.is_empty() {
             None
@@ -223,7 +224,7 @@ pub async fn meeting_session_start(
         },
         owner_user_id: owner,
         bot_name: if r.bot_name.is_empty() {
-            "TentaFlow Bot".into()
+            "TentaFlow".into()
         } else {
             r.bot_name.clone()
         },
@@ -590,6 +591,8 @@ pub fn meeting_summaries_list(
     let items = rows
         .into_iter()
         .map(|s| MeetingSummaryItem {
+            stage: s.stage,
+            decision_sources: s.decision_sources,
             id: s.id,
             created_at: s.created_at,
             decisions_text: s.decisions_text,
@@ -636,6 +639,7 @@ pub fn meeting_action_items_list(
     let items = rows
         .into_iter()
         .map(|a| MeetingActionItemItem {
+            source_ms: a.source_ms,
             id: a.id,
             owner: a.owner,
             task: a.task,
@@ -863,7 +867,7 @@ mod tests {
     fn summaries_list_forbidden_for_non_owner() {
         let state = AppState::for_test();
         let sid = make_owned_session(&state, "m-sum-priv", 7);
-        repository::transcripts::insert_meeting_summary(&state.db, sid, "d", "s", "m").unwrap();
+        repository::transcripts::insert_meeting_summary(&state.db, sid, "d", "s", "m", "minute", &[1], &[]).unwrap();
 
         let ctx = user_ctx(state.clone(), 8, false);
         let req = MessageBody::MeetingBody(MeetingPayload::ReqSummariesList(

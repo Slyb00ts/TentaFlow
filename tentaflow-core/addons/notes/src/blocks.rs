@@ -177,6 +177,33 @@ fn handle_create(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     json!({"ok": true, "note_id": note_id, "tags": tags})
 }
 
+fn handle_minutes(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
+    let publish = || -> Result<JsonValue, NotesError> {
+        let id = input["note_id"].as_str().ok_or(NotesError::PermissionDenied)?;
+        let readers: Vec<String> = serde_json::from_value(input["readers"].clone())
+            .map_err(|_| NotesError::PermissionDenied)?;
+        // A retry after a host restart must keep the original document and any manual edits.
+        match db::get_note(ctx, id)? {
+            Some(note) if note.owner_user_id != ctx.user_id => return Err(NotesError::PermissionDenied),
+            Some(_) => {}
+            None => db::create_doc(ctx, id, &parse_new_note(input)?)?,
+        }
+        if !readers.is_empty() {
+            let snapshot = db::share_snapshot(ctx, "note", id)?;
+            if snapshot.direct.is_empty() {
+                let entries: Vec<_> = readers.into_iter().map(|subject_id| db::ShareEntry {
+                    subject_type: "user".into(),
+                    subject_id,
+                    access: "read".into(),
+                }).collect();
+                db::save_shares(ctx, "note", id, &snapshot.revision, &entries, |_, _| {})?;
+            }
+        }
+        Ok(json!({"ok":true,"note_id":id}))
+    };
+    publish().unwrap_or_else(|e| tool_error(&e))
+}
+
 fn handle_append(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     let note_id = input.get("note_id").and_then(|v| v.as_str()).unwrap_or("");
     let content = input
@@ -322,6 +349,7 @@ pub fn handle_tool(tool_name: &str, params: &JsonValue, user_id: &str) -> Option
     let handler: fn(&UserCtx, &JsonValue) -> JsonValue = match tool_name {
         "search_notes" => handle_search,
         "create_note" => handle_create,
+        "meeting.publish_minutes" => handle_minutes,
         "append_note" => handle_append,
         "get_related_notes" => handle_get_related,
         _ => return None,

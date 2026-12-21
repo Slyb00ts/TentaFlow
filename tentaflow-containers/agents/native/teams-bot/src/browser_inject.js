@@ -3,7 +3,7 @@
 // Opis: Wstrzykiwany do strony Teams skrypt - przechwytuje audio z elementow
 //       <audio>/<video> przez captureStream() i wysyla PCM i16 mono 16kHz
 //       do Rust przez WebSocket. Takze: injekcja audio bota do Teams przez
-//       monkey-patch getUserMedia + MediaStreamTrackGenerator.
+//       getUserMedia + Web Audio.
 // =============================================================================
 
 (function tentaflowAudioBridge() {
@@ -32,35 +32,23 @@
   // Obiekt-bridge (nie boolean) - trzyma flagi dostepnosci feature'ow dla Rusta
   // oraz marker setupDone zeby ponowny evaluate_on_new_document nie dublowal
   // intervali/patchow.
+  // Teams closes its own window when a call ends or the lobby gives up. That
+  // tab is the bot's only view of the meeting, so the close is refused and
+  // reported instead: the bot then leaves the way it was designed to.
+  try {
+    window.close = function () {
+      console.warn('[tentaflow] window.close() zablokowane - koniec rozmowy');
+      if (typeof window.__tentaflowEvent === 'function') {
+        try {
+          window.__tentaflowEvent(JSON.stringify({ type: 'call_ended', reason: 'window_close' }));
+        } catch (_) {}
+      }
+    };
+  } catch (_) {}
+
   window.__tentaflowBridge = { setupDone: false };
   window.__tentaflowVideoAvailable = false;
   console.log('[tentaflow] Bridge audio startuje w', href);
-
-  // Two interval pools. Audio bridge intervals (mic capture, roster scan,
-  // active speaker) get torn down whenever the audio websocket disconnects
-  // because they push data through that socket - keeping them alive after
-  // the bridge dies just produces noise. The video pipeline has nothing to
-  // do with the audio websocket: the canvas captureStream feeds Teams
-  // directly, so killing the draw loop on WS close left Teams holding the
-  // last frame (usually still mostly empty) forever and the tile rendered
-  // black. Keep video intervals in their own pool so cleanupTentaflow()
-  // does not touch them.
-  const __tfIntervals = [];
-  const __tfVideoIntervals = [];
-  function registerInterval(id) {
-    __tfIntervals.push(id);
-    return id;
-  }
-  function registerVideoInterval(id) {
-    __tfVideoIntervals.push(id);
-    return id;
-  }
-  function cleanupTentaflow() {
-    while (__tfIntervals.length) {
-      const id = __tfIntervals.pop();
-      try { clearInterval(id); } catch (_) {}
-    }
-  }
 
   // Port mostu WS jest dynamiczny: dla native bota MeetingManager alokuje port
   // i wstrzykuje go przez `window.__tfBridgePort` przed zaladowaniem strony
@@ -77,20 +65,148 @@
 
   // Audio capture context (resample do 16kHz mono)
   let captureCtx = null;
-  let scriptProcessor = null;
+  let captureNode = null;
+  // Pluginless Teams renders SATIN through Web Audio while classic calls
+  // deliver a WebRTC track. The two paths can carry delayed copies.
+  let trackBus = null;
+  let renderBus = null;
+  // Page AudioContext -> MediaStreamAudioDestinationNode fed by every node
+  // that page connects to its speakers.
+  const renderTaps = new Map();
   // UWAGA: NIE uzywamy WeakSet - potrzebujemy jawnej kontroli, zeby po
   // ended track zwolnic element i pozwolic go ponownie podlaczyc przy
   // renegocjacji RTCPeerConnection (Teams rotuje track'i gdy ktos dolacza/
   // opuszcza rozmowe).
   const capturedElements = new Set();
 
-  // Playback - MediaStreamTrackGenerator dla mic injection
+  // The microphone and the avatar must follow the same audio clock.
   let micGenerator = null;
-  let micWriter = null;
-  let micBaseTimestamp = 0;
+  let micDestination = null;
+  let speechAnalyser = null;
   let videoFace = null;
   let videoSpeech = null;
   let videoSpeechContext = null;
+
+  // --------------------------------------------------------------------------
+  // Bot status on its own camera. Participants see the bot only through its
+  // tile, so the tile says what it is doing, in the colours of the browser
+  // voice chat (css/style.css --listen / --think / --speak). The Rust side
+  // pushes the state through __tentaflowSetStatus.
+  // --------------------------------------------------------------------------
+  const STATUS_RGB = {
+    idle: [148, 163, 184],
+    listen: [34, 197, 94],
+    think: [245, 158, 11],
+    speak: [167, 139, 250],
+  };
+  const STATUS_TEXT = {
+    pl: {
+      idle: 'Czekam', listen: 'Słucham', think: 'Myślę', speak: 'Mówię',
+      stt: 'Rozpoznaję mowę', llm: 'Myślę', tts: 'Przygotowuję głos',
+      search: 'Przeszukuję wiedzę', memory: 'Sprawdzam pamięć', step: 'Pracuję',
+    },
+    en: {
+      idle: 'Waiting', listen: 'Listening', think: 'Thinking', speak: 'Speaking',
+      stt: 'Recognising speech', llm: 'Thinking', tts: 'Preparing voice',
+      search: 'Searching knowledge', memory: 'Checking memory', step: 'Working',
+    },
+  };
+  // Flow block type -> label key. Plumbing blocks keep the previous label.
+  const STEP_KEY = {
+    stt: 'stt', llm: 'llm', agent: 'llm', tts: 'tts', tts_clean: 'tts',
+    knowledge_search: 'search', vector: 'search', embeddings: 'search', reranker: 'search',
+    rag_subqueries: 'search', rag_accumulate: 'search', rag_finalize: 'search',
+    memory: 'memory', conversation_history: 'memory',
+    trigger: null, combine: null, output: null, sentence_buffer: null, condition: null,
+  };
+  const botStatus = { state: 'idle', key: 'idle', lang: 'pl', since: 0 };
+  let gestureTurn = null;
+  window.__tentaflowSetStatus = function (state, step, lang, turn) {
+    if (state === 'speak' && step && gestureTurn !== turn && videoFace) {
+      gestureTurn = turn;
+      videoFace.react(step);
+    }
+    if (!STATUS_RGB[state]) return;
+    if (lang) botStatus.lang = STATUS_TEXT[lang] ? lang : 'en';
+    let key = state;
+    if (state === 'think' && step) {
+      const mapped = Object.prototype.hasOwnProperty.call(STEP_KEY, step) ? STEP_KEY[step] : 'step';
+      key = mapped || (botStatus.state === 'think' ? botStatus.key : 'think');
+    }
+    if (botStatus.state !== state) botStatus.since = performance.now();
+    botStatus.state = state;
+    botStatus.key = key;
+  };
+
+  function rgba(rgb, a) {
+    return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a + ')';
+  }
+
+  // Edge glow in the state colour, breathing like the chat's vignette.
+  function drawStatusGlow(ctx, W, H, state, nowMs) {
+    if (state === 'idle') return;
+    const rgb = STATUS_RGB[state];
+    const pulse = 0.5 + 0.5 * Math.sin(nowMs / (state === 'think' ? 420 : 650));
+    const alpha = 0.22 + 0.18 * pulse;
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.hypot(W, H) / 2);
+    g.addColorStop(0, rgba(rgb, 0));
+    g.addColorStop(1, rgba(rgb, alpha));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Pill under the face: pulsing dot + label + the chat's three dots while
+  // the bot listens or works.
+  const pillH = 64;
+  const pillBottom = 36;
+  function drawStatusPill(ctx, W, H, state, key, nowMs) {
+    const texts = STATUS_TEXT[botStatus.lang] || STATUS_TEXT.en;
+    const label = texts[key] || texts[state];
+    const rgb = STATUS_RGB[state];
+    const animated = state === 'listen' || state === 'think';
+    const font = '600 34px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.save();
+    ctx.font = font;
+    const textW = ctx.measureText(label).width;
+    const dotsW = animated ? 44 : 0;
+    const padX = 30;
+    const dotR = 10;
+    const pillW = padX + dotR * 2 + 18 + textW + dotsW + padX;
+    const x = (W - pillW) / 2;
+    const y = H - pillH - pillBottom;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pillW, pillH, pillH / 2);
+    ctx.fillStyle = 'rgba(5, 8, 24, 0.78)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = rgba(rgb, 0.55);
+    ctx.stroke();
+    const cx = x + padX + dotR;
+    const cy = y + pillH / 2;
+    const pulse = state === 'idle' ? 0 : 0.5 + 0.5 * Math.sin(nowMs / 300);
+    ctx.shadowColor = rgba(rgb, 0.9);
+    ctx.shadowBlur = 8 + 14 * pulse;
+    ctx.beginPath();
+    ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(rgb, 1);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#e6e8f2';
+    ctx.textBaseline = 'middle';
+    const tx = cx + dotR + 18;
+    ctx.fillText(label, tx, cy + 1);
+    if (animated) {
+      for (let i = 0; i < 3; i++) {
+        const phase = (nowMs / 180 - i * 1.2) % 6;
+        const lift = phase > 0 && phase < Math.PI ? Math.sin(phase) : 0;
+        ctx.beginPath();
+        ctx.arc(tx + textW + 14 + i * 13, cy + 4 - lift * 7, 4, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(rgb, 0.55 + 0.45 * lift);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
   let videoSpeechNextTime = 0;
 
   // --------------------------------------------------------------------------
@@ -129,9 +245,8 @@
     };
 
     ws.onclose = () => {
-      console.warn('[tentaflow] WS zamkniety - czyszcze interwaly');
+      console.warn('[tentaflow] WS zamkniety - ponawiam polaczenie');
       ws = null;
-      cleanupTentaflow();
       scheduleReconnect();
     };
 
@@ -148,7 +263,17 @@
   }
 
   function sendCapturedPcm(i16) {
+    // The speaker tally is reset with every chunk, sent or not, so a chunk
+    // never carries names from a stretch of audio the bridge did not get.
+    const speakers = takeChunkSpeakers();
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    // Text frame first: the bridge attaches it to the binary chunk that
+    // follows, so the names describe exactly that audio.
+    try {
+      ws.send(JSON.stringify({ type: 'speakers', speakers: speakers }));
+    } catch (e) {
+      console.warn('[tentaflow] ws.send(speakers) blad:', e);
+    }
     // Ramka: [0x02][PCM i16 LE]. Kopiujemy jako Uint8Array zeby uniknac
     // RangeError - Int16Array wymaga offset wyrownany do 2 bajtow.
     const buf = new ArrayBuffer(1 + i16.byteLength);
@@ -163,68 +288,250 @@
   }
 
   // --------------------------------------------------------------------------
-  // Audio capture przez element.captureStream()
+  // Who is speaking
   // --------------------------------------------------------------------------
-  function ensureCaptureContext() {
-    if (captureCtx) return;
-    // Uzywamy DOMYSLNEGO sample rate (44.1/48kHz na Chromium). Cross-rate
-    // createMediaStreamSource moze nie dzialac dobrze - pracujemy na natywnym
-    // rate i downsamplowujemy w JS przed wyslaniem do Rust.
-    captureCtx = new AudioContext();
-    console.log('[tentaflow] AudioContext state:', captureCtx.state, 'sampleRate:', captureCtx.sampleRate);
+  // Teams mixes every remote voice into ONE audio track, so the audio alone
+  // cannot say whose voice it is. Two page signals can:
+  //   * RTP contributing sources of that mixed track: one CSRC per remote
+  //     participant, with the arrival time of its last packet. Fresh within
+  //     ~350 ms = that participant is in the mix right now (no lag), but the
+  //     CSRC is a number, not a name.
+  //   * The speaking outline of a participant tile (`vdi-frame-occlusion` on
+  //     `voice-level-stream-outline`): carries the name, but turns on ~0.5 s
+  //     after speech starts and stays ~1.3 s after it ends.
+  // The tracker learns CSRC -> name from moments where exactly one CSRC is in
+  // the mix and exactly one tile is lit, then names speech by CSRC. Before a
+  // CSRC is learned (or on calls without CSRCs) the lit tiles are the answer.
+  // Every 250 ms audio chunk is sent with the names seen during it.
+  const SPEAKER_TICK_MS = 80;
+  const CSRC_FRESH_MS = 350;
+  // A CSRC must stay fresh past the outline's start lag before a lit tile can
+  // vote for it; otherwise the previous speaker's held outline votes wrong.
+  const CSRC_LEARN_AFTER_MS = 700;
+  const CSRC_MIN_VOTES = 3;
+  // Contributing-source entries outlive the speech by ~10 s; while any was
+  // seen recently the call is known to carry CSRCs.
+  const CSRC_MODE_HOLD_MS = 15000;
+  const csrcVotes = new Map();
+  const csrcFreshSince = new Map();
+  let csrcLastSeenAt = 0;
+  let chunkSpeakerTicks = new Map();
 
-    if (captureCtx.state === 'suspended') {
-      captureCtx.resume().then(() => {
-        console.log('[tentaflow] AudioContext wznowiony:', captureCtx.state);
-      }).catch((e) => {
-        console.warn('[tentaflow] resume() blad:', e);
+  function isBotName(name) {
+    const bot = (window.__tentaflowBotName || '').toString();
+    return !!bot && (name === bot || name.indexOf(bot + ' (') === 0);
+  }
+
+  // Display name of a Teams tile. `aria-label` first ("Name, video, ..."),
+  // then the name element of the People panel, then `data-tid`, which holds
+  // the name on the call stage but briefly a GUID during React commits.
+  function tileDisplayName(tile) {
+    const al = tile.getAttribute('aria-label') || '';
+    const trimmedAl = al.split(',')[0].trim();
+    if (trimmedAl) return trimmedAl;
+    const nameEl = tile.querySelector('[data-tid="participant-name"]');
+    if (nameEl) {
+      const t = (nameEl.textContent || '').trim();
+      if (t) return t;
+    }
+    const tid = tile.getAttribute('data-tid') || '';
+    if (tid && !/^[a-f0-9-]{20,}$/i.test(tid)) return tid;
+    return null;
+  }
+
+  function litTileNames() {
+    const out = [];
+    document.querySelectorAll('[data-tid="voice-level-stream-outline"].vdi-frame-occlusion')
+      .forEach(function (outline) {
+        const tile = outline.closest('[data-tid][data-stream-type]');
+        if (!tile) return;
+        const name = tileDisplayName(tile);
+        if (!name || isBotName(name) || out.indexOf(name) !== -1) return;
+        out.push(name);
       });
+    return out;
+  }
+
+  function freshCsrcs(now) {
+    const fresh = [];
+    const pcs = window.__tentaflowPeerConnections;
+    if (!(pcs instanceof Set)) return fresh;
+    pcs.forEach(function (pc) {
+      let receivers;
+      try { receivers = pc.getReceivers(); } catch (_) { return; }
+      receivers.forEach(function (r) {
+        if (!r.track || r.track.kind !== 'audio') return;
+        if (typeof r.getContributingSources !== 'function') return;
+        let sources;
+        try { sources = r.getContributingSources(); } catch (_) { return; }
+        sources.forEach(function (src) {
+          csrcLastSeenAt = now;
+          if (now - src.timestamp < CSRC_FRESH_MS && fresh.indexOf(src.source) === -1) {
+            fresh.push(src.source);
+          }
+        });
+      });
+    });
+    return fresh;
+  }
+
+  function csrcName(csrc) {
+    const votes = csrcVotes.get(csrc);
+    if (!votes) return null;
+    let best = null;
+    let bestVotes = 0;
+    let total = 0;
+    votes.forEach(function (v, name) {
+      total += v;
+      if (v > bestVotes) { best = name; bestVotes = v; }
+    });
+    return bestVotes >= CSRC_MIN_VOTES && bestVotes * 2 > total ? best : null;
+  }
+
+  function speakerTick() {
+    const now = Date.now();
+    const fresh = freshCsrcs(now);
+    const lit = litTileNames();
+
+    for (const csrc of Array.from(csrcFreshSince.keys())) {
+      if (fresh.indexOf(csrc) === -1) csrcFreshSince.delete(csrc);
+    }
+    fresh.forEach(function (csrc) {
+      if (!csrcFreshSince.has(csrc)) csrcFreshSince.set(csrc, now);
+    });
+    if (fresh.length === 1 && lit.length === 1
+        && now - csrcFreshSince.get(fresh[0]) >= CSRC_LEARN_AFTER_MS) {
+      let votes = csrcVotes.get(fresh[0]);
+      if (!votes) { votes = new Map(); csrcVotes.set(fresh[0], votes); }
+      votes.set(lit[0], (votes.get(lit[0]) || 0) + 1);
     }
 
-    // ScriptProcessor - bufor 2048 @ 44.1/48kHz ~= 42-46ms chunki
-    // Brak posredniego captureDest - remote streams lacza sie bezposrednio.
-    scriptProcessor = captureCtx.createScriptProcessor(2048, 1, 1);
-    scriptProcessor.connect(captureCtx.destination);
-
-    const srcRate = captureCtx.sampleRate;
-    const downsampleRatio = srcRate / TARGET_RATE;
-
-    // Bufor akumulujacy probki - Rust VAD oczekuje chunków ~250ms
-    // 250ms @ 16kHz = 4000 sampli (szybsza reakcja VAD)
-    const CHUNK_SIZE = Math.floor(TARGET_RATE * 0.25);
-    const sampleBuffer = new Int16Array(CHUNK_SIZE);
-    let bufferOffset = 0;
-
-    let processCallCount = 0;
-    let lastMaxAbs = 0;
-    scriptProcessor.onaudioprocess = (ev) => {
-      processCallCount++;
-      const f32 = ev.inputBuffer.getChannelData(0);
-
-      const outLen = Math.floor(f32.length / downsampleRatio);
-      for (let i = 0; i < outLen; i++) {
-        const s = Math.max(-1, Math.min(1, f32[Math.floor(i * downsampleRatio)]));
-        if (Math.abs(s) > lastMaxAbs) lastMaxAbs = Math.abs(s);
-        sampleBuffer[bufferOffset++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-        if (bufferOffset >= CHUNK_SIZE) {
-          sendCapturedPcm(sampleBuffer);
-          bufferOffset = 0;
-          // Licznik chunkow z cisza - dla healthCheck auto-rebuild
-          if (lastMaxAbs < 0.0005) {
-            silentChunkCount++;
-          } else {
-            silentChunkCount = 0;
-          }
-          if (processCallCount <= 5 || processCallCount % 200 === 0) {
-            console.log('[tentaflow] Wyslano chunk 500ms, maxAbs od ostatniego:', lastMaxAbs.toFixed(4),
-              'srcRate:', srcRate, 'silent:', silentChunkCount);
-          }
-          lastMaxAbs = 0;
-        }
+    let names;
+    if (now - csrcLastSeenAt < CSRC_MODE_HOLD_MS) {
+      names = [];
+      let unnamed = 0;
+      fresh.forEach(function (csrc) {
+        const name = csrcName(csrc);
+        if (!name) { unnamed++; return; }
+        if (names.indexOf(name) === -1) names.push(name);
+      });
+      if (unnamed > 0) {
+        // A lit tile already owned by another CSRC is that speaker's held
+        // outline, not the unnamed voice.
+        const owned = new Set();
+        csrcVotes.forEach(function (_, csrc) {
+          const n = csrcName(csrc);
+          if (n) owned.add(n);
+        });
+        lit.forEach(function (name) {
+          if (!owned.has(name) && names.indexOf(name) === -1) names.push(name);
+        });
       }
-    };
-    console.log('[tentaflow] ScriptProcessor podlaczony, bufferSize:', scriptProcessor.bufferSize,
-      'srcRate:', srcRate, 'targetRate:', TARGET_RATE, 'chunkSize:', CHUNK_SIZE);
+    } else {
+      names = lit;
+    }
+    names.forEach(function (name) {
+      chunkSpeakerTicks.set(name, (chunkSpeakerTicks.get(name) || 0) + 1);
+    });
+  }
+
+  function takeChunkSpeakers() {
+    const out = [];
+    chunkSpeakerTicks.forEach(function (ticks, name) {
+      out.push({ name: name, ticks: ticks });
+    });
+    chunkSpeakerTicks = new Map();
+    out.sort(function (a, b) { return b.ticks - a.ticks; });
+    return out;
+  }
+
+  // --------------------------------------------------------------------------
+  // Audio capture przez element.captureStream()
+  // --------------------------------------------------------------------------
+  // ScriptProcessor reuses input buffers when Teams blocks the main thread.
+  // Transfer completed chunks from the audio thread before they can be reused.
+  function registerMeetingCapture() {
+    class MeetingCapture extends AudioWorkletProcessor {
+      constructor() {
+        super();
+        this.chunk = new Int16Array(sampleRate / 4);
+        this.offset = 0;
+        this.source = -1;
+        this.quiet = 0;
+      }
+
+      process(inputs, outputs) {
+        const channels = inputs[0];
+        const frames = outputs[0][0].length;
+        let trackEnergy = 0;
+        let renderEnergy = 0;
+        if (channels.length === 2) {
+          for (let i = 0; i < frames; i++) {
+            trackEnergy += channels[0][i] ** 2;
+            renderEnergy += channels[1][i] ** 2;
+          }
+        }
+        // Lock the path through short pauses so differing playback delays
+        // cannot splice two copies of a word together.
+        const threshold = frames * 1e-8;
+        if (this.source < 0 && Math.max(trackEnergy, renderEnergy) > threshold) {
+          this.source = renderEnergy > trackEnergy ? 1 : 0;
+        }
+        const selectedEnergy = this.source === 1 ? renderEnergy : trackEnergy;
+        this.quiet = selectedEnergy > threshold ? 0 : this.quiet + frames;
+        if (this.quiet >= sampleRate / 4) {
+          this.source = -1;
+          this.quiet = 0;
+        }
+        const channel = channels[this.source];
+        for (let i = 0; i < frames; i++) {
+          const value = channel ? Math.max(-1, Math.min(1, channel[i])) : 0;
+          this.chunk[this.offset++] = Math.round(value * (value < 0 ? 32768 : 32767));
+          if (this.offset === this.chunk.length) {
+            this.port.postMessage(this.chunk, [this.chunk.buffer]);
+            this.chunk = new Int16Array(sampleRate / 4);
+            this.offset = 0;
+          }
+        }
+        return true;
+      }
+    }
+
+    registerProcessor('meeting-capture', MeetingCapture);
+  }
+
+  function ensureCaptureContext() {
+    if (captureCtx) return;
+    const ctx = new AudioContext({ sampleRate: TARGET_RATE });
+    captureCtx = ctx;
+    lastCaptureAt = performance.now();
+    const merger = ctx.createChannelMerger(2);
+    trackBus = ctx.createGain();
+    renderBus = ctx.createGain();
+    trackBus.connect(merger, 0, 0);
+    renderBus.connect(merger, 0, 1);
+    const code = `(${registerMeetingCapture.toString()})();`;
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    Promise.all([ctx.audioWorklet.addModule(url), ctx.resume()]).then(() => {
+      if (ctx !== captureCtx) return;
+      const node = new AudioWorkletNode(ctx, 'meeting-capture', {
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'discrete',
+        outputChannelCount: [1],
+      });
+      captureNode = node;
+      node.port.onmessage = ({ data }) => {
+        if (node !== captureNode) return;
+        lastCaptureAt = performance.now();
+        sendCapturedPcm(data);
+      };
+      node.onprocessorerror = () => console.error('[tentaflow] capture processor stopped');
+      merger.connect(node);
+      node.connect(ctx.destination);
+    }).catch(error => {
+      console.error('[tentaflow] capture initialization failed', error);
+    }).finally(() => URL.revokeObjectURL(url));
   }
 
   // Podlacza stream (z elementu lub RTCPeerConnection) bezposrednio do procesora.
@@ -238,9 +545,10 @@
   // { stream, source: 'pc.ontrack', element? } - trzymamy tylko dopoki
   // track jest live.
   const knownStreams = new Map();
-  // Licznik chunkow z cisza - inkrementowany w onaudioprocess, sprawdzany
-  // w healthCheck. > 20 (= 5s) -> force rebuild capture pipeline.
-  let silentChunkCount = 0;
+  // Silent callbacks are healthy. Reopening the context during pauses loses
+  // the first syllables when the next speaker starts.
+  let lastCaptureAt = 0;
+  const CAPTURE_STALL_MS = 5000;
   function attachStream(stream, source, element) {
     if (!stream || stream.getAudioTracks().length === 0) return;
     ensureCaptureContext();
@@ -280,7 +588,7 @@
         });
       });
       const src = captureCtx.createMediaStreamSource(stream);
-      src.connect(scriptProcessor);
+      src.connect(source === 'render-tap' ? renderBus : trackBus);
       attachedSources.set(t0.id, { node: src, element });
       console.log('[tentaflow] Podlaczono stream z', source,
         'tracks:', tracks.length,
@@ -320,11 +628,42 @@
     attachStream(stream, 'element:' + el.tagName, el);
   }
 
+  // Taps every node the page connects to the speakers of its own
+  // AudioContext. Our capture and avatar contexts are skipped: the avatar
+  // analyses the bot's own voice, which must never be transcribed.
+  function hookRenderedAudio() {
+    if (typeof AudioNode === 'undefined' || AudioNode.prototype.connect.__tentaflowTap) return;
+    const origConnect = AudioNode.prototype.connect;
+    function connect(dest) {
+      const result = origConnect.apply(this, arguments);
+      const ctx = this.context;
+      if (dest instanceof AudioDestinationNode && ctx instanceof AudioContext
+        && ctx !== captureCtx && ctx !== videoSpeechContext) {
+        try {
+          let tap = renderTaps.get(ctx);
+          if (!tap) {
+            tap = ctx.createMediaStreamDestination();
+            renderTaps.set(ctx, tap);
+            attachStream(tap.stream, 'render-tap');
+          }
+          origConnect.call(this, tap);
+        } catch (e) {
+          console.warn('[tentaflow] render tap failed', e);
+        }
+      }
+      return result;
+    }
+    connect.__tentaflowTap = true;
+    AudioNode.prototype.connect = connect;
+    console.log('[tentaflow] Render tap hook zainstalowany');
+  }
+
   // Hook RTCPeerConnection - lapie remote audio tracks od razu gdy Teams je otrzyma.
   // To jest PRAWDZIWE zrodlo remote audio, a nie HTMLAudioElement (ktory moze byc
   // placeholder albo wyciszona kopia).
   function hookRTCPeerConnection() {
     if (typeof RTCPeerConnection === 'undefined') return;
+    if (window.RTCPeerConnection.__tentaflowPatched) return;
     if (!(window.__tentaflowPeerConnections instanceof Set)) {
       window.__tentaflowPeerConnections = new Set();
     }
@@ -362,6 +701,7 @@
       return pc;
     }
     PatchedPC.prototype = OrigPC.prototype;
+    PatchedPC.__tentaflowPatched = true;
     Object.setPrototypeOf(PatchedPC, OrigPC);
     window.RTCPeerConnection = PatchedPC;
     console.log('[tentaflow] RTCPeerConnection hook zainstalowany');
@@ -392,17 +732,18 @@
       // Zamknij stary AudioContext
       if (captureCtx) {
         try {
-          if (scriptProcessor) scriptProcessor.disconnect();
+          if (captureNode) {
+            captureNode.port.close();
+            captureNode.disconnect();
+          }
         } catch (_) {}
         try { captureCtx.close(); } catch (_) {}
         captureCtx = null;
-        scriptProcessor = null;
+        captureNode = null;
       }
     } catch (e) {
       console.warn('[tentaflow] rebuild cleanup blad:', e);
     }
-    // Reset licznika ciszy zeby kolejny rebuild nie wystartowal od razu
-    silentChunkCount = 0;
     // Re-attach wszystkie znane streamy (filtruje live tracks)
     const freshStreams = [];
     for (const [trackId, stream] of knownStreams.entries()) {
@@ -417,23 +758,24 @@
     freshStreams.forEach(({ stream }) => {
       attachStream(stream, 'rebuild:pc.ontrack');
     });
+    renderTaps.forEach((tap, ctx) => {
+      if (ctx.state === 'closed') {
+        renderTaps.delete(ctx);
+        return;
+      }
+      attachStream(tap.stream, 'render-tap');
+    });
     // I rescan DOM na wypadek nowych <audio>/<video>
     scanAndAttach();
   }
 
-  // Health check co 2s - dwa scenariusze:
-  // 1. maxAbs cisza przez >20 chunkow (~5s) przy zywych trackach → rebuild
-  // 2. Zadne attached sources, ale sa live elementy DOM → rescan (legacy)
   function healthCheck() {
-    // Scenariusz 1: cisza przy zywych trackach
-    const hasLiveKnown = Array.from(knownStreams.values()).some(s =>
-      s.getAudioTracks().some(t => t.readyState === 'live'));
-    if (silentChunkCount > 20 && hasLiveKnown) {
-      rebuildCapturePipeline('silent_chunks=' + silentChunkCount);
+    const stalledMs = performance.now() - lastCaptureAt;
+    if (captureCtx && attachedSources.size > 0 && stalledMs > CAPTURE_STALL_MS) {
+      rebuildCapturePipeline('no callbacks for ' + Math.round(stalledMs) + ' ms');
       return;
     }
 
-    // Scenariusz 2: brak attached sources przy obecnosci elementow DOM
     const els = document.querySelectorAll('audio, video');
     let liveElementTracks = 0;
     els.forEach((el) => {
@@ -471,9 +813,9 @@
     obs.observe(document.documentElement, { childList: true, subtree: true });
 
     // Re-scan co 1s - szybsza reakcja na podmiany srcObject (Teams renegocjacja).
-    registerInterval(setInterval(scanAndAttach, 1000));
+    setInterval(scanAndAttach, 1000);
     // Health check co 2s - jesli wszystkie sources umarly, force recover.
-    registerInterval(setInterval(healthCheck, 2000));
+    setInterval(healthCheck, 2000);
   }
 
 
@@ -484,21 +826,21 @@
   // --------------------------------------------------------------------------
   function setupMicInjection() {
     if (window.__tentaflowBridge && window.__tentaflowBridge.micSetupDone) return;
-    // MediaStreamTrackGenerator dostepny w Chromium 94+ tylko po wlaczeniu
-    // --enable-experimental-web-platform-features
-    if (typeof MediaStreamTrackGenerator === 'undefined') {
-      console.warn('[tentaflow] MediaStreamTrackGenerator niedostepny - mic injection wylaczone');
-      return;
-    }
     if (!navigator || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       console.warn('[tentaflow] navigator.mediaDevices niedostepne - mic injection wylaczone');
       return;
     }
 
     try {
-      micGenerator = new MediaStreamTrackGenerator({ kind: 'audio' });
-      micWriter = micGenerator.writable.getWriter();
-      micBaseTimestamp = 0;
+      videoSpeechContext = new AudioContext({ sampleRate: 48000 });
+      micDestination = videoSpeechContext.createMediaStreamDestination();
+      micDestination.channelCount = 1;
+      speechAnalyser = videoSpeechContext.createAnalyser();
+      speechAnalyser.connect(micDestination);
+      micGenerator = micDestination.stream.getAudioTracks()[0];
+      videoSpeechContext.resume().catch((error) => {
+        console.warn('[tentaflow] microphone clock could not start', error);
+      });
       // Sync deviceId z fake entry z enumerateDevices override.
       try {
         const orig = (micGenerator.getSettings && micGenerator.getSettings()) || {};
@@ -515,7 +857,7 @@
       // KAZDY audio sender w pc uzywa naszego micGenerator.
       window.__tentaflowMicGenerator = micGenerator;
     } catch (e) {
-      console.warn('[tentaflow] Blad tworzenia MediaStreamTrackGenerator', e);
+      console.warn('[tentaflow] Microphone setup failed', e);
       return;
     }
 
@@ -710,30 +1052,32 @@
       return;
     }
     const FPS = 30;
-    const [{ TfFace }, { FaceSpeechAnalyser }] = await window.__tentaflowFaceReady;
+    const [{ TfFace }, { FaceSpeechAnalyser }, portrait] = await window.__tentaflowFaceReady;
     videoFace = new TfFace();
+    if (portrait) {
+      videoFace.setPortrait(portrait);
+      videoFace.setStageBounds(1, 0, 1 - (pillH + pillBottom) / H);
+    }
     videoFace.setAttribute('mode', 'idle');
-    videoSpeechContext = new AudioContext({ sampleRate: TARGET_RATE });
-    const analyser = videoSpeechContext.createAnalyser();
-    videoSpeech = new FaceSpeechAnalyser(analyser);
-    const silent = videoSpeechContext.createGain();
-    silent.gain.value = 0;
-    analyser.connect(silent);
-    silent.connect(videoSpeechContext.destination);
-    // Autoplay permission must not block the camera's first frame.
-    videoSpeechContext.resume().catch((error) => {
-      console.warn('[tentaflow] avatar audio context could not start', error);
-    });
+    videoSpeech = new FaceSpeechAnalyser(speechAnalyser);
     let speechUntil = 0;
 
     function renderFaceFrame(nowMs) {
       const features = videoSpeech.read();
       if (features.level > 0.015) speechUntil = nowMs + 250;
-      videoFace.setAttribute('mode', nowMs < speechUntil ? 'speak' : 'idle');
+      // The voice itself is the surest sign of speaking; otherwise the state
+      // the bot reported.
+      const voiced = nowMs < speechUntil ||
+        (videoSpeechContext.state === 'running' && videoSpeechContext.currentTime < videoSpeechNextTime);
+      const state = voiced ? 'speak' : botStatus.state;
+      const key = voiced ? 'speak' : botStatus.key;
+      if (videoFace.getAttribute('mode') !== state) videoFace.setAttribute('mode', state);
       videoFace.setSpeechAmplitude(features.level, features);
       ctx.fillStyle = '#050818';
       ctx.fillRect(0, 0, W, H);
       videoFace.renderToCanvas(canvas, nowMs);
+      drawStatusGlow(ctx, W, H, state, nowMs);
+      drawStatusPill(ctx, W, H, state, key, nowMs);
     }
 
     let videoFrameTs = 0;
@@ -768,11 +1112,11 @@
     // hiccup, so the canvas froze and Teams kept showing whatever was on
     // the framebuffer when the draw stopped (usually mostly empty = black
     // tile).
-    registerVideoInterval(setInterval(drawAndWrite, Math.round(1000 / FPS)));
+    setInterval(drawAndWrite, Math.round(1000 / FPS));
     window.__tentaflowVideoAvailable = true;
     if (window.__tentaflowBridge) window.__tentaflowBridge.videoSetupDone = true;
     console.log('[tentaflow] Video injection zainicjalizowane (' + W + 'x' + H + ' @ ' + FPS + 'fps)');
-    registerVideoInterval(setInterval(() => {
+    setInterval(() => {
       try {
         // Pixel readback: prove the draw loop actually paints into the canvas
         // backbuffer. If the centre pixel (where we render the wireframe) and
@@ -792,39 +1136,33 @@
       } catch (e) {
         console.warn('[tentaflow][video] tick read error:', e && e.message ? e.message : e);
       }
-    }, 5000));
+    }, 5000);
   }
 
+  // A page timer can stop firing during a meeting. Schedule entire buffers
+  // on the audio thread so playback continues even when rendering stalls.
   function handleMicPcm(i16) {
-    if (!micWriter) return;
-    try {
-      const audioData = new AudioData({
-        format: 's16',
-        sampleRate: TARGET_RATE,
-        numberOfFrames: i16.length,
-        numberOfChannels: 1,
-        timestamp: micBaseTimestamp,
-        data: i16,
-      });
-      micBaseTimestamp += Math.round((i16.length / TARGET_RATE) * 1_000_000);
-      micWriter.write(audioData);
-      if (videoSpeech && videoSpeechContext.state === 'running') {
-        // Analyse a silent copy on the audio clock; queued PCM must animate at
-        // playback time rather than when a whole TTS packet arrives over WS.
-        const buffer = videoSpeechContext.createBuffer(1, i16.length, TARGET_RATE);
-        const samples = buffer.getChannelData(0);
-        for (let i = 0; i < i16.length; i++) samples[i] = i16[i] / 32768;
-        const source = videoSpeechContext.createBufferSource();
-        source.buffer = buffer;
-        source.connect(videoSpeech.analyser);
-        source.onended = () => source.disconnect();
-        const start = Math.max(videoSpeechContext.currentTime, videoSpeechNextTime);
-        source.start(start);
-        videoSpeechNextTime = start + buffer.duration;
-      }
-    } catch (e) {
-      console.warn('[tentaflow] AudioData write error', e);
+    if (!micGenerator || micGenerator.readyState !== 'live' || !i16.length) {
+      console.warn('[tentaflow] microphone unavailable or empty PCM');
+      return;
     }
+    const ctx = videoSpeechContext;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch((error) => console.warn('[tentaflow] microphone resume failed', error));
+    }
+    const buffer = ctx.createBuffer(1, i16.length, TARGET_RATE);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < i16.length; i++) samples[i] = i16[i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(speechAnalyser);
+    source.onended = () => {
+      source.disconnect();
+      console.log('[tentaflow] microphone buffer finished', buffer.duration, ctx.state);
+    };
+    const start = videoSpeechNextTime > ctx.currentTime ? videoSpeechNextTime : ctx.currentTime + 0.04;
+    source.start(start);
+    videoSpeechNextTime = start + buffer.duration;
   }
 
   // --------------------------------------------------------------------------
@@ -947,6 +1285,11 @@
     console.warn('[tentaflow] early hookRTCPeerConnection blad', e);
   }
   try {
+    hookRenderedAudio();
+  } catch (e) {
+    console.warn('[tentaflow] early hookRenderedAudio blad', e);
+  }
+  try {
     setupMicInjection();
   } catch (e) {
     console.warn('[tentaflow] early setupMicInjection blad', e);
@@ -979,6 +1322,9 @@
     } catch (e) {
       console.warn('[tentaflow] install observer blad', e);
     }
+    setInterval(function () {
+      try { speakerTick(); } catch (e) { console.warn('[tentaflow] speakerTick blad', e); }
+    }, SPEAKER_TICK_MS);
     connectWs();
     // Roster + active-speaker NIE leci juz przez WS - zasila je push CDP
     // bridge nizej (installTentaflowDomBridge), ktory tez zasila Arcs w
@@ -1009,7 +1355,28 @@
     let knownTiles = new Map(); // data-tid -> display name
     let lobbyEmitted = false;
     let joinedEmitted = false;
-    let lastSpeakerKey = null;
+    let callEndedEmitted = false;
+    let outOfCallSince = 0;
+    // Teams re-renders the stage while switching layouts; a short absence is
+    // not an ended call.
+    const CALL_GONE_MS = 5000;
+
+    // Only read while waiting in the lobby, where the page is small; a denied
+    // request leaves the bot on a dead-end screen until the lobby grace ends.
+    function lobbyDenied() {
+      const text = ((document.body && document.body.innerText) || '').toLowerCase();
+      return text.indexOf('denied your request') !== -1
+        || text.indexOf('declined your request') !== -1
+        || text.indexOf('odrzuci') !== -1
+        || text.indexOf('odmówi') !== -1;
+    }
+
+    function inCall() {
+      return !!(document.querySelector('#hangup-button')
+        || document.querySelector('[data-tid="hangup-button"]')
+        || document.querySelector('[data-tid="MixedStage-wrapper"]')
+        || document.querySelector('[data-tid="stage-layouts-renderer"]'));
+    }
 
     function emit(type, data) {
       if (typeof window.__tentaflowEvent !== 'function') return;
@@ -1019,26 +1386,6 @@
       } catch (e) {
         // Cicho - binding moze byc nieobecny w niektorych iframe'ach.
       }
-    }
-
-    // data-tid w obecnym Teams light-meetings to czesto realna nazwa
-    // uczestnika (np. "Piotr Jarocki"), ale React commit phase potrafi tam
-    // chwilowo wpisac hash GUID (40+ znakow hex). Dlatego order: aria-label
-    // (najpewniejsze, "Imie Nazwisko, video, ..." na video tiles), potem
-    // child `[data-tid="participant-name"]` (panel People), a data-tid
-    // bierzemy tylko gdy NIE wyglada na hash. null = skip ten tile.
-    function tileDisplayName(tile) {
-      const al = tile.getAttribute('aria-label') || '';
-      const trimmedAl = al.split(',')[0].trim();
-      if (trimmedAl) return trimmedAl;
-      const nameEl = tile.querySelector('[data-tid="participant-name"]');
-      if (nameEl) {
-        const t = (nameEl.textContent || '').trim();
-        if (t) return t;
-      }
-      const tid = tile.getAttribute('data-tid') || '';
-      if (tid && !/^[a-f0-9-]{20,}$/i.test(tid)) return tid;
-      return null;
     }
 
     function detectLobby() {
@@ -1096,56 +1443,6 @@
       return false;
     }
 
-    // Speaker detection - kolejnosc selektorow ta sama co w istniejacej
-    // getActiveSpeaker() (sendActiveSpeakerIfChanged przez WS), ktora byla
-    // zwalidowana na realnym DOM Teams. Zwracamy {id, name}: id to data-tid
-    // tile'a (lub null gdy znamy tylko nazwe), name to display name.
-    function detectActiveSpeaker() {
-      // 1. Presenter - najpewniejszy sygnal dominujacego mowcy.
-      const presenter = document.querySelector('[data-is-presenter="true"]');
-      if (presenter) {
-        const label = presenter.getAttribute('aria-label') || presenter.textContent || '';
-        const m = label.match(/^(.+?)(?:,|$)/);
-        const name = m && m[1] ? m[1].trim() : null;
-        if (name) return { id: presenter.getAttribute('data-tid') || null, name: name };
-      }
-      // 2. Klasa active-speaker / data-tid active-speaker - current dominant.
-      const active = document.querySelector('.active-speaker, [data-tid="active-speaker"]');
-      if (active) {
-        const nameEl = active.querySelector('.ts-tooltip-trigger, [data-tid="participant-name"]');
-        if (nameEl) {
-          const name = (nameEl.textContent || '').trim();
-          if (name) return { id: active.getAttribute('data-tid') || null, name: name };
-        }
-        const label = active.getAttribute('aria-label') || '';
-        const m = label.match(/^(.+?)(?:,|$)/);
-        if (m && m[1]) return { id: active.getAttribute('data-tid') || null, name: m[1].trim() };
-      }
-      // 3. aria-label "X is speaking" - fallback gdy nie ma klasowych markerow.
-      const speakingEl = document.querySelector('[aria-label*="is speaking"]');
-      if (speakingEl) {
-        const label = speakingEl.getAttribute('aria-label') || '';
-        const m = label.match(/^(.+?)\s+is speaking/i);
-        if (m && m[1]) return { id: speakingEl.getAttribute('data-tid') || null, name: m[1].trim() };
-      }
-      // 4. voice-level outline - Teams renderuje animowana ramke wokol kafelka
-      // aktywnego mowcy (`data-tid="voice-level-stream-outline"` albo klasa
-      // zawierajaca "voice-level"). Kafelek z taka ramka = aktywny speaker.
-      // Wazne gdy starsza klasowa heurystyka (.active-speaker) nie zadziala
-      // w light-meetings z obfuscowanym CSS-in-JS.
-      const outline = document.querySelector(
-        '[data-tid="voice-level-stream-outline"], [class*="voice-level"]'
-      );
-      if (outline) {
-        const tile = outline.closest('[data-tid][data-stream-type], [data-tid="participant-list-item"]');
-        if (tile) {
-          const name = tileDisplayName(tile);
-          if (name) return { id: tile.getAttribute('data-tid') || null, name: name };
-        }
-      }
-      return null;
-    }
-
     // Cache OffscreenCanvas per kafelek z kamera. Klucz = data-tid kafelka.
     // Trzymamy canvas zeby nie alokowac go per klatka - drawImage + convertToBlob
     // jest tani gdy wymiary sie nie zmieniaja.
@@ -1157,7 +1454,31 @@
     // ten sam uczestnik widoczny w MixedStage + People to jeden wpis (in_stage
     // ∧ in_roster). Off-camera user, ktory NIE jest na scenie, ma in_stage=false
     // - bez tego pkt 1 z requirementu (sidebar) by go gubil.
+    let openedPeople = false;
+    function participantEmail(tile) {
+      // Only Teams account metadata on a present participant is identity evidence.
+      // Guests control their display names and headings may include invitees.
+      if (!joinedEmitted || callEndedEmitted ||
+          !['https://teams.microsoft.com', 'https://teams.live.com', 'https://teams.cloud.microsoft'].includes(location.origin) ||
+          tile.closest('[data-tid*="invite"],[data-tid*="lobby"],[data-tid*="suggested"],[data-in-call="false"],[data-is-anonymous="true"]')) return null;
+      const profile = tile.querySelector('[data-email],[data-upn],[data-user-principal-name],a[href^="mailto:"]');
+      const value = tile.dataset.email || tile.dataset.upn || tile.dataset.userPrincipalName ||
+        profile?.dataset.email || profile?.dataset.upn || profile?.dataset.userPrincipalName ||
+        profile?.getAttribute('href')?.replace(/^mailto:/i, '').split('?')[0];
+      if (!value || value.length > 254) return null;
+      const email = value.trim().toLowerCase();
+      return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : null;
+    }
+
     function collectRosterEntries() {
+      if (joinedEmitted && !callEndedEmitted && !openedPeople) {
+        const people = document.querySelector('#roster-button');
+        if (people && !people.disabled) {
+          openedPeople = true;
+          if (people.getAttribute('aria-pressed') !== 'true' && people.getAttribute('aria-expanded') !== 'true'
+              && !document.querySelector('[data-tid="people-roster"],[data-tid="participant-list-item"]')) people.click();
+        }
+      }
       const byKey = new Map(); // lower-case name -> entry
       function pushTile(tile, fromStage, fromRoster) {
         const name = tileDisplayName(tile);
@@ -1178,7 +1499,8 @@
             hasLiveVideo = true;
           }
         }
-        const key = name.toLowerCase();
+        const email = participantEmail(tile);
+        const key = email || name.toLowerCase();
         const prev = byKey.get(key);
         if (prev) {
           prev.has_video = prev.has_video || hasLiveVideo;
@@ -1187,7 +1509,8 @@
           prev.in_roster = prev.in_roster || fromRoster;
         } else {
           byKey.set(key, {
-            id: tid,
+            email,
+            id: tile.dataset.participantId || tile.dataset.userId || (fromRoster ? tid + ':' + name : tid),
             name: name,
             has_video: hasLiveVideo,
             has_audio: hasAudioAttr,
@@ -1296,6 +1619,22 @@
           joinedEmitted = true;
           emit('joined');
         }
+        if (lobbyEmitted && !joinedEmitted && !callEndedEmitted && lobbyDenied()) {
+          callEndedEmitted = true;
+          emit('call_ended', { reason: 'lobby_denied' });
+        }
+        if (joinedEmitted && !callEndedEmitted) {
+          if (inCall()) {
+            outOfCallSince = 0;
+          } else {
+            const now = Date.now();
+            if (outOfCallSince === 0) outOfCallSince = now;
+            if (now - outOfCallSince >= CALL_GONE_MS) {
+              callEndedEmitted = true;
+              emit('call_ended', { reason: 'stage_gone' });
+            }
+          }
+        }
         // Snapshot rosteru: zamiast diff per-tile emit'ujemy całą aktualną
         // listę jednym eventem. Native dom_observer porównuje z poprzednim
         // stanem znanym lokalnie, a router robi tylko broadcast - koszt
@@ -1312,6 +1651,7 @@
           for (const [tid, e] of current) {
             const prev = knownTiles.get(tid);
             if (!prev
+                || prev.email !== e.email
                 || prev.name !== e.name
                 || prev.has_video !== e.has_video
                 || prev.has_audio !== e.has_audio
@@ -1326,15 +1666,6 @@
           knownTiles = current;
         }
 
-        const sp = detectActiveSpeaker();
-        const key = sp ? (sp.id || sp.name || '') : '';
-        if (key !== lastSpeakerKey) {
-          lastSpeakerKey = key;
-          emit('active_speaker', {
-            id: sp ? sp.id : null,
-            name: sp ? sp.name : null,
-          });
-        }
       } catch (e) {
         console.warn('[tentaflow] dom_bridge scan blad:', e);
       }
@@ -1387,114 +1718,6 @@
     attach();
     console.log('[tentaflow] DOM event bridge zainstalowany (push via addBinding)');
 
-    // Active speaker via WebRTC audioLevel - deterministyczne i odporne na
-    // zmiany DOM. Teams light-meetings ma obfuscowane klasy CSS-in-JS bez
-    // markera "speaking", wiec polegamy na inbound-rtp audioLevel z
-    // RTCPeerConnection.getStats().
-    //
-    // Hystereza + debounce: bez tego speaker oscyluje miedzy sylabami (level
-    // spada do 0 w ulamkowych pauzach miedzy slowami).
-    //   * START_LEVEL - minimum zeby zaczac uznawac kogos za speakera
-    //   * HOLD_LEVEL - minimum zeby przedluzyc trwajacego speakera
-    //   * SILENCE_HOLD_MS - czas trzymania speakera mimo levelu < HOLD
-    //
-    // Adaptive sampling: 50ms (20Hz) gdy ktos mowi, 200ms (5Hz) w ciszy.
-    // Chromium internal audioLevel stats aktualizuja sie co ~20ms; 50ms jest
-    // blisko realnego limitu tej techniki gdy mamy aktywnego speakera. W idle
-    // wystarczy 5Hz zeby zalapac poczatek wypowiedzi w <=200ms - i tak czekamy
-    // SILENCE_HOLD_MS=300 zanim uznamy ze ktos przestal mowic. SILENCE_HOLD_MS
-    // dalej debounce'uje pauzy miedzy sylabami.
-    const SPEAKER_START_LEVEL = 0.03;
-    const SPEAKER_HOLD_LEVEL = 0.005;
-    const SPEAKER_SILENCE_HOLD_MS = 300;
-    const SPEAKER_POLL_ACTIVE_MS = 50;
-    const SPEAKER_POLL_IDLE_MS = 200;
-    let lastBindingSpeaker = null;
-    let silenceSince = 0;
-
-    function trackedPeerConnections() {
-      // hookRTCPeerConnection() wczesniej w pliku rejestruje wszystkie pc w
-      // window.__tentaflowPeerConnections (Set). Bezpieczny fallback gdy hook
-      // jeszcze nie zdazyl uzbroic.
-      const set = window.__tentaflowPeerConnections;
-      return set instanceof Set ? Array.from(set) : [];
-    }
-
-    function findRemoteName() {
-      // Wez pierwszy remote tile (nie nasz). data-tid w light-meetings to
-      // czesto nazwa, ale bezpieczniej wziac displayName z helpera.
-      // Filtr bota: exact match lub `<botName> (` (sufix Teams typu
-      // " (Unverified)"/" (External)"). Prefix-match po samym name'ie wycinal
-      // np. "Botanik" gdy bot nazywal sie "Bot".
-      const tiles = document.querySelectorAll('[data-tid][data-stream-type]');
-      const ourName = (window.__tentaflowBotName || '').toString();
-      for (const t of tiles) {
-        const name = tileDisplayName(t);
-        if (!name) continue;
-        if (ourName && (name === ourName || name.indexOf(ourName + ' (') === 0)) continue;
-        return name;
-      }
-      return null;
-    }
-
-    async function maxInboundAudioLevel() {
-      const pcs = trackedPeerConnections();
-      if (pcs.length === 0) return 0;
-      let best = 0;
-      for (const pc of pcs) {
-        try {
-          const stats = await pc.getStats();
-          stats.forEach(function (rep) {
-            if (rep.type === 'inbound-rtp' && rep.kind === 'audio') {
-              const lvl = typeof rep.audioLevel === 'number' ? rep.audioLevel : 0;
-              if (lvl > best) best = lvl;
-            }
-          });
-        } catch (_) {}
-      }
-      return best;
-    }
-
-    async function pollActiveSpeaker() {
-      try {
-        const level = await maxInboundAudioLevel();
-        const now = Date.now();
-        let nextSpeaker = lastBindingSpeaker;
-        if (lastBindingSpeaker) {
-          // Trwajacy speaker - trzymamy az level spadnie ponizej HOLD na
-          // dluzej niz SILENCE_HOLD_MS. To absorbuje pauzy miedzy sylabami.
-          if (level >= SPEAKER_HOLD_LEVEL) {
-            silenceSince = 0;
-          } else {
-            if (silenceSince === 0) silenceSince = now;
-            if (now - silenceSince >= SPEAKER_SILENCE_HOLD_MS) {
-              nextSpeaker = null;
-              silenceSince = 0;
-            }
-          }
-        } else {
-          // Nikt nie mowi - start dopiero przy levelu >= START.
-          if (level >= SPEAKER_START_LEVEL) {
-            nextSpeaker = findRemoteName();
-            silenceSince = 0;
-          }
-        }
-        if (nextSpeaker !== lastBindingSpeaker) {
-          lastBindingSpeaker = nextSpeaker;
-          emit('active_speaker', {
-            id: nextSpeaker,
-            name: nextSpeaker,
-          });
-        }
-      } catch (_) {
-        // getStats moze rzucic gdy pc jest closed mid-poll - silent.
-      }
-      // Aktywny speaker => szybkie 20Hz sampling, idle => 5Hz. setTimeout
-      // recursion (zamiast setInterval) zeby zmieniac tempo bez recreate'a.
-      const nextDelay = lastBindingSpeaker ? SPEAKER_POLL_ACTIVE_MS : SPEAKER_POLL_IDLE_MS;
-      setTimeout(pollActiveSpeaker, nextDelay);
-    }
-    setTimeout(pollActiveSpeaker, SPEAKER_POLL_ACTIVE_MS);
   }
 
   if (document.readyState === 'loading') {

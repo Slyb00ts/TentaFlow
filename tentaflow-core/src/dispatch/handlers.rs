@@ -1147,8 +1147,13 @@ pub fn me_preferences_get(
     let user_id = user_id_to_uuid(&user_id_bytes);
     let language =
         repository::get_user_preferred_language(&ctx.state.db, &user_id).map_err(db_err)?;
+    let assistant = repository::get_user_assistant(&ctx.state.db, &user_id).map_err(db_err)?;
     Ok(MessageBody::MePreferencesGetResponseBody(
-        tentaflow_protocol::MePreferencesGetResponse { language },
+        tentaflow_protocol::MePreferencesGetResponse {
+            language,
+            assistant,
+            email: repository::get_user_email_by_id(&ctx.state.db, &user_id).map_err(db_err)?,
+        },
     ))
 }
 
@@ -1169,15 +1174,21 @@ pub fn me_preferences_update(
     };
     let user_id_bytes = require_user_id(ctx)?;
     let user_id = user_id_to_uuid(&user_id_bytes);
-    if repository::set_user_preferred_language(&ctx.state.db, &user_id, payload.language.as_deref())
-        .is_err()
-    {
+    let language = payload.language.as_deref();
+    let assistant = payload.assistant.as_deref();
+    if language.is_some_and(|code| !repository::SUPPORTED_USER_LANGUAGES.contains(&code)) {
         return Err(ProtocolError::bad_request("unsupported language code"));
     }
+    if !matches!(assistant, None | Some("jarvis" | "doris")) {
+        return Err(ProtocolError::bad_request("unsupported assistant"));
+    }
+    repository::update_user_preferences(&ctx.state.db, &user_id, language, assistant)
+        .map_err(db_err)?;
     let language =
         repository::get_user_preferred_language(&ctx.state.db, &user_id).map_err(db_err)?;
+    let assistant = repository::get_user_assistant(&ctx.state.db, &user_id).map_err(db_err)?;
     Ok(MessageBody::MePreferencesUpdateResponseBody(
-        tentaflow_protocol::MePreferencesUpdateResponse { language },
+        tentaflow_protocol::MePreferencesUpdateResponse { language, assistant },
     ))
 }
 

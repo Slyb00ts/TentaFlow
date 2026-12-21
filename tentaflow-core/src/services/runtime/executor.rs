@@ -3116,11 +3116,12 @@ impl ModelRuntimeExecutor {
     /// **ACL is the caller's responsibility.**
     // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
     // char count) before they can feed `model_metrics_rollup`.
-    pub async fn execute_tts(
+    pub(crate) async fn execute_tts(
         &self,
         request: TTSRequest,
         ctx: &mut ExecutionContext,
-    ) -> Result<TtsExecutionResult, ExecutorError> {
+        stream_pcm: bool,
+    ) -> Result<TtsOutput, ExecutorError> {
         let outcome = {
             let snapshot = self.catalog.snapshot();
             let req = ResolveRequest {
@@ -3146,11 +3147,30 @@ impl ModelRuntimeExecutor {
             attempts += 1;
             last_kind = target.telemetry_tag();
             let is_last = idx + 1 == total;
-            match Self::under_slot_policy(
-                &target,
-                is_last,
-                self.dispatch_tts_blocking(&target, request.clone(), ctx),
-            )
+            match Self::under_slot_policy(&target, is_last, async {
+                if stream_pcm {
+                    let ResolvedExecutionTarget::Local {
+                        handle: BackendHandle::Http(client),
+                        model_name,
+                        ..
+                    } = &target
+                    else {
+                        return Err(ExecutorError::Internal(
+                            "VoxCPM2 streaming requires an HTTP service".into(),
+                        ));
+                    };
+                    let mut local = request.clone();
+                    local.model = model_name.clone();
+                    return client
+                        .stream_voxcpm(&local)
+                        .await
+                        .map(TtsOutput::Pcm)
+                        .map_err(|e| call_failed("VoxCPM2 stream", e));
+                }
+                self.dispatch_tts_blocking(&target, request.clone(), ctx)
+                    .await
+                    .map(TtsOutput::Complete)
+            })
             .await
             {
                 Ok(result) => {
@@ -3508,24 +3528,29 @@ impl ModelRuntimeExecutor {
     // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
     // transcript tokens) before they can feed `model_metrics_rollup`.
     ///
-    /// Every transcription leaves through here, so the STT corrections of the
-    /// Rules screen reach chat, flows, Meeting Bot, addons and
-    /// `/v1/audio/transcriptions` alike.
+    /// Meeting playback depends on the words the recognizer heard. A global
+    /// replacement must never introduce a wake word into a meeting turn.
     pub async fn execute_stt(
         &self,
         request: TranscriptionRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<TranscriptionResponse, ExecutorError> {
+        let capture = crate::ml_studio::speech::Capture::begin(ctx, &request);
         let language = request.language.clone();
         let mut response = self.transcribe_uncorrected(request, ctx).await?;
+        if let Some(capture) = capture {
+            capture.save(&response.text, response.language.as_deref());
+        }
+        if ctx.origin == crate::flow_engine::dispatcher::FlowOrigin::Meeting {
+            return Ok(response);
+        }
         if let Some(db) = &self.db {
             crate::text_rules::stt::correct_transcription(db, language.as_deref(), &mut response);
         }
         Ok(response)
     }
 
-    /// The engine's own transcription, before STT corrections. Only the STT
-    /// tester of the Rules screen reads it directly.
+    /// The engine's own transcription, before STT corrections.
     pub async fn transcribe_uncorrected(
         &self,
         request: TranscriptionRequest,
@@ -3630,6 +3655,10 @@ impl ModelRuntimeExecutor {
                             tracing::warn!("STT residency ensure_loaded '{}': {}", model_name, e);
                         }
                     }
+                    // The backend serves the catalog model id, not the alias
+                    // the caller named.
+                    let mut request = request;
+                    request.model = model_name;
                     return runtime
                         .transcribe_for_service(service_id, request)
                         .await
@@ -3649,6 +3678,8 @@ impl ModelRuntimeExecutor {
                         None => true,
                     };
                     if is_local {
+                        let mut request = request;
+                        request.model = model_name;
                         return runtime
                             .transcribe_for_service(service_id, request)
                             .await
@@ -3735,6 +3766,11 @@ impl ModelRuntimeExecutor {
             required_output_modalities: &[OutputModality::Text],
         }
     }
+}
+
+pub(crate) enum TtsOutput {
+    Complete(TtsExecutionResult),
+    Pcm(futures::stream::BoxStream<'static, anyhow::Result<Vec<u8>>>),
 }
 
 /// TTS execution outcome with the actual audio container so callers can set

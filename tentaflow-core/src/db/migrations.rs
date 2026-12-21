@@ -220,6 +220,15 @@ pub fn run(conn: &Connection) -> Result<()> {
     ",
     )?;
 
+    // Local meeting builds used 234–236 before upstream allocated those numbers.
+    // Reconcile only those exact records. Step 243 keeps their data in place.
+    conn.execute(
+        "DELETE FROM _migrations WHERE (version, name) IN
+         ((234,'user_assistant'),(235,'meeting_assistant'),(236,'meeting_minutes'))
+         AND (SELECT MAX(version) FROM _migrations) <= 236",
+        [],
+    )?;
+
     let current_version: i64 = conn.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM _migrations",
         [],
@@ -1477,7 +1486,41 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  ) WITHOUT ROWID;",
             ),
         ),
+        (243, "assistant_and_minutes", MigrationStep::Rust(assistant_and_minutes)),
+        (
+            244,
+            "meeting_note_exports",
+            MigrationStep::Sql(
+                "CREATE TABLE meeting_note_exports (
+                    session_id INTEGER PRIMARY KEY REFERENCES meeting_sessions(id) ON DELETE CASCADE,
+                    org_id TEXT NOT NULL, note_id TEXT NOT NULL UNIQUE, addon_id TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
+                    published_at TEXT
+                 );
+                 CREATE TABLE meeting_note_attendees (
+                    session_id INTEGER NOT NULL REFERENCES meeting_note_exports(session_id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES user_accounts(id) ON DELETE CASCADE,
+                    email TEXT NOT NULL, PRIMARY KEY(session_id,user_id)
+                 );",
+            ),
+        ),
     ]
+}
+
+fn assistant_and_minutes(conn: &Connection) -> Result<()> {
+    for (table, column, definition) in [
+        ("user_accounts", "preferred_assistant", "TEXT CHECK (preferred_assistant IN ('jarvis','doris'))"),
+        ("meeting_sessions", "assistant", "TEXT CHECK (assistant IN ('jarvis','doris'))"),
+        ("meeting_summaries", "stage", "TEXT NOT NULL DEFAULT 'minute'"),
+        ("meeting_summaries", "decision_sources", "TEXT NOT NULL DEFAULT '[]'"),
+        ("meeting_action_items", "source_ms", "INTEGER"),
+        ("meeting_action_items", "in_current_notes", "INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    Ok(())
 }
 
 // v236 - the last backfill of memberships in the default organization. It used to

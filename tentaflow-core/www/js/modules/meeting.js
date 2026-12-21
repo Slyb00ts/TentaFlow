@@ -6,6 +6,8 @@
 //       handler backendu (MeetingManager) po MeetingSessionStartRequest.
 // =============================================================================
 
+import '/js/components/tf-toggle.js';
+import { renderSummaryTab, formatMeetingNotes, revealSource } from './meeting-live.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
@@ -29,19 +31,17 @@ let historyDetail = null;
 let historyTab = 'summary';
 // Wdrozone uslugi STT (katalog modeli) - bez nich start spotkania nie ma sensu.
 let sttServices = [];
-let settings = {
-  bot_name: 'TentaFlow Bot',
+const DEFAULT_BOT_NAME = 'TentaFlow';
+let assistant = null;
+const defaults = {
+  bot_name: DEFAULT_BOT_NAME,
   flow_id: '',
   stt_alias: '',
+  nemotron_mlx: 'false',
   tts_alias: '',
   llm_alias: '',
-  ai_disclaimer: 'always',
-  diarization: 'pyannote-3.1',
-  auto_enroll: 'company_only',
-  insights_frequency: 'auto',
-  retention_days: '30',
-  export_format: 'txt',
 };
+let settings = { ...defaults };
 let sessionListTimer = null;
 let errorMessage = '';
 // Lista dostepnych flow do pickera "flow orchestratora" w ustawieniach.
@@ -149,6 +149,14 @@ async function navigateToLive(meetingKey) {
 }
 
 async function loadSettings() {
+  settings = { ...defaults };
+  assistant = null;
+  try {
+    const preferences = await ApiBinary.one('mePreferencesGetRequest');
+    assistant = preferences.assistant;
+  } catch (error) {
+    toast(error.message, 'error');
+  }
   try {
     const resp = await ApiBinary.one('meetingSettingsGetRequest');
     const list = Array.isArray(resp?.settings) ? resp.settings : [];
@@ -217,7 +225,7 @@ async function onJoinClick() {
       meetingUrl: url,
       title: '',
       platform: detectPlatform(url),
-      botName: settings.bot_name || 'TentaFlow Bot',
+      botName: settings.bot_name || DEFAULT_BOT_NAME,
       sttAlias: settings.stt_alias,
       ttsAlias: settings.tts_alias,
       llmAlias: settings.llm_alias,
@@ -357,7 +365,14 @@ async function selectHistorySession(id) {
       sessionId: id,
       includeTranscripts: true,
     });
-    historyDetail = resp;
+    if (selectedHistoryId !== id) return;
+    const meetingKey = resp.session.meetingKey;
+    const [summaries, actions] = await Promise.all([
+      ApiBinary.one('meetingSummariesListRequest', { meetingKey, limit: 1 }),
+      ApiBinary.one('meetingActionItemsListRequest', { meetingKey }),
+    ]);
+    if (selectedHistoryId !== id) return;
+    historyDetail = { ...resp, summary: summaries.items[0], actions: actions.items };
     render();
   } catch (e) {
     toast(`${I18n.t('meeting.load_err')}: ${e?.message || ''}`, 'error');
@@ -370,7 +385,7 @@ async function onSaveSettings() {
   if (rootEl) {
     rootEl.querySelectorAll('[data-setting]').forEach((el) => {
       const key = el.dataset.setting;
-      const value = el.value ?? '';
+      const value = el.matches('tf-toggle') ? String(el.checked) : (el.value ?? '');
       settings[key] = value;
       updated.push([key, value]);
     });
@@ -454,10 +469,10 @@ function renderJoinScreen() {
           <div class="tf-section-card">
             <h3>${escapeHtml(I18n.t('meeting.config_title'))}</h3>
             <div class="meet-kv">
-              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.bot_display_name'))}</span><span class="v plain">${escapeHtml(settings.bot_name || 'TentaFlow Bot')}</span></div>
-              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.stt_model'))}</span><span class="v">${escapeHtml(settings.stt_alias || 'teams-stt')}</span></div>
-              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.diarization'))}</span><span class="v">${escapeHtml(settings.diarization || 'pyannote-3.1')}</span></div>
-              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.ai_summary'))}</span><span class="v">${escapeHtml(settings.llm_alias || 'qwen-3.5-0.8b')}</span></div>
+              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('settings_user.assistant'))}</span><span class="v plain">${assistant === 'doris' ? 'Doris' : 'Jarvis / dżarwis'}</span></div>
+              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.bot_display_name'))}</span><span class="v plain">${escapeHtml(settings.bot_name || DEFAULT_BOT_NAME)}</span></div>
+              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.stt_model'))}</span><span class="v">${escapeHtml(settings.nemotron_mlx === 'true' ? 'Nemotron 3.5 Streaming MLX' : settings.stt_alias || 'teams-stt')}</span></div>
+              <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.ai_summary'))}</span><span class="v">${escapeHtml(settings.llm_alias || 'teams-llm')}</span></div>
             </div>
           </div>
           <div class="tf-section-card">
@@ -569,7 +584,7 @@ function renderTranscriptRow(t) {
     ? `<span class="conf">${Math.round(t.confidence * 100)}%</span>`
     : '';
   return `
-    <div class="t-row${isAi ? ' ai' : ''}">
+    <div data-transcript-ms="${Number(t.timestampMs)}" class="t-row${isAi ? ' ai' : ''}">
       <div class="t-avatar" style="background: ${color};">${escapeHtml(initials)}</div>
       <div class="t-body">
         <div class="t-meta">
@@ -642,7 +657,7 @@ function renderHistoryDetail() {
   // do DOM, patrz bindEvents → history detail mount).
   const body =
     historyTab === 'summary'
-      ? renderHistorySummary(historyDetail)
+      ? renderSummaryTab(historyDetail.summary, historyDetail.actions, 'meeting.no_saved_summary')
       : `<div class="transcript-list" id="meeting-history-transcript-list" style="height: 560px; overflow-y: auto;"></div>`;
   return `
     <div class="hd-head">
@@ -660,16 +675,6 @@ function renderHistoryDetail() {
     </div>
     ${tabs}
     <div class="history-body">${body}</div>`;
-}
-
-function renderHistorySummary(_det) {
-  // Summary dla historii bedzie listowane z meeting_summaries + meeting_action_items
-  // przez nowe endpointy (Etap 2.2). Do tego czasu ekran pokazuje placeholder
-  // zamiast fantomowego "empty summary".
-  return `
-    <div class="panel">
-      <div class="panel-head">${sprite('sparkles')} ${escapeHtml(I18n.t('meeting.summary_pending_backend'))}</div>
-    </div>`;
 }
 
 function groupSessionsByDate(list) {
@@ -752,54 +757,24 @@ function renderSettingsScreen() {
       <div class="settings-section">
         <h3>${escapeHtml(I18n.t('meeting.sett_identity_title'))}</h3>
         <div class="section-sub">${escapeHtml(I18n.t('meeting.sett_identity_sub'))}</div>
-        ${textField('bot_name', I18n.t('meeting.sett_bot_name'), I18n.t('meeting.sett_bot_name_hint'), 'TentaFlow Bot')}
-        ${selectField('ai_disclaimer', I18n.t('meeting.sett_disclaimer'), I18n.t('meeting.sett_disclaimer_hint'), [
-          { value: 'always', label: I18n.t('meeting.disclaimer_always') },
-          { value: 'eu_only', label: I18n.t('meeting.disclaimer_eu') },
-          { value: 'never', label: I18n.t('meeting.disclaimer_never') },
-        ])}
+        ${textField('bot_name', I18n.t('meeting.sett_bot_name'), I18n.t('meeting.sett_bot_name_hint'), DEFAULT_BOT_NAME)}
       </div>
       <div class="settings-section">
         <h3>${escapeHtml(I18n.t('meeting.sett_pipeline_title'))}</h3>
         <div class="section-sub">${escapeHtml(I18n.t('meeting.sett_pipeline_sub'))}</div>
-        ${textField('stt_alias', 'STT', I18n.t('meeting.sett_stt_hint'), 'teams-stt')}
-        ${textField('tts_alias', 'TTS', I18n.t('meeting.sett_tts_hint'), 'sherpa-onnx')}
-        ${selectField('diarization', I18n.t('meeting.sett_diarization'), I18n.t('meeting.sett_diarization_hint'), [
-          { value: 'pyannote-3.1', label: 'pyannote-3.1' },
-          { value: 'pyannote-2.1', label: 'pyannote-2.1' },
-          { value: 'off', label: I18n.t('meeting.diarization_off') },
-        ])}
-        ${selectField('auto_enroll', I18n.t('meeting.sett_auto_enroll'), I18n.t('meeting.sett_auto_enroll_hint'), [
-          { value: 'company_only', label: I18n.t('meeting.enroll_company') },
-          { value: 'everyone', label: I18n.t('meeting.enroll_everyone') },
-          { value: 'off', label: I18n.t('meeting.enroll_off') },
-        ])}
+        <div class="settings-field">
+          <div><div class="field-label">Nemotron 3.5 Streaming · MLX</div>
+            <div class="field-hint">Polski · natywny bot na Apple Silicon z zainstalowanym modelem. Zmiana od kolejnego wejścia. Przy zapisie do ML Studio alias STT służy do porównania.</div></div>
+          <tf-toggle data-setting="nemotron_mlx" aria-label="Nemotron Streaming MLX" ${settings.nemotron_mlx === 'true' ? 'checked' : ''}></tf-toggle>
+        </div>
+        ${textField('stt_alias' , 'STT', I18n.t('meeting.sett_stt_hint'), 'teams-stt')}
+        ${textField('tts_alias', 'TTS', I18n.t('meeting.sett_tts_hint'), assistant ? 'voxcpm2' : 'teams-tts')}
       </div>
       <div class="settings-section">
         <h3>${escapeHtml(I18n.t('meeting.sett_ai_title'))}</h3>
         <div class="section-sub">${escapeHtml(I18n.t('meeting.sett_ai_sub'))}</div>
         ${selectField('flow_id', I18n.t('meeting.sett_flow'), I18n.t('meeting.sett_flow_hint'), flowOptions)}
-        ${textField('llm_alias', 'LLM', I18n.t('meeting.sett_llm_hint'), 'qwen-3.5-0.8b')}
-        ${selectField('insights_frequency', I18n.t('meeting.sett_insights'), I18n.t('meeting.sett_insights_hint'), [
-          { value: 'auto', label: I18n.t('meeting.insights_auto') },
-          { value: 'on_action', label: I18n.t('meeting.insights_action') },
-          { value: 'slow', label: I18n.t('meeting.insights_slow') },
-          { value: 'off', label: I18n.t('meeting.insights_off') },
-        ])}
-      </div>
-      <div class="settings-section">
-        <h3>${escapeHtml(I18n.t('meeting.sett_storage_title'))}</h3>
-        ${selectField('retention_days', I18n.t('meeting.sett_retention'), I18n.t('meeting.sett_retention_hint'), [
-          { value: '30', label: '30 ' + I18n.t('meeting.days') },
-          { value: '90', label: '90 ' + I18n.t('meeting.days') },
-          { value: '365', label: '1 ' + I18n.t('meeting.year') },
-          { value: 'unlimited', label: I18n.t('meeting.unlimited') },
-        ])}
-        ${selectField('export_format', I18n.t('meeting.sett_export'), I18n.t('meeting.sett_export_hint'), [
-          { value: 'txt', label: '.txt' },
-          { value: 'json', label: '.json' },
-          { value: 'srt', label: '.srt' },
-        ])}
+        ${textField('llm_alias', 'LLM', I18n.t('meeting.sett_llm_hint'), 'teams-llm')}
       </div>
     </div>`;
 }
@@ -887,6 +862,17 @@ function bindEvents() {
       selectHistorySession(id);
     });
   });
+  document.querySelectorAll('.meeting-app-root [data-source-ms]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const ms = Number(el.dataset.sourceMs);
+      const index = historyDetail.transcripts.findIndex((t) => Number(t.timestampMs) === ms);
+      if (index < 0) return;
+      historyTab = 'transcript';
+      render();
+      historyVlist?.scrollToIndex(index);
+      revealSource(ms);
+    });
+  });
   // History detail tabs
   document.querySelectorAll('[data-history-tab]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -903,7 +889,12 @@ function onDownloadHistory() {
   const lines = (historyDetail.transcripts || []).map(
     (t) => `[${formatTime(t.timestampMs)}] ${t.speaker}: ${t.text}`
   );
-  const blob = new Blob([`# ${s.title || s.meetingKey}\n\n${lines.join('\n')}\n`], { type: 'text/plain;charset=utf-8' });
+  const { summary, actions } = historyDetail;
+  const sections = [`# ${s.title || s.meetingKey}`];
+  const notes = formatMeetingNotes(summary, actions);
+  if (notes) sections.push(notes);
+  sections.push(I18n.t('meeting.tab_transcript'), lines.join('\n'));
+  const blob = new Blob([sections.join('\n\n') + '\n'], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

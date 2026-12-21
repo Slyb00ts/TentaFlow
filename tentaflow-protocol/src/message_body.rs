@@ -772,17 +772,21 @@ pub struct MePreferencesGetRequest {}
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesGetResponse {
+    pub email: Option<String>,
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesUpdateRequest {
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesUpdateResponse {
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 // =============================================================================
@@ -2826,6 +2830,8 @@ pub struct MlStudioRecordingItem {
 /// `MlStudioProjectExportStatusRequest`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioProjectExportStartRequest {
+    #[serde(default)]
+    pub speech_only: bool,
     pub project_id: String,
     pub include_models: bool,
     pub include_history: bool,
@@ -3228,6 +3234,8 @@ pub enum MlStudioPayload {
     TrainCancelResponse(MlStudioTrainCancelResponse),
     OcrTrainStartRequest(MlStudioOcrTrainStartRequest),
     OcrTrainStartResponse(MlStudioOcrTrainStartResponse),
+    SpeechRequest { command_json: String },
+    SpeechResponse { result_json: String },
 }
 
 // ----- Robots screen (UserSession) -----
@@ -7637,6 +7645,8 @@ pub struct MeetingSettingsUpdateResponse {
 /// content_hash - dedup jest szczegolem DB i nie jedzie po wire.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingSummaryItem {
+    pub stage: String,
+    pub decision_sources: Vec<i64>,
     pub id: i64,
     pub created_at: String,
     pub decisions_text: String,
@@ -7659,6 +7669,7 @@ pub struct MeetingSummariesListResponse {
 /// Action item wyekstrahowany przez LLM z transkryptu.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingActionItemItem {
+    pub source_ms: Option<i64>,
     pub id: i64,
     pub owner: String,
     pub task: String,

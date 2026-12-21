@@ -1494,6 +1494,8 @@ pub struct NewVoiceProfileSample<'a> {
 /// po `created_at DESC`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbMeetingSummary {
+    pub stage: String,
+    pub decision_sources: Vec<i64>,
     pub id: i64,
     pub session_id: i64,
     pub created_at: String,
@@ -1507,6 +1509,7 @@ pub struct DbMeetingSummary {
 /// przez LLM nie tworzy duplikatów - zamiast tego aktualizujemy deadline).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbMeetingActionItem {
+    pub source_ms: Option<i64>,
     pub id: i64,
     pub session_id: i64,
     pub owner: String,

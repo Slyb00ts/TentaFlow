@@ -6,6 +6,7 @@
 //   type-aware tab placeholders for the later slices.
 // =============================================================================
 
+import { reviewSpeech, trainSpeech } from '/js/modules/ml-speech.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { byId, escapeHtml, escapeAttr, toast, bytesToHex, uuidFromBytes } from '/js/utils.js';
@@ -123,7 +124,7 @@ const TYPE_ICON = {
 const TYPE_TABS = {
   recognition: ['Schemat', 'Dane', 'Anotacje', 'Trening', 'Treningi', 'Modele'],
   ft_llm: ['Model bazowy', 'Dane', 'Trening', 'Ewaluacja', 'Modele'],
-  ft_vision_audio: ['Model bazowy', 'Dane', 'Trening', 'Ewaluacja', 'Modele'],
+  ft_vision_audio: ['Nagrania', 'Dane', 'Trening', 'Modele'],
   tabular_anomaly: ['Dane', 'Trenuj', 'Cechy', 'Anomalie', 'Modele'],
   // Flow destylacji: Model bazowy (student + metoda LoRA) -> Dane (teacher generuje
   // pary Q→A) -> Trening (student uczy sie na tych parach) -> Modele. Teacher
@@ -149,6 +150,7 @@ const TAB_LABEL_KEY = {
 };
 
 function tabLabel(id) {
+  if (id === 'Nagrania') return 'Nagrania i korekty';
   return tr(TAB_LABEL_KEY[id]);
 }
 
@@ -1034,6 +1036,14 @@ function renderDetail(host, p, focus = {}) {
     const label = tabs[Number.isNaN(idx) ? 0 : idx] || tabs[0];
     if (label === 'Przegląd') {
       renderOverviewTab(panel, p, { tabs, selectTab });
+      return;
+    }
+    if (slug === 'ft_vision_audio' && label === 'Nagrania') {
+      void reviewSpeech(panel, projectId(p));
+      return;
+    }
+    if (slug === 'ft_vision_audio' && label === 'Trening') {
+      void trainSpeech(panel, projectId(p), isOwnerProject(p));
       return;
     }
     if (label === 'Model bazowy' && (slug === 'ft_llm' || slug === 'distillation')) {

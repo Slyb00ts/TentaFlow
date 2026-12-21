@@ -794,8 +794,34 @@ pub(super) fn knowledge_share_grant_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    let Some((org, owner)) = panel_caller(state, &input.source, "knowledge.write") else {
-        return AbiError::Permission.as_i32();
+    // A background meeting has no UI ticket. Limit its signing authority to
+    // individual attendees and the single document selected by the host.
+    let (org, owner) = if let Some(grant) = &state.call_provenance.meeting_grant {
+        if state.is_system_call
+            || state.user_id.as_deref() != Some(grant.owner.as_str())
+            || worker_org(state.org_id.as_deref()) != grant.org
+            || state.addon_id != grant.addon
+            || state.manifest.addon_id != grant.addon
+            || input.source != "notes"
+            || !state.manifest.knowledge_sources.contains(&input.source)
+            || input.collection
+            || input.doc_id != grant.note
+            || input.subject_kind != 1
+            || !grant.readers.contains(&input.subject_id)
+            || !check_permission(state, "knowledge.write", None)
+            || !repository::is_active_org_member(&state.db, &grant.org, &grant.owner).unwrap_or(false)
+            || !repository::is_addon_visible_to_user(&state.db, &grant.addon, &grant.owner)
+                .unwrap_or(false)
+            || repository::get_addon_enabled(&state.db, &grant.addon).ok().flatten() != Some(true)
+        {
+            return AbiError::Permission.as_i32();
+        }
+        (grant.org.as_str(), grant.owner.as_str())
+    } else {
+        let Some(caller) = panel_caller(state, &input.source, "knowledge.write") else {
+            return AbiError::Permission.as_i32();
+        };
+        caller
     };
     if !check_permission(state, "directory.read", None)
         || (input.collection && input.subject_kind == 5)

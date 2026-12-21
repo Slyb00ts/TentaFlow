@@ -262,3 +262,6 @@ tentaflow-infer/kernels/mojo/build/.kernel-build-*/
 
 # Scratch directories used by verification runs
 .tmp-graph/
+
+# Optional local playback samples, separate from VoxCPM2 voice references.
+/tentaflow-core/www/assets/assistants/*.mp3

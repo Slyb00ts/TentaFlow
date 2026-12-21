@@ -164,7 +164,7 @@ impl StreamingNodeAdapter for SentenceBufferNodeAdapter {
                                     .any(|c| SENTENCE_TERMINATORS.contains(&c));
                                 let over_cap = buffer.len() >= max_chars;
                                 let has_finish = chunk.finish_reason.is_some();
-                                if has_terminator || over_cap || has_finish {
+                                if has_terminator || over_cap || has_finish || chunk.flush_speech {
                                     let drained = std::mem::take(buffer);
                                     if drained.is_empty() && !has_finish {
                                         continue;
@@ -176,6 +176,7 @@ impl StreamingNodeAdapter for SentenceBufferNodeAdapter {
                                         Ok(EnvelopeDelta::Llm(LlmStreamChunk {
                                             choice_index: idx,
                                             text_delta: drained,
+                                            flush_speech: chunk.flush_speech,
                                             finish_reason: chunk.finish_reason,
                                             ..Default::default()
                                         })),

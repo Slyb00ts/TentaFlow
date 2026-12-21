@@ -10,7 +10,10 @@ mod audio_ring;
 mod browser;
 mod config;
 mod dom_observer;
+mod nemotron;
 mod quic_server;
+mod segmenter;
+mod status;
 mod summarizer;
 mod vad;
 
@@ -20,19 +23,30 @@ use clap::Parser;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
+use crate::audio::ChunkSpeaker;
 use crate::config::MeetingConfig;
-use crate::summarizer::{TranscriptBuffer, TranscriptEntry};
-use crate::vad::VadResult;
+use crate::dom_observer::RosterSnapshotJson;
+use crate::quic_server::{MeetingIdSlot, PageSlot};
+use crate::segmenter::{Segment, Segmenter, SAMPLE_RATE};
+use crate::summarizer::TranscriptBuffer;
 use tentaflow_protocol::{MeetingEventPayload, LIFECYCLE_CONTAINER_SPAWNED, LIFECYCLE_FAILED};
 
-/// Model diarization jest skonfigurowany hardcoded po stronie routera (mesh
-/// config - jeden pipeline pyannote w tej wersji). Bot nie wie który konkretnie
-/// jest używany, więc raportuje ustaloną nazwę - router przed broadcastem może
-/// ją podmienić jeśli kiedyś pojawi się wybór.
-const DIARIZATION_MODEL_NAME: &str = "pyannote-3.1";
+/// Speaker embeddings in Core come from WeSpeaker ECAPA-TDNN; they only name
+/// a voice the browser could not attribute.
+const DIARIZATION_MODEL_NAME: &str = "wespeaker-ecapa-tdnn512";
+/// Segments waiting for Core. One turn runs at a time so transcripts keep
+/// their order; past this backlog a new segment is dropped, not queued.
+const TURN_QUEUE: usize = 16;
+/// Budget of one turn (STT + LLM + TTS streaming back).
+const TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+/// How often the page is checked for an expired Teams sign-in.
+const AUTH_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Label of speech the browser could not attribute (Core may still name it
+/// from the voice).
+const UNKNOWN_SPEAKER: &str = "Nieznany";
 
 /// Wysyła jednorazowy MeetingEventPayload::BackendUpdate na start sesji tak,
 /// żeby dashboard pokazał jakie modele są w grze. STT/TTS zna tylko Core
@@ -61,7 +75,11 @@ async fn send_backend_update(
             meeting_id,
             ts,
             MeetingEventPayload::BackendUpdate {
-                stt_model: String::new(),
+                stt_model: if std::env::var_os("TENTAFLOW_NEMOTRON_MLX").is_some() {
+                    nemotron::MODEL.to_owned()
+                } else {
+                    String::new()
+                },
                 tts_model: String::new(),
                 summarization_model: config.summarization_alias.clone(),
                 diarization_model: DIARIZATION_MODEL_NAME.to_string(),
@@ -144,6 +162,7 @@ async fn send_bot_participant_joined(
             ts,
             MeetingEventPayload::RosterSnapshot {
                 entries: vec![tentaflow_protocol::RosterEntry {
+                    email: None,
                     speaker_id: bot_name.to_string(),
                     speaker_name: Some(bot_name.to_string()),
                     status: "joined".to_string(),
@@ -209,7 +228,11 @@ struct SummarizerHandle {
 impl SummarizerHandle {
     async fn stop(self) {
         let _ = self.shutdown_tx.send(true);
-        let _ = self.join.await;
+        match self.join.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!("Final meeting notes failed: {e}"),
+            Err(e) => tracing::error!("Meeting notes task failed: {e}"),
+        }
     }
 }
 
@@ -241,12 +264,12 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    let decoder = nemotron::Decoder::start().await?;
 
-    // 1. Zaladuj konfiguracje
-    let config = MeetingConfig::load(&args.config)?;
+    let config = Arc::new(MeetingConfig::load(&args.config)?);
     tracing::info!(meeting_url = %config.meeting_url, "Konfiguracja zaladowana");
 
-    // 2. Uruchom serwer iroh - router laczy sie do kontenera po EndpointId
+    // Serwer iroh - Core laczy sie do bota po EndpointId.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let transport_config = quic_server::ContainerTransportConfig {
         port: config.transport_port,
@@ -258,6 +281,7 @@ async fn main() -> Result<()> {
     let quic = quic_server::MeetingQuicServer::new(transport_config);
     let transcript_tx = quic.transcript_sender();
     let router_client_handle = quic.router_client_handle();
+    let meeting_id_slot = quic.meeting_id_slot();
     let page_slot = quic.page_slot();
     let mut command_rx = quic.command_receiver().await
         .expect("command_receiver powinien byc dostepny przy pierwszym wywolaniu");
@@ -269,18 +293,14 @@ async fn main() -> Result<()> {
     });
     tracing::info!(port = config.transport_port, "Serwer iroh kontenera uruchomiony");
 
-    // 3. Czekaj na polaczenie routera (potrzebujemy RouterClient do tur flow).
-    // SKIP_ROUTER_WAIT=1 pozwala uruchomic bota w trybie dev bez routera -
-    // Chromium i pipeline video startuja, audio capture do routera failuje
-    // best-effort.
+    // SKIP_ROUTER_WAIT=1 runs the bot without Core (dev): the browser and the
+    // capture start, turns are skipped.
     if std::env::var("SKIP_ROUTER_WAIT").ok().as_deref() != Some("1") {
         tracing::info!("Czekam na polaczenie routera...");
         loop {
-            let guard = router_client_handle.lock().await;
-            if guard.is_some() {
+            if router_client_handle.lock().await.is_some() {
                 break;
             }
-            drop(guard);
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         }
         tracing::info!("Router polaczony - tury flow dostepne");
@@ -288,288 +308,77 @@ async fn main() -> Result<()> {
         tracing::warn!("SKIP_ROUTER_WAIT=1 - uruchamiam bota bez czekania na router (tryb dev)");
     }
 
-    // SIGTERM/SIGINT handler - `docker stop` wysyla SIGTERM z 10s grace
-    // przed SIGKILL. Bez tego goly browser.close() konczy proces zanim Teams
-    // dostanie BYE/RTCP -> bot wisi w roster konferencji przez ~30s. Tutaj
-    // klikamy Leave w Teams na aktywnej page (jesli istnieje), czekamy 1.5s
-    // (tyle robi click_leave_in_teams) i wychodzimy. Browser zostanie
-    // zatrzymany przez docker po naszym exit'cie - to zaplanowane.
-    {
-        let sig_page_slot = page_slot.clone();
-        tokio::spawn(async move {
-            if let Err(e) = wait_for_shutdown_signal().await {
-                tracing::warn!("signal setup failed: {}", e);
-                return;
+    // SIGTERM (Core's leave, `docker stop`) and SIGINT go through the main
+    // loop: it clicks Leave so Teams drops the bot at once instead of after
+    // ~30 s, closes Chromium and only then exits.
+    let (signal_tx, mut signal_rx) = mpsc::unbounded_channel::<()>();
+    tokio::spawn(async move {
+        match wait_for_shutdown_signal().await {
+            Ok(()) => {
+                let _ = signal_tx.send(());
             }
-            let page = {
-                let guard = sig_page_slot.lock().await;
-                guard.clone()
-            };
-            if let Some(p) = page {
-                match browser::click_leave_in_teams(&p).await {
-                    Ok(true) => tracing::info!("Klikniete Leave w Teams (signal handler)"),
-                    Ok(false) => tracing::warn!("Leave button niedostepny przy SIGTERM"),
-                    Err(e) => tracing::warn!("click_leave_in_teams (signal): {}", e),
-                }
-            } else {
-                tracing::info!("SIGTERM bez aktywnej sesji - wychodze bez kliku");
-            }
-            std::process::exit(0);
-        });
-    }
+            Err(e) => tracing::warn!("signal setup failed: {}", e),
+        }
+    });
 
-    // Rolling buffer transkrypcji - summarizer czyta go co N sekund.
-    // Trzymany tu, a nie w summarizerze, zeby main loop mogl pushowac wpisy
-    // niezaleznie od lifecycle summarizera (summarizer spawnuje sie per-session,
-    // buffer zyje caly czas).
-    let transcript_buffer: Arc<tokio::sync::Mutex<TranscriptBuffer>> = Arc::new(
-        tokio::sync::Mutex::new(TranscriptBuffer::new(
-            (config.transcript_buffer_minutes as i64).saturating_mul(60),
-        )),
-    );
-
-    // Handle summarizera dla aktywnej sesji - None gdy bot nie jest w spotkaniu.
-    let mut summarizer_handle: Option<SummarizerHandle> = None;
-    // Handle skanera uczestnikow - analogicznie per-session.
-    let mut dom_observer_handle: Option<dom_observer::DomObserver> = None;
-
-    // Stan rosteru i aktywnego mowcy - zasilane przez dom_observer (push DOM
-    // bridge), odczytywane w STT pipeline jako extra_meta. Trzymane na poziomie
-    // calego sidecara, zeby przezyc LeaveMeeting / ponowny JoinMeeting bez
-    // przedlokowania rzeczy ktore i tak dom_observer zaraz zaktualizuje.
-    //
-    // Roster jest trzymany juz jako gotowy JSON snapshot (ArcSwap<String>) -
-    // dom_observer przebudowuje go raz przy zmianie `known`, STT hot path bierze
-    // go jednym `load_full()` zamiast async RwLock + serde_json::to_string per
-    // segment.
-    let roster_snapshot: Arc<ArcSwap<String>> = Arc::new(ArcSwap::from(Arc::new("[]".to_string())));
-    let current_active_speaker: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
-
-    // Spawnuje summarizer dla podanego meeting_key. Stary handle (jesli byl)
-    // musi byc wczesniej zamkniety przez caller - ta funkcja nie czysci.
-    // Prompt pobierany jest z DB routera przez reverse QUIC (handler `PromptFetch`).
-    // Gdy fetch nie powiedzie sie - zwracamy `None`, caller kontynuuje sesje
-    // bez summarizera (transcript nadal dziala). Zadnego hardcoded fallbacku.
-    async fn spawn_summarizer(
-        buffer: Arc<tokio::sync::Mutex<TranscriptBuffer>>,
-        router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
-        meeting_key: String,
-        config: &MeetingConfig,
-    ) -> Option<SummarizerHandle> {
-        // Pobierz aktualny RouterClient do fetchu promptu.
-        let client = {
-            let guard = router.lock().await;
-            guard.as_ref().cloned()
-        };
-        let Some(client) = client else {
-            tracing::warn!(
-                "spawn_summarizer: router client niedostepny - skip summarizer"
-            );
-            return None;
-        };
-
-        let prompt_content = match client
-            .fetch_prompt("transcription_summarization", &config.meeting_language)
-            .await
-        {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    lang = %config.meeting_language,
-                    "fetch_prompt nie powiodl sie - summarizer nie wystartuje w tej sesji"
-                );
-                return None;
-            }
-        };
-
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        let alias = config.summarization_alias.clone();
-        let interval = config.summarization_interval_sec;
-        let min_entries = config.summarization_min_entries;
-        let join = tokio::spawn(summarizer::run_summarizer_loop(
-            buffer,
-            router,
-            interval,
-            min_entries,
-            meeting_key,
-            alias,
-            prompt_content,
-            rx,
-        ));
-        Some(SummarizerHandle { shutdown_tx: tx, join })
-    }
-
-    // 3b. Most audio WebSocket - server musi byc UP zanim JS w Chromium
-    //     pierwszy raz wykona connectWs(), inaczej widzimy spam "WS blad" /
-    //     "WS zamkniety" do czasu az server zacznie nasluchiwac. Roster i
-    //     active_speaker NIE ida tym kanalem (zasila je dom_observer).
+    // The capture bridge must listen before the page first calls connectWs().
     let (mut audio_capture, audio_playback) = audio::start_bridge().await?;
     let audio_playback = Arc::new(audio_playback);
-    // Guard feedback-loop - gdy bot odtwarza TTS przez mic injection, capture
-    // (z HTMLMediaElement i pc.ontrack) moze ponownie zlapac ten sam glos
-    // przez echo konferencji. Bez tego STT zapetla sie na wlasnych odpowiedziach.
+    // Echo guard: while the bot plays TTS, the capture would hear the bot.
     let is_bot_speaking = Arc::new(AtomicBool::new(false));
-    tracing::info!("Most audio WebSocket uruchomiony na 127.0.0.1:9999");
+    tracing::info!(port = audio::bridge_port(), "Most audio WebSocket uruchomiony");
+    let bot_status = status::BotStatus::start(page_slot.clone(), config.meeting_language.clone());
 
-    // 4. Uruchom przegladarke i dolacz do spotkania (jesli URL podany)
-    let mut _chromium: Option<chromiumoxide::browser::Browser> = None;
-    let mut page = if !config.meeting_url.is_empty() {
-        // meeting_id potrzebujemy zanim wywolamy browser::join_meeting -
-        // lifecycle events (browser_launched / navigating / prejoin_ready /
-        // joining / joined) beda wysylane z meeting_key = meeting_id. Router
-        // po stronie hosta utworzyl juz wpis meeting_sessions pod tym kluczem
-        // (przez MEETING_ID env), wiec LifecycleUpdate trafi do wlasciwej sesji.
-        let meeting_id = config
-            .meeting_id_override
-            .clone()
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        {
-            let guard = router_client_handle.lock().await;
-            if let Some(ref c) = *guard {
-                c.set_meeting_id(meeting_id.clone());
-            }
-        }
-
-        // Bot potwierdza że żyje i gada z routerem. Manager hosta wstawil
-        // `container_spawned` po udanym `docker start`, ale ten event jest
-        // prawdziwym potwierdzeniem z perspektywy bota.
-        emit_lifecycle(
-            &router_client_handle,
-            &meeting_id,
-            LIFECYCLE_CONTAINER_SPAWNED,
-            None,
-        )
-        .await;
-
-        let browser = browser::launch_chromium().await?;
-        let (p, observer) = match browser::join_meeting(
-            &browser,
-            &config.meeting_url,
-            &config,
-            &router_client_handle,
-            &meeting_id,
-            Arc::clone(&current_active_speaker),
-            Arc::clone(&roster_snapshot),
-        )
-        .await
-        {
-            Ok(pair) => pair,
-            Err(e) => {
-                emit_lifecycle(
-                    &router_client_handle,
-                    &meeting_id,
-                    LIFECYCLE_FAILED,
-                    Some(format!("{e}")),
-                )
-                .await;
-                return Err(e);
-            }
-        };
-        _chromium = Some(browser);
-        {
-            let mut slot = page_slot.lock().await;
-            *slot = Some(p.clone());
-        }
-        tracing::info!("Dolaczono do spotkania");
-        summarizer_handle = spawn_summarizer(
-            transcript_buffer.clone(),
-            router_client_handle.clone(),
-            meeting_id.clone(),
-            &config,
-        )
-        .await;
-        dom_observer_handle = Some(observer);
-        send_backend_update(&router_client_handle, &meeting_id, &config).await;
-        send_bot_participant_joined(&router_client_handle, &meeting_id, &config.bot_name).await;
-        if std::env::var("BOT_TEST_TONE_ON_JOIN").ok().as_deref() == Some("1") {
-            // 1.5s opoznienie zeby Teams MediaAgent zdazyl podlaczyc track
-            // przed pierwszym AudioData write - bez tego frames trafiaja do
-            // void zanim peer connection zaczyna ich uzywac.
-            let pb = Arc::clone(&audio_playback);
-            let speaking = Arc::clone(&is_bot_speaking);
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                play_test_tone(&pb, &speaking).await;
-            });
-        }
-        Some(p)
-    } else {
-        tracing::info!("Brak meeting_url - kontener czeka na komende join przez QUIC");
-        None
+    let (call_ended_tx, mut call_ended_rx) = mpsc::unbounded_channel::<String>();
+    let (turn_tx, turn_rx) = mpsc::channel(TURN_QUEUE);
+    let shared = SessionShared {
+        turn_tx,
+        closing: Arc::new(AtomicBool::new(false)),
+        config: Arc::clone(&config),
+        router: router_client_handle.clone(),
+        meeting_id: meeting_id_slot.clone(),
+        page_slot: page_slot.clone(),
+        roster_snapshot: Arc::new(ArcSwap::from(Arc::new("[]".to_string()))),
+        transcript_buffer: Arc::default(),
+        call_ended_tx,
+        audio_playback: Arc::clone(&audio_playback),
+        is_bot_speaking: Arc::clone(&is_bot_speaking),
     };
 
-    // 6. Inicjalizacja VAD
-    let mut vad_detector = vad::VadDetector::new(
+    tokio::spawn(run_turn_worker(
+        turn_rx,
+        TurnWorker {
+            closing: Arc::clone(&shared.closing),
+            config: Arc::clone(&config),
+            router: router_client_handle.clone(),
+            transcript_tx: transcript_tx.clone(),
+            transcript_buffer: Arc::clone(&shared.transcript_buffer),
+            audio_playback: Arc::clone(&audio_playback),
+            is_bot_speaking: Arc::clone(&is_bot_speaking),
+            status: bot_status.clone(),
+        },
+    ));
+
+    let mut session: Option<ActiveSession> = if config.meeting_url.is_empty() {
+        tracing::info!("Brak meeting_url - bot czeka na komende join przez QUIC");
+        None
+    } else {
+        Some(join_session(&shared, &config.meeting_url).await?)
+    };
+
+    let mut segmenter = Segmenter::new(vad::VadDetector::new(
         config.vad_model_path.as_deref(),
         config.chunk_duration_ms,
         config.silence_threshold_ms,
         config.vad_rms_threshold,
-    )?;
-
-    // Diarization i wybor modeli STT/LLM/TTS sa po stronie Core (wiersz sesji);
-    // bot dostaje gotowy transkrypt i audio odpowiedzi w jednej turze flow.
-
-    // 7. Glowna petla: audio -> VAD -> FlowInvoke (QUIC) -> transcript + PCM odpowiedzi
-    let mut speech_buffer: Vec<i16> = Vec::new();
-
+    )?, decoder);
     tracing::info!(
         respond = config.respond_enabled,
         "Pipeline audio uruchomiony (tury flow przez Core)"
     );
 
-    // Bulletproof audio segmentation dla STT + WeSpeaker diarization.
-    //
-    // Strategia (ustawione mocno, nie majsterkowac bez mierzenia):
-    //   - 16 kHz mono PCM i16
-    //   - MAX bufora speech: 15s (optymalne dla Whispera)
-    //   - Silence hysteresis: 600 ms (naturalna granica zdania)
-    //   - Pre-padding: 250 ms (kontekst dla Whispera na poczatku)
-    //   - Post-padding: 250 ms (koncowki slow)
-    //   - Minimum segment do wyslania: 1.5s (WeSpeaker potrzebuje tyle na
-    //     wiarygodny embedding, a Whisper jest zbyt niestabilny na krotsze)
-    //   - SNR gate: >= 10 dB (ponizej to szum/cisza, nie wyslamy)
-    //
-    // Krotsze "starts/stops" mowy (<1.5s) sa buforowane z poprzednim segmentem
-    // zeby nie tworzyc mikro-chunkow ktore degradujaa i Whispera i diarization.
-    const SAMPLE_RATE: usize = 16_000;
-    const MAX_SPEECH_SAMPLES: usize = 15 * SAMPLE_RATE;           // 15s hard cap
-    const MIN_SEGMENT_SAMPLES: usize = (1.5 * SAMPLE_RATE as f32) as usize; // 1.5s minimum
-    const PREPAD_SAMPLES: usize = SAMPLE_RATE / 4;                // 250 ms
-    const POSTPAD_SAMPLES: usize = SAMPLE_RATE / 4;               // 250 ms
-    const MIN_SNR_DB: f32 = 10.0;
-
-    // Ring buffer pre-padding - zawsze trzymamy ostatnie 250ms audio zeby
-    // dolaczyc je gdy VAD wykryje poczatek mowy. Dzieki temu Whisper dostaje
-    // troche kontekstu przed pierwszym slowem.
-    let mut prepad_buffer: crate::audio_ring::PrepadRing<PREPAD_SAMPLES> =
-        crate::audio_ring::PrepadRing::new();
-
-    // Licznik ciszy po mowie - zbiera POSTPAD_SAMPLES ciszy zeby wyslac
-    // segment z zakonczeniem slow.
-    let mut silence_tail_samples: usize = 0;
-    let mut collecting_silence_tail = false;
-
-    let mut chunk_count: u64 = 0;
-
-    /// Oblicza SNR (dB) dla i16 PCM - proxy heurystyka (p90 vs p10 rms frames).
-    fn snr_db_from_i16(pcm: &[i16]) -> f32 {
-        if pcm.len() < 1600 {
-            return 0.0;
-        }
-        let frame = 1600;
-        let n = pcm.len() / frame;
-        if n < 4 { return 0.0; }
-        let mut rms: Vec<f32> = (0..n).map(|i| {
-            let s = &pcm[i * frame..(i + 1) * frame];
-            let ss: f64 = s.iter().map(|x| (*x as f64).powi(2)).sum();
-            ((ss / frame as f64).sqrt()) as f32
-        }).collect();
-        rms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let p10 = rms[n / 10].max(1.0);
-        let p90 = rms[(n * 9) / 10];
-        20.0 * (p90 / p10).log10()
-    }
+    let mut auth_check = tokio::time::interval(AUTH_CHECK_INTERVAL);
+    auth_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
@@ -578,502 +387,47 @@ async fn main() -> Result<()> {
                     tracing::warn!("Strumien audio zakonczony");
                     break;
                 };
-
-                // Gdy bot aktualnie odtwarza TTS, ignorujemy chunk - inaczej
-                // echo konferencji zamyka petle feedback: bot mowi -> slyszy siebie -> STT -> TTS.
                 if is_bot_speaking.load(Ordering::Relaxed) {
                     continue;
                 }
-
-                chunk_count += 1;
-
-                let rms = (chunk.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / chunk.len() as f64).sqrt();
-                let vad_result = vad_detector.process_chunk(&chunk);
-
-                // Aktualizuj ring buffer pre-pad niezaleznie od VAD
-                prepad_buffer.extend_from_slice(&chunk);
-
-                tracing::debug!(
-                    chunk = chunk_count,
-                    rms = format!("{:.0}", rms),
-                    buf = speech_buffer.len(),
-                    tail = silence_tail_samples,
-                    "{:?}",
-                    vad_result
-                );
-
-                let mut should_send = false;
-
-                match vad_result {
-                    VadResult::Speech => {
-                        // Poczatek mowy po ciszy - dolacz pre-pad
-                        if speech_buffer.is_empty() {
-                            prepad_buffer.drain_into(&mut speech_buffer);
-                        }
-                        speech_buffer.extend_from_slice(&chunk);
-                        collecting_silence_tail = false;
-                        silence_tail_samples = 0;
-
-                        if speech_buffer.len() >= MAX_SPEECH_SAMPLES {
-                            tracing::info!(
-                                buf_samples = speech_buffer.len(),
-                                "Max speech buffer (15s) - force STT"
-                            );
-                            should_send = true;
-                        }
-                    }
-                    VadResult::Transition => {
-                        // VAD zdecydowal ze mowa sie skonczyla. Dopuszczamy chunk
-                        // do bufora (moze zawierac koncowke slowa) + zaczynamy
-                        // zbierac post-pad ciszy.
-                        speech_buffer.extend_from_slice(&chunk);
-                        collecting_silence_tail = true;
-                        silence_tail_samples = chunk.len();
-                        tracing::debug!(
-                            buf_samples = speech_buffer.len(),
-                            "VAD Transition - zbieram post-pad"
-                        );
-                    }
-                    VadResult::Silence => {
-                        if collecting_silence_tail {
-                            // Dobierz post-pad z chunka az do POSTPAD_SAMPLES
-                            let need = POSTPAD_SAMPLES.saturating_sub(silence_tail_samples);
-                            let take = need.min(chunk.len());
-                            if take > 0 {
-                                speech_buffer.extend_from_slice(&chunk[..take]);
-                                silence_tail_samples += take;
-                            }
-                            if silence_tail_samples >= POSTPAD_SAMPLES {
-                                should_send = true;
-                                collecting_silence_tail = false;
-                            }
-                        }
-                        // W przeciwnym razie to cisza przed mowa - nic nie robimy,
-                        // ring buffer prepad juz kolekcjonuje.
+                for segment in segmenter.push(chunk) {
+                    let job = turn_job(&shared.roster_snapshot, segment);
+                    if let Err(mpsc::error::TrySendError::Full(_)) =
+                        shared.turn_tx.try_send(TurnCommand::Run(job))
+                    {
+                        tracing::warn!(queue = TURN_QUEUE, "Turn queue full, dropping segment");
                     }
                 }
-
-                if should_send && !speech_buffer.is_empty() {
-                    // Quality gate 1: minimum duration
-                    if speech_buffer.len() < MIN_SEGMENT_SAMPLES {
-                        tracing::debug!(
-                            samples = speech_buffer.len(),
-                            min = MIN_SEGMENT_SAMPLES,
-                            "Segment za krotki - hold dla kolejnej mowy"
-                        );
-                        // NIE czyscimy bufora - kolejna faza Speech dolaczy do tego
-                        // (wtedy drugi "start" pomija prepad bo buffer nie jest pusty).
-                        collecting_silence_tail = false;
-                        silence_tail_samples = 0;
-                        continue;
-                    }
-
-                    // Quality gate 2: SNR
-                    let snr = snr_db_from_i16(&speech_buffer);
-                    if snr < MIN_SNR_DB {
-                        tracing::info!(
-                            snr_db = snr,
-                            samples = speech_buffer.len(),
-                            "Segment odrzucony - za niski SNR"
-                        );
-                        speech_buffer.clear();
-                        collecting_silence_tail = false;
-                        silence_tail_samples = 0;
-                        continue;
-                    }
-
-                    let timestamp_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as u64;
-                    let duration_ms = (speech_buffer.len() * 1000) / SAMPLE_RATE;
-                    tracing::info!(
-                        samples = speech_buffer.len(),
-                        duration_ms,
-                        snr_db = snr,
-                        "Wysylam segment do Core (tura flow)"
-                    );
-
-                    // Kontekst spotkania dla Core - trafia do kontekstu LLM i do
-                    // diarization/logow. Roster jest juz zsanityzowany przez
-                    // dom_observer; tu tylko jeden atomic load.
-                    let mut extra_meta: Vec<(String, String)> = Vec::new();
-                    let roster_json = roster_snapshot.load_full();
-                    if roster_json.as_str() != "[]" {
-                        extra_meta.push(("roster".to_string(), (*roster_json).clone()));
-                    }
-                    let speaker_label = current_active_speaker
-                        .read()
-                        .await
-                        .as_deref()
-                        .map(|speaker| {
-                            speaker
-                                .chars()
-                                .filter(|c| !c.is_control())
-                                .take(128)
-                                .collect::<String>()
-                        })
-                        .filter(|s| !s.is_empty());
-                    if let Some(ref speaker) = speaker_label {
-                        extra_meta.push(("active_speaker".to_string(), speaker.clone()));
-                    }
-                    extra_meta.push(("timestamp_ms".to_string(), timestamp_ms.to_string()));
-
-                    let client = {
-                        let guard = router_client_handle.lock().await;
-                        guard.as_ref().cloned()
-                    };
-                    let Some(client) = client else {
-                        tracing::warn!("router client not available, skipping segment");
-                        speech_buffer.clear();
-                        collecting_silence_tail = false;
-                        silence_tail_samples = 0;
-                        continue;
-                    };
-                    if client.current_meeting_id().is_none() {
-                        tracing::debug!("brak aktywnego meeting_id - pomijam segment");
-                        speech_buffer.clear();
-                        collecting_silence_tail = false;
-                        silence_tail_samples = 0;
-                        continue;
-                    }
-
-                    // Callback state: the transcript arrives first and is fanned
-                    // out to the live stream / summarizer buffer / broadcast in a
-                    // spawned task (the callback itself is synchronous); answer
-                    // text is only logged; audio goes straight to the mic.
-                    let turn_started = std::time::Instant::now();
-                    let answer_text = Arc::new(parking_lot::Mutex::new(String::new()));
-                    let total_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                    let transcript_seen = Arc::new(AtomicBool::new(false));
-
-                    let on_transcript = {
-                        let transcript_tx = transcript_tx.clone();
-                        let transcript_buffer = Arc::clone(&transcript_buffer);
-                        let bcast_client = Arc::clone(&client);
-                        let speaker_label = speaker_label.clone();
-                        let transcript_seen = Arc::clone(&transcript_seen);
-                        move |text: String| {
-                            transcript_seen.store(true, Ordering::Relaxed);
-                            let latency_ms = turn_started.elapsed().as_millis() as u64;
-                            // Metrics only: the utterance is participant
-                            // speech and never reaches the log.
-                            tracing::debug!(
-                                chars = text.chars().count(),
-                                latency_ms,
-                                "Core zwrocilo transkrypt"
-                            );
-                            let display = speaker_label
-                                .clone()
-                                .unwrap_or_else(|| "Nieznany".to_string());
-                            let _ = transcript_tx.send((display.clone(), text.clone(), timestamp_ms));
-                            let buffer = Arc::clone(&transcript_buffer);
-                            let bcast = Arc::clone(&bcast_client);
-                            let speaker_name = speaker_label.clone();
-                            tokio::spawn(async move {
-                                {
-                                    let mut buf = buffer.lock().await;
-                                    buf.push(TranscriptEntry {
-                                        timestamp_ms: timestamp_ms as i64,
-                                        speaker_name: display.clone(),
-                                        text: text.clone(),
-                                    });
-                                }
-                                // Live broadcast to the dashboard; persistence
-                                // happened in Core when it produced the transcript.
-                                let Some(meeting_id) = bcast.current_meeting_id() else {
-                                    return;
-                                };
-                                if let Err(e) = bcast
-                                    .send_meeting_event(
-                                        &meeting_id,
-                                        timestamp_ms as i64,
-                                        MeetingEventPayload::TranscriptEntry {
-                                            speaker_id: display,
-                                            speaker_name,
-                                            is_enrolled: false,
-                                            speaker_confidence: None,
-                                            text,
-                                            language: None,
-                                            resolved_stt_model: String::new(),
-                                            latency_ms,
-                                        },
-                                    )
-                                    .await
-                                {
-                                    tracing::warn!(
-                                        "send_meeting_event TranscriptEntry (bg) failed: {}",
-                                        e
-                                    );
-                                }
-                            });
-                        }
-                    };
-                    let on_text = {
-                        let answer_text = Arc::clone(&answer_text);
-                        move |delta: String| {
-                            answer_text.lock().push_str(&delta);
-                        }
-                    };
-                    let on_audio = {
-                        let audio_playback = Arc::clone(&audio_playback);
-                        let is_bot_speaking = Arc::clone(&is_bot_speaking);
-                        let total_bytes = Arc::clone(&total_bytes);
-                        move |pcm: Vec<u8>| -> anyhow::Result<()> {
-                            // Echo guard goes up with the FIRST audio chunk so the
-                            // capture never transcribes the bot's own voice.
-                            is_bot_speaking.store(true, Ordering::Relaxed);
-                            total_bytes.fetch_add(pcm.len(), Ordering::Relaxed);
-                            audio_playback
-                                .send(pcm)
-                                .map_err(|e| anyhow::anyhow!("audio_playback.send: {}", e))
-                        }
-                    };
-
-                    let turn = tokio::time::timeout(
-                        std::time::Duration::from_secs(90),
-                        client.flow_turn(
-                            &speech_buffer,
-                            SAMPLE_RATE as u32,
-                            Some(config.meeting_language.as_str()),
-                            config.respond_enabled,
-                            extra_meta,
-                            on_transcript,
-                            on_text,
-                            on_audio,
-                        ),
-                    )
-                    .await;
-                    match turn {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => tracing::warn!("Tura flow nieudana: {:#}", e),
-                        Err(_) => tracing::warn!("Tura flow: timeout 90s - Core nie odpowiada"),
-                    }
-                    if !transcript_seen.load(Ordering::Relaxed) {
-                        tracing::debug!("Core nie zwrocilo transkryptu - segment pominiety");
-                    }
-                    let answer = std::mem::take(&mut *answer_text.lock());
-                    let answer_chars = answer.trim().chars().count();
-                    if answer_chars > 0 {
-                        // Metrics only: the answer is spoken into a meeting and
-                        // its text is as personal as the transcript.
-                        tracing::info!(
-                            chars = answer_chars,
-                            latency_ms = turn_started.elapsed().as_millis() as u64,
-                            "Odpowiedz bota wygenerowana"
-                        );
-                    }
-
-                    let bytes = total_bytes.load(Ordering::Relaxed);
-                    if bytes > 0 {
-                        // 16 kHz mono i16 LE = 32_000 B/s. The playback side is a
-                        // fire-and-forget queue, so keep the echo guard up for
-                        // the audio's own length plus a safety margin.
-                        let audio_ms = (bytes as u64) * 1000 / 32_000;
-                        tracing::info!(bytes, audio_ms, "Audio odpowiedzi wyslane do mikrofonu");
-                        let flag = Arc::clone(&is_bot_speaking);
-                        let hold_ms = audio_ms.max(250) + 250;
-                        tokio::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_millis(hold_ms)).await;
-                            flag.store(false, Ordering::Relaxed);
-                        });
-                    } else {
-                        is_bot_speaking.store(false, Ordering::Relaxed);
-                    }
-
-                    speech_buffer.clear();
-                    collecting_silence_tail = false;
-                    silence_tail_samples = 0;
-                }
+                bot_status.set_hearing(segmenter.hearing_speech());
             }
             cmd = command_rx.recv() => {
                 match cmd {
                     Some(quic_server::MeetingCommand::JoinMeeting { meeting_url, response_tx }) => {
                         tracing::info!(meeting_url = %meeting_url, "Komenda QUIC: dolaczanie do spotkania");
-
-                        // Zamknij stara przegladarke przed uruchomieniem nowej -
-                        // inaczej zablokowany user_data_dir lub stare procesy wisza
-                        if let Some(mut old_browser) = _chromium.take() {
-                            tracing::info!("Zamykam poprzednia instancje Chromium");
-                            page = None;
-                            {
-                                let mut slot = page_slot.lock().await;
-                                *slot = None;
+                        if let Some(old) = session.take() {
+                            leave_session(&shared, &mut segmenter, old, true).await;
+                        }
+                        segmenter.reset();
+                        let reply = match join_session(&shared, &meeting_url).await {
+                            Ok(s) => {
+                                let id = shared.meeting_id.lock().clone().unwrap_or_default();
+                                session = Some(s);
+                                format!("OK: dolaczono do spotkania (meeting_id={id})")
                             }
-                            let _ = old_browser.close().await;
-                            let _ = old_browser.wait().await;
-                        }
-                        // Zatrzymaj summarizer poprzedniej sesji - nowe spotkanie
-                        // dostanie swojego z nowym meeting_key. Buffer czyscimy zeby
-                        // transkrypty z poprzedniego spotkania nie trafily do promptu.
-                        if let Some(h) = summarizer_handle.take() {
-                            h.stop().await;
-                        }
-                        if let Some(h) = dom_observer_handle.take() {
-                            h.stop().await;
-                        }
-                        transcript_buffer.lock().await.clear();
-                        speech_buffer.clear();
-                        vad_detector.reset();
-
-                        // meeting_id: gdy MeetingManager na hoscie pasuje env MEETING_ID
-                        // (config.meeting_id_override), uzywamy go - dzieki temu router
-                        // zapisuje transkrypty pod ta sama sesja ktora manager utworzyl
-                        // w meeting_sessions. Gdy brak env - fallback do uuid (stand-alone
-                        // tryb, bez host manager).
-                        let meeting_id = config
-                            .meeting_id_override
-                            .clone()
-                            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                        tracing::info!(
-                            meeting_id = %meeting_id,
-                            from_host = config.meeting_id_override.is_some(),
-                            "meeting_id ustawione"
-                        );
-                        {
-                            let client = router_client_handle.lock().await;
-                            if let Some(ref c) = *client {
-                                c.set_meeting_id(meeting_id.clone());
-                            }
-                        }
-
-                        // Bot potwierdza container_spawned przed launch'em - GUI
-                        // rozrozni "host spawnowal kontener" od "bot zaczal join".
-                        emit_lifecycle(
-                            &router_client_handle,
-                            &meeting_id,
-                            LIFECYCLE_CONTAINER_SPAWNED,
-                            None,
-                        )
-                        .await;
-                        match browser::launch_chromium().await {
-                            Ok(browser) => {
-                                match browser::join_meeting(
-                                    &browser,
-                                    &meeting_url,
-                                    &config,
-                                    &router_client_handle,
-                                    &meeting_id,
-                                    Arc::clone(&current_active_speaker),
-                                    Arc::clone(&roster_snapshot),
-                                )
-                                .await
-                                {
-                                    Ok((p, observer)) => {
-                                        _chromium = Some(browser);
-                                        {
-                                            let mut slot = page_slot.lock().await;
-                                            *slot = Some(p.clone());
-                                        }
-                                        page = Some(p.clone());
-                                        // Odpal summarizera dla nowej sesji -
-                                        // meeting_key == meeting_id po stronie routera.
-                                        summarizer_handle = spawn_summarizer(
-                                            transcript_buffer.clone(),
-                                            router_client_handle.clone(),
-                                            meeting_id.clone(),
-                                            &config,
-                                        )
-                                        .await;
-                                        dom_observer_handle = Some(observer);
-                                        send_backend_update(
-                                            &router_client_handle,
-                                            &meeting_id,
-                                            &config,
-                                        )
-                                        .await;
-                                        send_bot_participant_joined(
-                                            &router_client_handle,
-                                            &meeting_id,
-                                            &config.bot_name,
-                                        )
-                                        .await;
-                                        let _ = response_tx.send(format!(
-
-                                            "OK: dolaczono do spotkania (meeting_id={})",
-                                            meeting_id
-                                        ));
-                                    }
-                                    Err(e) => {
-                                        let err_msg = format!("{}", e);
-                                        emit_lifecycle(
-                                            &router_client_handle,
-                                            &meeting_id,
-                                            LIFECYCLE_FAILED,
-                                            Some(err_msg.clone()),
-                                        )
-                                        .await;
-                                        // Wyczysc meeting_id bo join sie nie udal
-                                        let client = router_client_handle.lock().await;
-                                        if let Some(ref c) = *client {
-                                            c.clear_meeting_id();
-                                        }
-                                        let _ = response_tx.send(format!("BŁĄD: {}", err_msg));
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                let err_msg = format!("nie udało się uruchomić przeglądarki: {}", e);
-                                emit_lifecycle(
-                                    &router_client_handle,
-                                    &meeting_id,
-                                    LIFECYCLE_FAILED,
-                                    Some(err_msg.clone()),
-                                )
-                                .await;
-                                let client = router_client_handle.lock().await;
-                                if let Some(ref c) = *client {
-                                    c.clear_meeting_id();
-                                }
-                                let _ = response_tx.send(format!("BŁĄD: {}", err_msg));
-                            }
-                        }
+                            Err(e) => format!("BŁĄD: {e}"),
+                        };
+                        let _ = response_tx.send(reply);
                     }
                     Some(quic_server::MeetingCommand::LeaveMeeting { response_tx }) => {
                         tracing::info!("Komenda QUIC: opuszczanie spotkania");
-                        // Najpierw klikamy Leave w Teams zeby konferencja
-                        // dostala BYE/RTCP - bez tego Teams trzyma bota w
-                        // roster przez ~30s po samym docker stop.
-                        if let Some(ref p) = page {
-                            match browser::click_leave_in_teams(p).await {
-                                Ok(true) => tracing::info!("Klikniete Leave w Teams"),
-                                Ok(false) => tracing::warn!(
-                                    "Leave button niedostepny - zamykam Chromium bez kliku"),
-                                Err(e) => tracing::warn!(
-                                    "click_leave_in_teams failed: {} - zamykam Chromium", e),
-                            }
+                        if let Some(old) = session.take() {
+                            leave_session(&shared, &mut segmenter, old, true).await;
                         }
-                        page = None;
-                        {
-                            let mut slot = page_slot.lock().await;
-                            *slot = None;
-                        }
-                        if let Some(mut old_browser) = _chromium.take() {
-                            let _ = old_browser.close().await;
-                            let _ = old_browser.wait().await;
-                        }
-                        if let Some(h) = summarizer_handle.take() {
-                            h.stop().await;
-                        }
-                        if let Some(h) = dom_observer_handle.take() {
-                            h.stop().await;
-                        }
-                        transcript_buffer.lock().await.clear();
-                        speech_buffer.clear();
-                        vad_detector.reset();
-
-                        // Wyczysc meeting_id - nastepne STT beda bez meetingu
-                        {
-                            let client = router_client_handle.lock().await;
-                            if let Some(ref c) = *client {
-                                c.clear_meeting_id();
-                            }
-                        }
-
+                        segmenter.reset();
                         let _ = response_tx.send("OK: opuszczono spotkanie".to_string());
                     }
                     Some(quic_server::MeetingCommand::GetStatus { response_tx }) => {
-                        let status = if page.is_some() { "connected" } else { "idle" };
+                        let status = if session.is_some() { "connected" } else { "idle" };
                         let _ = response_tx.send(status.to_string());
                     }
                     None => {
@@ -1082,39 +436,483 @@ async fn main() -> Result<()> {
                     }
                 }
             }
-        }
-
-        // Sprawdz czy autoryzacja nie wygasla
-        if let Some(ref p) = page {
-            if let Ok(true) = browser::detect_auth_expired(p).await {
-                tracing::error!("Autoryzacja Teams wygasla - koncze sidecar");
+            reason = call_ended_rx.recv() => {
+                // The page left the call by itself; the bot was spawned for
+                // this one meeting, so it ends too and Core closes the session
+                // when it sees the process exit.
+                tracing::info!(reason = ?reason, "Spotkanie zakonczone po stronie Teams - koncze bota");
+                if let Some(old) = session.take() {
+                    leave_session(&shared, &mut segmenter, old, false).await;
+                }
                 break;
+            }
+            _ = async {
+                match session.as_mut() {
+                    Some(s) => {
+                        let _ = (&mut s.browser_gone).await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                // Without its browser the bot neither hears nor shows anything
+                // while Teams keeps its tile; ending lets Core close the
+                // session and the host start a new one.
+                tracing::error!("Chromium zakonczyl sie w trakcie spotkania - koncze bota");
+                if let Some(old) = session.take() {
+                    leave_session(&shared, &mut segmenter, old, false).await;
+                }
+                break;
+            }
+            _ = signal_rx.recv() => {
+                if let Some(old) = session.take() {
+                    leave_session(&shared, &mut segmenter, old, true).await;
+                }
+                break;
+            }
+            _ = auth_check.tick() => {
+                if let Some(ref s) = session {
+                    if let Ok(true) = browser::detect_auth_expired(&s.page).await {
+                        tracing::error!("Autoryzacja Teams wygasla - koncze sidecar");
+                        if let Some(old) = session.take() {
+                            leave_session(&shared, &mut segmenter, old, false).await;
+                        }
+                        break;
+                    }
+                }
             }
         }
     }
 
-    if let Some(h) = summarizer_handle.take() {
-        h.stop().await;
-    }
-    if let Some(h) = dom_observer_handle.take() {
-        h.stop().await;
+    if let Some(old) = session.take() {
+        leave_session(&shared, &mut segmenter, old, true).await;
     }
     let _ = shutdown_tx.send(true);
     tracing::info!("Sidecar meeting bot zakonczony");
     Ok(())
 }
 
-/// Czeka na SIGTERM (`docker stop`) albo SIGINT; pierwszy wygrywa. Windows nie
-/// ma SIGTERM, a natywny bot uruchomiony przez core konczy sie tam przez Ctrl+C.
+/// State every session shares with the main loop.
+struct SessionShared {
+    turn_tx: mpsc::Sender<TurnCommand>,
+    closing: Arc<AtomicBool>,
+    config: Arc<MeetingConfig>,
+    router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
+    meeting_id: MeetingIdSlot,
+    page_slot: PageSlot,
+    roster_snapshot: RosterSnapshotJson,
+    transcript_buffer: Arc<parking_lot::Mutex<TranscriptBuffer>>,
+    call_ended_tx: dom_observer::CallEndedTx,
+    audio_playback: Arc<audio::AudioPlayback>,
+    is_bot_speaking: Arc<AtomicBool>,
+}
+
+/// One joined meeting: the browser that is in it and the tasks tied to it.
+struct ActiveSession {
+    browser: chromiumoxide::browser::Browser,
+    browser_gone: tokio::sync::oneshot::Receiver<()>,
+    page: chromiumoxide::Page,
+    summarizer: Option<SummarizerHandle>,
+    observer: dom_observer::DomObserver,
+}
+
+/// Launches Chromium and joins the meeting under the session's meeting id.
+/// On failure the browser is closed, the id cleared and `failed` reported.
+async fn join_session(shared: &SessionShared, meeting_url: &str) -> Result<ActiveSession> {
+    // Core created the session row under MEETING_ID; a bot started without
+    // Core (dev) makes one up.
+    let meeting_id = shared
+        .config
+        .meeting_id_override
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    shared.closing.store(false, Ordering::Release);
+    *shared.meeting_id.lock() = Some(meeting_id.clone());
+    emit_lifecycle(&shared.router, &meeting_id, LIFECYCLE_CONTAINER_SPAWNED, None).await;
+
+    let joined = async {
+        let (mut browser, browser_gone) = browser::launch_chromium().await?;
+        match browser::join_meeting(
+            &browser,
+            meeting_url,
+            &shared.config,
+            &shared.router,
+            &meeting_id,
+            shared.call_ended_tx.clone(),
+            Arc::clone(&shared.roster_snapshot),
+        )
+        .await
+        {
+            Ok((page, observer)) => Ok((browser, browser_gone, page, observer)),
+            Err(e) => {
+                let _ = browser.close().await;
+                let _ = browser.wait().await;
+                Err(e)
+            }
+        }
+    }
+    .await;
+    let (browser, browser_gone, page, observer) = match joined {
+        Ok(parts) => parts,
+        Err(e) => {
+            emit_lifecycle(&shared.router, &meeting_id, LIFECYCLE_FAILED, Some(format!("{e:#}"))).await;
+            *shared.meeting_id.lock() = None;
+            return Err(e);
+        }
+    };
+    *shared.page_slot.lock().await = Some(page.clone());
+    tracing::info!("Dolaczono do spotkania");
+
+    let summarizer = spawn_summarizer(
+        Arc::clone(&shared.transcript_buffer),
+        shared.router.clone(),
+        meeting_id.clone(),
+        &shared.config,
+    )
+    .await;
+    send_backend_update(&shared.router, &meeting_id, &shared.config).await;
+    send_bot_participant_joined(&shared.router, &meeting_id, &shared.config.bot_name).await;
+    if std::env::var("BOT_TEST_TONE_ON_JOIN").ok().as_deref() == Some("1") {
+        // Teams needs a moment to attach the mic track before frames count.
+        let pb = Arc::clone(&shared.audio_playback);
+        let speaking = Arc::clone(&shared.is_bot_speaking);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            play_test_tone(&pb, &speaking).await;
+        });
+    }
+    Ok(ActiveSession {
+        browser,
+        browser_gone,
+        page,
+        summarizer,
+        observer,
+    })
+}
+
+/// Leaves the meeting and tears the session down. `click_leave` hangs up in
+/// Teams first so the others see the bot go at once; it is skipped when the
+/// call is already over.
+async fn leave_session(
+    shared: &SessionShared,
+    segmenter: &mut Segmenter,
+    session: ActiveSession,
+    click_leave: bool,
+) {
+    shared.closing.store(true, Ordering::Release);
+    let ActiveSession {
+        mut browser,
+        browser_gone: _,
+        page,
+        summarizer,
+        observer,
+    } = session;
+    if click_leave {
+        match browser::click_leave_in_teams(&page).await {
+            Ok(true) => tracing::info!("Klikniete Leave w Teams"),
+            Ok(false) => tracing::warn!("Leave button niedostepny - zamykam Chromium bez kliku"),
+            Err(e) => tracing::warn!("click_leave_in_teams failed: {} - zamykam Chromium", e),
+        }
+    }
+    *shared.page_slot.lock().await = None;
+    let _ = browser.close().await;
+    let _ = browser.wait().await;
+    // Finish any speech that had no trailing silence before the hangup.
+    // The barrier also orders the last transcript before the final summary.
+    let mut tail = Vec::new();
+    segmenter.finish_into(&mut tail);
+    for segment in tail {
+        let job = turn_job(&shared.roster_snapshot, segment);
+        if shared.turn_tx.send(TurnCommand::Run(job)).await.is_err() {
+            tracing::error!("Turn worker stopped before final segment");
+        }
+    }
+    let (done, drained) = tokio::sync::oneshot::channel();
+    if shared.turn_tx.send(TurnCommand::Drain(done)).await.is_err() || drained.await.is_err() {
+        tracing::error!("Turn worker stopped before draining transcripts");
+    }
+    if let Some(h) = summarizer {
+        h.stop().await;
+    }
+    observer.stop().await;
+    shared.transcript_buffer.lock().clear();
+    *shared.meeting_id.lock() = None;
+}
+
+/// Spawns the summarizer of a session. Its prompt comes from Core
+/// (`PromptFetch`); without it the session runs without summaries.
+async fn spawn_summarizer(
+    buffer: Arc<parking_lot::Mutex<TranscriptBuffer>>,
+    router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
+    meeting_key: String,
+    config: &MeetingConfig,
+) -> Option<SummarizerHandle> {
+    let client = router.lock().await.as_ref().cloned();
+    let Some(client) = client else {
+        tracing::warn!("spawn_summarizer: router client niedostepny - skip summarizer");
+        return None;
+    };
+    let prompt_content = match client
+        .fetch_prompt("transcription_summarization", &config.meeting_language)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                lang = %config.meeting_language,
+                "fetch_prompt nie powiodl sie - summarizer nie wystartuje w tej sesji"
+            );
+            return None;
+        }
+    };
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let join = tokio::spawn(summarizer::run_summarizer_loop(
+        buffer,
+        router,
+        config.summarization_interval_sec,
+        meeting_key,
+        config.summarization_alias.clone(),
+        prompt_content,
+        rx,
+    ));
+    Some(SummarizerHandle { shutdown_tx: tx, join })
+}
+
+/// A segment on its way to Core with the meeting context of its moment.
+struct TurnJob {
+    transcript: Option<nemotron::Transcript>,
+    samples: Vec<i16>,
+    speakers: Vec<ChunkSpeaker>,
+    roster_json: Arc<String>,
+    timestamp_ms: u64,
+}
+
+enum TurnCommand {
+    Run(TurnJob),
+    Drain(tokio::sync::oneshot::Sender<()>),
+}
+
+fn turn_job(roster: &RosterSnapshotJson, segment: Segment) -> TurnJob {
+    let Segment {
+        transcript,
+        samples,
+        speakers,
+        snr_db,
+    } = segment;
+    tracing::info!(
+        samples = samples.len(),
+        duration_ms = samples.len() * 1000 / SAMPLE_RATE,
+        snr_db,
+        speakers = speakers.len(),
+        "Segment mowy gotowy"
+    );
+    TurnJob {
+        transcript,
+        samples,
+        speakers,
+        roster_json: roster.load_full(),
+        timestamp_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    }
+}
+
+struct TurnWorker {
+    closing: Arc<AtomicBool>,
+    config: Arc<MeetingConfig>,
+    router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
+    transcript_tx: mpsc::UnboundedSender<(String, String, u64)>,
+    transcript_buffer: Arc<parking_lot::Mutex<TranscriptBuffer>>,
+    audio_playback: Arc<audio::AudioPlayback>,
+    is_bot_speaking: Arc<AtomicBool>,
+    status: status::BotStatus,
+}
+
+/// Runs the turns one after another off the capture loop: a turn streams for
+/// seconds (STT, LLM, TTS) and the capture must keep reading meanwhile.
+async fn run_turn_worker(mut rx: mpsc::Receiver<TurnCommand>, worker: TurnWorker) {
+    while let Some(job) = rx.recv().await {
+        match job {
+            TurnCommand::Run(job) => run_turn(&worker, job).await,
+            TurnCommand::Drain(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+async fn run_turn(worker: &TurnWorker, job: TurnJob) {
+    let client = worker.router.lock().await.as_ref().cloned();
+    let Some(client) = client else {
+        tracing::warn!("router client niedostepny - segment pominiety");
+        return;
+    };
+    if client.current_meeting_id().is_none() {
+        tracing::debug!("brak aktywnego meeting_id - segment pominiety");
+        return;
+    }
+    let mut extra_meta: Vec<(String, String)> = Vec::new();
+    if let Some(receiver) = job.transcript {
+        let Ok(Ok(text)) = tokio::time::timeout(std::time::Duration::from_secs(20), receiver).await else {
+            tracing::error!("Nemotron did not finalize the current utterance");
+            return;
+        };
+        extra_meta.push(("nemotron_transcript".into(), text));
+    }
+    let turn_id = worker.status.begin_turn();
+
+    // Meeting context for Core: who spoke in this segment (the browser's
+    // names, most heard first), who is in the call, when.
+    let speaker_label = job.speakers.first().map(|s| s.name.clone());
+    if job.roster_json.as_str() != "[]" {
+        extra_meta.push(("roster".to_string(), (*job.roster_json).clone()));
+    }
+    if let Some(ref speaker) = speaker_label {
+        extra_meta.push(("active_speaker".to_string(), speaker.clone()));
+    }
+    if job.speakers.len() > 1 {
+        let names: Vec<&str> = job.speakers.iter().map(|s| s.name.as_str()).collect();
+        if let Ok(json) = serde_json::to_string(&names) {
+            extra_meta.push(("speakers".to_string(), json));
+        }
+    }
+    extra_meta.push(("timestamp_ms".to_string(), job.timestamp_ms.to_string()));
+
+    let turn_started = std::time::Instant::now();
+    let answer_chars = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let total_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    // Core records the transcript and shows it in the dashboard; the bot keeps
+    // its own copy for the summarizer and the transcript stream.
+    let gesture = Arc::new(std::sync::OnceLock::new());
+    let on_transcript = {
+        let gesture = Arc::clone(&gesture);
+        let transcript_tx = worker.transcript_tx.clone();
+        let transcript_buffer = Arc::clone(&worker.transcript_buffer);
+        let display = speaker_label.clone().unwrap_or_else(|| UNKNOWN_SPEAKER.to_string());
+        let timestamp_ms = job.timestamp_ms;
+        move |text: String| {
+            // Metrics only: the utterance is participant speech.
+            tracing::debug!(
+                chars = text.chars().count(),
+                latency_ms = turn_started.elapsed().as_millis() as u64,
+                "Core zwrocilo transkrypt"
+            );
+            let _ = gesture.set(status::requested_gesture(&text));
+            let _ = transcript_tx.send((display.clone(), text.clone(), timestamp_ms));
+            transcript_buffer.lock().push(&display, &text, timestamp_ms);
+        }
+    };
+    let on_text = {
+        let answer_chars = Arc::clone(&answer_chars);
+        move |delta: String| {
+            answer_chars.fetch_add(delta.chars().count(), Ordering::Relaxed);
+        }
+    };
+    let on_step = {
+        let status = worker.status.clone();
+        move |node_type: String| {
+            status.set_phase(turn_id, status::TurnPhase::Working { step: node_type });
+        }
+    };
+    let on_audio = {
+        let audio_playback = Arc::clone(&worker.audio_playback);
+        let is_bot_speaking = Arc::clone(&worker.is_bot_speaking);
+        let total_bytes = Arc::clone(&total_bytes);
+        let status = worker.status.clone();
+        move |pcm: Vec<u8>| -> anyhow::Result<()> {
+            // The echo guard goes up with the FIRST audio chunk so the capture
+            // never transcribes the bot's own voice.
+            is_bot_speaking.store(true, Ordering::Relaxed);
+            status.set_phase(turn_id, status::TurnPhase::Speaking {
+                gesture: gesture.get().copied().unwrap_or(""),
+            });
+            total_bytes.fetch_add(pcm.len(), Ordering::Relaxed);
+            audio_playback
+                .send(pcm)
+                .map_err(|e| anyhow::anyhow!("audio_playback.send: {}", e))
+        }
+    };
+
+    let turn = tokio::time::timeout(
+        TURN_TIMEOUT,
+        client.flow_turn(
+            &job.samples,
+            SAMPLE_RATE as u32,
+            Some(worker.config.meeting_language.as_str()),
+            worker.config.respond_enabled && !worker.closing.load(Ordering::Acquire),
+            extra_meta,
+            on_transcript,
+            on_text,
+            on_step,
+            on_audio,
+        ),
+    )
+    .await;
+    match turn {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("Tura flow nieudana: {:#}", e),
+        Err(_) => tracing::warn!("Tura flow: timeout {}s - Core nie odpowiada", TURN_TIMEOUT.as_secs()),
+    }
+    let answer = answer_chars.load(Ordering::Relaxed);
+    if answer > 0 {
+        // Metrics only: the answer is as personal as the transcript.
+        tracing::info!(
+            chars = answer,
+            latency_ms = turn_started.elapsed().as_millis() as u64,
+            "Odpowiedz bota wygenerowana"
+        );
+    }
+
+    let bytes = total_bytes.load(Ordering::Relaxed);
+    if bytes > 0 {
+        // 16 kHz mono i16 LE = 32 000 B/s. Playback is a fire-and-forget
+        // queue, so the echo guard stays up for the audio's own length plus a
+        // margin.
+        let audio_ms = (bytes as u64) * 1000 / 32_000;
+        tracing::info!(bytes, audio_ms, "Audio odpowiedzi wyslane do mikrofonu");
+        let flag = Arc::clone(&worker.is_bot_speaking);
+        let status = worker.status.clone();
+        let hold_ms = audio_ms.max(250) + 250;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(hold_ms)).await;
+            flag.store(false, Ordering::Relaxed);
+            status.end_turn(turn_id);
+        });
+    } else {
+        worker.is_bot_speaking.store(false, Ordering::Relaxed);
+        worker.status.end_turn(turn_id);
+    }
+}
+
+/// Czeka na SIGTERM (`docker stop`), SIGINT albo smierc procesu nadrzednego;
+/// pierwszy wygrywa. Natywny bot jest dzieckiem Core: gdy Core konczy sie bez
+/// zatrzymania bota (shutdown, crash), bot zostalby w spotkaniu bez nikogo, kto
+/// obsluguje jego tury. Windows nie ma SIGTERM, a natywny bot uruchomiony przez
+/// core konczy sie tam przez Ctrl+C.
 async fn wait_for_shutdown_signal() -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
         let mut term = signal(SignalKind::terminate())?;
         let mut intr = signal(SignalKind::interrupt())?;
+        // An orphan is re-parented, so a changed parent id means Core is gone.
+        // In a container PID 1 has parent 0 for its whole life.
+        let parent = std::os::unix::process::parent_id();
+        let parent_gone = async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+            loop {
+                tick.tick().await;
+                if std::os::unix::process::parent_id() != parent {
+                    return;
+                }
+            }
+        };
         tokio::select! {
             _ = term.recv() => tracing::info!("SIGTERM otrzymany - leave-first shutdown"),
             _ = intr.recv() => tracing::info!("SIGINT otrzymany - leave-first shutdown"),
+            _ = parent_gone => tracing::warn!("Proces nadrzedny zakonczony - leave-first shutdown"),
         }
         Ok(())
     }

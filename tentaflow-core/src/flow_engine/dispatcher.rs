@@ -2650,6 +2650,7 @@ fn wrap_blocking_as_stream(
                         .unwrap_or_default(),
                 };
                 Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                    flush_speech: false,
                     choice_index: 0,
                     text_delta,
                     reasoning_delta: None,

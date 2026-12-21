@@ -1,0 +1,273 @@
+/* ============ File: settings-user.css - Personal settings and assistant portraits. ============ */
+.user-settings {
+  display: grid;
+  gap: 18px;
+  max-width: 880px;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.user-settings > * {
+  min-width: 0;
+  margin: 0;
+}
+.user-settings .page-header,
+.user-settings .account-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.user-settings .form-hint {
+  color: var(--tf-text-2);
+  font-size: 13px;
+}
+.assistant-picker .card-title {
+  margin-bottom: 6px;
+}
+.assistant-picker .options {
+  position: relative;
+  margin: 22px 0;
+  --gap: 16px;
+  --blue: #61d6ff;
+  --violet: #c099ff;
+}
+.assistant-picker tf-choice-group {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: var(--gap);
+}
+.assistant-picker tf-choice-card,
+.assistant-picker .audio {
+  --tone: var(--blue);
+}
+.assistant-picker tf-choice-card:last-child,
+.assistant-picker .audio:last-child {
+  --tone: var(--violet);
+}
+.assistant-picker .tf-choice-card__head {
+  justify-content: center;
+  color: #f5f7ff;
+}
+.assistant-picker .tf-choice-card {
+  position: relative;
+  cursor: pointer;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 20px;
+  text-align: center;
+  padding: 240px 0 90px;
+  background: radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--tone) 15%,transparent),transparent 58%),#0b101e;
+  color: #f5f7ff;
+  border: 2px solid #252c41;
+  transition: border-color .16s, box-shadow .16s;
+}
+.assistant-picker tf-choice-card[selected] .tf-choice-card {
+  border-color: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--tone) 16%,transparent);
+}
+.assistant-picker tf-choice-card:not([selected]) .tf-choice-card:hover:not(.is-disabled) {
+  border-color: color-mix(in srgb,var(--tone) 75%,#252c41);
+}
+.assistant-picker :focus-visible {
+  outline: 2px solid var(--tf-accent-1);
+  outline-offset: 3px;
+}
+.assistant-picker .tf-choice-card:before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 252px;
+  background: center 40% / 298px auto no-repeat url(/assets/assistants/Jarvis.png);
+  filter: brightness(2.55) saturate(1.7) drop-shadow(0 0 9px #2cbdff69);
+  mask-image: linear-gradient(black 74%,transparent);
+  z-index: -1;
+}
+.assistant-picker tf-choice-card:last-child .tf-choice-card:before {
+  background-image: url(/assets/assistants/Doris.png);
+  background-size: 275px;
+  background-position: center 0;
+  filter: brightness(2.1) saturate(1.8) drop-shadow(0 0 9px #974aff60);
+}
+.assistant-picker .tf-choice-card:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(var(--tone) .65px,transparent 1px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(90deg,black,transparent 36%,transparent 64%,black),linear-gradient(black,transparent 68%);
+  mask-composite: intersect;
+  opacity: .32;
+}
+.assistant-picker .tf-choice-card__head:before {
+  content: "";
+  position: absolute;
+  right: 17px;
+  top: 17px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1.5px solid #646d88;
+}
+.assistant-picker .is-selected .tf-choice-card__head:before {
+  background: var(--tone);
+  border-color: var(--tone);
+  box-shadow: 0 0 16px color-mix(in srgb,var(--tone) 25%,transparent);
+}
+.assistant-picker .is-selected .tf-choice-card__head:after {
+  content: "";
+  position: absolute;
+  right: 23px;
+  top: 24px;
+  width: 10px;
+  height: 5px;
+  border: solid #081029;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.assistant-picker .tf-choice-card__heading {
+  font-size: 26px;
+  font-weight: 750;
+  letter-spacing: -.9px;
+}
+.assistant-picker .tf-choice-card__desc {
+  font-size: 13px;
+  margin: 4px 0 0;
+  color: #aab5cd;
+}
+.assistant-picker .players {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: var(--gap);
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.assistant-picker .audio {
+  margin: 0 20px;
+  gap: 12px;
+  padding: 13px 1px 0;
+  border-top: 1px solid #ffffff1a;
+  color: var(--tone);
+  pointer-events: auto;
+}
+.assistant-picker .audio .tf-btn {
+  width: 37px;
+  height: 37px;
+  background: color-mix(in srgb,var(--tone) 13%,transparent);
+  border: 1px solid color-mix(in srgb,var(--tone) 24%,transparent);
+  color: var(--tone);
+  border-radius: 50%;
+  padding: 0;
+}
+.assistant-picker .audio .tf-btn:hover,
+.assistant-picker .playing .tf-btn {
+  color: #0a1020;
+  background: var(--tone);
+}
+.assistant-picker .wave {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 1px;
+  overflow: hidden;
+  height: 34px;
+}
+.assistant-picker .wave i {
+  flex-shrink: 1;
+  background: currentColor;
+  opacity: .52;
+  width: 2px;
+  border-radius: 4px;
+}
+.assistant-picker .wave i.done {
+  opacity: 1;
+  box-shadow: 0 0 6px currentColor;
+}
+.assistant-picker time {
+  font: 12px var(--font-mono,monospace);
+  color: #bfcae0;
+}
+.assistant-picker footer,
+.assistant-picker .status,
+.assistant-picker .audio {
+  display: flex;
+  align-items: center;
+}
+.assistant-picker footer {
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--tf-border);
+  padding: 18px 0 10px;
+}
+.assistant-picker .status {
+  gap: 8px;
+  font-size: 13px;
+  color: color-mix(in srgb,var(--tf-text) 72%,transparent);
+}
+
+@container (max-width: 580px) {
+  .assistant-picker .options {
+    --gap: 10px;
+    margin: 16px 0;
+  }
+  .assistant-picker .tf-choice-card {
+    padding: 160px 0 76px;
+    border-radius: 14px;
+  }
+  .assistant-picker .tf-choice-card:before,
+  .assistant-picker tf-choice-card:last-child .tf-choice-card:before {
+    height: 170px;
+    background-size: 184px;
+  }
+  .assistant-picker .tf-choice-card__head:before {
+    top: 9px;
+    right: 9px;
+    width: 17px;
+    height: 17px;
+  }
+  .assistant-picker .is-selected .tf-choice-card__head:after {
+    right: 14px;
+    top: 15px;
+    width: 8px;
+    height: 4px;
+  }
+  .assistant-picker .tf-choice-card__heading {
+    font-size: 21px;
+  }
+  .assistant-picker .tf-choice-card__desc {
+    font-size: 11px;
+    padding: 0 6px;
+  }
+  .assistant-picker .audio {
+    margin: 0 11px;
+    gap: 8px;
+  }
+  .assistant-picker .audio .tf-btn {
+    height: 32px;
+    width: 32px;
+  }
+  .assistant-picker .wave i:nth-child(even),
+  .assistant-picker time {
+    display: none;
+  }
+  .assistant-picker .players {
+    bottom: 15px;
+  }
+  .assistant-picker footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .assistant-picker .status {
+    justify-content: center;
+  }
+  .assistant-picker footer .tf-btn {
+    width: 100%;
+  }
+}
+.assistant-picker .options:not(:has(.players)) .tf-choice-card {
+  padding-bottom: 24px;
+}

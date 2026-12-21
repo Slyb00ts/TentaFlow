@@ -56,6 +56,7 @@ pub struct SpawnRequest {
     /// EndpointId i połączyć się do bota via iroh.
     pub secret_key_hex: String,
     pub bot_name: String,
+    pub assistant: String,
     /// The only router-side alias the bot resolves itself (periodic summary);
     /// STT/LLM/TTS/flow are resolved by Core per turn from the session row.
     pub summarization_alias: String,
@@ -196,12 +197,12 @@ pub async fn stop(session_id: i64) -> Result<()> {
 
     let docker = Docker::connect_with_local_defaults()?;
     let name = super::container_name(session_id);
-    // Grace stop (10s) - pozwala botowi wyslac leave do Teams.
+    // The bot may finish an in-flight summary and one final batch.
     if let Err(e) = docker
         .stop_container(
             &name,
             Some(bollard::query_parameters::StopContainerOptions {
-                t: Some(10),
+                t: Some(135),
                 ..Default::default()
             }),
         )
@@ -309,6 +310,7 @@ pub(super) fn build_env(req: &SpawnRequest) -> Vec<String> {
         "TRANSPORT_PORT=5000".to_string(),
         format!("BOT_SECRET_KEY_HEX={}", req.secret_key_hex),
         format!("BOT_NAME={}", req.bot_name),
+        format!("TENTAFLOW_ASSISTANT={}", req.assistant),
         "DISPLAY=:99".to_string(),
         "XDG_RUNTIME_DIR=/tmp/runtime".to_string(),
         format!("SUMMARIZATION_ALIAS={}", req.summarization_alias),

@@ -39,12 +39,17 @@ pub enum MeetingCommand {
 /// Sidecar trzyma `Connection` ktore router nawiazal i `open_bi` w druga strone
 /// otwiera nowy bidi stream obslugiwany przez routera (reverse_listener).
 ///
-/// `current_meeting_id` ustawiane przy JoinMeeting, uzywane w ModelRequest.metadata
-/// zeby router wiedzial do ktorego meetingu przypisac STT/diarization.
+/// `meeting_id` is the server's slot, shared by every client: Core redials
+/// after a network hiccup and the new client must still name the meeting,
+/// or every later turn is refused for want of one.
 pub struct RouterClient {
     connection: Connection,
-    current_meeting_id: Arc<parking_lot::Mutex<Option<String>>>,
+    meeting_id: MeetingIdSlot,
 }
+
+/// The meeting this bot serves, set by the main loop on join and cleared on
+/// leave.
+pub type MeetingIdSlot = Arc<parking_lot::Mutex<Option<String>>>;
 
 /// Wynik wywolania `RouterClient::chat_completion` - text + rozwiazana nazwa
 /// modelu (po alias resolution po stronie routera).
@@ -54,23 +59,15 @@ pub struct ChatCompletionResult {
 }
 
 impl RouterClient {
-    pub fn new(connection: Connection) -> Self {
+    fn new(connection: Connection, meeting_id: MeetingIdSlot) -> Self {
         Self {
             connection,
-            current_meeting_id: Arc::new(parking_lot::Mutex::new(None)),
+            meeting_id,
         }
     }
 
-    pub fn set_meeting_id(&self, meeting_id: String) {
-        *self.current_meeting_id.lock() = Some(meeting_id);
-    }
-
-    pub fn clear_meeting_id(&self) {
-        *self.current_meeting_id.lock() = None;
-    }
-
     pub fn current_meeting_id(&self) -> Option<String> {
-        self.current_meeting_id.lock().clone()
+        self.meeting_id.lock().clone()
     }
 
     /// Wysyla `ModelRequest` do routera i czeka na `ModelResponse`. Format
@@ -100,6 +97,7 @@ impl RouterClient {
         &self,
         model_alias: &str,
         messages: Vec<(String, String)>,
+        max_tokens: u32,
     ) -> Result<ChatCompletionResult> {
         let msgs: Vec<Message> = messages
             .into_iter()
@@ -120,7 +118,7 @@ impl RouterClient {
                 prompt: None,
                 messages: msgs,
                 temperature: Some(0.2),
-                max_tokens: Some(1024),
+                max_tokens: Some(max_tokens),
                 top_p: None,
                 stop: None,
                 presence_penalty: None,
@@ -138,6 +136,9 @@ impl RouterClient {
 
         let response = self.send_request(&request).await?;
         match response.result {
+            ModelResult::Completion(c) if c.finish_reason.as_deref() == Some("length") => {
+                anyhow::bail!("Meeting generation exhausted the token budget")
+            }
             ModelResult::Completion(c) => Ok(ChatCompletionResult {
                 content: c.text,
                 resolved_model: c.model,
@@ -177,7 +178,7 @@ impl RouterClient {
         }
     }
 
-    /// Wysyla MeetingEvent (SummaryUpdate albo ActionItemsUpdate) do routera.
+    /// Send a meeting event to Core.
     /// Router persistuje w tabelach `meeting_summaries` / `meeting_action_items`
     /// przez `persist_meeting_event` w reverse_request.rs.
     pub async fn send_meeting_event(
@@ -211,7 +212,7 @@ impl RouterClient {
     /// Callbacks run inline on the stream reader; `on_audio` may return `Err`
     /// to abort the turn. Resolves with `Ok(())` on `Done` or a clean FIN.
     #[allow(clippy::too_many_arguments)]
-    pub async fn flow_turn<T, X, A>(
+    pub async fn flow_turn<T, X, S, A>(
         &self,
         audio_pcm: &[i16],
         sample_rate: u32,
@@ -220,11 +221,13 @@ impl RouterClient {
         extra_metadata: Vec<(String, String)>,
         mut on_transcript: T,
         mut on_text: X,
+        mut on_step: S,
         mut on_audio: A,
     ) -> Result<()>
     where
         T: FnMut(String),
         X: FnMut(String),
+        S: FnMut(String),
         A: FnMut(Vec<u8>) -> Result<()>,
     {
         let meeting_id = self
@@ -282,6 +285,7 @@ impl RouterClient {
             match chunk.chunk {
                 StreamChunkType::Transcript(text) => on_transcript(text),
                 StreamChunkType::TextDelta(delta) => on_text(delta),
+                StreamChunkType::FlowNodeStarted { node_type } => on_step(node_type),
                 StreamChunkType::AudioChunk(pcm) => on_audio(pcm)?,
                 StreamChunkType::Done { .. } => return Ok(()),
                 StreamChunkType::Error(err) => {
@@ -329,6 +333,7 @@ pub struct MeetingQuicServer {
     transcript_tx: mpsc::UnboundedSender<(String, String, u64)>,
     transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
     router_client: Arc<tokio::sync::Mutex<Option<Arc<RouterClient>>>>,
+    meeting_id: MeetingIdSlot,
     command_tx: mpsc::UnboundedSender<MeetingCommand>,
     command_rx: Arc<tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<MeetingCommand>>>>,
     page: PageSlot,
@@ -343,6 +348,7 @@ impl MeetingQuicServer {
             transcript_tx: tx,
             transcript_rx: Arc::new(tokio::sync::Mutex::new(rx)),
             router_client: Arc::new(tokio::sync::Mutex::new(None)),
+            meeting_id: Arc::new(parking_lot::Mutex::new(None)),
             command_tx: cmd_tx,
             command_rx: Arc::new(tokio::sync::Mutex::new(Some(cmd_rx))),
             page: Arc::new(tokio::sync::Mutex::new(None)),
@@ -365,6 +371,10 @@ impl MeetingQuicServer {
 
     pub fn router_client_handle(&self) -> Arc<tokio::sync::Mutex<Option<Arc<RouterClient>>>> {
         self.router_client.clone()
+    }
+
+    pub fn meeting_id_slot(&self) -> MeetingIdSlot {
+        self.meeting_id.clone()
     }
 
     /// Uruchamia iroh endpoint i nasluchuje na polaczenia od routera.
@@ -405,6 +415,7 @@ impl MeetingQuicServer {
 
                     let transcript_rx = self.transcript_rx.clone();
                     let router_client_slot = self.router_client.clone();
+                    let meeting_id = self.meeting_id.clone();
                     let command_tx = self.command_tx.clone();
                     let page_slot = self.page.clone();
 
@@ -417,6 +428,7 @@ impl MeetingQuicServer {
                                     connection,
                                     transcript_rx,
                                     router_client_slot,
+                                    meeting_id,
                                     command_tx,
                                     page_slot,
                                 ).await;
@@ -445,6 +457,7 @@ impl MeetingQuicServer {
         connection: Connection,
         transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
         router_client_slot: Arc<tokio::sync::Mutex<Option<Arc<RouterClient>>>>,
+        meeting_id: MeetingIdSlot,
         command_tx: mpsc::UnboundedSender<MeetingCommand>,
         page_slot: PageSlot,
     ) {
@@ -452,10 +465,10 @@ impl MeetingQuicServer {
 
         // Zapisz RouterClient - to samo polaczenie sluzy do przyjmowania
         // requestow (accept_bi) i do wysylania requestow (open_bi).
-        let client = Arc::new(RouterClient::new(connection.clone()));
+        let client = Arc::new(RouterClient::new(connection.clone(), meeting_id));
         {
             let mut slot = router_client_slot.lock().await;
-            *slot = Some(client);
+            *slot = Some(Arc::clone(&client));
         }
         info!(remote = %remote.fmt_short(), "RouterClient gotowy");
 
@@ -478,8 +491,11 @@ impl MeetingQuicServer {
             }
         }
 
+        // Core may already have redialled; only our own client leaves the slot.
         let mut slot = router_client_slot.lock().await;
-        *slot = None;
+        if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, &client)) {
+            *slot = None;
+        }
         info!(remote = %remote.fmt_short(), "RouterClient usuniety");
     }
 

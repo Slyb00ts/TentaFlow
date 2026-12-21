@@ -1695,6 +1695,7 @@ async fn stream_llm_member_turn(
         // trailer, so intermediate iteration finishes are suppressed here.
         if !chunk.text_delta.is_empty() || chunk.reasoning_delta.is_some() {
             let forwarded = EnvelopeDelta::Llm(crate::flow_engine::envelope::LlmStreamChunk {
+                flush_speech: chunk.flush_speech,
                 choice_index: chunk.choice_index,
                 text_delta: chunk.text_delta,
                 reasoning_delta: chunk.reasoning_delta,
@@ -2669,6 +2670,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     run_end.finish(run_status(finish_reason, post_error.is_some()));
     let usage = last_usage.unwrap_or_default();
     let trailer = EnvelopeDelta::Llm(crate::flow_engine::envelope::LlmStreamChunk {
+        flush_speech: false,
         choice_index: 0,
         text_delta: String::new(),
         reasoning_delta: None,

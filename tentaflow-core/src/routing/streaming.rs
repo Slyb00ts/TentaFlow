@@ -891,6 +891,19 @@ impl Router {
                     &blobs,
                 )
                 .await?;
+            // Typed dashboard turns enter through ChatStreamRequest, independently
+            // of the audio subscription. Both must identify the same speaker.
+            if origin == crate::flow_engine::dispatcher::FlowOrigin::Chat
+                && matches!(flow_selector, ChatFlowSelector::FlowId(_))
+            {
+                if let (Some(db), Some(user)) = (self.db.as_ref(), user.as_ref()) {
+                    if let Some(assistant) =
+                        crate::db::repository::get_user_assistant(db, &user.user_id)?
+                    {
+                        initial_stream.set_assistant(&assistant);
+                    }
+                }
+            }
             // A true entry point: a nested flow reaches the engine through the
             // runtime executor, which records nothing.
             if crate::routing::records_call(origin, compliance_context.as_ref()) {

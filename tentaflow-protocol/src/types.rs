@@ -369,14 +369,14 @@ pub enum MeetingEventPayload {
     /// Nowe podsumowanie wygenerowane przez timer bota. Router insertuje
     /// do `meeting_summaries` (append-only historia).
     SummaryUpdate {
+        stage: String,
+        decision_sources: Vec<i64>,
+        items: Vec<MeetingActionItemData>,
         decisions_text: String,
         summary_text: String,
         /// Rozwiązany LLM model po alias resolution (nazwa silnika/modelu).
         model: String,
     },
-    /// Lista action items wykryta przez bota. Router upsertuje po content_hash
-    /// (owner+task), więc powtórzone pozycje tylko odświeżają deadline.
-    ActionItemsUpdate { items: Vec<MeetingActionItemData> },
     /// Pojedynczy fragment transkrypcji wygenerowany przez STT na bocie.
     /// Niesie metadane diarization/model surowo - router przed broadcastem
     /// może wzbogacić `speaker_name`/`is_enrolled` z DB voice_profiles.
@@ -497,6 +497,9 @@ pub const LIFECYCLE_FAILED: &str = "failed";
 /// nieznane warianty bez błędu.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct RosterEntry {
+    /// Used only by Core for matching. Removed before dashboard broadcast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub speaker_id: String,
     pub speaker_name: Option<String>,
     pub status: String,
@@ -519,9 +522,10 @@ pub struct RosterEntry {
     pub in_roster: bool,
 }
 
-/// Pojedynczy action item przesyłany w `ActionItemsUpdate`.
+/// One commitment in a meeting snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingActionItemData {
+    pub source_ms: i64,
     pub owner: String,
     pub task: String,
     pub deadline: Option<String>,
@@ -3091,6 +3095,11 @@ pub enum StreamChunkType {
     /// Pełny transkrypt wejściowego audio (FlowInvoke). Wysyłany PRZED
     /// pierwszym `TextDelta`, dokładnie raz na turę.
     Transcript(String),
+
+    /// A block of the invoked flow began (FlowInvoke). Carries only the block
+    /// type, so the meeting bot can show what it is working on without the
+    /// flow's ids or content.
+    FlowNodeStarted { node_type: String },
 }
 
 /// Informacje z Intent Analyzer (Bielik 1.5B) dla streamingu.

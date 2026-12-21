@@ -73,6 +73,12 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     )?;
 
     run_migrations(&conn)?;
+    conn.execute(
+        "UPDATE training_runs SET status='failed',finished_at=datetime('now'),
+         config_json=json_set(config_json,'$.error','Trening przerwany przez restart węzła')
+         WHERE status='running' AND json_valid(config_json) AND json_extract(config_json,'$.kind')='speech'",
+        [],
+    )?;
 
     let pool = Arc::new(crate::db::Db::from_connection(conn));
     let _ = ML_STUDIO_POOL.set(pool.clone());
@@ -121,6 +127,9 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, RESOURCE_GRANTS),
     (5, DATASET_RAW_DATA),
     (6, DATASET_LINEAGE),
+    (7, include_str!("speech.sql")),
+    (8, "ALTER TABLE speech_samples ADD COLUMN comparison_model TEXT;
+         ALTER TABLE speech_samples ADD COLUMN comparison_text TEXT;"),
 ];
 
 const INITIAL_SCHEMA: &str = "
@@ -286,7 +295,7 @@ mod tests {
     /// Highest migration version this binary knows. A guard test below fails
     /// loudly if `MIGRATIONS` moves without this constant following - the same
     /// role `LATEST_SCHEMA_VERSION` plays in `code_studio/workspace_db.rs`.
-    const LATEST_SCHEMA_VERSION: i64 = 6;
+    const LATEST_SCHEMA_VERSION: i64 = 8;
 
     fn migrate_fresh() -> Connection {
         let tmp = tempfile::tempdir().expect("tempdir");

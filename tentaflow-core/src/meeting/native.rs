@@ -3,15 +3,16 @@
 // Opis: Subprocess spawner dla teams-bota w trybie native (bez Dockera).
 //       Uruchamia binarke `tentaflow-meeting` (zbudowana razem z `tentaflow`
 //       przez build.rs) z env-em analogicznym do entry-pointu kontenera.
-//       Trzyma uchwyt PID per session w globalnym rejestrze, na leave wysyla
-//       SIGTERM (graceful - bot kliknie Leave w Teams w 1.5s) i czeka na exit.
+//       Kazdy subprocess ma nadzorce, ktory trzyma `Child`: na leave wysyla
+//       SIGTERM (graceful - bot kliknie Leave w Teams) i czeka na exit, a gdy
+//       bot skonczy sie sam (koniec rozmowy, awaria), zamyka jego sesje.
 // =============================================================================
 
 use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 use tracing::{info, warn};
 
 use super::container_name;
@@ -27,8 +28,10 @@ pub struct SpawnRequest {
     pub ports: NativeAllocatedPorts,
     pub secret_key_hex: String,
     pub bot_name: String,
+    pub assistant: String,
     pub summarization_alias: String,
     pub respond_enabled: bool,
+    pub nemotron_mlx: bool,
 }
 
 /// Wynik spawn - PID subprocesu (do logowania) + nazwa "kontenera" zgodna
@@ -39,14 +42,23 @@ pub struct SpawnOutcome {
     pub container_name: String,
 }
 
-/// Globalny rejestr aktywnych subprocessow per session_id. `Child` musi byc
-/// "zywy" zeby SIGTERM doszedl, dlatego trzymamy go tutaj zamiast oddawac
-/// callerowi (tak jak Docker container ID - ale tu nie ma stop API zewn.).
-static REGISTRY: OnceLock<Mutex<HashMap<i64, Child>>> = OnceLock::new();
+/// Handle of a running bot: asks its supervisor to stop it and is answered
+/// once the process is gone.
+struct RunningBot {
+    stop_tx: oneshot::Sender<oneshot::Sender<()>>,
+}
 
-fn registry() -> &'static Mutex<HashMap<i64, Child>> {
+/// Running bots per session. Whoever removes an entry owns the session's
+/// end: `stop` (a leave) or the supervisor (the bot exited by itself) - never
+/// both, so a session is finalized exactly once.
+static REGISTRY: OnceLock<Mutex<HashMap<i64, RunningBot>>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<HashMap<i64, RunningBot>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
+
+/// Leave room for an in-flight summary and the final batch after hangup.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(135);
 
 /// Lokalizuje binarke `tentaflow-meeting` obok `tentaflow`. Zgodnie z konwencja
 /// `tentaflow/build.rs` kopiuje ja do `target/<profile>/`. Po `cargo install`
@@ -113,8 +125,12 @@ fn which_in_path(name: &str) -> Option<std::path::PathBuf> {
 
 /// Spawnuje sidecar bota jako subprocess. Env-y odpowiadaja kontraktowi
 /// kontenera Docker (`MeetingConfig::from_env`). Stdout/stderr propagowane
-/// do logow tentaflow.
-pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
+/// do logow tentaflow. `on_exit` runs when the bot ends without being stopped
+/// (the call ended, Teams dropped it, it crashed).
+pub async fn spawn(
+    req: &SpawnRequest,
+    on_exit: impl FnOnce() + Send + 'static,
+) -> Result<SpawnOutcome> {
     let bin = locate_meeting_binary()?;
     let name = container_name(req.session_id);
 
@@ -129,6 +145,18 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
     // wartosci podajemy jako env (kontrakt 1:1 z Dockerem, gdzie tez nie ma
     // pliku konfig - env-only).
     let mut cmd = Command::new(&bin);
+    cmd.env_remove("TENTAFLOW_NEMOTRON_MLX");
+    if req.nemotron_mlx {
+        let path = crate::paths::models_root()
+            .join("engine-assets/teams-bot")
+            .join(super::flow_turn::NEMOTRON_MODEL);
+        anyhow::ensure!(
+            cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                && path.join("model.safetensors").is_file(),
+            "Nemotron MLX requires Apple Silicon and installed weights in {}", path.display()
+        );
+        cmd.env("TENTAFLOW_NEMOTRON_MLX", path);
+    }
     if let Some(chrome) = chromium_env {
         cmd.env("TENTAFLOW_CHROMIUM_PATH", chrome);
     }
@@ -136,6 +164,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
         .env("MEETING_ID", &req.meeting_key)
         .env("BOT_SECRET_KEY_HEX", &req.secret_key_hex)
         .env("BOT_NAME", &req.bot_name)
+        .env("TENTAFLOW_ASSISTANT", &req.assistant)
         .env("SUMMARIZATION_ALIAS", &req.summarization_alias)
         .env(
             "RESPOND_ENABLED",
@@ -174,52 +203,76 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
         "Meeting Bot subprocess spawned (native)"
     );
 
-    let mut reg = registry().lock().await;
-    reg.insert(req.session_id, child);
+    let (stop_tx, stop_rx) = oneshot::channel();
+    registry()
+        .lock()
+        .await
+        .insert(req.session_id, RunningBot { stop_tx });
+    tokio::spawn(supervise(req.session_id, child, stop_rx, on_exit));
     Ok(SpawnOutcome {
         pid,
         container_name: name,
     })
 }
 
-/// Zatrzymuje subprocess: na unixie wysyla SIGTERM (bot ma 10s na clean exit
-/// - kliknie Leave w Teams), potem fallback kill. Na Windows tylko kill, bo
-/// SIGTERM nie ma odpowiednika (bot na Win nie zostal jeszcze wyteszowany
-/// pod katem CtrlBreak).
-pub async fn stop(session_id: i64) -> Result<()> {
-    let mut reg = registry().lock().await;
-    let Some(mut child) = reg.remove(&session_id) else {
-        return Ok(());
-    };
+/// Owns the bot process until it ends, either on request or by itself.
+async fn supervise(
+    session_id: i64,
+    mut child: Child,
+    stop_rx: oneshot::Receiver<oneshot::Sender<()>>,
+    on_exit: impl FnOnce() + Send + 'static,
+) {
+    tokio::select! {
+        status = child.wait() => {
+            // An entry still in the registry means nobody asked for this exit.
+            let unrequested = registry().lock().await.remove(&session_id).is_some();
+            match status {
+                Ok(status) => info!(session = session_id, ?status, "Meeting Bot subprocess zakonczyl sie sam"),
+                Err(e) => warn!(session = session_id, "wait subprocess: {}", e),
+            }
+            if unrequested {
+                on_exit();
+            }
+        }
+        Ok(done) = stop_rx => {
+            terminate(session_id, &mut child).await;
+            let _ = done.send(());
+        }
+    }
+}
 
-    let pid_opt = child.id();
-
+/// SIGTERM on unix (the bot hangs up in Teams and closes Chromium), then a
+/// kill after `STOP_GRACE`. Windows has no SIGTERM: kill right away.
+async fn terminate(session_id: i64, child: &mut Child) {
     #[cfg(unix)]
-    if let Some(pid) = pid_opt {
-        // SIGTERM - bot ma signal handler ktory klika Leave w Teams.
+    if let Some(pid) = child.id() {
         unsafe {
             libc::kill(pid as i32, libc::SIGTERM);
         }
     }
-
     #[cfg(not(unix))]
-    let _ = pid_opt;
+    let _ = child.start_kill();
 
-    // Czekaj max 10s na exit, potem kill.
-    let exit = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await;
-    match exit {
-        Ok(Ok(status)) => info!(
-            session = session_id,
-            ?status,
-            "Meeting Bot subprocess zakonczony"
-        ),
+    match tokio::time::timeout(STOP_GRACE, child.wait()).await {
+        Ok(Ok(status)) => info!(session = session_id, ?status, "Meeting Bot subprocess zakonczony"),
         Ok(Err(e)) => warn!(session = session_id, "wait subprocess: {}", e),
         Err(_) => {
-            warn!(session = session_id, "timeout 10s - wymuszam kill");
+            warn!(session = session_id, "timeout {:?} - wymuszam kill", STOP_GRACE);
             let _ = child.kill().await;
         }
     }
+}
 
+/// Stops the bot of a session and waits until the process is gone. A bot
+/// that already exited by itself is a no-op (its supervisor ended the session).
+pub async fn stop(session_id: i64) -> Result<()> {
+    let Some(bot) = registry().lock().await.remove(&session_id) else {
+        return Ok(());
+    };
+    let (done_tx, done_rx) = oneshot::channel();
+    if bot.stop_tx.send(done_tx).is_ok() {
+        let _ = done_rx.await;
+    }
     Ok(())
 }
 

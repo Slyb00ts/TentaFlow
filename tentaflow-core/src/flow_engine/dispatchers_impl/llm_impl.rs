@@ -797,6 +797,7 @@ fn chat_chunk_to_llm_chunk(chunk: ChatCompletionChunk) -> LlmStreamChunk {
     }
 
     LlmStreamChunk {
+        flush_speech: false,
         choice_index,
         text_delta,
         reasoning_delta,

@@ -12,6 +12,7 @@ pub mod container;
 pub mod flow_turn;
 pub mod manager;
 pub mod native;
+pub(crate) mod notes;
 pub mod port_pool;
 
 pub use manager::{MeetingManager, SessionDescriptor, StartSessionRequest};

@@ -948,6 +948,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::MlStudioPayload::OcrTrainStartRequest(_) => {
                 "MlStudioOcrTrainStartRequest"
             }
+            tentaflow_protocol::MlStudioPayload::SpeechRequest { .. } => "MlStudioSpeechRequest",
+            tentaflow_protocol::MlStudioPayload::SpeechResponse { .. } => "MlStudioSpeechResponse",
             tentaflow_protocol::MlStudioPayload::OcrTrainStartResponse(_) => {
                 "MlStudioOcrTrainStartResponse"
             }

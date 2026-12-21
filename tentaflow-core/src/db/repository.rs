@@ -64,6 +64,29 @@ mod core_sync_repository_tests {
     }
 
     #[test]
+    fn assistant_preferences_are_account_scoped_and_independent_of_language() {
+        let db = setup_db();
+        let alice = create_user_account(&db, "alice", "hash", "Alice", "a@example.com").unwrap();
+        let bob = create_user_account(&db, "bob", "hash", "Bob", "b@example.com").unwrap();
+        update_user_preferences(&db, &alice, Some("pl"), None).unwrap();
+        update_user_preferences(&db, &alice, None, Some("doris")).unwrap();
+        assert_eq!(get_user_preferred_language(&db, &alice).unwrap().as_deref(), Some("pl"));
+        update_user_preferences(&db, &alice, Some("de"), None).unwrap();
+        assert!(update_user_preferences(&db, &alice, Some("fr"), Some("other")).is_err());
+        assert_eq!(get_user_assistant(&db, &alice).unwrap().as_deref(), Some("doris"));
+        assert_eq!(get_user_preferred_language(&db, &alice).unwrap().as_deref(), Some("de"));
+        assert_eq!(get_user_assistant(&db, &bob).unwrap(), None);
+        let id = transcripts::get_or_create_session(&db, "test-call", None, None).unwrap();
+        let choice = get_user_assistant(&db, &alice).unwrap();
+        transcripts::update_session_pipeline(
+            &db, id, "stt", "llm", "voxcpm2", "flow", choice.as_deref(),
+        ).unwrap();
+        update_user_preferences(&db, &alice, None, Some("jarvis")).unwrap();
+        let session = transcripts::get_session(&db, id).unwrap().unwrap();
+        assert_eq!(session.assistant.as_deref(), Some("doris"));
+    }
+
+    #[test]
     fn create_user_account_records_capture_without_password_hash() {
         let db = setup_db();
         let user_id = create_user_account(
@@ -1490,23 +1513,30 @@ pub fn get_user_preferred_language(pool: &DbPool, user_id: &str) -> Result<Optio
     Ok(result)
 }
 
-/// Ustawia preferowany jezyk uzytkownika. `lang = None` czysci preferencje.
-/// Zwraca blad gdy `lang` nie nalezy do `SUPPORTED_USER_LANGUAGES`.
-pub fn set_user_preferred_language(pool: &DbPool, user_id: &str, lang: Option<&str>) -> Result<()> {
-    if let Some(code) = lang {
-        if !SUPPORTED_USER_LANGUAGES.contains(&code) {
-            return Err(anyhow::anyhow!(
-                "Nieobsługiwany kod języka: '{}' (dozwolone: {:?})",
-                code,
-                SUPPORTED_USER_LANGUAGES
-            ));
-        }
-    }
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE user_accounts SET preferred_language = ?1 WHERE id = ?2",
-        rusqlite::params![lang, user_id],
+pub fn get_user_assistant(pool: &DbPool, user_id: &str) -> Result<Option<String>> {
+    Ok(acquire_read(pool)?.query_row(
+        "SELECT preferred_assistant FROM user_accounts WHERE id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn update_user_preferences(
+    pool: &DbPool,
+    user_id: &str,
+    language: Option<&str>,
+    assistant: Option<&str>,
+) -> Result<()> {
+    // A language-only request can clear the language. Assistant-only saves leave it intact.
+    let changed = acquire(pool)?.execute(
+        "UPDATE user_accounts SET
+            preferred_language = CASE WHEN ?2 IS NULL AND ?3 IS NOT NULL
+                THEN preferred_language ELSE ?2 END,
+            preferred_assistant = COALESCE(?3, preferred_assistant)
+         WHERE id = ?1",
+        rusqlite::params![user_id, language, assistant],
     )?;
+    anyhow::ensure!(changed == 1, "Unknown user account");
     Ok(())
 }
 
@@ -9990,6 +10020,18 @@ pub fn enqueue_mailbox(pool: &DbPool, entry: &NewAgentMailboxEntry<'_>) -> Resul
     Ok(())
 }
 
+/// A client-provided conversation id alone cannot establish ownership.
+pub fn session_has_pending_result(pool: &DbPool, session: &str, user: &str) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_mailbox m JOIN agent_runs r ON r.id=m.run_id
+         WHERE m.target_session_id=?1 AND m.delivered_at IS NULL AND r.user_id=?2
+         AND r.status='completed')",
+        rusqlite::params![session, user],
+        |row| row.get(0),
+    )?)
+}
+
 /// Undelivered entries addressed to a chat session, oldest first - drained by
 /// `agent_context` when it primes a run for that session.
 pub fn list_undelivered_mailbox_for_session(
@@ -17249,6 +17291,7 @@ pub mod transcripts {
         pub llm_alias: Option<String>,
         pub tts_alias: Option<String>,
         pub flow_id: Option<String>,
+        pub assistant: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize)]
@@ -17300,7 +17343,7 @@ pub mod transcripts {
          s.backend_stt_model, s.backend_tts_model, s.backend_summarization_model, \
          s.backend_diarization_model, s.backend_streaming_latency_ms, \
          s.backend_enrolled_speakers, s.backend_total_participants, \
-         s.stt_alias, s.llm_alias, s.tts_alias, s.flow_id";
+         s.stt_alias, s.llm_alias, s.tts_alias, s.flow_id, s.assistant";
 
     fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         Ok(SessionRow {
@@ -17335,6 +17378,7 @@ pub mod transcripts {
             llm_alias: row.get(28)?,
             tts_alias: row.get(29)?,
             flow_id: row.get(30)?,
+            assistant: row.get(31)?,
         })
     }
 
@@ -17518,13 +17562,14 @@ pub mod transcripts {
         llm_alias: &str,
         tts_alias: &str,
         flow_id: &str,
+        assistant: Option<&str>,
     ) -> Result<()> {
         let conn = pool.write().unwrap();
         conn.execute(
             "UPDATE meeting_sessions
-             SET stt_alias = ?2, llm_alias = ?3, tts_alias = ?4, flow_id = ?5
+             SET stt_alias = ?2, llm_alias = ?3, tts_alias = ?4, flow_id = ?5, assistant = ?6
              WHERE id = ?1",
-            rusqlite::params![id, stt_alias, llm_alias, tts_alias, flow_id],
+            rusqlite::params![id, stt_alias, llm_alias, tts_alias, flow_id, assistant],
         )?;
         Ok(())
     }
@@ -17816,20 +17861,49 @@ pub mod transcripts {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_meeting_summary(
         pool: &DbPool,
         session_id: i64,
         decisions_text: &str,
         summary_text: &str,
         model: &str,
+        stage: &str,
+        decision_sources: &[i64],
+        items: &[tentaflow_protocol::MeetingActionItemData],
     ) -> Result<i64> {
-        let conn = pool.write().unwrap();
-        conn.execute(
-            "INSERT INTO meeting_summaries (session_id, decisions_text, summary_text, model)
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![session_id, decisions_text, summary_text, model],
+        let sources = serde_json::to_string(decision_sources)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let mut conn = pool.write().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO meeting_summaries
+             (session_id, decisions_text, summary_text, model, stage, decision_sources)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![session_id, decisions_text, summary_text, model, stage, sources],
         )?;
-        Ok(conn.last_insert_rowid())
+        let id = tx.last_insert_rowid();
+        // Keep manual status independent of the model's view of current commitments.
+        tx.execute(
+            "UPDATE meeting_action_items SET in_current_notes=0
+             WHERE session_id=?1 AND in_current_notes=1",
+            [session_id],
+        )?;
+        for item in items {
+            let hash = action_item_content_hash(&item.owner, &item.task);
+            tx.execute(
+                "INSERT INTO meeting_action_items
+                 (session_id, owner, task, deadline, content_hash, source_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(session_id, content_hash) DO UPDATE SET
+                 deadline=excluded.deadline, source_ms=excluded.source_ms, in_current_notes=1,
+                 updated_at=CASE WHEN deadline IS NOT excluded.deadline OR source_ms IS NOT excluded.source_ms
+                                 THEN datetime('now') ELSE updated_at END",
+                rusqlite::params![session_id, item.owner, item.task, item.deadline, hash, item.source_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn list_summaries_for_meeting(
@@ -17839,7 +17913,7 @@ pub mod transcripts {
     ) -> Result<Vec<DbMeetingSummary>> {
         let conn = pool.read().unwrap();
         let mut stmt = conn.prepare_cached(
-            "SELECT id, session_id, created_at, decisions_text, summary_text, model
+            "SELECT id, session_id, created_at, decisions_text, summary_text, model, stage, decision_sources
              FROM meeting_summaries
              WHERE session_id = ?1
              ORDER BY created_at DESC, id DESC
@@ -17847,6 +17921,9 @@ pub mod transcripts {
         )?;
         let rows = stmt.query_map(rusqlite::params![session_id, limit as i64], |row| {
             Ok(DbMeetingSummary {
+                stage: row.get(6)?,
+                decision_sources: serde_json::from_str(&row.get::<_, String>(7)?)
+                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?,
                 id: row.get(0)?,
                 session_id: row.get(1)?,
                 created_at: row.get(2)?,
@@ -17858,35 +17935,6 @@ pub mod transcripts {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Wstawia action item lub aktualizuje istniejacy (po content_hash). Przy
-    /// konflikcie nadpisuje `deadline` i odswieza `updated_at`. Zwraca id wiersza.
-    pub fn upsert_meeting_action_item(
-        pool: &DbPool,
-        session_id: i64,
-        owner: &str,
-        task: &str,
-        deadline: Option<&str>,
-    ) -> Result<i64> {
-        let hash = action_item_content_hash(owner, task);
-        let conn = pool.write().unwrap();
-        conn.execute(
-            "INSERT INTO meeting_action_items
-                (session_id, owner, task, deadline, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(session_id, content_hash) DO UPDATE SET
-                deadline = excluded.deadline,
-                updated_at = datetime('now')",
-            rusqlite::params![session_id, owner, task, deadline, hash],
-        )?;
-        let id: i64 = conn.query_row(
-            "SELECT id FROM meeting_action_items
-             WHERE session_id = ?1 AND content_hash = ?2",
-            rusqlite::params![session_id, hash],
-            |row| row.get(0),
-        )?;
-        Ok(id)
-    }
-
     pub fn list_action_items_for_meeting(
         pool: &DbPool,
         session_id: i64,
@@ -17895,6 +17943,7 @@ pub mod transcripts {
         let conn = pool.read().unwrap();
         let map_row = |row: &rusqlite::Row| -> rusqlite::Result<DbMeetingActionItem> {
             Ok(DbMeetingActionItem {
+                source_ms: row.get(9)?,
                 id: row.get(0)?,
                 session_id: row.get(1)?,
                 owner: row.get(2)?,
@@ -17910,9 +17959,9 @@ pub mod transcripts {
             Some(s) => {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, session_id, owner, task, deadline, status,
-                            content_hash, created_at, updated_at
+                            content_hash, created_at, updated_at, source_ms
                      FROM meeting_action_items
-                     WHERE session_id = ?1 AND status = ?2
+                     WHERE session_id = ?1 AND in_current_notes = 1 AND status = ?2
                      ORDER BY created_at DESC, id DESC",
                 )?;
                 let iter = stmt.query_map(rusqlite::params![session_id, s], map_row)?;
@@ -17921,9 +17970,9 @@ pub mod transcripts {
             None => {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, session_id, owner, task, deadline, status,
-                            content_hash, created_at, updated_at
+                            content_hash, created_at, updated_at, source_ms
                      FROM meeting_action_items
-                     WHERE session_id = ?1
+                     WHERE session_id = ?1 AND in_current_notes = 1
                      ORDER BY created_at DESC, id DESC",
                 )?;
                 let iter = stmt.query_map(rusqlite::params![session_id], map_row)?;
@@ -18971,14 +19020,11 @@ fn log_audit_full_conn(
 /// Pobiera email uzytkownika po id (do wzbogacenia wpisow audytowych o target_user_email).
 pub fn get_user_email_by_id(pool: &DbPool, user_id: &str) -> Result<Option<String>> {
     let conn = acquire_read(pool)?;
-    let v: Option<String> = conn
-        .query_row(
-            "SELECT email FROM user_accounts WHERE id = ?1",
-            rusqlite::params![user_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(v)
+    Ok(conn.query_row(
+        "SELECT NULLIF(trim(email), '') FROM user_accounts WHERE id = ?1",
+        [user_id],
+        |row| row.get::<_, Option<String>>(0),
+    ).optional()?.flatten())
 }
 
 /// Rozwiazuje efektywne uprawnienie: admin_only > user explicit > group explicit > default > deny.

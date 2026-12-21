@@ -86,6 +86,7 @@ let offLifecycle = null;
 
 let audioView = null;
 let faceHandle = null;
+let assistantPortrait = null;
 let audioPipeline = null;
 let audioUi = { state: 'idle', text: '' };
 let escKeyHandler = null;
@@ -668,7 +669,10 @@ function applyConnection() {
   updateMetrics();
   if (audioPipeline) audioPipeline.setSuspended(conn.lost);
   syncAudioView();
-  if (!conn.lost) return;
+  if (!conn.lost) {
+    queueMicrotask(presentBackgroundResults);
+    return;
+  }
   if (turn) interruptTurn(turn);
 }
 
@@ -920,7 +924,7 @@ function runTextTurn(conv, userMsg, assistantMsg) {
 
 // A voice utterance goes to the flow engine as one FlowInvoke: audio → STT →
 // LLM → TTS, answered with interleaved text and audio chunks.
-function sendVoiceUtterance(wav, sampleRate) {
+function sendVoiceUtterance(wav, sampleRate, text) {
   const conv = ensureActiveConv();
   if (!defaultChatFlow) {
     toast(t('unavailable'), 'error');
@@ -930,8 +934,11 @@ function sendVoiceUtterance(wav, sampleRate) {
 
   // The user bubble starts as a mic placeholder; the flow's `transcript` chunk
   // (emitted before the first assistant token) replaces it with the STT text.
-  const userMsg = { id: nextMsgId++, role: 'user', text: MIC_PLACEHOLDER, ts: Date.now(), via: 'voice' };
-  pushMessage(conv, userMsg);
+  const userMsg = text == null
+    ? { id: nextMsgId++, role: 'user', text: MIC_PLACEHOLDER, ts: Date.now(), via: 'voice' }
+    : null;
+  if (userMsg) pushMessage(conv, userMsg);
+  if (!background.pending.size) background.undelivered = false;
   const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'voice' };
   pushMessage(conv, assistantMsg);
 
@@ -947,6 +954,7 @@ function sendVoiceUtterance(wav, sampleRate) {
       mime: 'audio/wav',
       sampleRate,
       audio: wav,
+      text,
       language: conv.audioConfig?.language || lang(),
       sessionId: conv.id,
       outputAudio: true,
@@ -954,10 +962,11 @@ function sendVoiceUtterance(wav, sampleRate) {
     {
       onChunk: (body) => {
         if (tn.cancelled) return;
-        if (body._variant === 'FlowInvokeChunkBody.Transcript') {
+        if (userMsg && body._variant === 'FlowInvokeChunkBody.Transcript') {
           const text = (body.text || '').trim();
           if (!text) return;
           userMsg.text = text;
+          faceHandle?.reactToSpeech(text);
           if (!conv.renamed && !conv.title) conv.title = titleFrom(text);
           conv.updatedAt = Date.now();
           saveConversations();
@@ -970,7 +979,7 @@ function sendVoiceUtterance(wav, sampleRate) {
           conv.updatedAt = Date.now();
           onStreamTick();
         } else if (body._variant === 'FlowInvokeChunkBody.Audio') {
-          audioPipeline?.playAudioChunk(body.bytes, body.mime, body.text);
+          audioPipeline?.playAudioChunk(body.bytes, body.mime, body.text, body.sampleRate);
         }
       },
       onEnd: (end) => {
@@ -1413,7 +1422,7 @@ function applyMode(conv) {
       onPause: onDockPause,
       onVolume: onDockVolume,
     });
-    faceHandle = FaceBackground.embed(audioView.faceHost, { fullscreen: true, track: 'pointer' });
+    faceHandle = FaceBackground.embed(audioView.faceHost, { fullscreen: true, track: 'pointer', portrait: assistantPortrait });
     faceHandle.setMode('idle');
     audioUi = { state: 'idle', text: '' };
     audioView.render(conv);
@@ -1480,8 +1489,9 @@ async function startAudioPipeline() {
   }
   // The transcription language follows the interface language.
   conv.audioConfig.language = lang();
+  let pipeline;
   try {
-    audioPipeline = new AudioPipeline({
+    pipeline = new AudioPipeline({
       conv,
       faceHandle,
       i18n: I18n,
@@ -1493,13 +1503,18 @@ async function startAudioPipeline() {
         sendVoiceUtterance(wav, sampleRate);
       },
       onStateChange: (state) => {
-        const map = { idle: 'idle', listening: 'listen', transcribing: 'think', thinking: 'think', speaking: 'speak', error: 'idle' };
+        if (state === 'listening') queueMicrotask(presentBackgroundResults);
+        const map = { idle: 'idle', listening: 'listen', transcribing: 'think', thinking: 'think', speaking: 'speak' };
         const ui = map[state] || 'idle';
         if (ui !== 'speak') audioView?.stopSpeech();
         setAudioUi(ui, state === 'transcribing' ? t('audio_state_transcribing') : '');
       },
-      onVadChange: (active) => audioView?.setUserSpeaking(active),
+      onVadChange: (active) => {
+        audioView?.setUserSpeaking(active);
+        if (!active) queueMicrotask(presentBackgroundResults);
+      },
       onPlaybackChunk: (info) => {
+        faceHandle?.reactToSpeech(info.text, true, info.startsInMs);
         const c = activeConv();
         const last = c?.messages[c.messages.length - 1];
         if (last?.role === 'assistant') audioView?.playChunk(info, last);
@@ -1514,18 +1529,27 @@ async function startAudioPipeline() {
         if (turn) stopTurn();
       },
     });
-    await audioPipeline.start();
+    audioPipeline = pipeline;
+    await pipeline.start();
+    if (audioPipeline !== pipeline) return;
     audioPipeline.setSuspended(conn.lost);
     setAudioUi('listen');
   } catch (err) {
+    if (pipeline && audioPipeline !== pipeline) return;
+    pipeline?.stop();
     audioPipeline = null;
     syncAudioView();
-    if (err?.name === 'NotAllowedError') toast(t('audio_mic_denied'), 'error');
-    else if (err?.name === 'NotFoundError') toast(t('audio_no_mic'), 'error');
-    else {
-      console.warn('[audio]', err);
-      toast(t('audio_error'), 'error');
-    }
+    console.warn('[audio] microphone start', err);
+    const reason = {
+      NotAllowedError: 'audio_mic_denied',
+      NotFoundError: 'audio_no_mic',
+      SecurityError: 'audio_mic_secure',
+      MicUnavailable: 'audio_mic_unavailable',
+      NotSupportedError: 'audio_mic_processor',
+      WorkletLoadError: 'audio_mic_load',
+      NotReadableError: 'audio_mic_busy',
+    }[err?.name];
+    toast(reason ? t(reason) : t('audio_mic_start') + ' (' + (err?.name || 'Error') + ')', 'error');
   }
 }
 
@@ -1586,6 +1610,11 @@ let background = { pending: new Set(), spawnTurn: null, undelivered: false };
 // which the next turn reads; a result that arrives while the turn that asked
 // for it is still running was collected by that turn itself.
 function followBackgroundRun(event) {
+  if (event.kind === 'mailbox_ready') {
+    background.undelivered = true;
+    presentBackgroundResults();
+    return;
+  }
   if (event.kind === 'child_spawned' && event.runId) {
     background.pending.add(event.runId);
     background.spawnTurn = turn;
@@ -1595,8 +1624,10 @@ function followBackgroundRun(event) {
     if (turn) turn.delegated = true;
     return;
   }
-  if (event.kind !== 'child_finished' || !background.pending.delete(event.runId)) return;
-  const collected = turn !== null && turn === background.spawnTurn;
+  if (event.kind !== 'child_finished' || !event.runId) return;
+  // A reconnect can lose the spawn event while the worker is still running.
+  const tracked = background.pending.delete(event.runId);
+  const collected = turn !== null && tracked && turn === background.spawnTurn;
   if (event.status === 'completed' && !collected) background.undelivered = true;
   presentBackgroundResults();
 }
@@ -1606,7 +1637,13 @@ function followBackgroundRun(event) {
 function presentBackgroundResults() {
   if (!background.undelivered || background.pending.size > 0 || turn || conn.lost) return;
   const conv = activeConv();
-  if (!conv || conv.mode !== 'text' || !defaultChatFlow) return;
+  if (!conv || !defaultChatFlow) return;
+  if (conv.mode === 'audio') {
+    if (!audioPipeline?.beginBackgroundResponse()) return;
+    sendVoiceUtterance(null, null, t('background_results_prompt'));
+    return;
+  }
+  if (conv.mode !== 'text') return;
   background.undelivered = false;
   const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'text' };
   pushMessage(conv, assistantMsg);
@@ -1722,6 +1759,16 @@ const ChatScreen = {
       defaultChatFlow = null;
     }
     if (!defaultChatFlow) toast(t('unavailable'), 'error');
+
+    assistantPortrait = null;
+    try {
+      const preferences = await ApiBinary.one('mePreferencesGetRequest');
+      if (preferences.assistant === 'doris') {
+        assistantPortrait = await import('/js/data/doris.js');
+      }
+    } catch (error) {
+      toast(error.message, 'error');
+    }
 
     renderConvList();
     applyMode(activeConv());

@@ -69,6 +69,35 @@ impl SttDispatcher for SttDispatcherImpl {
         rctx.nested_in_run = provenance.nested_in_run;
         rctx.private_documents = provenance.private_documents;
         rctx.exact_model = provenance.exact_model;
+        if rctx.origin == crate::flow_engine::dispatcher::FlowOrigin::Meeting {
+            if let Some(text) = req.nemotron_transcript {
+                if let Some(mut capture) = crate::ml_studio::speech::Capture::begin(&rctx, &api_req) {
+                    let primary = text.clone();
+                    // The comparison runs off the reply path. Only an opted-in
+                    // meeting sends the same audio to the configured STT alias.
+                    tokio::spawn(async move {
+                        let reference = tokio::time::timeout(
+                            std::time::Duration::from_secs(30),
+                            runtime.transcribe_uncorrected(api_req, &mut rctx),
+                        ).await;
+                        let comparison = match reference {
+                            Ok(Ok(response)) => Some(response.text),
+                            _ => {
+                                tracing::warn!("Meeting STT comparison unavailable");
+                                None
+                            }
+                        };
+                        capture.set_streaming_result(comparison);
+                        capture.save(&primary, Some("pl"));
+                    });
+                }
+                return Ok(SttResponse {
+                    text,
+                    detected_language: Some("pl".into()),
+                    ..Default::default()
+                });
+            }
+        }
         // Keep "no STT service" typed (downcastable) through the flow engine
         // so the HTTP edge can answer 503 instead of a generic 500.
         let response = runtime
