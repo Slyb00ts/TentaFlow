@@ -16,6 +16,9 @@ use wasm_bindgen::prelude::*;
 mod identity;
 pub use identity::*;
 
+mod knowledge;
+pub use knowledge::*;
+
 mod collab;
 pub use collab::*;
 
@@ -562,6 +565,7 @@ mod tests {
         use tentaflow_sdk_spec::{Batch, BatchMember, UiPayload, UiTag};
 
         let delta = UiPayload::CollectionDelta(CollectionDelta {
+            origin: None,
             addon_id: "notes".into(),
             panel_id: "main".into(),
             panel_epoch: 3,
@@ -775,9 +779,18 @@ fn parse_collection_cursors(
                 .get("seq")
                 .and_then(serde_json::Value::as_u64)
                 .ok_or("collection cursor: seq must be a non-negative integer")?;
+            let origin = item
+                .get("origin")
+                .map(|v| {
+                    v.as_u64()
+                        .filter(|&n| n <= (1 << 53) - 1)
+                        .ok_or("collection cursor: invalid storage origin")
+                })
+                .transpose()?;
             Ok(CollectionCursor {
                 collection_id: collection_id.to_owned(),
                 seq,
+                origin,
             })
         })
         .collect()
@@ -882,6 +895,24 @@ pub fn encode_ui_server_call(
         args,
         idempotency_key,
         user_gesture,
+    }))
+}
+
+/// Only the host knows the intent of the dropped read.
+#[wasm_bindgen(js_name = encodeUiCancelRead)]
+pub fn encode_ui_cancel_read(
+    addon_id: String,
+    panel_id: String,
+    panel_epoch: u64,
+    intent: u64,
+) -> Result<Vec<u8>, JsError> {
+    use tentaflow_sdk_spec::protocol::ui::action::CancelRead;
+    use tentaflow_sdk_spec::UiPayload;
+    encode_ui_payload_inner(&UiPayload::CancelRead(CancelRead {
+        addon_id,
+        panel_id,
+        panel_epoch,
+        intent,
     }))
 }
 
@@ -1278,6 +1309,12 @@ fn u64_to_js(value: u64) -> JsValue {
     ))
 }
 
+fn set_panel_target(obj: &js_sys::Object, addon: &str, panel: &str, epoch: u64) {
+    set(obj, "addonId", addon.into());
+    set(obj, "panelId", panel.into());
+    set(obj, "panelEpoch", epoch.into());
+}
+
 fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, JsError> {
     use tentaflow_sdk_spec::UiPayload;
 
@@ -1304,9 +1341,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
                     scan.lanes.map_or(JsValue::NULL, JsValue::from),
                 );
             }
-            set(&obj, "addonId", s.addon_id.as_str().into());
-            set(&obj, "panelId", s.panel_id.as_str().into());
-            set(&obj, "panelEpoch", s.panel_epoch.into());
+            set_panel_target(&obj, &s.addon_id, &s.panel_id, s.panel_epoch);
             // Layout Component decoded directly to JS - no re-encode round-trip
             set(
                 &obj,
@@ -1356,9 +1391,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             panel_shell_n2_to_js(&obj, &s).map_err(|e| JsError::new(&e))?;
         }
         UiPayload::PanelReady(r) => {
-            set(&obj, "addonId", r.addon_id.into());
-            set(&obj, "panelId", r.panel_id.into());
-            set(&obj, "panelEpoch", r.panel_epoch.into());
+            set_panel_target(&obj, &r.addon_id, &r.panel_id, r.panel_epoch);
         }
         UiPayload::PanelError(e) => {
             set(&obj, "addonId", e.addon_id.into());
@@ -1367,9 +1400,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             set(&obj, "message", e.message.into());
         }
         UiPayload::PanelClose(c) => {
-            set(&obj, "addonId", c.addon_id.into());
-            set(&obj, "panelId", c.panel_id.into());
-            set(&obj, "panelEpoch", c.panel_epoch.into());
+            set_panel_target(&obj, &c.addon_id, &c.panel_id, c.panel_epoch);
         }
         UiPayload::PanelReset(r) => {
             set(&obj, "addonId", r.addon_id.into());
@@ -1388,9 +1419,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
                     scan.lanes.map_or(JsValue::NULL, JsValue::from),
                 );
             }
-            set(&obj, "addonId", sc.addon_id.into());
-            set(&obj, "panelId", sc.panel_id.into());
-            set(&obj, "panelEpoch", sc.panel_epoch.into());
+            set_panel_target(&obj, &sc.addon_id, &sc.panel_id, sc.panel_epoch);
             set(&obj, "slotId", sc.slot_id.into());
             set(
                 &obj,
@@ -1404,77 +1433,59 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             }
         }
         UiPayload::SlotClear(c) => {
-            set(&obj, "addonId", c.addon_id.into());
-            set(&obj, "panelId", c.panel_id.into());
-            set(&obj, "panelEpoch", c.panel_epoch.into());
+            set_panel_target(&obj, &c.addon_id, &c.panel_id, c.panel_epoch);
             set(&obj, "slotId", c.slot_id.into());
         }
         UiPayload::SlotShow(s) => {
-            set(&obj, "addonId", s.addon_id.into());
-            set(&obj, "panelId", s.panel_id.into());
-            set(&obj, "panelEpoch", s.panel_epoch.into());
+            set_panel_target(&obj, &s.addon_id, &s.panel_id, s.panel_epoch);
             set(&obj, "slotId", s.slot_id.into());
         }
         UiPayload::SlotHide(h) => {
-            set(&obj, "addonId", h.addon_id.into());
-            set(&obj, "panelId", h.panel_id.into());
-            set(&obj, "panelEpoch", h.panel_epoch.into());
+            set_panel_target(&obj, &h.addon_id, &h.panel_id, h.panel_epoch);
             set(&obj, "slotId", h.slot_id.into());
         }
         UiPayload::StateSnapshot(ss) => {
-            set(&obj, "addonId", ss.addon_id.into());
-            set(&obj, "panelId", ss.panel_id.into());
-            set(&obj, "panelEpoch", ss.panel_epoch.into());
+            set_panel_target(&obj, &ss.addon_id, &ss.panel_id, ss.panel_epoch);
             set(&obj, "stateRevision", ss.state_revision.into());
             set(&obj, "entries", state_entries_to_js(&ss.entries)?);
             set(&obj, "truncated", ss.truncated.into());
         }
         UiPayload::StatePatch(sp) => {
-            set(&obj, "addonId", sp.addon_id.into());
-            set(&obj, "panelId", sp.panel_id.into());
-            set(&obj, "panelEpoch", sp.panel_epoch.into());
+            set_panel_target(&obj, &sp.addon_id, &sp.panel_id, sp.panel_epoch);
             set(&obj, "baseRevision", sp.base_revision.into());
             set(&obj, "newRevision", sp.new_revision.into());
             set(&obj, "ops", patch_ops_to_js(&sp.ops)?);
         }
         UiPayload::StateReset(sr) => {
-            set(&obj, "addonId", sr.addon_id.into());
-            set(&obj, "panelId", sr.panel_id.into());
-            set(&obj, "panelEpoch", sr.panel_epoch.into());
+            set_panel_target(&obj, &sr.addon_id, &sr.panel_id, sr.panel_epoch);
             set(&obj, "newRevision", sr.new_revision.into());
         }
         UiPayload::PatchRejected(pr) => {
-            set(&obj, "addonId", pr.addon_id.into());
-            set(&obj, "panelId", pr.panel_id.into());
-            set(&obj, "panelEpoch", pr.panel_epoch.into());
+            set_panel_target(&obj, &pr.addon_id, &pr.panel_id, pr.panel_epoch);
             set(&obj, "rejectedMsgId", pr.rejected_msg_id.into());
             if let Some(rev) = pr.current_revision {
                 set(&obj, "currentRevision", rev.into());
             }
         }
         UiPayload::Action(a) => {
-            set(&obj, "addonId", a.addon_id.into());
-            set(&obj, "panelId", a.panel_id.into());
-            set(&obj, "panelEpoch", a.panel_epoch.into());
+            set_panel_target(&obj, &a.addon_id, &a.panel_id, a.panel_epoch);
             set(&obj, "actionId", a.action_id.into());
         }
         UiPayload::ActionAck(ack) => {
-            set(&obj, "addonId", ack.addon_id.into());
-            set(&obj, "panelId", ack.panel_id.into());
-            set(&obj, "panelEpoch", ack.panel_epoch.into());
+            set_panel_target(&obj, &ack.addon_id, &ack.panel_id, ack.panel_epoch);
             set(&obj, "actionId", ack.action_id.into());
             set_action_status(&obj, &ack.status);
         }
         UiPayload::ServerCall(c) => {
-            set(&obj, "addonId", c.addon_id.into());
-            set(&obj, "panelId", c.panel_id.into());
-            set(&obj, "panelEpoch", c.panel_epoch.into());
+            set_panel_target(&obj, &c.addon_id, &c.panel_id, c.panel_epoch);
             set(&obj, "name", c.name.into());
         }
+        UiPayload::CancelRead(c) => {
+            set_panel_target(&obj, &c.addon_id, &c.panel_id, c.panel_epoch);
+            set(&obj, "intent", c.intent.into());
+        }
         UiPayload::ServerReply(r) => {
-            set(&obj, "addonId", r.addon_id.into());
-            set(&obj, "panelId", r.panel_id.into());
-            set(&obj, "panelEpoch", r.panel_epoch.into());
+            set_panel_target(&obj, &r.addon_id, &r.panel_id, r.panel_epoch);
             set(&obj, "name", r.name.into());
             set_action_status(&obj, &r.status);
             if let Some(result) = &r.result {
@@ -1489,14 +1500,15 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             );
         }
         UiPayload::CollectionDelta(d) => {
-            set(&obj, "addonId", d.addon_id.into());
-            set(&obj, "panelId", d.panel_id.into());
-            set(&obj, "panelEpoch", d.panel_epoch.into());
+            set_panel_target(&obj, &d.addon_id, &d.panel_id, d.panel_epoch);
             set(&obj, "collectionId", d.collection_id.into());
             // seq values are compared and stored by the client: Numbers up to
             // 2^53-1 like every other integer of the browser codec.
             set(&obj, "baseSeq", u64_to_js(d.base_seq));
             set(&obj, "seq", u64_to_js(d.seq));
+            if let Some(origin) = d.origin {
+                set(&obj, "origin", u64_to_js(origin));
+            }
             let upserts = js_sys::Array::new();
             for item in &d.upserts {
                 upserts.push(&value_to_js(item).map_err(|e| JsError::new(&e))?);
@@ -1694,7 +1706,7 @@ fn project(
                 .and_then(Option::as_ref)
                 .cloned()
                 .ok_or_else(|| format!("unknown enum number {n}")),
-            other => Err(format!("enum value must be a uint, got {other:?}")),
+            _ => Err("enum value must be a uint".into()),
         },
         WireTy::Union(i) => {
             if *i == plans.handler_client.0 {
@@ -1720,7 +1732,7 @@ fn project(
                 }
                 Ok(arr.into())
             }
-            other => Err(format!("StatePath must be an array, got {other:?}")),
+            _ => Err("StatePath must be an array".into()),
         },
         WireTy::PathSegment => project_path_segment(v),
         WireTy::Array(inner) => match v {
@@ -1731,7 +1743,7 @@ fn project(
                 }
                 Ok(arr.into())
             }
-            other => Err(format!("expected an array, got {other:?}")),
+            _ => Err("expected an array".into()),
         },
     }
 }
@@ -1750,7 +1762,7 @@ fn project_union(
 ) -> Result<JsValue, String> {
     use tentaflow_sdk_spec::protocol::value::Value;
     let Value::Map(entries) = v else {
-        return Err(format!("union must be a map, got {v:?}"));
+        return Err("union must be a map".into());
     };
     // The decoder refuses a union whose key 0 is not first.
     let variant = match entries.first() {
@@ -1768,7 +1780,7 @@ fn project_union(
             Value::U64(n) => variant.fields.get(wire_index(*n)).and_then(Option::as_ref),
             _ => None,
         }
-        .ok_or_else(|| format!("unknown union field key {k:?}"))?;
+        .ok_or_else(|| "unknown union field key".to_string())?;
         set_js(&obj, &field.name, &project(val, &field.ty, plans)?);
     }
     Ok(obj.into())
@@ -1782,12 +1794,12 @@ fn project_fields(
 ) -> Result<JsValue, String> {
     use tentaflow_sdk_spec::protocol::value::Value;
     let Value::Map(entries) = v else {
-        return Err(format!("inline struct must be a map, got {v:?}"));
+        return Err("inline struct must be a map".into());
     };
     let arr = js_sys::Array::new();
     for (k, val) in entries {
         let Value::U64(key) = k else {
-            return Err(format!("inline struct key must be a uint, got {k:?}"));
+            return Err("inline struct key must be a uint".into());
         };
         let ty = fields
             .get(wire_index(*key))
@@ -1814,11 +1826,7 @@ fn project_path_segment(v: &tentaflow_sdk_spec::protocol::value::Value) -> Resul
             set_js(&obj, &interned("kind"), &interned("index"));
             set_js(&obj, &interned("value"), &JsValue::from(*i as u32));
         }
-        other => {
-            return Err(format!(
-                "path segment must be a tstr or uint, got {other:?}"
-            ))
-        }
+        _ => return Err("path segment must be a tstr or uint".into()),
     }
     Ok(obj.into())
 }
@@ -1954,29 +1962,19 @@ fn value_to_js(v: &tentaflow_sdk_spec::protocol::value::Value) -> Result<JsValue
             Ok(arr.into())
         }
         Value::Map(entries) => {
-            // Without wire-type context, maps are plain JS objects.
-            if entries.iter().all(|(k, _)| matches!(k, Value::Text(_))) {
-                let obj = js_sys::Object::new();
-                for (k, val) in entries {
-                    if let Value::Text(key) = k {
-                        set_dyn(&obj, key, value_to_js(val)?);
-                    }
+            // Free maps have text keys, structures have unsigned keys. A
+            // mixed map could otherwise overwrite a property on projection.
+            // Never stringify rejected values into errors or object keys.
+            let obj = js_sys::Object::new();
+            let text = matches!(entries.first(), Some((Value::Text(_), _)));
+            for (k, val) in entries {
+                match k {
+                    Value::Text(key) if text => set_dyn(&obj, key, value_to_js(val)?),
+                    Value::U64(n) if !text => set_dyn(&obj, &n.to_string(), value_to_js(val)?),
+                    _ => return Err("expected only text keys or only unsigned keys".into()),
                 }
-                Ok(obj.into())
-            } else {
-                // Integer-keyed map without wire-type context: numeric
-                // string keys.
-                let obj = js_sys::Object::new();
-                for (k, val) in entries {
-                    let key_str = match k {
-                        Value::U64(n) => n.to_string(),
-                        Value::I64(n) => n.to_string(),
-                        _ => format!("{k:?}"),
-                    };
-                    set_dyn(&obj, &key_str, value_to_js(val)?);
-                }
-                Ok(obj.into())
             }
+            Ok(obj.into())
         }
     }
 }

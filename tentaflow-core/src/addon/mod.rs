@@ -18,6 +18,7 @@ pub mod host_functions;
 pub mod i18n;
 pub(crate) mod i18n_tables;
 pub mod install_steps;
+pub(crate) mod knowledge;
 pub mod lifecycle;
 pub mod manifest;
 pub mod migrations;
@@ -266,6 +267,9 @@ pub struct AddonManifest {
     /// writes (see `crate::addon::files`).
     #[serde(default)]
     pub file_stores: Vec<crate::addon::files::FileStoreDecl>,
+    /// Knowledge ids are local to the installed instance.
+    #[serde(default)]
+    pub knowledge_sources: Vec<String>,
 }
 
 /// `[robot]` manifest section - marks an addon as a robot controller and carries
@@ -778,6 +782,10 @@ pub struct AddonCallProvenance {
     /// completed by then - an action finishing while the call still runs did
     /// not shape the data the call read.
     pub started_at: ui_session::CompletionMark,
+    /// Tells this call's collection chunks from another call's.
+    pub call: ui_session::CallId,
+    /// Background calls can publish windows too, without a UI lane ticket.
+    background_store: std::sync::OnceLock<u64>,
     /// The code generation of the module the worker runs. It stays with the
     /// worker across callers and background work, so a shell sent from a job
     /// or `render_to` is checked against the code that produced it.
@@ -801,6 +809,8 @@ impl AddonCallProvenance {
             parent: Some(parent),
             ui: None,
             started_at: ui_session::CompletionMark::now(),
+            call: ui_session::CallId::next(),
+            background_store: std::sync::OnceLock::new(),
             code_generation: 0,
         }
     }
@@ -815,6 +825,8 @@ impl AddonCallProvenance {
             parent: None,
             ui: None,
             started_at: ui_session::CompletionMark::now(),
+            call: ui_session::CallId::next(),
+            background_store: std::sync::OnceLock::new(),
             code_generation: 0,
         }
     }
@@ -822,6 +834,7 @@ impl AddonCallProvenance {
     /// A call the dashboard made for one panel of one connection.
     pub fn ui(stamp: ui_session::UiCallStamp) -> Self {
         Self {
+            call: stamp.ticket.call(),
             ui: Some(stamp),
             ..Self::addon()
         }
@@ -846,6 +859,8 @@ impl AddonCallProvenance {
             parent: None,
             ui: None,
             started_at: ui_session::CompletionMark::now(),
+            call: ui_session::CallId::next(),
+            background_store: std::sync::OnceLock::new(),
             code_generation: 0,
         }
     }
@@ -863,6 +878,8 @@ impl AddonCallProvenance {
             parent: None,
             ui: None,
             started_at: ui_session::CompletionMark::now(),
+            call: ui_session::CallId::next(),
+            background_store: std::sync::OnceLock::new(),
             code_generation: 0,
         }
     }
@@ -878,7 +895,7 @@ impl AddonCallProvenance {
 
 /// The organization a worker serves: its own, or the default one for a
 /// worker started without one (at boot).
-fn worker_org(org_id: Option<&str>) -> &str {
+pub(crate) fn worker_org(org_id: Option<&str>) -> &str {
     org_id.unwrap_or(crate::services::org::DEFAULT_ORG_ID)
 }
 
@@ -1052,6 +1069,8 @@ impl AddonState {
     }
 }
 
+const POOL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Pojedyncza uruchomiona instancja addonu WASM
 pub struct AddonInstance {
     pub addon_id: String,
@@ -1189,11 +1208,32 @@ impl ServiceTick {
 }
 
 impl AddonInstance {
-    /// Resets the instance to its background identity (see
-    /// [`AddonState::enter_background`]).
+    /// Ends the call the instance served (see [`Self::end_call`]) and resets
+    /// it to its background identity ([`AddonState::enter_background`]).
     fn enter_background(&mut self) {
+        self.end_call();
         self.store.data_mut().enter_background(&self.background);
         self.user_id = self.background.user_id.clone();
+    }
+
+    /// Tells the panels the served call painted that it sends nothing more. A
+    /// `PanelOpen` is settled by its lane job instead, which knows whether the
+    /// open failed: a failed one answers with an error, and a reset on top of
+    /// it would make the page open the panel again, and fail again.
+    fn end_call(&self) {
+        let state = self.store.data();
+        let provenance = &state.call_provenance;
+        let stamp = provenance.ui.as_ref();
+        if stamp.is_some_and(|s| s.kind == ui_session::UiCallKind::PanelOpen) {
+            return;
+        }
+        if let Some(registry) = ui_session::global_registry() {
+            registry.end_call(
+                &self.addon_id,
+                provenance.call,
+                stamp.map(|s| s.connection_id),
+            );
+        }
     }
 }
 
@@ -1852,6 +1892,7 @@ impl AddonManager {
             // PanelOpen admitted meanwhile reads it after registering its
             // epoch, a pinned start reads it under the op lock held here.
             if updated && marked && !enabled {
+                knowledge::invalidate(Some(addon_id));
                 self.set_runtime_state(addon_id, Some(RuntimeState::Disabled));
             }
             if updated && enabled {
@@ -2981,6 +3022,9 @@ impl AddonManager {
     /// every other lifecycle operation of the instance by its op lock.
     pub fn uninstall_instance(&self, addon_id: &str) -> Result<()> {
         info!("Odinstalowanie instancji: {}", addon_id);
+        // A refresh may activate the addon while holding a storage read lock.
+        let _knowledge = knowledge::STORAGE.write();
+        knowledge::invalidate(Some(addon_id));
         let op = self.addon_op_lock(addon_id);
         let _guard = op.lock();
         self.set_runtime_state(addon_id, Some(RuntimeState::Removed));
@@ -3268,6 +3312,7 @@ impl AddonManager {
         );
         let instance_id =
             lifecycle::install_instance(&self.db, package_id, version, display_name, config)?;
+        self.permission_checker.refresh_addon(&instance_id);
         let manifest = self.load_addon_manifest(&instance_id)?;
         let pkg_dir = bundled::package_dir(package_id, version);
         self.register_addon_runtime(&manifest, &pkg_dir)?;
@@ -3275,14 +3320,8 @@ impl AddonManager {
             "Instancja '{}' (pakiet '{}' v{}) zainstalowana",
             instance_id, package_id, version
         );
-        // A new instance is enabled; a service-mode addon (a robot driver) must
-        // start ticking now, not at the next process start. A failed start does
-        // not undo the install - boot auto-start and the toggle retry it.
-        if manifest.runs_service() {
-            if let Err(e) = self.start_active_services(&instance_id) {
-                warn!("install_instance: start '{}' failed: {}", instance_id, e);
-            }
-        }
+        // New instances are disabled until permissions are configured. The
+        // enable transition starts their services under the granted policy.
         Ok(instance_id)
     }
 
@@ -3390,6 +3429,10 @@ impl AddonManager {
                 self.advance_generation(addon_id);
                 result
             };
+            // A swap can change the manifest even at the same version or
+            // report an error after COMMIT. Publish the installed declarations
+            // before a reopened panel can dispatch its first local action.
+            self.permission_checker.refresh_addon(addon_id);
             let updated = match result {
                 Ok(m) => m,
                 Err(e) => {
@@ -3715,6 +3758,18 @@ impl AddonManager {
             &mut store,
         )?;
         collab_exports::check_file_exports(addon_id, declares_file_store, &instance, &mut store)?;
+        if !store.data().manifest.knowledge_sources.is_empty() {
+            use tentaflow_sdk_spec::protocol::knowledge::{
+                KNOWLEDGE_FETCH_EXPORT, KNOWLEDGE_MANIFEST_EXPORT,
+            };
+            for export in [KNOWLEDGE_MANIFEST_EXPORT, KNOWLEDGE_FETCH_EXPORT] {
+                instance
+                    .get_typed_func::<(i32, i32, i32, i32, i32), i32>(&mut store, export)
+                    .map_err(|_| {
+                        anyhow::anyhow!("addon '{addon_id}' lacks knowledge export {export}")
+                    })?;
+            }
+        }
         Ok((store, instance, adapter))
     }
 
@@ -3893,6 +3948,7 @@ impl AddonManager {
         user_id: Option<String>,
         system: bool,
         call_provenance: AddonCallProvenance,
+        pool_wait: std::time::Duration,
     ) -> Result<(AddonInstance, bool)> {
         // A UI call pinned at admission runs on the code it was admitted
         // under, or not at all: no code of another generation may run for
@@ -3968,6 +4024,7 @@ impl AddonManager {
             let mut counted = self.reserve_or_evict(addon_id, org_id, generation, cap);
             // Dedicated loops never return a borrowable worker.
             if !counted
+                && !pool_wait.is_zero()
                 && self
                     .service_tasks
                     .lock()
@@ -3979,7 +4036,7 @@ impl AddonManager {
                 // (3) At the cap: wait briefly for a worker of this
                 // organization to come back, or for a place another
                 // organization's worker gives up.
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let deadline = std::time::Instant::now() + pool_wait;
                 while std::time::Instant::now() < deadline {
                     if let Some(inst) =
                         self.take_idle_instance(addon_id, org_id, &user_id, system, &call_provenance)
@@ -4263,6 +4320,7 @@ impl AddonManager {
         let background = instance.background.clone();
         let generation = instance.generation;
         let counted = instance.counted;
+        instance.end_call();
         drop(instance);
         self.abandon_instance(&instance_id);
         warn!(addon = %addon_id, instance = %instance_id, "worker discarded: its call was cut off");
@@ -5113,6 +5171,7 @@ impl AddonManager {
         // handle_event lub call_tool; bez wlasnego limitu nie wytrapuje.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         runtime::clear_call_epoch_deadline(&mut addon_instance.store);
+        addon_instance.enter_background();
 
         // Wloz z powrotem nawet przy bledzie - pojedyncza nieudana tura nie
         // zabija service (np. transient error w dispatch'u host_function).
@@ -5185,7 +5244,7 @@ impl AddonManager {
             None => AddonCallProvenance::addon(),
         };
         let (mut addon_instance, ephemeral) =
-            self.acquire_instance(addon_id, org_id, user_id, false, provenance)?;
+            self.acquire_instance(addon_id, org_id, user_id, false, provenance, POOL_WAIT)?;
         let fresh = addon_instance.fresh;
 
         // All WASM work runs in this closure so the worker is RETURNED on every
@@ -5267,6 +5326,9 @@ impl AddonManager {
             Ok(true)
         })();
 
+        if result.is_ok() {
+            knowledge::panel_opened(addon_instance.store.data());
+        }
         self.release_instance(addon_id, addon_instance, ephemeral);
         result
     }
@@ -5686,7 +5748,8 @@ impl AddonManager {
 
     /// Runs a panel action (`ui.<panel>.<action>`) for the connection named by
     /// `stamp`: the messages the action renders go to that connection only,
-    /// stamped with its intent. Permission checks are those of [`Self::call_tool`].
+    /// stamped with its intent. The UI grant covers the action itself.
+    /// Each host function still checks its own permission for this user.
     ///
     /// The guest runs under the deadline of the stamp's lane
     /// (`ui_lanes::action_deadline`). On desktop a guest still running at it
@@ -5883,9 +5946,32 @@ impl AddonManager {
         // adjudicate, and host-fn permissions go through check_permission's
         // CR-006 path).
         if !skip_permission_check {
+            // Panel actions and jobs share the guest's tool entry point.
+            // Only a host-issued panel stamp can select the UI permission.
+            // A tool invoked by a model remains a tool regardless of name.
+            let permission = if let Some(stamp) = &call_provenance.ui {
+                use ui_session::UiCallKind;
+                let suffix = match stamp.kind {
+                    UiCallKind::Action | UiCallKind::StreamCompletion => tool_name
+                        .strip_prefix("ui.")
+                        .and_then(|s| s.strip_prefix(stamp.panel_id.as_str()))
+                        .and_then(|s| s.strip_prefix('.')),
+                    UiCallKind::Background => {
+                        tool_name.strip_prefix(background::jobs::JOB_TOOL_PREFIX)
+                    }
+                    _ => None,
+                };
+                anyhow::ensure!(
+                    suffix.is_some_and(|s| !s.is_empty()),
+                    "tool does not belong to the calling panel"
+                );
+                "ui"
+            } else {
+                permissions::LLM_PERMISSION_ID
+            };
             let perm_result = self
                 .permission_checker
-                .check(addon_id, audit_user, "llm", None);
+                .check(addon_id, audit_user, permission, None);
             if !perm_result.is_granted() {
                 bail!(
                     "Brak uprawnień do wywołania narzędzia '{}.{}' dla user_id={}",
@@ -5901,8 +5987,14 @@ impl AddonManager {
         // makes the call fail as busy. `ephemeral` = a burst worker, dropped
         // when returned. `system` gives the worker user_id=None +
         // is_system_call=true for this call (the boot/service semantics).
-        let (mut addon_instance, ephemeral) =
-            self.acquire_instance(addon_id, org_id, acquire_user, system, call_provenance)?;
+        let (mut addon_instance, ephemeral) = self.acquire_instance(
+            addon_id,
+            org_id,
+            acquire_user,
+            system,
+            call_provenance,
+            POOL_WAIT,
+        )?;
 
         // Refuel before the call: workers are reused, so every call gets a
         // fresh budget (refuel_store sets it, it does not add).
@@ -6662,7 +6754,8 @@ impl AddonManager {
         // generation; an update during the event made the others stale.
         // A worker over the cap (service loops took its place meanwhile) is
         // dropped here like on any other return.
-        for (addon_id, _pos, inst) in extracted {
+        for (addon_id, _pos, mut inst) in extracted {
+            inst.enter_background();
             if let Some(old) = self.return_worker(&addon_id, inst) {
                 self.abandon_instance(&old.instance_id);
             }
@@ -7169,6 +7262,17 @@ pub(crate) mod deadline_fixture {
         install_module(db, addon_id, &slow_addon_wat());
     }
 
+    /// The panel must run without enabling model calls for this user.
+    pub(crate) fn install_ui(db: &DbPool, addon_id: &str) {
+        install(db, addon_id);
+        let conn = db.write().unwrap();
+        conn.execute(
+            "UPDATE addon_permission_defaults SET permission_id='ui' WHERE addon_id=?1 AND permission_id='llm'",
+            [addon_id],
+        )
+        .unwrap();
+    }
+
     /// A manager over a fresh database holding the slow addon as `addon_id`.
     pub(crate) fn manager(addon_id: &str) -> (DbPool, AddonManager) {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -7354,9 +7458,20 @@ pub(crate) mod deadline_fixture {
 
     /// Lends a worker of `org_id` the way a call does; give it back with
     /// [`give_back`].
-    pub(crate) fn lend(manager: &AddonManager, addon_id: &str, org_id: &str) -> (AddonInstance, bool) {
+    pub(crate) fn lend(
+        manager: &AddonManager,
+        addon_id: &str,
+        org_id: &str,
+    ) -> (AddonInstance, bool) {
         manager
-            .acquire_instance(addon_id, org_id, None, true, AddonCallProvenance::addon())
+            .acquire_instance(
+                addon_id,
+                org_id,
+                None,
+                true,
+                AddonCallProvenance::addon(),
+                POOL_WAIT,
+            )
             .expect("worker")
     }
 
@@ -7755,6 +7870,7 @@ mod tests {
                     Some("user-1".into()),
                     false,
                     AddonCallProvenance::addon(),
+                    POOL_WAIT,
                 )
                 .expect("lend a worker");
             let idle = deadline_fixture::pooled(&manager, "slow").remove(0);
@@ -7789,6 +7905,7 @@ mod tests {
                     Some("user-1".into()),
                     false,
                     AddonCallProvenance::addon(),
+                    POOL_WAIT,
                 )
                 .expect("lend a worker");
             let mut old = deadline_fixture::pooled(&manager, "slow");
@@ -7805,6 +7922,7 @@ mod tests {
                     Some("user-1".into()),
                     false,
                     AddonCallProvenance::addon(),
+                    POOL_WAIT,
                 )
                 .expect("a worker of the new generation");
             assert!(
@@ -8101,6 +8219,7 @@ mod tests {
                     Some("user-1".into()),
                     false,
                     AddonCallProvenance::addon(),
+                    POOL_WAIT,
                 )
                 .expect("a worker of org-a");
             assert_eq!(worker.store.data().org_id.as_deref(), Some("org-a"));
@@ -9025,7 +9144,14 @@ mod tests {
                 .unwrap();
             let acquire = || {
                 manager
-                    .acquire_instance("slow", "org-default", None, true, AddonCallProvenance::addon())
+                    .acquire_instance(
+                        "slow",
+                        "org-default",
+                        None,
+                        true,
+                        AddonCallProvenance::addon(),
+                        POOL_WAIT,
+                    )
                     .expect("worker")
             };
             let (first, first_burst) = acquire();
@@ -9401,10 +9527,21 @@ mod tests {
             let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
             let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
             assert!(manager.write_enabled(addon, false).unwrap());
-            deadline_fixture::catalog_version(&db, addon, "2.0.0", "", true);
+            deadline_fixture::catalog_version(
+                &db,
+                addon,
+                "2.0.0",
+                "[local_capabilities]\ndeclarations = [\"toggle\"]\n",
+                true,
+            );
 
             manager.update_instance(addon, "2.0.0").expect("update");
             assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Disabled));
+            let actions = manager
+                .permission_checker
+                .approved_local_capabilities(addon);
+            assert!(actions.contains(&crate::addon::permissions::LocalActionKind::Toggle));
+            assert!(!actions.contains(&crate::addon::permissions::LocalActionKind::Focus));
             assert!(!crate::db::repository::list_addon_config_rows(&db, addon)
                 .unwrap()
                 .iter()

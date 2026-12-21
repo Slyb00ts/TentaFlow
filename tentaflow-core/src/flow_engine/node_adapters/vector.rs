@@ -167,7 +167,16 @@ impl GraphReport {
 /// name join the fields of the index, so the reranker, the context and the
 /// citations each know which project a fragment belongs to.
 fn tag_source(hit: &mut crate::services::vector::backend::SearchHit, source: &KnowledgeScope) {
-    hit.fields.retain(|f| f.name != PROJECT_ID_KEY && f.name != PROJECT_NAME_KEY);
+    hit.fields.retain(|f| {
+        !matches!(
+            f.name.as_str(),
+            PROJECT_ID_KEY | PROJECT_NAME_KEY | "handle"
+        )
+    });
+    hit.fields.push(Field {
+        name: "handle".into(),
+        value: FieldValue::Str(source.handle().to_string()),
+    });
     hit.fields.push(Field {
         name: PROJECT_ID_KEY.to_string(),
         value: FieldValue::Str(source.source_id().to_string()),
@@ -176,6 +185,84 @@ fn tag_source(hit: &mut crate::services::vector::backend::SearchHit, source: &Kn
         name: PROJECT_NAME_KEY.to_string(),
         value: FieldValue::Str(source.label().to_string()),
     });
+}
+
+/// A virtual source has no public namespace: the actual reader classes
+/// are installed by the same Core path as a first-party view.
+async fn search_documents(
+    ctx: &ExecutionContext,
+    source: &KnowledgeScope,
+    search: &StoreSearch<'_>,
+) -> Result<Vec<RankedHit>> {
+    if search.namespace != crate::project_studio::ingest::VECTOR_NAMESPACE
+        || search.filter.is_some()
+    {
+        return Err(anyhow!(
+            "vector adapter: the document source requires an unfiltered passages query"
+        ));
+    }
+    let user = ctx
+        .user_id
+        .as_deref()
+        .ok_or_else(crate::project_studio::knowledge::access_denied)?;
+    ctx.protect_knowledge(source);
+    let rows = source
+        .search(
+            &ctx.vectors,
+            user,
+            search.question.unwrap_or_default(),
+            search.query,
+            &[],
+            search.top_k,
+        )
+        .await?;
+    source.recheck(user)?;
+    if source.has_shared_input() {
+        ctx.mark_shared_input();
+    }
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let ref_id = crate::services::vector::doc_vectors::ref_id_for(
+                &format!("{}\0{}", row.handle, row.file_id),
+                row.chunk_index.into(),
+            );
+            let mut fields = Vec::new();
+            for (name, value) in [
+                ("handle", row.handle),
+                ("doc_id", row.file_id),
+                ("text", row.text),
+                ("path", row.file_path),
+                ("location", row.location),
+                ("source_name", row.source_name),
+                ("source_id", row.source_id),
+                ("source_kind", row.source_kind),
+                ("author", row.author),
+                (PROJECT_ID_KEY, row.project_id),
+                (PROJECT_NAME_KEY, row.project_name),
+            ] {
+                if !value.is_empty() {
+                    fields.push(Field {
+                        name: name.into(),
+                        value: FieldValue::Str(value),
+                    });
+                }
+            }
+            fields.push(Field {
+                name: "chunk_index".into(),
+                value: FieldValue::Int(i64::from(row.chunk_index)),
+            });
+            RankedHit {
+                hit: crate::services::vector::backend::SearchHit {
+                    ref_id,
+                    score: row.score,
+                    fields,
+                },
+                pinned: false,
+                graph_rank: None,
+            }
+        })
+        .collect())
 }
 
 /// One list out of the lists of several sources, `top_k` long.
@@ -896,6 +983,17 @@ impl VectorNodeAdapter {
 
         let hits = match ctx.knowledge_set.as_deref() {
             Some(set) => Self::search_set(node, envelope, ctx, set, &search, out).await?,
+            None if ctx
+                .knowledge
+                .as_deref()
+                .is_some_and(|s| !s.readers().is_empty()) =>
+            {
+                let source = ctx
+                    .knowledge
+                    .as_deref()
+                    .ok_or_else(crate::project_studio::knowledge::access_denied)?;
+                search_documents(ctx, source, &search).await?
+            }
             None => {
                 let target = ctx.storage_scope("vector adapter")?;
                 // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
@@ -1017,10 +1115,12 @@ impl VectorNodeAdapter {
             extra,
             search.top_k,
             search.filter,
+            None,
             search.output_fields,
             missing_is_empty,
         )
-        .map_err(|e| anyhow!("vector adapter: search: {e}"))?;
+        .map_err(|e| anyhow!("vector adapter: search: {e}"))?
+        .hits;
 
         // A question that names a place ("art. 31", "§ 5") is answered by that
         // place, and a search by meaning or words ranks a provision by what it
@@ -1059,11 +1159,12 @@ impl VectorNodeAdapter {
                         &[],
                         lookup,
                         Some(&scoped),
+                        None,
                         search.output_fields,
                         true,
                     )
                     .map_err(|e| anyhow!("vector adapter: file lookup: {e}"))?;
-                    pinned.extend(found);
+                    pinned.extend(found.hits);
                 }
             }
             let places = crate::services::document::outline::places_named(question);
@@ -1108,6 +1209,10 @@ impl VectorNodeAdapter {
         let mut lists = Vec::with_capacity(set.sources().len());
         let mut graph = GraphReport::default();
         for source in set.sources() {
+            if !source.readers().is_empty() {
+                lists.push(search_documents(ctx, source, search).await?);
+                continue;
+            }
             let indexed = ctx
                 .vectors
                 .stores_sparse(source.org_id(), source.vector_scope(), search.namespace)
@@ -1188,11 +1293,12 @@ impl VectorNodeAdapter {
                 &[],
                 crate::services::vector::doc_vectors::CLEANUP_SEARCH_K,
                 Some(&scoped),
+                None,
                 output_fields,
                 false,
             )
             .map_err(|e| anyhow!("vector adapter: lookup: {e}"))?;
-            for fragment in fragments {
+            for fragment in fragments.hits {
                 let Some(FieldValue::Str(text)) = field(&fragment, "text") else {
                     continue;
                 };
@@ -1528,6 +1634,14 @@ fn citations_from_hits<'a>(
             ] {
                 if let Some(v) = value.filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
                     cite[key] = v;
+                }
+            }
+            for f in &h.fields {
+                if matches!(
+                    f.name.as_str(),
+                    "handle" | "source_id" | "source_name" | "source_kind" | "author"
+                ) {
+                    cite[&f.name] = field_value_to_json(f.value.clone());
                 }
             }
             cite

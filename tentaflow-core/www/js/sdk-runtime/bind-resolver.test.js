@@ -7,6 +7,7 @@
 
 import { StateStore } from './state-store.js';
 import {
+  createStoreScope,
   resolveBindRef,
   subscribeBindRef,
   subscribeBindSpec,
@@ -64,6 +65,19 @@ const PATH = (...segs) =>
       ? { kind: 'index', value: s }
       : { kind: 'key', value: s }
   );
+
+test('row patches notify only changed bindings even when the item was edited in place', () => {
+  const item = { title: 'A', meta: { count: 1 } };
+  const scope = createStoreScope(newStore(), { item });
+  const calls = [];
+  for (const key of ['title', 'meta']) {
+    scope.store.subscribe(PATH('__item', key), () => calls.push(key));
+  }
+  item.meta.count++;
+  scope.setItem(item);
+  scope.setItem({ title: 'B', meta: { count: 2 } });
+  assertEq(calls, ['meta', 'title']);
+});
 
 function newStore() {
   return new StateStore({ addon_id: 'test', panel_id: 'p', panel_epoch: 1n });

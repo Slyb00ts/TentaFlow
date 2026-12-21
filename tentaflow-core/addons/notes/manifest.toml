@@ -2,7 +2,7 @@
 id = "notes"
 name = "Notatki"
 version = "0.5.0"
-description = "Notatki z lokalną analizą treści: lista, wspólny edytor tekstu sformatowanego (edycja kilku osób naraz, wiki-linki, dyktowanie głosowe przez alias notes-stt), granularne udostępnianie (osoby, grupy, organizacja), auto-graf powiązań (encje z LLM, podobieństwo semantyczne z embeddingów, sugestie scalania duplikatów encji), hybrydowe wyszukiwanie (wektory + graf, streamowana odpowiedź LLM) oraz bloki Flow Buildera i narzędzia LLM."
+description = "Wspólny edytor, dyktowanie, wiki-linki, import i eksport Markdown, wyszukiwanie i graf wiedzy. Udostępnianie notatek i folderów osobom, grupom i projektom."
 category = "productivity"
 keywords = ["notes", "notatki", "graf", "encje", "wiedza", "dyktowanie"]
 author = "TentaFlow"
@@ -12,6 +12,9 @@ icon = "file-text"
 runtime = "wasmtime"
 platforms = ["linux", "macos", "windows", "ios", "android"]
 wasm_file = "addon.wasm"
+
+[client]
+max_memory_mb = 16
 
 # --- Uprawnienia ---
 
@@ -24,14 +27,47 @@ risk = "low"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt notatek"
-description = "Czyta notatki, tagi, udostępnienia, encje i powiązania z bazy addonu."
+description = "Czyta notatki, tagi, udostępnienia i powiązania z bazy addonu."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis notatek"
-description = "Tworzy i aktualizuje notatki, tagi, udostępnienia, encje i powiązania."
+description = "Tworzy i aktualizuje notatki, tagi, udostępnienia i powiązania."
 risk = "medium"
+
+[[knowledge_source]]
+id = "notes"
+
+[[permission]]
+id = "knowledge.read"
+display_name = "Indeks notatek"
+description = "Pozwala Core odczytać notatki prywatne i udostępnione na potrzeby lokalnego indeksu."
+risk = "medium"
+
+[[permission]]
+id = "knowledge.write"
+display_name = "Aktualizacja indeksu notatek"
+description = "Pozwala aktualizować indeksy notatek i potwierdzać prawa czytelników przy udostępnianiu."
+risk = "medium"
+
+[[permission]]
+id = "notes.share_org"
+display_name = "Udostępnianie w organizacji"
+description = "Pozwala właścicielowi udostępnić notatkę wszystkim w organizacji do odczytu."
+risk = "high"
+
+[[permission]]
+id = "projects.read"
+display_name = "Powiązania z projektami"
+description = "Umożliwia wybranie projektu spośród projektów dostępnych dla bieżącego użytkownika."
+risk = "medium"
+
+[[permission]]
+id = "knowledge.federate"
+display_name = "Wyszukiwanie w projektach"
+description = "Włącza wyniki z dostępnych projektów w widoku wiedzy obsługiwanym przez Core."
+risk = "high"
 
 [[permission]]
 id = "collab"
@@ -76,27 +112,9 @@ description = "Odczytuje tożsamość bieżącego użytkownika, aby pokazać jeg
 risk = "low"
 
 [[permission]]
-id = "vector.read"
-display_name = "Wyszukiwanie wektorowe"
-description = "k-NN nad przestrzeniami 'notes' (podobieństwo notatek) i 'entities' (podobieństwo nazw encji)."
-risk = "low"
-
-[[permission]]
-id = "vector.write"
-display_name = "Zapis wektorów"
-description = "Upsert/delete wektorów chunków notatek ('notes') i nazw encji ('entities')."
-risk = "medium"
-
-[[permission]]
-id = "llm.generate"
-display_name = "Ekstrakcja encji / embeddingi"
-description = "Woła model embeddingów (notes-embeddings) i LLM ekstrakcji encji (notes-llm) przez host."
-risk = "medium"
-
-[[permission]]
 id = "alias.read"
 display_name = "Odczyt aliasów modeli"
-description = "Sprawdza dostępność aliasów notes-llm / notes-embeddings przed analizą."
+description = "Sprawdza dostępność dyktowania przez alias notes-stt."
 risk = "low"
 
 [[permission]]
@@ -117,24 +135,6 @@ display_name = "Bloki Flow Buildera"
 description = "Udostępnia wyszukiwanie, tworzenie, dopisywanie i powiązania notatek jako bloki flow (z ACL użytkownika flow)."
 risk = "medium"
 
-# --- Aliasy modeli wystawiane przez addon ---
-# suggested_default jest pusty: swieza instalacja tworzy aliasy ODPIETE
-# (is_active=0), admin podpina modele recznie (Services -> Aliasy) - wzor rag.
-
-[[alias]]
-id = "notes-llm"
-display_name = "Notatki - ekstrakcja encji"
-methods = ["chat"]
-suggested_default = ""
-visibility = "private"
-
-[[alias]]
-id = "notes-embeddings"
-display_name = "Notatki - embeddingi"
-methods = ["embed"]
-suggested_default = ""
-visibility = "private"
-
 [[alias]]
 id = "notes-stt"
 display_name = "Notatki - dyktowanie (STT)"
@@ -143,64 +143,9 @@ suggested_default = ""
 visibility = "private"
 
 [[uses_alias]]
-id = "notes-llm"
-required = true
-reason = "Ekstrakcja encji (osoby, firmy, projekty, tematy) z treści notatek."
-
-[[uses_alias]]
-id = "notes-embeddings"
-required = true
-reason = "Embeddingi chunków notatek i nazw encji (podobieństwo semantyczne, scalanie duplikatów)."
-
-# Dyktowanie jest funkcja opcjonalna: bez podpietego aliasu przycisk mikrofonu
-# jest wylaczony z podpowiedzia konfiguracji, install nie jest blokowany.
-[[uses_alias]]
 id = "notes-stt"
 required = false
 reason = "Transkrypcja mowy w trybie dyktowania notatki."
-
-# --- Przestrzen wektorowa chunkow notatek ---
-# Wymiar deklaratywny (1024); realny wymiar bierze sie z DANYCH przy pierwszym
-# upsercie i jest seedowany do KV instancji (embed_dimensions) - wzor rag.
-
-[[vector_namespace]]
-name = "notes"
-dimensions = 1024
-distance = "cosine"
-data_class = "C"
-
-[[vector_namespace.fields]]
-name = "note_id"
-type = "str"
-indexed = true
-
-[[vector_namespace.fields]]
-name = "owner_id"
-type = "str"
-indexed = true
-
-[[vector_namespace.fields]]
-name = "chunk_index"
-type = "int"
-indexed = false
-
-# --- Przestrzen wektorowa nazw encji (kandydaci scalenia przez k-NN) ---
-
-[[vector_namespace]]
-name = "entities"
-dimensions = 1024
-distance = "cosine"
-data_class = "C"
-
-[[vector_namespace.fields]]
-name = "entity_id"
-type = "str"
-indexed = true
-
-[[vector_namespace.fields]]
-name = "entity_type"
-type = "str"
-indexed = true
 
 [visibility]
 admin_only = false
@@ -211,7 +156,7 @@ show_in_catalog = true
 entry_panel = "main"
 title = "Notatki"
 icon = "file-text"
-description = "Notatki z auto-grafem powiązań i udostępnianiem."
+description = "Współdzielone notatki z grafem powiązań."
 sort_order = 25
 layout = "workspace"
 
@@ -219,7 +164,7 @@ layout = "workspace"
 # set_state, delete_state, toggle), dialogs (show_modal, hide_modal), the
 # purge / empty-trash question (confirm) and the draft reservation gate.
 [local_capabilities]
-declarations = ["show_modal", "hide_modal", "set_state", "delete_state", "toggle", "confirm", "debounce", "sequence", "conditional", "noop", "list_add", "list_remove", "list_replace"]
+declarations = ["show_modal", "hide_modal", "set_state", "delete_state", "toggle", "focus", "confirm", "debounce", "sequence", "conditional", "noop", "list_add", "list_remove", "list_replace"]
 
 [storage]
 sql = true
@@ -282,6 +227,15 @@ name = "note_feed_removals"
 name = "note_feed_marks"
 
 [[local_table]]
+name = "note_folder_changes"
+
+[[local_table]]
+name = "note_knowledge_dirty"
+
+[[local_table]]
+name = "note_share_notices"
+
+[[local_table]]
 name = "note_feed_members"
 
 [[local_table]]
@@ -293,9 +247,17 @@ name = "note_draft_key"
 [[local_table]]
 name = "note_node"
 
-# Guard row of publishing analysis results (analysis.rs `Run::guard`).
 [[local_table]]
-name = "analysis_publish"
+name = "note_inherited_shares"
+
+[[local_table]]
+name = "note_share_guard"
+
+[[local_table]]
+name = "note_props_guard"
+
+[[local_table]]
+name = "note_import_paths"
 
 # The materialized collaborative document (title, canonical markdown, state
 # vector). Written by the addon from on_collab_materialize; its triggers
@@ -305,25 +267,14 @@ name = "note_view"
 
 [resources]
 memory_mb = 128
-# 200M jak rag: pipeline analizy (chunking + parsowanie JSON embeddingow/encji)
-# biegnie w wasm; same wywolania LLM/embed to host-fn i nie pala fuel.
 fuel_limit = 200000000
 storage_total_mb = 512
-llm_tokens_per_min = 200000
 
 [lifecycle]
 background = false
 auto_start = false
 
-# Analysis queue worker: the only place analysis runs (a click never does).
-# One note per tick. 2 s sits below the 3 s edit debounce, so a note is
-# analysed within about 5 s of the last keystroke, while an empty queue costs
-# one indexed SELECT per tick. No tick_timeout_ms: a pass spends its time in
-# embedding and LLM host calls, which an epoch deadline cannot interrupt (it
-# fires only inside wasm code). Fuel is the per-call ceiling of every other
-# export (1G): the index pass of one maximal note (20 MB of text parsed for
-# tags and wiki-links) must fit in a single tick, since a note is never split
-# across batches; the 50M tick default is not enough for it.
+# A maximal note is parsed in a single batch for tags and wiki-links.
 [service]
 enabled = true
 tick_interval_ms = 2000
@@ -334,7 +285,7 @@ tick_fuel_budget = 1000000000
 [[tool]]
 id = "search_notes"
 display_name = "Szukaj w notatkach"
-description = "Wyszukiwanie w notatkach użytkownika: znaczenie (embeddingi i graf powiązań) połączone z wyszukiwaniem słów (tytuł, treść, tagi; każde słowo jako początek wyrazu, bez polskich znaków też trafia). Wynik: note_id, title, snippet, scope, score 0-100 (pozycja po połączeniu), method (vector, graph, text albo words) i word_match. Zwraca tylko notatki dostępne dla użytkownika, bez notatek w koszu."
+description = "Wyszukuje słowa w tytule, treści i tagach dostępnych notatek. Obsługuje początki słów i pominięte znaki diakrytyczne. Zwraca identyfikator notatki, tytuł, fragment, czas aktualizacji i informację o własności."
 keywords = ["notes", "search", "notatki", "szukaj", "wiedza"]
 
 [[tool.parameter]]
@@ -358,7 +309,7 @@ required = false
 [[tool]]
 id = "create_note"
 display_name = "Utwórz notatkę"
-description = "Tworzy nową notatkę użytkownika (w katalogu głównym, bez folderu) z tytułem, treścią i opcjonalnymi tagami. Tagi #tag i wiki-linki [[Tytuł]] w treści są indeksowane od razu. Zwraca note_id i zapisane tagi jawne. Notatka trafia do kolejki analizy auto-grafu."
+description = "Tworzy nową notatkę użytkownika (w katalogu głównym, bez folderu) z tytułem, treścią i opcjonalnymi tagami. Tagi #tag i wiki-linki [[Tytuł]] w treści są indeksowane od razu. Zwraca note_id i zapisane tagi jawne."
 keywords = ["notes", "create", "notatka", "utworz"]
 
 [[tool.parameter]]
@@ -400,8 +351,8 @@ required = true
 [[tool]]
 id = "get_related_notes"
 display_name = "Powiązane notatki"
-description = "Zwraca notatki powiązane z podaną notatką przez graf powiązań (głębokość 1-2) oraz jej wykryte encje. Tylko notatki dostępne dla użytkownika."
-keywords = ["notes", "related", "graf", "powiazania", "encje"]
+description = "Zwraca dostępne notatki powiązane wiki-linkiem lub jawnym połączeniem, bezpośrednio lub przez inną notatkę."
+keywords = ["notes", "related", "graf", "powiazania", "wiki"]
 
 [[tool.parameter]]
 name = "note_id"

@@ -1132,9 +1132,6 @@ impl ModelRuntimeExecutor {
                 model_name,
                 ..
             } => {
-                ctx.enter_hop().map_err(|e| {
-                    ExecutorError::Internal(format!("mesh forward stream hop limit: {}", e))
-                })?;
                 let mesh =
                     self.mesh_manager.read().clone().ok_or_else(|| {
                         ExecutorError::TransportPendingCutover("mesh_forward_stream")
@@ -1143,7 +1140,7 @@ impl ModelRuntimeExecutor {
                     crate::routing::openai_messages_to_protocol(&request.messages);
                 let request_id = uuid::Uuid::new_v4().to_string();
                 let target_model = model_name.clone();
-                let model_request = ModelRequest {
+                let mut model_request = ModelRequest {
                     request_id: request_id.clone(),
                     payload: ModelPayload::Completion(CompletionPayload {
                         model: target_model.clone(),
@@ -1165,6 +1162,7 @@ impl ModelRuntimeExecutor {
                     metadata: None,
                     session_id: None,
                 };
+                Self::prepare_mesh_request(ctx, &mesh, node_id, &mut model_request)?;
                 let payload = tentaflow_protocol::cbor::encode(&model_request).map_err(|e| {
                     ExecutorError::Internal(format!("mesh stream serialize ModelRequest: {}", e))
                 })?;
@@ -1542,9 +1540,7 @@ impl ModelRuntimeExecutor {
                     .await
                     .map_err(|e| ExecutorError::Internal(format!("envelope seed: {e}")))?;
                     // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                    meta.addon_id = ctx.addon_id.clone();
-                    meta.org_id = ctx.org_id.clone();
-                    meta.nested_in_run = ctx.nested_in_run;
+                    ctx.bind_flow(&mut meta);
                     dispatcher
                         .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                         .await
@@ -1577,23 +1573,42 @@ impl ModelRuntimeExecutor {
         Ok(response)
     }
 
-    /// R3b.7 - shared mesh forwarding for chat / embeddings / TTS / STT.
-    /// Bumps `ctx.hop_count` (rejecting loops at `MAX_HOP_COUNT`),
-    /// requires the mesh manager slot to be wired (DB-less router or
-    /// `--no-mesh` returns `TransportPendingCutover` so the caller can
-    /// pick the next candidate or take the legacy fallback), and trusts
-    /// the mesh manager's pre-existing peer authentication (only trusted
-    /// peers ever land in `IrohMeshManager.connections`).
+    fn prepare_mesh_request(
+        ctx: &ExecutionContext,
+        mesh: &crate::mesh::iroh_manager::IrohMeshManager,
+        peer: &str,
+        request: &mut tentaflow_protocol::ModelRequest,
+    ) -> Result<(), ExecutorError> {
+        use tentaflow_protocol::{mesh::MESH_FEATURE_EXACT_MODEL, ModelPayload};
+        let hop = ctx
+            .next_hop()
+            .map_err(|e| ExecutorError::Internal(format!("mesh forward hop limit: {e}")))?;
+        let metadata = request.metadata.get_or_insert_with(Vec::new);
+        metadata.push((super::context::MESH_HOP_HEADER.into(), hop.to_string()));
+        if ctx.exact_model
+            && matches!(
+                request.payload,
+                ModelPayload::Embeddings(_) | ModelPayload::Completion(_)
+            )
+        {
+            if !mesh.supports_document_feature(peer, MESH_FEATURE_EXACT_MODEL) {
+                return Err(ExecutorError::Internal(
+                    "mesh peer cannot pin the requested model".into(),
+                ));
+            }
+            metadata.push((super::context::MESH_EXACT_MODEL_HEADER.into(), "1".into()));
+        }
+        Ok(())
+    }
+
+    /// A failed attempt leaves the route available to the next candidate.
     async fn forward_via_mesh(
         &self,
         target_node_id: &str,
         mut model_request: tentaflow_protocol::ModelRequest,
-        ctx: &mut ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<tentaflow_protocol::ModelResponse, ExecutorError> {
         use tentaflow_protocol::*;
-
-        ctx.enter_hop()
-            .map_err(|e| ExecutorError::Internal(format!("mesh forward hop limit: {}", e)))?;
 
         let mesh = self
             .mesh_manager
@@ -1612,18 +1627,7 @@ impl ModelRuntimeExecutor {
             )));
         }
 
-        // Codex R3b.7 H2: carry hop count across the mesh boundary so
-        // peers can refuse re-forwarding past `MAX_HOP_COUNT`. Without
-        // this an A→B→A cycle resets to 0 on every node and loops
-        // until the underlying QUIC connection breaks.
-        let hop_kv = (
-            crate::services::runtime::context::MESH_HOP_HEADER.to_string(),
-            ctx.hop_count.to_string(),
-        );
-        match model_request.metadata.as_mut() {
-            Some(meta) => meta.push(hop_kv),
-            None => model_request.metadata = Some(vec![hop_kv]),
-        }
+        Self::prepare_mesh_request(ctx, &mesh, target_node_id, &mut model_request)?;
 
         let request_id = model_request.request_id.clone();
         let payload = tentaflow_protocol::cbor::encode(&model_request)
@@ -2143,9 +2147,7 @@ impl ModelRuntimeExecutor {
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;
@@ -2334,9 +2336,7 @@ impl ModelRuntimeExecutor {
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;
@@ -2470,6 +2470,15 @@ impl ModelRuntimeExecutor {
         // Bramka wspolbieznosci PRZED wejsciem w guard rekursji: przepustka
         // trzymana jest przez caly przebieg flow i zwalnia sie przy drop, takze
         // przy panice.
+        let _background = if request
+            .knowledge
+            .as_ref()
+            .is_some_and(|s| s.addon_ingest().is_some())
+        {
+            Some(crate::services::ingest_gate::admit_background().await)
+        } else {
+            None
+        };
         let _permit = crate::services::ingest_gate::acquire().await;
 
         let flow_key = format!("{}:ingest", request.model);
@@ -2496,9 +2505,7 @@ impl ModelRuntimeExecutor {
         // directly is a top-level run (0), one reached from inside another
         // flow keeps growing the recursion guard.
         meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
-        meta.addon_id = ctx.addon_id.clone();
-        meta.org_id = ctx.org_id.clone();
-        meta.nested_in_run = ctx.nested_in_run;
+        ctx.bind_flow(&mut meta);
         // A top-level ingest (a project job, an addon call) is a run of its
         // own on the Events log: every block's timing, input and output. A
         // nested one belongs to the run of the flow that reached it.
@@ -2881,13 +2888,8 @@ impl ModelRuntimeExecutor {
             })
         });
 
-        // Konsument RÓWNOLEGŁY: parsujemy do PARSE_PAGE_CONCURRENCY stron naraz.
-        // Każda strona to NIEZALEŻNY dispatch: własny KLON ctx z resetem hopa
-        // (enter_hop inkrementuje hop_count TRWALE; współdzielony ctx tripnąłby
-        // MAX_HOP_COUNT po kilku stronach). Wyniki wracają NIEUPORZĄDKOWANE, więc
-        // niesiemy `page.index` i sortujemy przed merge - `merge_page_responses`
-        // nadaje numery stron po kolejności w Vec.
-        let base_hop = ctx.hop_count;
+        // Pages finish out of order. Keep the original index until the
+        // response merge assigns page numbers in input order.
         let base_ctx = ctx.clone();
         let model = request.model.clone();
         let flow_depth = request.flow_depth;
@@ -2897,7 +2899,6 @@ impl ModelRuntimeExecutor {
         let mut indexed: Vec<(u32, Result<DocumentParseResponse, ExecutorError>)> = page_stream
             .map(|page| {
                 let mut page_ctx = base_ctx.clone();
-                page_ctx.hop_count = base_hop;
                 let model = model.clone();
                 async move {
                     let page_request = DocumentParseRequest {
@@ -3073,9 +3074,7 @@ impl ModelRuntimeExecutor {
                 // `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 // Obraz strony wrzucony do BlobStore MUSI być skasowany po
                 // zakończeniu flow (także przy błędzie) - `put` ląduje w trwałym
                 // store (`CompositeBlobStore`), więc bez jawnego `delete` częste
@@ -3475,9 +3474,7 @@ impl ModelRuntimeExecutor {
                     ctx.actor.clone(),
                 );
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;

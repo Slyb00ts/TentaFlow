@@ -345,11 +345,11 @@ fn entity_like(s: &str) -> bool {
     let Some(rest) = s.strip_prefix('&') else {
         return false;
     };
-    let Some(semi) = rest.find(';') else {
+    let Some(semi) = rest.bytes().take(33).position(|b| b == b';') else {
         return false;
     };
     let body = &rest[..semi];
-    if body.is_empty() || body.len() > 32 {
+    if body.is_empty() {
         return false;
     }
     if let Some(num) = body.strip_prefix('#') {
@@ -373,9 +373,30 @@ enum Ctx {
 }
 
 fn paragraph(content: &[Inline]) -> String {
-    let raw = render_inline(&tidy_breaks(content), Ctx::Paragraph);
+    // A single unmarked line has no delimiter checks or breaks to move.
+    // Keep only the output bytes, even when the line spans the entire note.
+    if let [Inline::Text { text, marks }] = content {
+        if marks.is_empty() && !text.contains('\n') {
+            let mut raw = String::with_capacity(text.len());
+            push_text(&mut raw, None, text, Ctx::Paragraph);
+            return protect_line(raw);
+        }
+    }
+    let breaks = content.iter().any(|item| match item {
+        Inline::HardBreak => true,
+        Inline::Text { text, .. } => text.is_empty() || text.contains('\n'),
+        _ => false,
+    });
+    let raw = if breaks {
+        render_inline(&tidy_breaks(content), Ctx::Paragraph)
+    } else {
+        render_inline(content, Ctx::Paragraph)
+    };
+    if !raw.contains('\n') {
+        return protect_line(raw);
+    }
     raw.split('\n')
-        .map(protect_line)
+        .map(|line| protect_line(line.to_owned()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -462,8 +483,7 @@ fn trim_ends(content: &[Inline]) -> Vec<Inline> {
 
 /// Escapes what would start a block construct at the beginning of a
 /// paragraph line and keeps leading / trailing spaces the parser would drop.
-fn protect_line(line: &str) -> String {
-    let mut s = line.to_string();
+fn protect_line(mut s: String) -> String {
     if s.starts_with(' ') || s.starts_with('\t') {
         let entity = if s.starts_with(' ') { "&#32;" } else { "&#9;" };
         s.replace_range(..1, entity);
@@ -686,10 +706,7 @@ fn render_inline(items: &[Inline], ctx: Ctx) -> String {
     let mut items = normalize_runs(items);
     loop {
         let (out, seen, delims) = render_pass(&items, ctx);
-        let Some(bad) = delims
-            .iter()
-            .find(|d| !d.valid(&out, &seen) || reopens(d, &delims, &out))
-        else {
+        let Some(bad) = delims.iter().find(|d| !d.valid(&out, &seen)) else {
             return out;
         };
         for item in &mut items[bad.first..bad.end] {
@@ -708,6 +725,7 @@ struct Frame {
     first: usize,
     at: usize,
     seen_at: usize,
+    overlap: Overlap,
 }
 
 /// What the highlight pass of the parser sees: one entry per character or
@@ -724,6 +742,7 @@ struct Delim {
     closer_at: usize,
     opener_seen: usize,
     closer_seen: usize,
+    overlap: Overlap,
 }
 
 impl Delim {
@@ -738,7 +757,12 @@ impl Delim {
         }
         let c = token.chars().next().unwrap_or('*');
         let (prev, next) = run_neighbours(out, self.opener_at, c);
-        let opens = left_flanking(prev, next);
+        let opens = left_flanking(prev, next)
+            && match self.overlap {
+                Overlap::Independent => true,
+                Overlap::Adjacent => false,
+                Overlap::Nested => !right_flanking(prev, next),
+            };
         let (prev, next) = run_neighbours(out, self.closer_at, c);
         opens && right_flanking(prev, next)
     }
@@ -750,25 +774,10 @@ impl Delim {
 /// An opener that could also close (`*` between two punctuation marks or
 /// inside a word) closes an enclosing mark of the same character instead of
 /// opening its own.
-fn reopens(d: &Delim, delims: &[Delim], out: &str) -> bool {
-    let c = d.open.opener().as_bytes()[0];
-    if c == b'=' {
-        return false;
-    }
-    let same = |e: &&Delim| e.open.opener().as_bytes()[0] == c;
-    if delims
-        .iter()
-        .filter(same)
-        .any(|e| e.closer_at + e.open.opener().len() == d.opener_at)
-    {
-        return true;
-    }
-    let (prev, next) = run_neighbours(out, d.opener_at, char::from(c));
-    right_flanking(prev, next)
-        && delims
-            .iter()
-            .filter(same)
-            .any(|e| e.opener_at < d.opener_at && d.opener_at < e.closer_at)
+enum Overlap {
+    Independent,
+    Adjacent,
+    Nested,
 }
 
 /// Characters around the run of unescaped `c` containing byte `at`
@@ -819,6 +828,7 @@ fn highlight_delim(seen: &[char], at: usize, opener: bool) -> bool {
 
 fn render_pass(items: &[Inline], ctx: Ctx) -> (String, Vec<char>, Vec<Delim>) {
     let marks: Vec<Marks> = items.iter().map(marks_of).collect();
+    let highlights = marks.iter().any(|m| m.highlight);
     let size_end = extents(&marks.iter().map(|m| m.size).collect::<Vec<_>>());
     let color_end = extents(&marks.iter().map(|m| m.color).collect::<Vec<_>>());
     let mut out = String::new();
@@ -901,7 +911,12 @@ fn render_pass(items: &[Inline], ctx: Ctx) -> (String, Vec<char>, Vec<Delim>) {
                         .map(char::len_utf8)
                         .sum();
                     if ws > 0 && !m.code {
-                        push_text(&mut out, &mut seen, &t[text_from..text_from + ws], ctx);
+                        push_text(
+                            &mut out,
+                            highlights.then_some(&mut seen),
+                            &t[text_from..text_from + ws],
+                            ctx,
+                        );
                         text_from += ws;
                     }
                 }
@@ -918,11 +933,28 @@ fn render_pass(items: &[Inline], ctx: Ctx) -> (String, Vec<char>, Vec<Delim>) {
             if open == Open::Highlight {
                 seen.extend(['=', '=']);
             }
+            // The previous closer and currently open marks are exactly
+            // the two neighbours needed to resolve ambiguous delimiters.
+            // Retain this information instead of rescanning every pair.
+            let symbol = open.opener().as_bytes()[0];
+            let overlap = if delims.last().is_some_and(|d| {
+                d.open.opener().as_bytes()[0] == symbol && d.closer_at + d.open.opener().len() == at
+            }) {
+                Overlap::Adjacent
+            } else if stack
+                .iter()
+                .any(|f| f.open.opener().as_bytes()[0] == symbol && f.at < at)
+            {
+                Overlap::Nested
+            } else {
+                Overlap::Independent
+            };
             stack.push(Frame {
                 open,
                 first: i,
                 at,
                 seen_at,
+                overlap,
             });
         }
         match item {
@@ -930,13 +962,15 @@ fn render_pass(items: &[Inline], ctx: Ctx) -> (String, Vec<char>, Vec<Delim>) {
                 let rest = &text[text_from..];
                 if marks.code {
                     out.push_str(&code_span(rest, ctx));
-                    seen.extend(rest.chars().map(|c| match c {
-                        '\n' => ' ',
-                        '=' => LITERAL,
-                        c => c,
-                    }));
+                    if highlights {
+                        seen.extend(rest.chars().map(|c| match c {
+                            '\n' => ' ',
+                            '=' => LITERAL,
+                            c => c,
+                        }));
+                    }
                 } else {
-                    push_text(&mut out, &mut seen, rest, ctx);
+                    push_text(&mut out, highlights.then_some(&mut seen), rest, ctx);
                 }
             }
             Inline::HardBreak => {
@@ -964,7 +998,7 @@ fn render_pass(items: &[Inline], ctx: Ctx) -> (String, Vec<char>, Vec<Delim>) {
                     seen.push(LITERAL);
                 } else {
                     let text = format!("{}[[{}]]", if embed { "!" } else { "" }, wiki_inner(w));
-                    push_text(&mut out, &mut seen, &text, ctx);
+                    push_text(&mut out, highlights.then_some(&mut seen), &text, ctx);
                 }
             }
             Inline::Tag(name) => {
@@ -1061,6 +1095,7 @@ fn close_from(
                 closer_at,
                 opener_seen: frame.seen_at,
                 closer_seen,
+                overlap: frame.overlap,
             });
         } else {
             out.push_str(&frame.open.closer());
@@ -1135,19 +1170,31 @@ fn code_span(text: &str, ctx: Ctx) -> String {
     }
 }
 
-fn push_text(out: &mut String, seen: &mut Vec<char>, text: &str, ctx: Ctx) {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut k = 0;
-    while k < chars.len() {
-        let (at, c) = chars[k];
+fn push_text(out: &mut String, mut seen: Option<&mut Vec<char>>, text: &str, ctx: Ctx) {
+    let significant = text.trim_end().len();
+    let mut start = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        // All escape candidates are ASCII, so these offsets always land on
+        // UTF-8 boundaries. Copy the intervening text as a single string.
+        if !byte.is_ascii_punctuation() && byte != b'\n' {
+            continue;
+        }
+        let literal = &text[start..at];
+        out.push_str(literal);
+        if let Some(seen) = seen.as_deref_mut() {
+            seen.extend(literal.chars());
+        }
+        let c = char::from(byte);
+        start = at + 1;
         let prev = out.chars().next_back();
-        let rest = &text[at + c.len_utf8()..];
+        let rest = &text[start..];
         // Whitespace ending the run may move behind a closing delimiter, so
         // what really follows is unknown.
-        let next = chars
-            .get(k + 1)
-            .map(|&(_, n)| n)
-            .filter(|_| !rest.chars().all(char::is_whitespace));
+        let next = if start < significant {
+            rest.chars().next()
+        } else {
+            None
+        };
         let ws = |x: Option<char>| x.is_some_and(char::is_whitespace);
         let escape = match c {
             // Whitespace after it may be moved behind a delimiter or become
@@ -1171,25 +1218,32 @@ fn push_text(out: &mut String, seen: &mut Vec<char>, text: &str, ctx: Ctx) {
             '@' => is_boundary(prev) && mention_body(rest).is_some(),
             '|' => ctx == Ctx::Cell,
             '=' => {
-                let run = chars[k..].iter().take_while(|&&(_, x)| x == '=').count();
-                let after = chars.get(k + run).map(|&(_, n)| n);
                 // Right after a closing `==` any `=` would lengthen the run;
                 // an escaped `\=` before is not part of a run.
                 let prev_syntax = ends_with_syntax(out, '=');
-                (k == 0 && prev_syntax) || (!prev_syntax && run == 2 && !(ws(prev) && ws(after)))
+                (at == 0 && prev_syntax)
+                    || (!prev_syntax
+                        && rest.starts_with('=')
+                        && !rest.starts_with("==")
+                        && !(ws(prev) && ws(rest.chars().nth(1))))
             }
             _ => false,
         };
         if escape {
             out.push('\\');
         }
-        if c == '\n' && ctx != Ctx::Paragraph {
-            out.push(' ');
-            seen.push(' ');
+        let c = if c == '\n' && ctx != Ctx::Paragraph {
+            ' '
         } else {
-            out.push(c);
+            c
+        };
+        out.push(c);
+        if let Some(seen) = seen.as_deref_mut() {
             seen.push(if escape && c == '=' { LITERAL } else { c });
         }
-        k += 1;
+    }
+    out.push_str(&text[start..]);
+    if let Some(seen) = seen {
+        seen.extend(text[start..].chars());
     }
 }

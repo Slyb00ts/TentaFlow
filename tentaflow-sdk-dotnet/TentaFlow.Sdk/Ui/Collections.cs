@@ -173,13 +173,14 @@ public enum DeltaContinuity
 /// <param name="Seq">`Seq` of the last applied delta, or the cursor reported in PanelOpen.</param>
 /// <param name="Resetting">A reset chunk without `FinalChunk` was applied and its last chunk has not arrived.</param>
 /// <param name="Reported">`Seq` is the cursor reported in PanelOpen and no delta was applied since.</param>
-public readonly record struct DeltaCursor(ulong Seq, bool Resetting, bool Reported)
+/// <param name="Origin">Opaque store identity assigned by Core.</param>
+public readonly record struct DeltaCursor(ulong Seq, bool Resetting, bool Reported, ulong? Origin)
 {
     /// <summary>A cursor some delta of this panel session left behind.</summary>
-    public static DeltaCursor At(ulong seq) => new(seq, false, false);
+    public static DeltaCursor At(ulong seq, ulong? origin = null) => new(seq, false, false, origin);
 
     /// <summary>The cursor sent in `PanelOpenContext.CollectionCursors`.</summary>
-    public static DeltaCursor FromReport(ulong seq) => new(seq, false, true);
+    public static DeltaCursor FromReport(ulong seq, ulong? origin = null) => new(seq, false, true, origin);
 }
 
 /// <summary>Last `seq` of a collection the client holds.</summary>
@@ -187,12 +188,21 @@ public sealed class CollectionCursor
 {
     public string CollectionId { get; set; } = "";
     public ulong Seq { get; set; }
+    public ulong? Origin { get; set; }
 
-    public Value ToValue() => Value.Map(new List<KeyValuePair<Value, Value>>
+    public Value ToValue()
     {
-        new(Value.UInt(0), Value.Text(CollectionId)),
-        new(Value.UInt(1), Value.UInt(Seq)),
-    });
+        var fields = new List<KeyValuePair<Value, Value>>
+        {
+            new(Value.UInt(0), Value.Text(CollectionId)),
+            new(Value.UInt(1), Value.UInt(Seq)),
+        };
+        if (Origin is ulong origin)
+        {
+            fields.Add(new(Value.UInt(2), Value.UInt(origin)));
+        }
+        return Value.Map(fields);
+    }
 
     internal static CollectionCursor FromValue(Value v)
     {
@@ -209,6 +219,9 @@ public sealed class CollectionCursor
                 case 1:
                     cursor.Seq = value.AsUInt;
                     hasSeq = true;
+                    break;
+                case 2:
+                    cursor.Origin = value.AsUInt;
                     break;
             }
         }
@@ -434,6 +447,7 @@ public sealed class CollectionDelta : IUiPayload
     public string CollectionId { get; set; } = "";
     public ulong BaseSeq { get; set; }
     public ulong Seq { get; set; }
+    public ulong? Origin { get; set; }
 
     /// <summary>Whole items: maps with a text "id" of 1..128 bytes.</summary>
     public List<Value> Upserts { get; set; } = new();
@@ -459,6 +473,10 @@ public sealed class CollectionDelta : IUiPayload
     /// </summary>
     public DeltaContinuity Continuity(DeltaCursor cursor)
     {
+        if (Origin != cursor.Origin)
+        {
+            return Reset ? DeltaContinuity.Apply : DeltaContinuity.Gap;
+        }
         if (Reset && cursor.Reported)
         {
             return DeltaContinuity.Apply;
@@ -481,21 +499,29 @@ public sealed class CollectionDelta : IUiPayload
     /// final chunk closes it (`CollectionDelta::cursor_after`).
     /// </summary>
     public DeltaCursor CursorAfter(DeltaCursor? before) =>
-        new(Seq, !FinalChunk && (Reset || (before?.Resetting ?? false)), false);
+        new(Seq, !FinalChunk && (Reset || (before?.Resetting ?? false)), false, Origin);
 
-    public Value BodyToValue() => Value.Map(new List<KeyValuePair<Value, Value>>
+    public Value BodyToValue()
     {
-        new(Value.UInt(0), Value.Text(AddonId)),
-        new(Value.UInt(1), Value.Text(PanelId)),
-        new(Value.UInt(2), Value.UInt(PanelEpoch)),
-        new(Value.UInt(3), Value.Text(CollectionId)),
-        new(Value.UInt(4), Value.UInt(BaseSeq)),
-        new(Value.UInt(5), Value.UInt(Seq)),
-        new(Value.UInt(6), Value.Array(Upserts)),
-        new(Value.UInt(7), Value.Array(Removes.ConvertAll(Value.Text))),
-        new(Value.UInt(8), Value.Bool(Reset)),
-        new(Value.UInt(9), Value.Bool(FinalChunk)),
-    });
+        var fields = new List<KeyValuePair<Value, Value>>
+        {
+            new(Value.UInt(0), Value.Text(AddonId)),
+            new(Value.UInt(1), Value.Text(PanelId)),
+            new(Value.UInt(2), Value.UInt(PanelEpoch)),
+            new(Value.UInt(3), Value.Text(CollectionId)),
+            new(Value.UInt(4), Value.UInt(BaseSeq)),
+            new(Value.UInt(5), Value.UInt(Seq)),
+            new(Value.UInt(6), Value.Array(Upserts)),
+            new(Value.UInt(7), Value.Array(Removes.ConvertAll(Value.Text))),
+            new(Value.UInt(8), Value.Bool(Reset)),
+            new(Value.UInt(9), Value.Bool(FinalChunk)),
+        };
+        if (Origin is ulong origin)
+        {
+            fields.Add(new(Value.UInt(10), Value.UInt(origin)));
+        }
+        return Value.Map(fields);
+    }
 
     /// <summary>
     /// Splits one update of a collection into deltas the client applies in

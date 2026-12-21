@@ -43,6 +43,27 @@ public static class Ui
         return false;
     }
 
+    /// <summary>
+    /// Last complete server collection cursor of the calling panel. It may
+    /// come from PanelOpen and can only bound a read, never grant access.
+    /// </summary>
+    public static unsafe ulong? CollectionCursor(string collectionId)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(collectionId);
+        ulong seq = 0;
+        int rc;
+        fixed (byte* p = bytes)
+        {
+            rc = HostImports.UiCollectionCursor((int)p, bytes.Length, (int)(&seq));
+        }
+        return (AbiError)rc switch
+        {
+            AbiError.Ok => seq,
+            AbiError.NotFound => null,
+            _ => throw new HostCallException("ui_collection_cursor", rc),
+        };
+    }
+
     /// <summary>Sends one UI payload; throws on host rejection.</summary>
     public static unsafe void Render(IUiPayload payload)
     {

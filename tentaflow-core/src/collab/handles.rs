@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, MutexGuard, RwLock};
@@ -127,6 +127,10 @@ pub struct Handle {
     pub connection_id: u64,
     pub room: RoomKey,
     pub origin: Origin,
+    /// The authority owns the room. A proxy handle never joins a local copy.
+    pub(super) relay: Option<super::authority::Relay>,
+    /// The authenticated remote actor of a handle served on this authority.
+    pub(super) authority: OnceLock<Arc<super::authority::Grant>>,
     /// The access the open asked for.
     pub requested: CollabAccess,
     /// The most a browser handle may be granted: `requested`, lowered by an
@@ -189,6 +193,8 @@ impl Handle {
             connection_id,
             room,
             origin,
+            relay: None,
+            authority: OnceLock::new(),
             requested,
             ceiling: AtomicU8::new(access_bits(Some(requested))),
             granted: AtomicU8::new(if browser {
@@ -252,6 +258,9 @@ impl Handle {
     /// Marks the handle closed while the caller holds its gate; `true` for
     /// the call that closed it.
     pub(super) fn close_gated(&self, _gate: &MutexGuard<'_, ()>) -> bool {
+        if let Some(relay) = &self.relay {
+            relay.cancel();
+        }
         !self.closed.swap(true, Ordering::AcqRel)
     }
 
@@ -344,8 +353,8 @@ impl Handle {
     /// for a running [`Handle::while_open`], whose effect therefore comes
     /// before the handle's `Closed`.
     pub fn close(&self) -> bool {
-        let _gate = self.gate.lock();
-        !self.closed.swap(true, Ordering::AcqRel)
+        let gate = self.gate.lock();
+        self.close_gated(&gate)
     }
 
     /// Holds the handle open while the returned guard lives (`close` waits
@@ -399,6 +408,9 @@ impl HandleRegistry {
     /// Adds a handle unless its connection is at its limit.
     pub fn insert(&self, handle: Arc<Handle>) -> bool {
         let mut index = self.inner.write();
+        if index.by_id.contains_key(&handle.id) {
+            return false;
+        }
         let set = index.by_connection.entry(handle.connection_id).or_default();
         if set.len() >= MAX_HANDLES_PER_CONNECTION {
             return false;
@@ -418,6 +430,16 @@ impl HandleRegistry {
             }
         }
         Some(handle)
+    }
+
+    pub(super) fn relays(&self, predicate: impl Fn(&Handle) -> bool) -> Vec<Arc<Handle>> {
+        self.inner
+            .read()
+            .by_id
+            .values()
+            .filter(|h| h.relay.is_some() && predicate(h))
+            .cloned()
+            .collect()
     }
 
     pub fn of_connection(&self, connection_id: u64) -> Vec<u64> {
@@ -1107,12 +1129,14 @@ impl OpensInner {
     }
 }
 
-/// Decides whether a browser may open documents of an addon on its
-/// connection (permission `collab`, a declared store with local SQL, the
-/// addon enabled and visible to the session) and gives the store and the
-/// org of the instance. Set by the socket that registered the connection.
-pub type OpenGate =
-    Arc<dyn Fn(&str) -> Option<(Arc<super::CollabStoreDecl>, String)> + Send + Sync>;
+/// Decides whether a browser may open a document of an addon on its
+/// connection and gives the store, org and (for remote SQL) the authority.
+pub type OpenTarget = (
+    Arc<super::CollabStoreDecl>,
+    String,
+    Option<super::authority::Remote>,
+);
+pub type OpenGate = Arc<dyn Fn(&str, &str) -> Result<OpenTarget, CollabCloseReason> + Send + Sync>;
 
 /// The organization of the session behind a connection, `None` while it is
 /// not resolved or the user has none. Set by the socket that registered the

@@ -20,9 +20,10 @@
 import '/js/components/tf-button.js';
 import '/js/components/tf-spinner.js';
 import { TfToast } from '/js/components/tf-toast.js';
+import { setAttr, setText } from '../dom-patch.js';
+import { attachmentId } from './schema.js';
 
 const WEB_IMAGE = /^https?:\/\//i;
-const ATTACHMENT = /^att:([A-Za-z0-9_-]{1,128})$/;
 
 function hostOf(src) {
   try {
@@ -94,6 +95,8 @@ class ImageView {
   }
 
   release() {
+    this.widthObserver?.disconnect();
+    this.widthObserver = null;
     if (this.lease) this.lease.release();
     this.lease = null;
   }
@@ -104,11 +107,11 @@ class ImageView {
     this.img = null;
     this.badge = null;
     const src = String(node.attrs.src || '');
-    const att = ATTACHMENT.exec(src);
+    const att = attachmentId(src);
     this.applyWidth(node.attrs.width);
     if (att) {
       this.dom.className = 'tf-rich-editor__image';
-      this.showLease(() => this.ctx.media?.attachment(att[1]), null);
+      this.showLease(() => this.ctx.media?.attachment(att), null);
     } else if (WEB_IMAGE.test(src)) {
       this.dom.className = 'tf-rich-editor__image tf-rich-editor__image--external';
       this.showExternal(src);
@@ -177,19 +180,25 @@ class ImageView {
   }
 
   applyWidth(width) {
-    if (width) this.dom.setAttribute('data-width', String(width));
-    else this.dom.removeAttribute('data-width');
+    setAttr(this.dom, 'data-width', width || null);
     if (this.img) {
       if (width) this.img.style.width = `${width}px`;
       else this.img.style.removeProperty('width');
     }
-    this.showWidth();
   }
 
-  showWidth(width = null) {
-    if (!this.badge || !this.img) return;
-    const shown = width ?? (Math.round(this.img.getBoundingClientRect().width) || this.node.attrs.width || 0);
-    this.badge.textContent = this.ctx.t('rich_editor_image_width', { width: shown });
+  watchWidth() {
+    // A cached image can finish loading while its pane is still hidden.
+    // Only the selected image has a visible badge and needs measurements.
+    if (!this.img || this.widthObserver || !this.dom.classList.contains('tf-rich-editor__image--selected')) return;
+    this.widthObserver = new ResizeObserver(([box]) => {
+      if (box?.target === this.img) this.showWidth(Math.round(box.contentRect.width));
+    });
+    this.widthObserver.observe(this.img);
+  }
+
+  showWidth(width) {
+    if (width > 0) setText(this.badge, this.ctx.t('rich_editor_image_width', { width }));
   }
 
   /// Widest the image may be drawn: the text column, at most IMAGE_MAX_WIDTH.
@@ -235,9 +244,10 @@ class ImageView {
       // half of the width change.
       const move = (e) => {
         if (e.pointerId !== pointer) return;
-        width = this.clampWidth(w0 + side * (e.clientX - x0) * 2);
-        this.dom.setAttribute('data-width', String(width));
-        this.img.style.width = `${width}px`;
+        const next = this.clampWidth(w0 + side * (e.clientX - x0) * 2);
+        if (width === next) return;
+        width = next;
+        this.applyWidth(width);
         this.showWidth(width);
       };
       const up = (e) => {
@@ -267,11 +277,14 @@ class ImageView {
 
   selectNode() {
     this.dom.classList.add('tf-rich-editor__image--selected');
-    this.showWidth();
+    this.watchWidth();
   }
 
   deselectNode() {
     this.dom.classList.remove('tf-rich-editor__image--selected');
+    this.widthObserver?.disconnect();
+    this.widthObserver = null;
+    if (this.badge) setText(this.badge, '');
   }
 
   showLabel(text, extra = []) {
@@ -384,10 +397,10 @@ class ImageView {
       this.img = img;
       this.badge = badge;
       this.applyWidth(this.node.attrs.width);
-      img.addEventListener('load', () => this.showWidth(), { once: true });
       const children = [canvas];
       if (saveSrc) children.push(this.saveButton(saveSrc));
       this.setBody(children);
+      this.watchWidth();
     }, (error) => {
       if (this.lease !== lease) return;
       this.release();

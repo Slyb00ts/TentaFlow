@@ -9248,6 +9248,10 @@ pub enum MessageBody {
     // on a node, buckets, access keys and bucket ACLs. Every request names its
     // instance; the instance's permission matrix decides.
     S3Body(crate::s3::S3Payload),
+    // Only the authenticated browser connection bound to the view can
+    // request its pages. Project content never traverses an addon instance.
+    KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
+    KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

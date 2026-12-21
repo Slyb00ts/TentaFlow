@@ -745,7 +745,7 @@ impl Router {
             false
         };
 
-        let compliance_event = if let Some(db) = self.db.as_ref() {
+        let mut compliance_event = if let Some(db) = self.db.as_ref() {
             let gateway = AiGateway::new(
                 db.clone(),
                 self.local_node_id(),
@@ -921,7 +921,8 @@ impl Router {
                 crate::routing::made_inside_a_run(compliance_context.as_ref());
             // §3.4: seed the turn's correlation key with the session event's
             // request_id so per-call `llm` events in the flow link to this row.
-            if let Some(handle) = compliance_event.as_ref() {
+            if let Some(handle) = compliance_event.as_mut() {
+                handle.bind_run(&meta_stream.settle);
                 initial_stream.meta.insert(
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),

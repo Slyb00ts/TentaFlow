@@ -33,7 +33,8 @@ pub struct TagRef {
     pub end: usize,
 }
 
-/// One `[[...]]` occurrence. `start..end` spans the brackets.
+/// One `[[...]]` occurrence. `start..end` spans the brackets, leaving
+/// an embed's leading exclamation mark intact when the target changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WikiLink {
     pub target: String,
@@ -145,17 +146,22 @@ fn heading_text(raw: &str) -> String {
 pub fn plain_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
-        if fence(line).is_some() {
-            continue;
-        }
-        let body = block_text(line);
-        if body.is_empty() {
-            continue;
-        }
-        inline_text(body, &mut out);
-        out.push('\n');
+        plain_line(line, &mut out);
     }
     out
+}
+
+/// Appends the readable text of one line and a line break; nothing for a line
+/// that carries no text.
+pub fn plain_line(line: &str, out: &mut String) {
+    if fence(line).is_some() {
+        return;
+    }
+    let body = block_text(line);
+    if !body.is_empty() {
+        inline_text(body, out);
+        out.push('\n');
+    }
 }
 
 /// The text of one line without its block markers; empty for a line that
@@ -294,9 +300,21 @@ fn inline_text(line: &str, out: &mut String) {
                     i += 1;
                 }
             },
+            // Up to the next character that may start markup in one piece:
+            // the notes list previews every note on panel open.
             _ => {
-                out.push(c);
-                i += c.len_utf8();
+                let start = c.len_utf8();
+                let run = rest.as_bytes()[start..]
+                    .iter()
+                    .position(|b| {
+                        matches!(
+                            b,
+                            b'[' | b'!' | b'\\' | b'*' | b'`' | b'~' | b'=' | b'_' | b'|' | b'&'
+                        )
+                    })
+                    .map_or(rest.len(), |n| start + n);
+                out.push_str(&rest[..run]);
+                i += run;
             }
         }
     }
@@ -461,7 +479,6 @@ fn scan_inline(line: &str, line_start: usize, from: usize, out: &mut Parsed) {
                 }
             }
             b'[' if bytes.get(i + 1) == Some(&b'[') => {
-                let embed = i > 0 && bytes[i - 1] == b'!';
                 let Some(close) = closes.at_or_after(i + 2) else {
                     // No `]]` left on the line; the cached miss answers every
                     // later opener at once, and tags after it still count.
@@ -473,14 +490,12 @@ fn scan_inline(line: &str, line_start: usize, from: usize, out: &mut Parsed) {
                 // the closing `]]` ends.
                 let nested = opens.at_or_after(i + 2).is_some_and(|o| o + 2 <= close);
                 if !nested {
-                    // Embeds (`![[...]]`) belong to N4; their text is
-                    // neither a link nor a tag here.
-                    if !embed {
+                    // A document embed points at the same note as a normal
+                    // link. File embeds have already become att: destinations.
+                    if out.links.len() < MAX_LINKS {
                         let inner = &line[i + 2..close];
                         if let Some(link) = wiki_link(inner, line_start + i, line_start + end) {
-                            if out.links.len() < MAX_LINKS {
-                                out.links.push(link);
-                            }
+                            out.links.push(link);
                         }
                     }
                     i = end;
@@ -677,6 +692,7 @@ mod tests {
                 ("Budżet 2027", None, None),
                 ("Plan", Some("Q1"), Some("kwartał")),
                 ("A", None, None),
+                ("Obraz", None, None),
                 ("y", None, None),
             ]
         );

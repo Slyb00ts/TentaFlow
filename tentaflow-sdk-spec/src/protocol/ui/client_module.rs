@@ -136,13 +136,15 @@ pub const CLIENT_FIXED_EXPORTS: &[AbiFn] = &[
 /// Reading imports take `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr)` and
 /// answer [`CLIENT_IMPORT_OUTPUT_TOO_SMALL`] once when the result does not
 /// fit; imports with an effect answer a code, or a positive id (`server_call`,
-/// `timer`, `watch`) and a negated code. `fuel_exhausted` is called only by
+/// `timer`, `watch`, `watch_item`) and a negated code. `fuel_exhausted` is called only by
 /// the fuel instrumentation and is absent from an uninstrumented module.
 pub const CLIENT_IMPORTS: &[AbiFn] = &[
     // (path StatePath) -> CBOR value
     abi("state_read", &[I32, I32, I32, I32, I32], &[I32]),
     // (ops Array<PatchOp>)
     abi("state_write", &[I32, I32], &[I32]),
+    // (ClientItemFields) -> map of selected fields or null
+    abi("collection_item", &[I32, I32, I32, I32, I32], &[I32]),
     // (ClientCollectionQuery) -> ClientCollectionResult
     abi("collection_query", &[I32, I32, I32, I32, I32], &[I32]),
     // (UiPayload)
@@ -156,10 +158,13 @@ pub const CLIENT_IMPORTS: &[AbiFn] = &[
     abi("timer", &[I32], &[I32]),
     abi("timer_drop", &[I32], &[]),
     abi("now_ms", &[], &[I64]),
+    abi("local_date", &[], &[I32]),
     // (out_ptr, len <= 256)
     abi("random_bytes", &[I32, I32], &[I32]),
     // (path StatePath) -> watch_id
     abi("watch", &[I32, I32], &[I32]),
+    // (ClientItemFields) -> watch_id
+    abi("watch_item", &[I32, I32], &[I32]),
     abi("unwatch", &[I32], &[I32]),
     // (key utf-8, args CborMap) -> utf-8 text
     abi("i18n", &[I32, I32, I32, I32, I32, I32, I32], &[I32]),
@@ -480,6 +485,33 @@ where
         return Err(DecodeError::message("content the type does not hold"));
     }
     Ok(value)
+}
+
+/// The fields a client reads or observes on one row of a panel collection.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct ClientItemFields {
+    #[n(0)]
+    pub collection: String,
+    #[n(1)]
+    pub id: String,
+    #[n(2)]
+    pub fields: Vec<String>,
+}
+
+impl ClientItemFields {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        use super::collection::{is_valid_collection_id, is_valid_item_field, is_valid_item_id};
+        if !is_valid_collection_id(&self.collection) || !is_valid_item_id(&self.id) {
+            return Err("invalid collection or item id");
+        }
+        if !(1..=32).contains(&self.fields.len())
+            || !self.fields.iter().all(|key| is_valid_item_field(key))
+        {
+            return Err("expected between 1 and 32 valid field names");
+        }
+        Ok(())
+    }
 }
 
 /// Input of the `collection_query` client import:

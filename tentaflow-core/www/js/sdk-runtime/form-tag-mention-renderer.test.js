@@ -144,7 +144,25 @@ test('TagInput add via Enter emits add + change in SDK shape', () => {
   input.value = 'hello';
   key(input, 'Enter');
   assertEq(adds, [{ value: 'hello', tags: ['hello'] }]);
-  assertEq(changes, [{ tags: ['hello'], kind: 'array' }]);
+  assertEq(changes, [{ tags: ['hello'], kind: 'array', added: 'hello' }]);
+  const first = el.querySelector('tf-chip');
+  // Candidate selection must neither delete the previous chip nor commit
+  // a partial label before the IME supplies the final text.
+  input.focus();
+  input.dispatchEvent(new Event('compositionstart'));
+  key(input, 'Backspace', { isComposing: true });
+  input.value = 'に';
+  key(input, 'Enter', { isComposing: true });
+  assertEq(input.value, 'に');
+  assertEq(el.tags, ['hello']);
+  input.dispatchEvent(new Event('compositionend'));
+  input.value = 'second';
+  key(input, 'Enter');
+  key(input, 'Backspace');
+  assertEq(changes.map((c) => c.tags), [['hello'], ['hello', 'second'], ['hello']]);
+  assert(el.querySelector('tf-chip') === first);
+  key(input, 'Backspace');
+  assertEq(changes.at(-1).tags, []);
 });
 
 test('TagInput add via separator key commits the tag', () => {
@@ -165,9 +183,9 @@ test('TagInput remove via chip × emits remove + change', () => {
   const removes = capture(el, 'remove');
   const changes = capture(el, 'change');
   const chips = el.querySelectorAll('tf-chip');
-  chips[1].dispatchEvent(new CustomEvent('remove'));
+  chips[1].querySelector('.tf-chip__remove').click();
   assertEq(removes, [{ value: 'b', index: 1, tags: ['a', 'c'] }]);
-  assertEq(changes, [{ tags: ['a', 'c'], kind: 'array' }]);
+  assertEq(changes, [{ tags: ['a', 'c'], kind: 'array', removed: 'b', index: 1 }]);
 });
 
 test('TagInput remove via Backspace on empty entry removes the last tag', () => {

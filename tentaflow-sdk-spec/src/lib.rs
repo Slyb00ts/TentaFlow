@@ -80,6 +80,7 @@ pub use protocol::{
         CollabOpenRefusal, CollabRevokeInput, CollabRevokeOutput, CollabTaskError, VersionAuthor,
         VersionEntry, VersionKind, COLLAB_ACCESS_EXPORT, COLLAB_CREATED_EVENT,
         COLLAB_DICTATED_EVENT, COLLAB_EXTERNAL_IMAGE_MAX_BYTES, COLLAB_MATERIALIZE_EXPORT,
+        COLLAB_NOTICE_REVISION, COLLAB_STORE_REVISION,
     },
     control::{
         AuthContext, Backpressure, BackpressureSeverity, Capability, CapabilityRejection,
@@ -102,6 +103,7 @@ pub use protocol::{
     export::{EventDelivery, ToolRequest},
     file_store::{
         FileAccess, FileAccessAnswer, FileAccessInput, FileAccessOutput, FileAccessQuery,
+        FileArchiveAction, FileArchiveArgs, FileArchiveAsset, FileArchiveInput, FileArchiveOutput,
         FileAvailability, FileCommitInput, FileCommitOutput, FileDeleteInput, FileDeleteOutput,
         FileDeleteTarget, FileFetchOpen, FileGrantInput, FileGrantOutput, FileMode, FilePutInput,
         FilePutOutput, FileReadInput, FileReadOutput, FileStatEntry, FileStatInput, FileStatOutput,
@@ -199,7 +201,7 @@ pub use protocol::{
             Paragraph, PieChart, ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat,
             StatCard, Table, Tag, Text, Timeline, Tree, VisuallyHidden,
         },
-        domain::RelationGraph,
+        domain::{KnowledgeView, RelationGraph, ShareDialog},
         error_code::ErrorCode,
         event::{Event, Topic, TopicSegment},
         feedback::{

@@ -18,6 +18,8 @@ pub enum PayloadKind {
     /// limit (`COLLAB_NOTE_MAX_BYTES`) is written and read whole, with its
     /// row framing.
     SqlCombined,
+    /// A bounded inline file plus the archive directory and attachment ids.
+    Archive,
     /// vector_upsert per item (max 1 MB).
     VectorItem,
     /// graph_* per item (max 256 KB). Ceiling pod jeden węzeł/krawędź/wynik
@@ -45,7 +47,7 @@ impl PayloadKind {
     pub const fn max_bytes(self) -> usize {
         match self {
             Self::ServiceCall => 8 * 1024 * 1024,
-            Self::SqlCombined => 24 * 1024 * 1024,
+            Self::SqlCombined | Self::Archive => 24 * 1024 * 1024,
             Self::VectorItem => 1024 * 1024,
             Self::GraphItem => 256 * 1024,
             Self::UiRender => 2 * 1024 * 1024,

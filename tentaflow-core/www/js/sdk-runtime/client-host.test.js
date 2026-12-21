@@ -102,17 +102,20 @@ const IMPORTS = [
   { name: 'fuel_exhausted', params: [], results: [] },
   { name: 'watch', params: [I32, I32], results: [I32] },
   { name: 'state_write', params: [I32, I32], results: [I32] },
+  { name: 'watch_item', params: [I32, I32], results: [I32] },
 ];
-const CALL = { server_call: 0, server_call_drop: 1, fuel_exhausted: 2, watch: 3, state_write: 4 };
+const CALL = { server_call: 0, server_call_drop: 1, fuel_exhausted: 2, watch: 3, state_write: 4, watch_item: 5 };
 const FN = { params: [I32, I32], results: [I32] };
 // `server_call("load", {})`: the name at 0, the argument bytes at 4; the
 // path `__ui.n` at 16 and a patch setting it to "x" at 32.
 const N_PATH = [0x82, 0x64, ...utf8.encode('__ui'), 0x61, ...utf8.encode('n')];
 const SET_N = [0x81, 0xa2, 0x00, ...N_PATH, 0x01, 0xa2, 0x00, 0x00, 0x01, 0x61, 0x78];
+const WATCH_ITEM = encode(map([0, 'records'], [1, 'a'], [2, ['role', 'labels']]));
 const DATA = [
   { offset: 0, bytes: [...utf8.encode('load'), 0xa0] },
   { offset: 16, bytes: N_PATH },
   { offset: 32, bytes: SET_N },
+  { offset: 64, bytes: [...WATCH_ITEM] },
 ];
 const BODY = {
   ok: [...i32(0)],
@@ -129,6 +132,7 @@ const BODY = {
     ...i32(0),
   ],
   grow: [...i32(40), 0x40, 0x00, 0x1a, ...i32(0)],
+  watch_item: [...i32(64), ...i32(WATCH_ITEM.length), 0x10, CALL.watch_item, 0x1a, ...i32(0)],
   watch_n: [...i32(16), ...i32(N_PATH.length), 0x10, CALL.watch, 0x1a, ...i32(0)],
   write_n: [...i32(32), ...i32(SET_N.length), 0x10, CALL.state_write, 0x1a, ...i32(0)],
   trap: [0x00],
@@ -187,7 +191,8 @@ const settle = async () => {
 };
 
 async function panel({
-  init = 'ok', wake = 'ok', handlers = ['call_load'], lane = 'serial', maxMemoryMb = 1, loader = null, bytes = null, store = null,
+  init = 'ok', wake = 'ok', handlers = ['call_load'], lane = 'serial', mutates = false, maxMemoryMb = 1, loader = null, bytes = null, store = null,
+  serverNames = ['load'], collections = null,
 } = {}) {
   const module = bytes ?? clientModule({ init, wake, handlers });
   const ref = {
@@ -197,15 +202,16 @@ async function panel({
     generation: 1,
     localCaps: [],
     maxMemoryMb,
-    serverFns: [{ name: 'load', lane, mutates: false, maxArgBytes: 1024, maxReplyBytes: 65536 }],
+    serverFns: serverNames.map((name) => ({ name, lane, mutates, maxArgBytes: 1024, maxReplyBytes: 65536 })),
     clientFns: handlers,
   };
-  const world = { toasts: [], calls: [], abandoned: [], wakes: [], inits: 0, events: [] };
+  const world = { toasts: [], calls: [], cancelled: [], abandoned: [], wakes: [], inits: 0, events: [] };
   let intent = 500;
   const host = {
+    captureIncludeState: () => ({ '__ui.tab': 'note' }),
     store: () => store,
     renderStore: () => store,
-    collection: () => null,
+    collection: (id) => collections?.get(id),
     i18n: () => ({ locale: 'en', texts: {} }),
     locale: () => 'en',
     visible: () => true,
@@ -221,6 +227,7 @@ async function panel({
       world.calls.push({ call, callbacks, intent });
       return intent;
     },
+    cancelRead(i) { world.cancelled.push(i); },
     abandonServerCall(i) { world.abandoned.push(i); },
     toast(key) { world.toasts.push(key); },
   };
@@ -250,7 +257,7 @@ async function panel({
     loader: loader ?? ((addonId, r, opts) => loadClientModule(addonId, r, { ...opts, download: async () => module })),
   });
   world.code = code;
-  world.open = () => code.shellApplied({ addonId: 'a', panelId: 'p', panelEpoch: 7, client: ref, slots: [], collections: [] });
+  world.open = (layout, declarations = []) => code.shellApplied({ layout, addonId: 'a', panelId: 'p', panelEpoch: 7, client: ref, slots: [], collections: declarations });
   // Opens the panel and waits until the instance left fetch, compile and
   // init (real compilation takes a varying number of event-loop turns).
   world.loaded = async () => {
@@ -259,13 +266,27 @@ async function panel({
     }
     await settle();
   };
-  world.start = async () => {
-    world.open();
+  world.start = async (declarations) => {
+    world.open(undefined, declarations);
     await world.loaded();
   };
   world.fire = (handler) => code.dispatch({ kind: 'client', handler, params: {} }, null, {});
   return world;
 }
+
+test('the shell Loaded sequence precedes queued clicks and grants no user gesture', { skip }, async () => {
+  const w = await panel();
+  const load = (target) => ({ kind: 'client', handler: 'call_load', params: { target } });
+  w.open({ handlers: [['loaded', {
+    kind: 'local', action: { kind: 'sequence', steps: [load('context'), load('search')] },
+  }]] });
+  w.fire('call_load');
+  await w.loaded();
+  assert.deepEqual(w.calls.map(({ call }) => call.userGesture), [false, false, true]);
+  assert.deepEqual(w.events.map(([params]) => params.target), ['context', 'search', undefined]);
+  assert.deepEqual(w.events[0][2], { '__ui.tab': 'note' });
+  w.code.epochEnded();
+});
 
 const OK_REPLY = { status: 'ok', result: Uint8Array.of(0xf6) };
 
@@ -312,6 +333,13 @@ test('render and run_local follow the shell, the client slots and the declared-a
 
   assert.deepEqual({ ...p.checkRender(slotContent('tree', vector('text_component'))) }, { kind: 'slot_content', slotId: 'tree' });
   assert.throws(() => p.checkRender(slotContent('content', vector('text_component'))), /not owned by the client/);
+  // History reads handles issued by the server, but only the browser
+  // may hold the picked version. Both paths occur in the same fragment.
+  const history = (version) => encode(map([0, 0x0614], [1, 'history'], [2, map(
+    [0, ['ed', 'doc']], [1, version], [3, ['ed', 'handles']],
+  )]));
+  p.checkRender(slotContent('tree', history(['__ui', 'version'])));
+  assert.throws(() => p.checkRender(slotContent('tree', history(['ed', 'version']))), /version_path/);
   // Core refuses a template or a collection the shell does not declare.
   assert.throws(() => p.checkRender(slotContent('tree', vector('list_horizontal'))), /template "tab" is not declared/);
   const counted = encode(map([0, 0x0201], [1, 'txt-1'], [2, map([0, new Raw(vector('bind_ref_collection_count'))], [1, 7], [2, 1], [5, 3])]));
@@ -400,6 +428,17 @@ test('collection_query resolves a CollectionField condition like a List does', {
   // ClientCollectionResult {0: items, 1: total}: one item, the note in folder `work`.
   const out = new Uint8Array(memory.buffer, 4096, 4);
   assert.deepEqual([...out.slice(0, 3)], [0xa2, 0x00, 0x81]);
+
+  // A direct id lookup must not match a case variant or expose unselected fields.
+  const readItem = (id) => {
+    const input = encode(map([0, 'notes'], [1, id], [2, ['folder', 'absent', 'toString']]));
+    new Uint8Array(memory.buffer).set(input);
+    assert.equal(createImports(inst).tentaflow_client.collection_item(0, input.length, 4096, 4096, 8192), 0);
+    const length = new DataView(memory.buffer).getUint32(8192, true);
+    return new Uint8Array(memory.buffer, 4096, length);
+  };
+  assert.deepEqual(readItem('a'), encode(map(['folder', 'work'])));
+  assert.deepEqual([...readItem('A')], [0xf6]);
 });
 
 // ---- limits (§4.4) ----
@@ -476,7 +515,38 @@ test('a resync during compilation destroys the instance before init', { skip }, 
   assert.equal(instance.state, 'destroyed');
   assert.equal(w.inits, 0);
   assert.equal(w.events.length, 0);
+  assert.deepEqual(w.toasts, ['addon.client_event_dropped']);
+
+  w.toasts.length = 0;
+  w.open({ handlers: [['loaded', { kind: 'client', handler: 'call_load' }]] });
+  w.fire('call_load');
+  w.code.epochEnded();
   assert.deepEqual(w.toasts, []);
+  w.open({ handlers: [['loaded', { kind: 'client', handler: 'call_load' }]] });
+  w.code.dispatch({ kind: 'client', handler: 'call_load', include_state: ['__ui.query'] }, null, { '__ui.query': 'draft' });
+  w.code.epochEnded();
+  assert.deepEqual(w.toasts, ['addon.client_event_dropped']);
+  w.toasts.length = 0;
+  w.open();
+  w.fire('call_load');
+  w.code.host.visible = () => false;
+  w.code.epochEnded();
+  assert.deepEqual(w.toasts, []);
+
+  w.code.host.visible = () => true;
+  w.open();
+  for (let i = 0; i < 18; i += 1) w.fire('call_load');
+  w.code.epochEnded();
+  assert.deepEqual(w.toasts, ['addon.client_event_dropped']);
+});
+
+test('a lost epoch warns when a mutation may already have run', { skip }, async () => {
+  const w = await panel({ mutates: true });
+  await w.start();
+  w.fire('call_load');
+  w.code.epochEnded();
+  assert.deepEqual(w.cancelled, [], 'abandonment never cancels a write');
+  assert.deepEqual(w.toasts, ['addon.client_uncertain']);
 });
 
 test('a server call made by init is sent once init succeeded', { skip }, async () => {
@@ -484,6 +554,35 @@ test('a server call made by init is sent once init succeeded', { skip }, async (
   await w.start();
   assert.equal(w.code.state, 'ready');
   assert.equal(w.calls.length, 1);
+});
+
+test('watch_item wakes WASM only for committed changes to the chosen fields or membership', { skip }, async () => {
+  const collections = new CollectionRegistry({ onGap() { assert.fail('unexpected gap'); } });
+  const declarations = [{ id: 'records', maxItems: 10 }];
+  collections.declare(declarations);
+  const a = { id: 'a', role: 'read', labels: [{ name: 'shared', ranks: [1, 2] }] };
+  const b = { id: 'b', role: 'read' };
+  const apply = async (seq, upserts, removes = [], reset = false, finalChunk = true) => {
+    collections.applyDelta({ collectionId: 'records', baseSeq: reset ? 0 : seq - 1, seq, upserts, removes, reset, finalChunk });
+    await settle();
+  };
+  await apply(1, [a, b], [], true);
+  const w = await panel({ init: 'watch_item', handlers: [], collections });
+  await w.start(declarations);
+  await apply(2, [{ ...a, labels: [{ ranks: [1, 2], name: 'shared' }], title: 'edited' }, { ...b, role: 'write' }]);
+  assert.deepEqual(w.wakes, []);
+  await apply(3, [{ ...a, role: 'write' }]);
+  assert.equal(w.wakes.length, 1);
+  await apply(4, [b], [], true, false);
+  assert.equal(w.wakes.length, 1);
+  await apply(5, [a]);
+  assert.equal(w.wakes.length, 2);
+  await apply(6, [], ['a']);
+  assert.equal(w.wakes.length, 3);
+  assert.ok(w.wakes.every(({ kind }) => kind === WAKE_WATCH));
+  w.code.epochEnded();
+  await apply(7, [a]);
+  assert.equal(w.wakes.length, 3);
 });
 
 test('a watch rewriting its own path yields to the event loop', { skip }, async () => {
@@ -514,16 +613,28 @@ test('a client event after the epoch ended (a lost connection) gets the unavaila
   w.fire('call_load');
   w.fire('call_load');
   assert.deepEqual(w.toasts, ['addon.client_unavailable']);
+  w.code.shellApplied({
+    clientUnavailable: 'not_admitted',
+    layout: { handlers: [['loaded', { kind: 'client', handler: 'refresh' }]] },
+  });
+  w.fire('refresh');
+  assert.equal(w.toasts.length, 1);
+  w.code.dispatch({ kind: 'client', handler: 'refresh', include_state: ['__ui.query'] }, null, { '__ui.query': 'draft' });
+  assert.equal(w.toasts.length, 2);
+  w.fire('call_load');
+  w.fire('call_load');
+  assert.deepEqual(w.toasts, ['addon.client_unavailable', 'addon.client_unavailable']);
   assert.equal(w.calls.length, 0);
 });
 
 test('a reply after the watchdog abandoned the call wakes nothing', { skip }, async () => {
-  const w = await panel();
+  const w = await panel({ lane: 'latest' });
   await w.start();
   w.fire('call_load');
   assert.equal(w.calls.length, 1);
   mock.timers.tick(30_000);
   assert.deepEqual(w.wakes, [{ wakeId: 1, kind: WAKE_REPLY, outcome: OUTCOME.Disconnected }]);
+  assert.deepEqual(w.cancelled, [w.calls[0].intent]);
   assert.deepEqual(w.abandoned, [w.calls[0].intent]);
   w.calls[0].callbacks.onReply(OK_REPLY);
   assert.equal(w.wakes.length, 1);
@@ -542,11 +653,12 @@ test('a stream function is not abandoned at 30 s, only at 150 s', { skip }, asyn
 });
 
 test('a reply to a dropped call settles without a wake; a kept one wakes with its result', { skip }, async () => {
-  const w = await panel({ handlers: ['call_load', 'drop_first'] });
+  const w = await panel({ handlers: ['call_load', 'drop_first'], lane: 'latest' });
   await w.start();
   w.fire('call_load');
   w.fire('call_load');
   w.fire('drop_first');
+  assert.deepEqual(w.cancelled, [w.calls[0].intent]);
   w.calls[0].callbacks.onReply(OK_REPLY);
   w.calls[1].callbacks.onReply(OK_REPLY);
   assert.deepEqual(w.wakes, [{ wakeId: 2, kind: WAKE_REPLY, outcome: OUTCOME.Ok }]);
@@ -556,11 +668,12 @@ test('a reply to a dropped call settles without a wake; a kept one wakes with it
 });
 
 test('a trap with a call in flight abandons it and ignores its reply', { skip }, async () => {
-  const w = await panel({ handlers: ['call_load', 'trap'] });
+  const w = await panel({ lane: 'latest', handlers: ['call_load', 'trap'] });
   await w.start();
   w.fire('call_load');
   w.fire('trap');
   assert.equal(w.code.state, 'trapped');
+  assert.deepEqual(w.cancelled, [w.calls[0].intent]);
   assert.deepEqual(w.abandoned, [w.calls[0].intent]);
   w.calls[0].callbacks.onReply(OK_REPLY);
   mock.timers.tick(30_000);
@@ -574,4 +687,48 @@ test('a lost connection ends a sent call as Disconnected', { skip }, async () =>
   w.calls[0].callbacks.onFailure(false);
   w.calls[0].callbacks.onReply(OK_REPLY);
   assert.deepEqual(w.wakes, [{ wakeId: 1, kind: WAKE_REPLY, outcome: OUTCOME.Disconnected }]);
+});
+
+const notesArtifact = new URL('../../../../target-addon-client-wasm/notes.instrumented.wasm', import.meta.url);
+test('Notes retries only the current intent and releases a terminal unknown outcome', {
+  skip: skip || (!existsSync(notesArtifact) && 'build tentaflow-core to generate the Notes module'),
+}, async () => {
+  const w = await panel({
+    bytes: readFileSync(notesArtifact), handlers: ['pin', 'empty'], maxMemoryMb: 16,
+    serverNames: ['set_pinned', 'empty_trash'], mutates: true,
+  });
+  const texts = JSON.parse(readFileSync(new URL('../../../addons/notes/i18n/en.json', import.meta.url)));
+  const notices = [];
+  w.code.host.i18n = () => ({ locale: 'en', texts });
+  w.code.host.runCommand = (command) => notices.push(command.title);
+  await w.start();
+  const ok = { status: 'ok', result: encode(map([0, 0], [1, []])) };
+  const pin = (pinned) => w.code.dispatch({ kind: 'client', handler: 'pin', params: { pinned } }, null, { '__ui.active_tab': 'note_a' });
+  try {
+    w.fire('empty');
+    w.fire('empty');
+    w.calls[0].callbacks.onReply({ status: 'error', errorCode: 0x1F03 });
+    assert.equal(w.calls.length, 1, 'a queued double click predates the warning');
+    w.fire('empty');
+    assert.deepEqual(notices, [texts['notes.client.unknown']]);
+    assert.notDeepEqual(w.calls[1].call.key, w.calls[0].call.key);
+    w.calls[1].callbacks.onReply(ok);
+
+    pin(false);
+    w.calls[2].callbacks.onFailure(false);
+    pin(false);
+    assert.deepEqual(w.calls[3].call.key, w.calls[2].call.key);
+    w.calls[3].callbacks.onReply({ status: 'rejected', errorCode: 0x1208 });
+    pin(false);
+    assert.deepEqual(w.calls[4].call.key, w.calls[2].call.key);
+    w.calls[4].callbacks.onFailure(false);
+    pin(true);
+    w.calls[5].callbacks.onReply(ok);
+    pin(false);
+    assert.notDeepEqual(w.calls[6].call.key, w.calls[2].call.key);
+    w.calls[6].callbacks.onReply(ok);
+    assert.deepEqual(w.toasts, []);
+  } finally {
+    w.code.epochEnded();
+  }
 });

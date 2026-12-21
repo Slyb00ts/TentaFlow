@@ -71,7 +71,7 @@ pub struct InLink {
 /// then those of `filter`. The norms drive every join (CROSS JOIN fixes the
 /// order in SQLite): left to the planner, a norm list from a subquery made it
 /// walk every live note instead.
-fn candidates_sql(filter: &str, norms: &str) -> String {
+pub(crate) fn candidates_sql(filter: &str, norms: &str) -> String {
     format!(
         "SELECT x.norm, n.id, v.title, n.owner_user_id, n.updated_at, x.alias, n.folder_id FROM ( \
            SELECT t.norm, tn.note_id, 0 AS alias FROM ({norms}) t \
@@ -230,7 +230,7 @@ pub fn target_shares_list(note_id: &str) -> ListRead {
     ListRead {
         sql: format!(
             "SELECT ROW_NUMBER() OVER () AS rn, s.note_id, s.subject_type, s.subject_id \
-             FROM note_shares s WHERE s.revoked = 0 AND s.note_id IN (SELECT c.id FROM ({}) c)",
+             FROM effective_note_shares s WHERE s.revoked = 0 AND s.note_id IN (SELECT c.id FROM ({}) c)",
             candidates_sql("1 = 1", &target_norms())
         ),
         params: vec![
@@ -399,6 +399,7 @@ mod tests {
             user_id: user.into(),
             display_name: user.into(),
             group_ids: vec![],
+            project_ids: vec![],
         }
     }
 
@@ -418,7 +419,7 @@ mod tests {
         .unwrap();
         testdb::exec_all(
             conn,
-            &index::index_stmts(id, &index::derive(title, content, &[])),
+            &index::index_stmts(id, &index::derive(title, content, &[]), None),
         );
     }
 
@@ -490,6 +491,7 @@ mod tests {
             let reader = crate::links::Reader {
                 id: user.into(),
                 groups: Vec::new(),
+                projects: Vec::new(),
             };
             let own = testdb::list_rows(&conn, &targets_list(&ctx(user), "src"));
             assert_eq!(
@@ -501,10 +503,13 @@ mod tests {
         // Backlinks of "mine": its own linking note and the readable shared
         // one, not the hidden one; "plan" is found by its former title.
         let back = |id: &str, title: &str| -> Vec<String> {
-            incoming_from_rows(&testdb::list_rows(&conn, &incoming_list(&me, id, title)), title)
-                .into_iter()
-                .map(|l| l.note_id)
-                .collect()
+            incoming_from_rows(
+                &testdb::list_rows(&conn, &incoming_list(&me, id, title)),
+                title,
+            )
+            .into_iter()
+            .map(|l| l.note_id)
+            .collect()
         };
         assert_eq!(back("mine", "Budżet"), vec!["src", "back"]);
         assert_eq!(back("plan", "Plan 2027"), vec!["src"]);

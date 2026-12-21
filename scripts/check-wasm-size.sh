@@ -33,5 +33,6 @@ check() {
 
 check "$WWW_JS/protocol/wasm_glue_bg.wasm" 1536 420
 check "$WWW_JS/sdk-runtime/ui_validate_glue_bg.wasm" 816 250
+check "$ROOT/target-addon-client-wasm/notes.instrumented.wasm" 768 256
 
 exit "$FAILED"

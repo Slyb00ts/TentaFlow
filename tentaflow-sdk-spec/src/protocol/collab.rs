@@ -67,6 +67,19 @@ pub const COLLAB_CREATED_EVENT: &str = "collab.created";
 /// [`CollabDictatedEvent`] and `source_user` the speaker. A created draft
 /// hears `collab.created` first.
 pub const COLLAB_DICTATED_EVENT: &str = "collab.dictated";
+/// A panel opts in with an empty text entry at this root in its initial
+/// state. A targeted change on its storage authority replaces that value
+/// with a map keyed by declared server collection ids. Each entry is
+/// null until woken, then holds an opaque text "revision" and, for a
+/// resumable cursor, "seq" (u64) and "current" (true only for a send
+/// in this epoch). Compare revisions per collection as several wakes
+/// can coalesce. Resume through the normal, authorized read path.
+/// A signal conveys neither content nor permission to read it.
+pub const COLLAB_STORE_REVISION: &str = "collab_store_revision";
+/// An opted-in panel initializes this independent root to null. A targeted
+/// background patch of it also wakes the remote panel. Each node creates
+/// its own opaque text value. Only a fresh authorized read may claim a notice.
+pub const COLLAB_NOTICE_REVISION: &str = "collab_notice_revision";
 /// Largest external image `FetchImage` loads. It travels back in one
 /// `FetchedImage` (split into parts), which must fit the connection's 4 MiB
 /// outbox beside other frames.
@@ -345,6 +358,12 @@ pub struct CollabMaterialized {
     // content an addon must key its work by (`content_sha256` + `title`).
     #[n(10)]
     pub edited: bool,
+    /// Maximum update timestamp in the read transaction that built this document.
+    #[n(11)]
+    pub edited_ms: i64,
+    /// Number of rows of the document in that same append-only update log.
+    #[n(12)]
+    pub update_count: u64,
 }
 
 /// Input of `on_collab_materialize`. `store` is the `[[collab_store]] name`.
@@ -649,6 +668,8 @@ pub enum CollabFrame {
         grant: Option<String>,
         expires_ms: Option<i64>,
         error: Option<CollabTaskError>,
+        /// The stored filename is disclosed only with a read grant.
+        name: Option<String>,
     },
     /// Loads an external image through Core; `save` also stores it as an
     /// attachment of the document (Write handle).
@@ -937,6 +958,7 @@ wire_union_meta! {
             grant = 3: "Option<tstr>",
             expires_ms = 4: "Option<i64>",
             error = 5: "Option<Enum<CollabTaskError>>",
+            name = 6: "Option<tstr>",
         },
         FetchImage = 18 => "fetch_image" {
             handle = 1: "u64",
@@ -1382,17 +1404,27 @@ impl<C> Encode<C> for CollabFrame {
                 grant,
                 expires_ms,
                 error,
+                name,
             } => {
                 let mut w = UnionWriter::new(
                     e,
                     k::Attachment,
-                    count(2, &[grant.is_some(), expires_ms.is_some(), error.is_some()]),
+                    count(
+                        2,
+                        &[
+                            grant.is_some(),
+                            expires_ms.is_some(),
+                            error.is_some(),
+                            name.is_some(),
+                        ],
+                    ),
                 )?;
                 w.field(k::Attachment::handle, handle, ctx)?
                     .field(k::Attachment::file_id, file_id, ctx)?
                     .opt(k::Attachment::grant, grant, ctx)?
                     .opt(k::Attachment::expires_ms, expires_ms, ctx)?
-                    .opt(k::Attachment::error, error, ctx)?;
+                    .opt(k::Attachment::error, error, ctx)?
+                    .opt(k::Attachment::name, name, ctx)?;
                 w.end()
             }
             Self::FetchImage {
@@ -1832,6 +1864,7 @@ impl<'b, C> Decode<'b, C> for CollabFrame {
                 grant: r.opt(k::Attachment::grant, ctx)?,
                 expires_ms: r.opt(k::Attachment::expires_ms, ctx)?,
                 error: r.opt(k::Attachment::error, ctx)?,
+                name: r.opt(k::Attachment::name, ctx)?,
             },
             k::FetchImage => Self::FetchImage {
                 handle: r.req(k::FetchImage::handle, "handle", ctx)?,
@@ -1994,6 +2027,8 @@ mod tests {
             materialized_ms: 1,
             authored_here: true,
             edited: true,
+            edited_ms: 1,
+            update_count: 2,
         };
         let bytes = minicbor::to_vec(&doc).expect("encode");
         let mut d = minicbor::Decoder::new(&bytes);

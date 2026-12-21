@@ -42,6 +42,16 @@ fn to_zfield_type(t: tentaflow_sdk_spec::FieldType) -> ZFieldType {
     }
 }
 
+fn to_zfields(fields: &[Field]) -> Vec<ZField> {
+    fields
+        .iter()
+        .map(|f| ZField {
+            name: f.name.clone(),
+            value: to_zvalue(&f.value),
+        })
+        .collect()
+}
+
 fn to_zvalue(v: &FieldValue) -> ZFieldValue {
     match v {
         FieldValue::Str(s) => ZFieldValue::Str(s.clone()),
@@ -185,17 +195,22 @@ impl VectorBackend for ZvecBackend {
                 "namespace does not support sparse vectors (declare sparse = true)".into(),
             ));
         }
-        let zfields: Vec<ZField> = fields
-            .iter()
-            .map(|f| ZField {
-                name: f.name.clone(),
-                value: to_zvalue(&f.value),
-            })
-            .collect();
+        let zfields = to_zfields(fields);
         let sparse_ref = sparse.map(|s| (s.indices.as_slice(), s.values.as_slice()));
         self.inner
             .lock()
             .upsert(ref_id, vector, &zfields, sparse_ref)
+            .map_err(map_err)
+    }
+
+    fn update_fields(&self, ref_id: u64, fields: &[Field]) -> Result<()> {
+        if ref_id == 0 {
+            return Err(VectorError::InvalidRefId);
+        }
+        let fields = to_zfields(fields);
+        self.inner
+            .lock()
+            .update_fields(ref_id, &fields)
             .map_err(map_err)
     }
 
@@ -224,15 +239,7 @@ impl VectorBackend for ZvecBackend {
                     "namespace does not support sparse vectors (declare sparse = true)".into(),
                 ));
             }
-            zfields_all.push(
-                item.fields
-                    .iter()
-                    .map(|f| ZField {
-                        name: f.name.clone(),
-                        value: to_zvalue(&f.value),
-                    })
-                    .collect(),
-            );
+            zfields_all.push(to_zfields(item.fields));
         }
 
         let docs: Vec<UpsertDoc<'_>> = items
@@ -349,7 +356,13 @@ impl VectorBackend for ZvecBackend {
             .lock()
             .search(query, k, filter_str.as_deref(), output_fields)
             .map_err(map_err)?;
-        Ok(hits.into_iter().map(into_search_hit).collect())
+        let mut hits: Vec<_> = hits.into_iter().map(into_search_hit).collect();
+        if self.metric == Metric::Dot {
+            for hit in &mut hits {
+                hit.score = 1.0 - hit.score;
+            }
+        }
+        Ok(hits)
     }
 
     fn delete(&self, ref_id: u64) -> Result<bool> {

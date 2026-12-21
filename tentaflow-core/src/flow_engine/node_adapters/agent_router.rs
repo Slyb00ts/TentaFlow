@@ -312,7 +312,11 @@ impl NodeAdapter for AgentRouterNodeAdapter {
         {
             let step = serde_json::json!({
                 "kind": "agent_router",
-                "routing": routing,
+                "routing": if ctx.has_private_documents() {
+                    serde_json::json!({"selected": selected.name, "fallback_used": fallback_used})
+                } else {
+                    routing
+                },
                 "at": chrono::Utc::now().to_rfc3339(),
             });
             let _ = repository::append_agent_run_log(service.db(), run_id, &step.to_string());

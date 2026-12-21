@@ -23,29 +23,17 @@ use crate::protocol::wire_union::{prealloc, UnionReader, UnionWriter};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CborMap(pub Vec<(String, Value)>);
 
-fn encode_tstr_canonical(s: &str) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(s.len() + 9);
-    let mut enc = minicbor::Encoder::new(&mut buf);
-    enc.str(s).expect("encoding to Vec never fails");
-    buf
-}
-
 impl<C> Encode<C> for CborMap {
     fn encode<W: minicbor::encode::Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order (§2.1 / RFC 8949 §4.2.1): bytewise-lex on the full
-        // CBOR encoding of the key, including its length prefix. For tstr that
-        // means shorter encodings sort before longer ones when their leading
-        // header bytes differ, but full-byte comparison is used everywhere.
+        // The definite tstr header increases monotonically with the UTF-8 byte
+        // length, including at the CBOR width boundaries. Comparing the pair
+        // avoids allocating and encoding two keys on every comparison.
         let mut sorted: Vec<&(String, Value)> = self.0.iter().collect();
-        sorted.sort_by(|a, b| {
-            let ea = encode_tstr_canonical(&a.0);
-            let eb = encode_tstr_canonical(&b.0);
-            ea.cmp(&eb)
-        });
+        sorted.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
         e.map(sorted.len() as u64)?;
         for (k, v) in sorted {
             e.str(k)?;
@@ -885,18 +873,25 @@ mod tests {
 
     #[test]
     fn cbormap_encode_sorts_keys_canonically() {
+        let short = "z".repeat(23);
+        let wide = "ą".repeat(12);
+        let long = "a".repeat(24);
         let m = CborMap(vec![
+            (wide.clone(), Value::U64(4)),
             ("zeta".into(), Value::U64(1)),
+            (long.clone(), Value::U64(5)),
             ("a".into(), Value::U64(2)),
             ("mm".into(), Value::U64(3)),
+            (short.clone(), Value::U64(6)),
         ]);
         let mut buf = Vec::new();
         minicbor::encode(&m, &mut buf).unwrap();
-        // After canonical sort: shorter-first then bytewise → "a" (1), "mm" (2), "zeta" (4).
-        // Decode and verify ordering preserved.
+        // A 24-byte key crosses the first header boundary, even when it
+        // contains fewer characters than the preceding key.
+        crate::protocol::canonical::validate_canonical(&buf).unwrap();
         let decoded: CborMap = minicbor::decode(&buf).unwrap();
         let keys: Vec<&str> = decoded.0.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, vec!["a", "mm", "zeta"]);
+        assert_eq!(keys, vec!["a", "mm", "zeta", &short, &long, &wide]);
     }
 
     #[test]

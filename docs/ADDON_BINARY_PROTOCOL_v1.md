@@ -220,20 +220,20 @@ Batch nie używa flag - `Batch` payload (tag 0x0160) ma jeden envelope dla wszys
 
 Stan implementacji (Notatki N1). Dashboard przenosi kanał UI w ramkach binarnego WebSocketu (`MessageBody`), bez handshake z §5.1:
 
-- **Przeglądarka → Core**: `MessageBody::UiChannelCbor` niesie sam `UiPayload` (`PanelOpen`, `PanelClose`, `PanelReady`, `Action`) bez koperty. **Intencją** żądania jest `correlation_id` ramki transportu. To jeden licznik strony, monotoniczny przez całe jej życie, także po ponownym połączeniu. Inny tag od przeglądarki jest błędem protokołu.
+- **Przeglądarka → Core**: `MessageBody::UiChannelCbor` niesie sam `UiPayload` (`PanelOpen`, `PanelClose`, `PanelReady`, `Action`, `ServerCall`, `CancelRead`) bez koperty. **Intencją** żądania jest `correlation_id` ramki transportu. To jeden licznik strony, monotoniczny przez całe jej życie, także po ponownym połączeniu. Inny tag od przeglądarki jest błędem protokołu.
 - **Core → przeglądarka**: każdy komunikat UI to `MessageBody::UiChannelEnvelope` z pełną kopertą `Envelope<UiPayload>` (wariant przesyłany jako bajty, bez podbicia `SCHEMA_VERSION`). Wszystkie komunikaty jednego połączenia idą jedną uporządkowaną kolejką (`UiOutbox`). `msg_id` jest nadawany przy wyjściu z kolejki, więc numeracja jest ciągła od 1 na każde połączenie. Komunikat odrzucony przy przepełnieniu nie zostawia luki.
 - **`correlation_id`** = intencja żądania, na które komunikat odpowiada (akcja, `PanelOpen`). Komunikaty pracy w tle go nie mają.
 - **`basis_seq`** nadaje wyłącznie host, nigdy addon:
 
 | Źródło wywołania addonu | `correlation_id` | `basis_seq` | Adresaci |
 |---|---|---|---|
-| `Action`, `PanelOpen` (także `ActionAck` / `PanelError` hosta) | intencja żądania | ta sama intencja | tylko połączenie ze stempla wywołania |
+| `Action`, `ServerCall`, `PanelOpen` (także `ActionAck` / `ServerReply` / `PanelError` hosta) | intencja żądania | ta sama intencja | tylko połączenie ze stempla wywołania |
 | Strumień związany przez akcję (`ui_stream_bind_llm_v1`) | brak | intencja akcji wiążącej | połączenie wiązania |
 | Akcja `on_complete` strumienia | brak | max(intencja wiązania, ostatnia intencja zakończona przez połączenie w chwili startu akcji) | połączenie wiązania |
 | Tick usługi, zdarzenie, inna praca w tle | brak | per połączenie: ostatnia intencja zakończona **przed startem** wywołania (`None`, gdy żadna) | połączenia użytkownika tożsamości instancji, które mają panel otwarty |
 | `PanelReset` po przepełnieniu kolejki | brak | brak | połączenie, którego kolejka się przepełniła |
 
-Intencja jest „zakończona”, gdy host wstawił do kolejki jej `ActionAck` albo `PanelError`, albo gdy panel z `PanelOpen` dostał powłokę. Intencja, która zakończyła się w trakcie pracy w tle, nie jest jej podstawą, bo wywołanie mogło przeczytać dane przed zapisem tej akcji. Core pamięta 64 ostatnie zakończenia na połączenie. Komunikat pracy w tle starszy niż ta historia nie trafia do danego połączenia.
+Intencja jest „zakończona”, gdy host wstawił do kolejki jej `ActionAck`, `ServerReply` albo `PanelError`, albo gdy panel z `PanelOpen` dostał powłokę. Intencja, która zakończyła się w trakcie pracy w tle, nie jest jej podstawą, bo wywołanie mogło przeczytać dane przed zapisem tej akcji. Core pamięta 64 ostatnie zakończenia na połączenie. Komunikat pracy w tle starszy niż ta historia nie trafia do danego połączenia.
 
 Komunikat UI nigdy nie jest rozgłaszany. Wywołanie bez użytkownika albo bez adresata nie dostarcza nic. Tożsamość pracy w tle jest stała dla instancji: to użytkownik, dla którego addon uruchomiono, albo system przy starcie z bootu. Nie jest to ostatni wołający, którego obsłużył współdzielony worker.
 
@@ -458,8 +458,9 @@ Tag space: `0x0100–0x01FF`.
 | 0x0124 | `CollectionDelta` | Addon→Core→Frontend | Porcja zmian kolekcji panelu (§6.9), poza łańcuchem rewizji stanu |
 | 0x0130 | `Action` | Frontend→Core→Addon | User wykonał akcję |
 | 0x0131 | `ActionAck` | Core→Frontend | Confirmation/rejection akcji (wyłącznie host, po komunikatach akcji; §6.5) |
-| 0x0132 | `ServerCall` | Frontend→Core | Wywołanie funkcji serwera modułu klienta (kontrakt W1; Core odpowiada `bad_request` do czasu obsługi) |
-| 0x0133 | `ServerReply` | Core→Frontend | Wynik `ServerCall` (wyłącznie host): `ActionStatus` + `result` tylko przy `ok` |
+| 0x0132 | `ServerCall` | Frontend→Core | Wywołanie funkcji serwera addonu przez jego kod klienta (§22.5) |
+| 0x0133 | `ServerReply` | Core→Frontend | Wynik `ServerCall` (wyłącznie host): `ActionStatus` + `result` tylko przy `ok` (§22.5) |
+| 0x0134 | `CancelRead` | Frontend→Core | Przerwanie odczytu `latest` w tej samej sesji i epoce panelu (§22.5) |
 | 0x0140 | `Command` | Addon→Frontend | Side-effect (modal, toast, navigate, focus, ...) |
 | 0x0150 | `Event` | bidirectional | Pub/sub event (live updates, system signals) |
 | 0x0160 | `Batch` | bidirectional | Atomic/non-atomic batch wielu wiadomości |
@@ -490,13 +491,14 @@ PanelOpenContext (core→addon enriches with assigned_epoch):
   ui_state: array<StateEntry>    (klucz 9; pomijany gdy pusty; zachowane wartości `__ui` strony)
 
 CollectionCursor:
-  collection_id: tstr
-  seq: u64                       (ostatni seq kolekcji, który klient ma u siebie)
+  0: collection_id: tstr
+  1: seq: u64                    (ostatni zatwierdzony numer kolekcji u klienta)
+  2: origin: u64?                (identyfikator magazynu otrzymany razem z sekwencją)
 ```
 
 **Panel epoch ownership:** epoch jest przydzielany **wyłącznie przez core**. Frontend NIE wysyła epoch w `PanelOpen` (envelope nie ma tego pola dla tego message type). Addon NIE generuje epoch sam - używa `assigned_epoch` z dispatchowanego `PanelOpenContext`. `PanelReset` jest **wyłącznie inicjowany przez core** (np. po addon crash, po fatal protocol error, po explicit admin trigger). Addon który chce zresetować panel używa innych mechanizmów (StateReset + SlotClear sequences).
 
-Klucze 7-12 `PanelShell` oraz klucze 8 i 9 `PanelOpenContext` są kodowane tylko wtedy, gdy niosą treść, więc powłoka bez nich ma te same bajty co przed N2 (§12).
+Klucze 7-14 `PanelShell` oraz klucze 8 i 9 `PanelOpenContext` są kodowane tylko wtedy, gdy niosą treść, więc powłoka bez nich ma te same bajty co przed N2 (§12).
 
 Frontend wysyła gdy user nawiguje do panelu addona. Core przydziela epoch i wywołuje eksport addonu `on_panel_open`. Jedyna sygnatura eksportu to `on_panel_open(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len) -> i32`: dostaje kanoniczne CBOR `PanelOpenContext` z przeglądarki, w którym Core nadpisuje `user_id` (uwierzytelniony użytkownik) i `assigned_epoch`; `ctx_len = 0` oznacza brak kontekstu. Eksport o innej sygnaturze (np. trzyargumentowy bez kontekstu) nie jest wywoływany: strona dostaje `PanelError` z powodem `panel_open_signature_unsupported`, a addon nie jest restartowany. Addon bez eksportu renderuje panel z `on_start`. Addon pomija nieznane klucze kontekstu. Dzięki kluczowi 8 addon po resynchronizacji może odpowiedzieć `CollectionDelta` od kursora strony zamiast resetu. Rust SDK: `ui_v1::panel_open_context(ctx_ptr, ctx_len)`, C# SDK: `PanelOpenContext.Decode(byte[])`.
 
@@ -519,10 +521,17 @@ PanelShell:
   i18n: I18nTable or absent                  (klucz 10; wypełnia Core, §10.6)
   shortcuts: array<ShortcutDecl>             (klucz 11; pomijany gdy pusty, §10.8)
   palette: PaletteDecl or absent             (klucz 12; wkład panelu do palety poleceń, §10.10)
+  client: ClientModuleRef or absent          (klucz 13; wypełnia wyłącznie Core, §22.2)
+  client_unavailable: ClientUnavailable or absent   (klucz 14; wypełnia wyłącznie Core: 0 not_admitted, §22.2)
 
 UiDecl:
   defaults: array<StateEntry>    (wartości startowe; każda ścieżka zaczyna się od `__ui`)
   persist: array<StatePath>      (ścieżki `__ui`, które klient zachowuje między przeładowaniami)
+  persist_shapes: array<PersistShape>   (klucz 2; zawsze obecny, jeden kształt na ścieżkę `persist`)
+
+PersistShape (unia): Bool 0 | Int 1 {min, max} | Enum 2 {values} | Id 3
+  | List 4 {max_len, element} | Records 5 {max_len, fields} | Record 6 {fields} | OneOf 7 {shapes}
+PersistField: {0: key, 1: shape, 2: optional}
 
 StateEntry:
   path: StatePath
@@ -535,7 +544,10 @@ SlotDecl:
   cache_policy: CachePolicy      (enum: None | OnNavigateBack | TTLSeconds(u32))
   visibility: SlotVisibility     (enum: Always | Hidden | Conditional(StatePath))
   max_payload_bytes: u32 or null (per-slot limit, default = server_limits.max_message_bytes)
+  owner: SlotOwner               (klucz 6; server 0 | client 1; brak klucza = server; §22.6)
 ```
+
+**Co wolno utrwalić.** Przeglądarka zapisuje wartość ścieżki `persist` tylko wtedy, gdy pasuje ona do kształtu z `persist_shapes`; tak samo sprawdza ją przy odczycie, więc w `localStorage` nie może stać tekst wpisany przez użytkownika. `Id` to gramatyka `^[a-z][a-z0-9]{0,15}_[0-9a-f]{32}(_[0-9a-f]{8}_[0-9a-f]{16})?$`, `List` to tablica unikalnych skalarów, `Records` / `Record` to mapy z dokładnie zadeklarowanymi kluczami. Limity: 64 ścieżki, 256 elementów listy, 64 wartości `Enum` po 64 B, `OneOf` z 2-8 kształtów skalarnych. Id w innym kształcie jest po przeładowaniu pomijane bez błędu.
 
 **`PanelError`** (0x0104, Core→Frontend):
 
@@ -584,7 +596,7 @@ PanelClose:
   open_intent?: u64              (klucz 4; correlation_id porzucanego PanelOpen przy panel_epoch = 0; brak = brak klucza, jawny null odrzucany)
 ```
 
-*Stan implementacji (N1)*: `PanelClose` nie trafia do addonu. Core zamyka panel w sesji połączenia, jeśli jest otwarty w podanej epoce. Kończy przy tym związane z nim strumienie i zwalnia klucze stanu ulotnego, które zapisały jego wywołania (chyba że ten sam klucz zapisał inny otwarty panel addonu). Nieznany panel albo stara epoka to strona doganiająca reset lub ponowne połączenie i są pomijane bez odpowiedzi.
+*Stan implementacji (N1)*: `PanelClose` nie trafia do addonu. Core zamyka panel w sesji połączenia, jeśli jest otwarty w podanej epoce. Kończy przy tym związane z nim strumienie i zwalnia klucze stanu ulotnego, które zapisały jego wywołania (chyba że ten sam klucz zapisał inny otwarty panel addonu). Nieznany panel albo stara epoka to strona doganiająca reset lub ponowne połączenie i są pomijane bez odpowiedzi. Strona, która odchodzi przed powłoką, nie zna jeszcze epoki: wysyła `panel_epoch = 0` i `open_intent` = intencja swojego `PanelOpen`, a Core zamyka panel otwarty przez to żądanie (albo anuluje je, gdy czeka w torze). Późniejsze otwarcie tego samego panelu ma inną intencję i nie jest dotykane.
 
 ### 6.3 Slot messages
 
@@ -789,6 +801,8 @@ Limity (przekroczenie odrzuca od razu, bez blokowania gniazda):
 | Tory z pracą jednego połączenia | 32 | jak wyżej |
 | Otwarte panele jednego połączenia | 16 | `PanelError { RateLimited }` |
 
+**Termin w kolejce.** Zadanie z przeglądarki czeka w torze najwyżej 10 s (`LANE_QUEUE_WAIT_MAX`). Po tym czasie Core wyjmuje je bez uruchomienia i odmawia `QueueWaitExpired` (0x120A): `ActionAck { rejected }`, `ServerReply { rejected }` albo `PanelError`. Odpowiedź nie czeka więc na długie wywołanie stojące przed nią. Zakończenia strumieni i zadań nie mają tego terminu.
+
 Czas każdego handlera UI (akcja na dowolnym torze, `PanelOpen`) jest mierzony względem budżetu 2 s; przekroczenie jest liczone i logowane.
 
 **Twardy limit akcji.** Akcja ma limit czasu swojego toru: `serial` i `latest` 2 s, `stream` 120 s. Na desktopie (wasmtime, przerwanie epoki z tickiem 10 ms) akcja, której kod gościa nadal działa po limicie, jest przerywana pułapką:
@@ -807,9 +821,10 @@ Przerwanie epoki nie przerywa blokującej funkcji hosta (HTTP, LLM, SQL, sen WAS
 
 #### 6.5.2 Kolejka połączenia, przepełnienie i resynchronizacja
 
-- Kolejka UI połączenia (`UiOutbox`) mieści 1024 komunikaty. Przy przepełnieniu Core zamyka wszystkie panele połączenia, odrzuca zaległość i wstawia dokładnie jeden `PanelReset` (`reason: "ui_queue_overflow"`, bez `correlation_id` i `basis_seq`) na każdy otwarty panel. `ActionAck` i `PanelError`, które już czekały (i oferowany komunikat, jeśli sam jest jednym z nich), zostają w kolejności, bo strona czeka na każdy z nich. Strumienie związane z zamkniętymi panelami kończą się.
+- Kolejka UI połączenia (`UiOutbox`) mieści 1024 komunikaty i 8 MiB zakodowanych kopert, z czego ostatni 1 MiB jest zarezerwowany dla odpowiedzi hosta (`ActionAck`, `ServerReply`, `PanelError`, `PanelReset`): zwykła treść przepełnia kolejkę już przy 7 MiB. Przy przepełnieniu Core zamyka wszystkie panele połączenia, odrzuca zaległość i wstawia dokładnie jeden `PanelReset` (`reason: "ui_queue_overflow"`, bez `correlation_id` i `basis_seq`) na każdy otwarty panel. `ActionAck` i `PanelError`, które już czekały (i oferowany komunikat, jeśli sam jest jednym z nich), zostają w kolejności, bo strona czeka na każdy z nich. Strumienie związane z zamkniętymi panelami kończą się. `ServerReply`, którego `result` przepadł, dociera jako `QueueOverflowed` (0x1602): wynik jest nieznany, mutacja mogła się wykonać.
+- Po przepełnieniu zostaje poza pojemnością najwyżej 64 odpowiedzi hosta (`UI_RETAINED_MAX`). Sześćdziesiąta piąta zamyka połączenie kodem **4010** `ui_retained_overflow`, a wyczerpanie rezerwy 1 MiB kodem **4008** `ui_outbox_overflow`. Przeglądarka łączy się ponownie i resynchronizuje panele. Trzeci kod tej rodziny, **4009** `collab_control_overflow`, należy do kanału współedycji (§20.1).
 - Core nie trzyma treści slotów ani stanu panelu, więc resynchronizacja to zawsze nowe wywołanie addonu. Przeglądarka wysyła `PanelClose` (gdy ma epokę) i `PanelOpen`, a do nadejścia nowej powłoki zostawia bieżący DOM. Wyzwalacze: luka w `msg_id`, patch, którego magazyn stanu nie mógł zastosować (lokalny `PatchRejected`), `PanelReset` dla tego panelu (obsługiwany także w trakcie oczekiwania na powłokę) oraz ponowne połączenie.
-- Przy resynchronizacji akcje czekające na ack są porzucane, a nie odtwarzane, bo ich epoki już nie ma. Akcja wywołana bez połączenia albo w trakcie oczekiwania na powłokę nie jest wysyłana ani kolejkowana. Strona pokazuje wtedy toast `addon.action_not_sent`.
+- Przy resynchronizacji akcje czekające na ack są porzucane, a nie odtwarzane, bo ich epoki już nie ma. Akcja wywołana bez połączenia albo w trakcie oczekiwania na powłokę nie jest wysyłana ani kolejkowana. Strona pokazuje wtedy toast `addon.action_not_sent`. Wyjątek: akcja z `Debounce`, która jeszcze nie wyszła, czeka na nową powłokę (najnowsza zmiana każdego handlera, z wartościami `include_state` z chwili jej wywołania) i idzie raz w nowej epoce, o czym mówi toast `addon.edit_held`. Opuszczany panel nic nie przetrzymuje: zmiana, której nie da się już wysłać, przepada z toastem `addon.edit_not_saved`.
 - **Bramka świeżości** (`www/js/sdk-runtime/ui-freshness.js`) pamięta dla każdego slotu i każdej ścieżki stanu ostatnie dotknięcie (`lastTouch`). Wysłana akcja dotyka slotu kontrolki, która ją wywołała, i ścieżek zapisanych optymistycznie. Każdy przyjęty komunikat podnosi dotknięcie tego, co zapisał, do swojej bazy. Komunikat z `basis_seq` niższym niż dotknięcie slotu albo nakładającej się ścieżki (ta sama, przodek, potomek) jest pomijany. `StatePatch` jest filtrowany operacja po operacji, a łańcuch rewizji nadal się przesuwa. `StateSnapshot` jest scalany: wpisy pod świeższym dotknięciem zastępuje bieżąca wartość serwerowa. Nowa powłoka zeruje dotknięcia. Komunikat bez `basis_seq` przechodzi bez zmian. `Command` celowo nie przechodzi przez bramkę: przychodzi w kolejności toru, przed komunikatami późniejszych wywołań, a komunikaty wywołania wypartego Core odrzuca.
 
 ### 6.6 Commands
@@ -840,7 +855,7 @@ Command (variants):
   - Scroll { component_id: tstr, behavior: ScrollBehavior }
   - Copy { value: tstr }                                         (requires user_gesture=true)
   - Download {
-      signed_url_ref: tstr,                                      (host resolves to signed URL)
+      signed_url_ref: tstr,                                      (binary file or archive grant)
       filename: tstr                                             (MUST match [a-zA-Z0-9._-]+ regex; max 128 chars)
     }                                                            (requires user_gesture=true)
   - SetTitle { value: tstr }                                     (window/tab title; max 256 chars)
@@ -931,19 +946,21 @@ CollectionDelta (0x0124, Addon→Core→Frontend):
   7: removes: array<tstr>        (id elementów do usunięcia; nieznane id nie jest błędem)
   8: reset: bool                 (klient najpierw usuwa wszystkie elementy; removes musi być puste)
   9: final_chunk: bool           (ostatnia porcja aktualizacji)
+  10: origin: u64?               (nadawany przez Core dla paneli z magazynem dokumentów)
 ```
 
 Reguły:
 - `seq` to wersja danych kolekcji po stronie addonu (monotoniczna i trwała, np. licznik zmian w jego bazie), dlatego kursor klienta zachowuje sens po ponownym połączeniu.
 - Delta obejmuje okno zmian `(base_seq, seq]`: niesie stan z chwili `seq` każdego elementu zmienionego w tym oknie (całe elementy, `removes` dla elementów, których w `seq` już nie ma).
-- **Reguła ciągłości (N3, decyzja D1)** dla odbiorcy ze stanem `DeltaCursor { seq: c, resetting, reported }`: poza resetem `seq <= c` - odbiorca już ją ma, pomija ją i nie zmienia kursora; `base_seq <= c < seq` - stosuje ją i przesuwa kursor na `seq`; `base_seq > c` - luka. Nakładające się okna są bezpieczne, bo element niesie pełny stan, a `remove` jest idempotentne: dwaj nadawcy jednej kolekcji (akcja i praca w tle) nie gubią zmiany, a spóźniona delta o niższym `seq` niczego nie nadpisuje. Jedna funkcja dla wszystkich: `CollectionDelta::continuity(DeltaCursor) -> DeltaContinuity { Apply, AlreadyHeld, Gap }`, stan po zastosowaniu daje `CollectionDelta::cursor_after`. Przy luce przeglądarka odpowiada resynchronizacją panelu (`PanelClose` + `PanelOpen` z kursorami).
+- `origin` rozróżnia niezależne liczniki magazynów. Core wpisuje własną wartość do każdej delty, także w paczce. Bez deklaracji magazynu to pole jest pomijane. Odbiorca zapamiętuje ją dopiero po zatwierdzeniu całego okna i odsyła z `seq` w `PanelOpen`. Inne pochodzenie wymaga resetu niezależnie od relacji numerów. Pierwsza porcja resetu może wtedy zacząć od niższego numeru. Sam identyfikator nie przyznaje dostępu do danych.
+- **Reguła ciągłości (N3, decyzja D1)** w obrębie jednego magazynu dla odbiorcy ze stanem `DeltaCursor { seq: c, resetting, reported, origin }`: poza resetem `seq <= c` - odbiorca już ją ma, pomija ją i nie zmienia kursora; `base_seq <= c < seq` - stosuje ją i przesuwa kursor na `seq`; `base_seq > c` - luka. Nakładające się okna są bezpieczne, bo element niesie pełny stan, a `remove` jest idempotentne: dwaj nadawcy jednej kolekcji (akcja i praca w tle) nie gubią zmiany, a spóźniona delta o niższym `seq` niczego nie nadpisuje. Jedna funkcja dla wszystkich: `CollectionDelta::continuity(DeltaCursor) -> DeltaContinuity { Apply, AlreadyHeld, Gap }`, stan po zastosowaniu daje `CollectionDelta::cursor_after`. Przy luce przeglądarka odpowiada resynchronizacją panelu (`PanelClose` + `PanelOpen` z kursorami).
 - **Reset w porcjach jest transakcją.** Okno innego nadawcy niesie tylko elementy zmienione w tym oknie, a pozostałe porcje resetu niosą też niezmienione; gdyby okno przesunęło kursor, reszta porcji byłaby „już posiadana” i ich elementy zginęłyby na stałe. Dlatego po porcji z `reset` bez `final_chunk` odbiorca jest w stanie `resetting` aż do porcji z `final_chunk`. W tym stanie: `seq <= c` - `AlreadyHeld`; delta bez `reset` stosuje się tylko przy `base_seq == c` (następna porcja), każda inna jest luką. Reset z `seq <= c` (spóźniony, starszy, także kopia tego samego resetu od drugiego nadawcy) jest `AlreadyHeld` - poza pierwszą deltą po `PanelOpen` (`reported`: kursor zgłoszony przez przeglądarkę), gdzie addon może zacząć od niższego `seq`. Reset z `seq > c` zawsze się stosuje i zaczyna transakcję od nowa. Wieloporcjowa aktualizacja bez `reset` transakcji nie otwiera: okno sięgające kursora niesie wszystko, co niosą jej kolejne porcje.
 - Duża aktualizacja idzie w kolejnych deltach, każda kontynuuje poprzednią. Porcja ma celować poniżej 960 KiB po zakodowaniu (`COLLECTION_CHUNK_TARGET_BYTES`) i mieć najwyżej 4096 elementów `upserts` + `removes`. Do `final_chunk` klient traktuje kolekcję jako ładowaną.
 - Jedno id nie może wystąpić w jednej delcie dwa razy (ani jako upsert i remove).
 - `PanelOpenContext.collection_cursors` mówi addonowi, od którego `seq` zacząć. Brak kursora albo kursor, którego addon nie umie kontynuować, kończy się deltą z `reset`.
 - Kształt sprawdza `CollectionDelta::validate`, ciągłość `CollectionDelta::continuity(cursor)`.
 - Każda delta (także każda porcja dużej aktualizacji) zaczyna się tam, gdzie skończyła poprzednia: `base_seq` = `seq` poprzedniej delty tej kolekcji. Porcje SDK (Rust i C#) przesuwają `seq` o 1 na porcję; `reset` niesie tylko pierwsza, `final_chunk` tylko ostatnia.
-- Core nie przenumerowuje `seq`/`base_seq` (to wersje danych addonu, na których opiera się kursor z `PanelOpen`). Core pilnuje ciągłości per połączenie: pamięta `DeltaCursor` po ostatniej delcie dostarczonej temu połączeniu od otwarcia panelu (`seq` i trwający reset) i stosuje do niego regułę ciągłości. Pierwsza delta po otwarciu przechodzi (kontynuuje kursor przeglądarki, który sprawdza przeglądarka); `AlreadyHeld` jest pomijana dla tego połączenia (z partii jest usuwana); `Gap` - Core jej nie wysyła, zamyka panel na tym połączeniu i wysyła `PanelReset` (`reason: "collection_gap"`), więc przeglądarka nigdy nie dostaje delty z luką. Delta przekraczająca `max_items` (liczone z tego, co połączenie trzyma od ostatniego `reset`) jest odrzucana i zatrzymuje kolekcję na tym połączeniu do ponownego otwarcia panelu. Zakodowana delta nie może przekroczyć `COLLECTION_CHUNK_TARGET_BYTES`.
+- Core nie przenumerowuje `seq`/`base_seq` (to wersje danych addonu, na których opiera się kursor z `PanelOpen`). Core pilnuje ciągłości per połączenie: pamięta `DeltaCursor` po ostatniej delcie dostarczonej temu połączeniu od otwarcia panelu (`seq` i trwający reset) i stosuje do niego regułę ciągłości. Pierwsza delta po otwarciu przechodzi (kontynuuje kursor przeglądarki, który sprawdza przeglądarka); `AlreadyHeld` jest pomijana dla tego połączenia (z partii jest usuwana); reset w porcjach należy do wywołania, które go zaczęło: okno innego nadawcy, które przyszło przed resetem otwieranego panelu albo między jego porcjami, Core zatrzymuje bez względu na jego `base_seq` (także w partii) i dostarcza zaraz za ostatnią porcją (do 4 MiB na kolekcję; ponad limit odpada najniższy `seq`, a jeśli reset go nie obejmie, jest to luka). Gdy wywołanie skończy się bez ostatniej porcji, albo `PanelOpen` bez pierwszego resetu kolekcji, na którą czekają zatrzymane okna, też jest to luka, najwyżej raz na kolekcję do czasu ukończonego resetu. Nadawcę zna tylko Core, więc reguła ciągłości SDK i przeglądarki się nie zmienia; każda inna `Gap` - Core jej nie wysyła, zamyka panel na tym połączeniu i wysyła `PanelReset` (`reason: "collection_gap"`), więc przeglądarka nigdy nie dostaje delty z luką. Delta przekraczająca `max_items` (liczone z tego, co połączenie trzyma od ostatniego `reset`) jest odrzucana i zatrzymuje kolekcję na tym połączeniu do ponownego otwarcia panelu. Zakodowana delta nie może przekroczyć `COLLECTION_CHUNK_TARGET_BYTES`.
 - Delta wywołania akcji idzie tylko do połączenia ze stempla (jak każdy komunikat akcji). Żeby inne karty dostały tę samą zmianę, addon powtarza ją pracą w tle (z listą odbiorców albo dla swojego użytkownika); karta, która ją już ma, pominie ją.
 
 - **Kolekcja pochodna** (`derive`): klient liczy ją sam z elementów `source` - jeden element na każdą odrębną wartość tekstową pola `field` (każdy element tablicy, np. tagi; albo sam tekst), w kształcie `{"id": <wartość>, "count": <liczba elementów źródła z tą wartością>}` (`DERIVED_COUNT_FIELD`). Liczą się tylko elementy spełniające wszystkie `conditions` (reguły jak w `CollectionQuery`). Wartości nietekstowe, puste i dłuższe niż 128 B są pomijane. Ponad `max_items` klient zostawia wartości o największym `count` (remis po `id`). Kolekcja pochodna nadąża za źródłem przy każdej zmianie i jest „ładowana”, dopóki ładowane jest źródło. Addon nie wysyła do niej delt: Core odrzuca `CollectionDelta` dla kolekcji z `CollectionDecl::is_derived()` z powodem `collection_derived` (wywołanie akcji dostaje `ABI_ERR_OPERATION`, praca w tle pomija takie połączenie; panel nie jest resetowany). `validate_shell` wymaga zadeklarowanego, niepochodnego źródła (bez łańcuchów).
@@ -1190,6 +1207,11 @@ Wariant `formatted` z wcześniejszych draftów został scalony z `text { format 
 ```
 Handler (discriminated union):
   - Local(LocalAction)
+  - Client {                                                     (dyskryminator 3; kod klienta addonu, §22)
+      handler: tstr,                                             (nazwa `#[client]`, `[a-z0-9_]{1,64}`)
+      params: map<tstr, Value>,
+      include_state: array<StatePath> or absent                  (jak w Backend)
+    }
   - Backend {
       action_id: tstr,
       params: map<tstr, Value>,
@@ -1254,6 +1276,8 @@ StateCondition (discriminated union, non-recursive - keep simple so renderer eva
   - { kind: "is_falsy",  path: StatePath }                       (null, 0, "", [], false)
   - { kind: "equals",     path: StatePath, value: Value }
   - { kind: "not_equals", path: StatePath, value: Value }
+  - { kind: "equals_path",     path: StatePath, other: StatePath }   (porównuje dwie wartości stanu)
+  - { kind: "not_equals_path", path: StatePath, other: StatePath }
 
 LocalAction (discriminated union, capability-gated):
   - ShowModal(tstr)                                              (slot_id of Modal owned by this addon)
@@ -1641,7 +1665,10 @@ Trzy explicit granice:
 
 `Command::Download.filename`: MUST match `^[a-zA-Z0-9._-]{1,128}$`. No path separators, no shell metacharacters, no null bytes.
 
-`Command::Download.signed_url_ref`: musi rozwiązać się przez host `SignedUrlIssuer` (już istniejący system). Niezarejestrowany ref → `InvalidFilename` error.
+Pole `Command::Download.signed_url_ref` przyjmuje wyłącznie uchwyt pliku
+`fg-` lub gotowego archiwum `az-` z 32 małymi cyframi szesnastkowymi.
+Dla archiwum wymaga się końcówki `.zip`. Pobieranie odbywa się przez
+`AddonFileReadRequest` na tym samym uwierzytelnionym połączeniu.
 
 ### 13.3 Clipboard / user activation
 
@@ -1812,6 +1839,9 @@ ErrorCode (u16):
 0x1205 RevisionMismatch
 0x1206 SnapshotRequired
 0x1207 ActionSuperseded                (ActionAck rejected: nowsze wywołanie tej samej akcji z tego połączenia na torze latest/stream; §6.5.1)
+0x1208 CallInProgress                  (ServerCall: pierwsze wykonanie z tym kluczem jeszcze trwa; §22.5)
+0x1209 StaleIdempotencyKey             (ServerCall: klucz poza oknem przyjmowania albo o nieznanym wyniku; §22.5)
+0x120A QueueWaitExpired                (zadanie czekało w torze ponad 10 s i nie zostało uruchomione; §6.5.1)
 
 # Sandbox (0x1300–0x13FF)
 0x1301 SlotOwnershipViolation
@@ -1860,7 +1890,7 @@ ErrorCode (u16):
 
 Klient renderuje user-friendly message z lokalizacji (i18n key per error code). `message` w wire jest dla developer/log.
 
-Kody używane przez kanał UI dashboardu (N1): `UnknownPanel` (PanelOpen do niedostępnego addonu, akcja do nieotwartego panelu), `StalePanelEpoch`, `UnknownAction`, `ActionSuperseded` (w `ActionAck { rejected }`), `RateLimited` (`PanelError` przy pełnym torze, 32 torach albo 16 panelach połączenia; akcja dostaje wtedy status `rate_limited` z `retry_after_ms`), `InternalError` (błąd handlera albo otwarcia panelu), `AddonTimeout` (N2: akcja przerwana po limicie toru, `ActionAck { error }`, §6.5.1; tylko desktop).
+Kody używane przez kanał UI dashboardu (N1): `UnknownPanel` (PanelOpen do niedostępnego addonu, akcja do nieotwartego panelu), `StalePanelEpoch`, `UnknownAction`, `ActionSuperseded` (w `ActionAck { rejected }`), `RateLimited` (`PanelError` przy pełnym torze, 32 torach albo 16 panelach połączenia; akcja dostaje wtedy status `rate_limited` z `retry_after_ms`), `InternalError` (błąd handlera albo otwarcia panelu), `AddonTimeout` (N2: akcja przerwana po limicie toru, `ActionAck { error }`, §6.5.1; tylko desktop), `QueueWaitExpired` (10 s w torze bez startu, §6.5.1). `CallInProgress` i `StaleIdempotencyKey` niesie tylko `ServerReply` (§22.5).
 
 ## 17. Multi-language SDK obligations
 
@@ -1919,7 +1949,12 @@ pozycje względne są ciągami bajtów (bstr), nigdy base64 ani JSON.
   wyłącznie przeglądarka-Core, bez podbijania `SCHEMA_VERSION`.
 - Kolejka Core -> przeglądarka to własna, ograniczona `CollabOutbox`
   połączenia, nie `UiOutbox`: przepełnienie porzuca zaległości i wysyła jedną
-  ramkę `Resync` na uchwyt, a przeglądarka powtarza `Join`. Odpowiedź na
+  ramkę `Resync` na uchwyt, a przeglądarka powtarza `Join`. Ramki, bez których
+  uzgadnianie by stanęło (`Opened`, `OpenRefused`, `Hello`, `Closed`), stoją w
+  księdze połączenia od zakolejkowania do wysłania: po przepełnieniu Core
+  kolejkuje je ponownie (`Hello` buduje od nowa), zamiast `Resync` dla tego
+  uchwytu. Więcej niż 64 takie ramki naraz (`COLLAB_CONTROL_MAX`) zamyka
+  połączenie kodem **4009** `collab_control_overflow`. Odpowiedź na
   `Join` to jedna partia ramek przyjmowana do kolejki w całości albo wcale:
   różnica stanu dłuższa niż 1 MiB jedzie jako kilka samodzielnych
   `RemoteUpdate` po najwyżej 1 MiB. Struktura tekstu albo tablicy większa
@@ -1983,7 +2018,7 @@ pozycje względne są ciągami bajtów (bstr), nigdy base64 ani JSON.
 | 14 | `Closed` (`closed`) | C -> P | 1: handle, 2: reason `CollabCloseReason` |
 | 15 | `Resync` (`resync`) | C -> P | 1: handle |
 | 16 | `ReadAttachment` (`read_attachment`) | P -> C | 1: handle, 2: file_id tstr |
-| 17 | `Attachment` (`attachment`) | C -> P | 1: handle, 2: file_id tstr, 3?: grant tstr, 4?: expires_ms i64, 5?: error `CollabTaskError` |
+| 17 | `Attachment` (`attachment`) | C -> P | 1: handle, 2: file_id tstr, 3?: grant tstr, 4?: expires_ms i64, 5?: error `CollabTaskError`, 6?: name tstr (nazwa z magazynu tylko przy przyznanym odczycie) |
 | 18 | `FetchImage` (`fetch_image`) | P -> C | 1: handle, 2: seq u64, 3: url tstr (do 4 KiB), 4: save bool |
 | 19 | `FetchedImage` (`fetched_image`) | C -> P | 1: handle, 2: seq u64, 3?: error `CollabTaskError`, 4?: mime tstr, 5?: data bstr, 6?: file_id tstr |
 | 20 | `GetSource` (`get_source`) | P -> C | 1: handle |
@@ -2001,6 +2036,9 @@ pozycje względne są ciągami bajtów (bstr), nigdy base64 ani JSON.
 | 32 | `Refused` (`refused`) | C -> P | 1: handle, 2: seq u64, 3: error `CollabTaskError` |
 | 33 | `DocState` (`doc_state`) | C -> P | 1: handle, 2: full bool, 3: unindexed bool |
 | 34 | `Reset` (`reset`) | C -> P | 1: handle |
+| 35 | `Open` (`open`) | P -> C | 1: request_id u32, 2: addon_id tstr, 3: panel_id tstr, 4: panel_epoch u64, 5: doc_id tstr, 6: want `CollabAccess` |
+| 36 | `Opened` (`opened`) | C -> P | 1: request_id u32, 2: handle u64, 3: access `CollabAccess` |
+| 37 | `OpenRefused` (`open_refused`) | C -> P | 1: request_id u32, 2: reason `CollabOpenRefusal` |
 
 Enumy: `CollabAccess` read=0, write=1; `CollabCloseReason` revoked=0,
 expired=1, not_found=2, too_large=3, invalid=4, remote_storage=5, outdated=6,
@@ -2008,6 +2046,32 @@ unavailable=7.
 `CollabTaskError` denied=0, private_address=1, not_image=2, too_large=3,
 failed=4, rate_limited=5, not_found=6, stale=7, not_ready=8, note_full=9.
 `VersionKind` session=0, restore=1, write=2.
+`CollabOpenRefusal` unavailable=0, rate_limited=1, handle_limit=2, busy=3,
+cancelled=4.
+
+**Otwarcie z przeglądarki** (`Open`, ramki 35-37). Panel z gotową powłoką w
+bieżącej epoce może sam poprosić o uchwyt dokumentu swojego addonu; addon nie
+bierze w tym udziału poza potwierdzeniem dostępu (`on_collab_access`). Każde
+rozpatrzone `Open` dostaje dokładnie jedną odpowiedź: `Opened` z przyznanym
+dostępem (nigdy wyższym niż `want`), po którym przychodzi `Hello`, albo
+`OpenRefused`. `request_id` rośnie w obrębie połączenia, powtórzony albo niższy
+jest pomijany.
+- `Unavailable` obejmuje jednakowo brak dokumentu, brak dostępu, brak
+  uprawnienia, brak potwierdzenia w 15 s, nieudane wczytanie pokoju i zamknięty
+  addon, więc odmowa nie zdradza, czy dokument istnieje. `Busy` (pełny pokój,
+  64 uczestników) przychodzi dopiero po potwierdzeniu dostępu. `Cancelled` =
+  panel albo epoka nie są już bieżące. `HandleLimit` = 32 uchwyty połączenia.
+  `RateLimited` = ponad 20 `Open` na sekundę (zryw 40, odmowy też się liczą)
+  albo 8 oczekujących naraz.
+- Uchwyt przed `Opened` dla przeglądarki nie istnieje: jego zamknięcie daje
+  `OpenRefused`, nigdy `Closed` ani `Resync`.
+- Dokument spoza bazy (niezapisany szkic) nie otwiera się przez `Open`. Uchwyt
+  wydaje wtedy addon z `collab_open_v1` i podaje go w stanie panelu
+  (`RichEditor.handles_path`).
+- Zamknięcie panelu, nowa epoka i przepełnienie `UiOutbox` zamykają wszystkie
+  uchwyty panelu, obu pochodzeń (`Closed{expired}`), a oczekujące `Open`
+  kończą `Cancelled`. `collab_open_v1` z wywołania, którego panel zdążył się
+  zamknąć, odmawia.
 Core odrzuca od przeglądarki warianty C -> P (`CollabFrame::from_client`).
 
 Struktury historii (mapy z kluczami liczbowymi od 1, bez dyskryminatora;
@@ -2212,10 +2276,10 @@ VersionAuthor:
   zatwierdzonego pliku. Pierwszy załącznik szkicu najpierw tworzy notatkę (ta
   sama ścieżka pierwszego zapisu co porcje i zapis markdown). `ReadAttachment`
   z uchwytu `Read` albo `Write` i `file.read` dla pliku z tego samego
-  dokumentu daje `Attachment` z `grant` (`FileReadRequest`) związanym z
+  dokumentu daje `Attachment` z nazwą pliku `name` i `grant` (`FileReadRequest`) związanym z
   połączeniem, użytkownikiem i uchwytem: zamknięcie uchwytu (`Leave`, cofnięcie,
   rozłączenie) unieważnia jego granty od razu. Plik innego dokumentu albo brak
-  uprawnienia = `Attachment` bez `grant` i bez `error`; `error =
+  uprawnienia = `Attachment` bez `grant`, `name` i `error`; `error =
   rate_limited` tylko przy braku wolnego miejsca na zadanie.
 - `FetchImage` pobiera obraz z publicznego adresu przez Core (strażnik SSRF
   `web_research/reader.rs`: przypięty DNS, sprawdzenie każdego przekierowania,
@@ -2417,7 +2481,12 @@ sekcja 6d.
 | `file_read_v1` (bajty do osobnego bufora) | `FileReadInput {0: store, 1: file_id, 2: offset u64, 3: max_len u32}` | `FileReadOutput {0: availability, 1: size u64}` |
 | `file_stat_v1` | `FileStatInput {0: store, 1: file_ids [tstr] (do 256)}` | `FileStatOutput {0: entries [{0: file_id, 1: availability, 2?: holder_node_id, 3?: holder_last_seen_ms i64, 4?: bytes_done u64}]}` |
 | `file_grant_v1` | `FileGrantInput {0: store, 1: file_id}` | `FileGrantOutput {0: grant, 1: expires_ms i64}` |
+| `file_archive_v1` | `FileArchiveInput {0: store, 1: action, 2: args}` | `FileArchiveOutput {0: handle, 1: paths, 2: content bstr, 3: file_id, 4: pending, 5?: index u32, 6: available_commits u32, 7: max_commits u32, 8: target_ids}` |
 | `file_delete_v1` | `FileDeleteInput {0: store, 1: target FileDeleteTarget}` | `FileDeleteOutput {0: deleted u32}` |
+
+Operacje `FileArchiveAction` to open=0, read=1, stage=2, create=3, append=4,
+finish=5, close=6, resolve=7, copy=8 i commit=9. Parametry mają postać
+`FileArchiveArgs {0: handle, 1: index u32, 2: path, 3: scope_id, 4: mime, 5: content bstr, 6: assets [{0: path, 1: file_id}], 7: source_scope_id}`.
 
 Enumy: `FileMode` replicated=0, on_demand=1; `FileAvailability` local=0,
 fetching=1, remote=2, offline=3, deleted=4, not_found=5; `FileAccess`
@@ -2451,32 +2520,204 @@ połączenia, innego użytkownika, wygasłe, cofnięte albo plik usunięty =
 sesji i od razu zwalnia jej miejsce; `released = false`, gdy takiej nie było.
 Zamknięcie połączenia porzuca wszystkie jego niedokończone wysyłki. Operacje bajtów w Sync Ledger wymagają `SCHEMA_VERSION` 35.
 
-## Rewizja 3 drutu: kontrakt kodu klienta (W1)
+## 22. Kod klienta addonu i funkcje serwera
 
-`ADDON_WIRE_REV` = 3. Addon zbudowany w rewizji 2 jest odrzucany (`AddonWireRevRefused`) i wymaga
-przebudowania. Numery są w `tentaflow-sdk-spec/wire-numbers.lock`, typy w `tentaflow-sdk-spec`.
-Opcjonalny klucz to brak klucza; jawny `null` jest odrzucany.
+Addon może mieć, obok modułu serwera `addon.wasm`, drugi moduł `client.wasm`
+uruchamiany w przeglądarce. Kod klienta obsługuje interakcje panelu bez rundy
+do Core i woła funkcje serwera addonu. Oba moduły powstają z jednego crate'a:
+`#[server]` i `#[client]` (SDK Rust, `addon-sdk/macros`). SDK C# nie buduje
+modułu klienta. Typy: `tentaflow-sdk-spec/src/protocol/ui/{client_module,client_abi}.rs`,
+`action.rs`, `panel.rs`; numery w `wire-numbers.lock`. Opcjonalny klucz to brak
+klucza, jawny `null` jest odrzucany.
 
-- `Handler::Client` (dyskryminator 3): `handler` (`[a-z0-9_]{1,64}`), `params`, `include_state`.
-- `StateCondition` 4 `EqualsPath` / 5 `NotEqualsPath`: `{path, other}`.
-- `PanelShell` klucze 13 `client: ClientModuleRef` i 14 `client_unavailable: ClientUnavailable`
-  (0 `not_admitted`): wypełnia tylko Core, powłoka addonu z którymkolwiek jest odrzucana; oba naraz
-  są błędem. `Handler::Client` bez dopuszczonego modułu eksportującego handler = `unknown_action`.
-- `ClientModuleRef {0: sha256, 1: size, 2: wire_rev, 3: generation, 4: local_caps, 5: max_memory_mb
-  (1-64), 6: server_fns, 7: client_fns}`, `ServerFnInfo {0: name, 1: lane, 2: mutates,
-  3: max_arg_bytes (<= 512 KiB), 4: max_reply_bytes (<= 64 KiB)}`: dekodowane ściśle, granice
-  sprawdzane przy dekodowaniu.
-- `SlotDecl` klucz 6 `owner: SlotOwner` (0 `server`, 1 `client`).
-- `UiDecl` klucz 2 `persist_shapes: Array<PersistShape>`: zawsze obecny, jeden kształt na ścieżkę
-  `persist`. `PersistShape` 0 `Bool`, 1 `Int`, 2 `Enum`, 3 `Id`, 4 `List`, 5 `Records`, 6 `Record`,
-  7 `OneOf`.
-- `RichEditor` klucze 16-24 i `DocHistory` 2-4 (dokument collab); puste `reissue_action_id` /
-  `create_action_id` odrzucane.
-- `PanelClose` klucz 4 `open_intent`; `ServerCall` (0x0132) i `ServerReply` (0x0133).
-- `ErrorCode` 0x1208 `CallInProgress`, 0x1209 `StaleIdempotencyKey`, 0x120A `QueueWaitExpired`.
-- `CollabFrame` 35 `Open`, 36 `Opened`, 37 `OpenRefused` (`CollabOpenRefusal` 0-4).
-- ABI modułu klienta: `CallContext`, `ClientInit`, `ClientEvent`, `ClientWake`, `ServerReplyBody`
-  z `ServerOutcome` 0-11. Kod błędu odpowiada wynikowi (`QueueWaitExpired` tylko z `QueueExpired`),
-  `retry_after_ms` tylko przy `RateLimited`.
-- `MessageBody::AddonClientModuleRequest` / `AddonClientModuleChunk` (SHA-256 32 B, porcja
-  <= 512 KiB); bez obsługi w Core (`NotImplemented`) do czasu pakietu W4.
+### 22.1 Moduł i paczka
+
+- Tabela `[client]` w manifeście (`max_memory_mb` 1-64, domyślnie 16) włącza
+  budowę `client.wasm` (`wasm32-unknown-unknown`, cecha `client`, stos 256 KiB).
+- Paczka niesie `client.wasm` oraz deskryptory `server_fns.cbor` i
+  `client_fns.cbor`. Build odrzuca moduł, którego deskryptor nie zgadza się z
+  tabelą eksportów, który importuje coś spoza `tentaflow_client` albo ma pamięć
+  ponad limit. Wszystkie te pliki wchodzą do `bundle_hash`.
+- `#[server(lane, max_arg_bytes, max_reply_bytes, mutates, replay, rate)]`:
+  domyślnie tor `serial`, argumenty 16 KiB (najwyżej 512 KiB), odpowiedź 32 KiB
+  (najwyżej 64 KiB). Funkcja z `mutates` musi mieć `replay` (§22.5).
+  `#[client(lane)]`: `serial` albo `latest`. Najwyżej 256 funkcji każdego rodzaju.
+- Core wstrzykuje do `client.wasm` licznik paliwa i podaje przeglądarce SHA-256
+  tak przygotowanych bajtów.
+
+### 22.2 Dopuszczenie i dostarczenie (K9)
+
+- Kod klienta i funkcje serwera działają tylko dla addonu **wbudowanego w
+  lokalną binarkę**, gdy zatwierdzony `bundle_hash` instancji równa się haszowi
+  paczki w tej binarce. Bajty nigdy nie pochodzą z bazy, synchronizacji ani
+  wgranego pliku.
+- Spełniony warunek: Core wpisuje do powłoki `client: ClientModuleRef {0: sha256,
+  1: size, 2: wire_rev, 3: generation, 4: local_caps, 5: max_memory_mb,
+  6: server_fns, 7: client_fns}`, gdzie `server_fns` to `ServerFnInfo {0: name,
+  1: lane, 2: mutates, 3: max_arg_bytes, 4: max_reply_bytes}`. Niespełniony:
+  `client_unavailable = not_admitted`. Panel działa wtedy dalej, a pierwszy
+  użyty handler klienta pokazuje toast `addon.client_unavailable`. Powłoka
+  addonu z którymkolwiek z tych kluczy jest odrzucana.
+- `Handler::Client`, którego moduł panelu nie eksportuje, jest odrzucany jako
+  `unknown_action`.
+- Przeglądarka pobiera moduł przez `AddonClientModuleRequest {addon_id, sha256}`
+  i dostaje strumień `AddonClientModuleChunk` (porcje do 512 KiB). Core sprawdza
+  przy tym od nowa widoczność addonu dla użytkownika i zatwierdzenie; każda
+  odmowa brzmi tak samo (`Unavailable`).
+- Strona sprawdza rozmiar i SHA-256 **przed** kompilacją, a sekcję
+  `tentaflow.wire_rev` przed utworzeniem instancji. Skompilowany moduł żyje
+  tylko w pamięci strony (bez IndexedDB i Cache API). Pobieranie bez nowych
+  bajtów przez 60 s jest nieudane.
+
+### 22.3 ABI modułu klienta
+
+Eksporty: `memory`, `tentaflow_client_alloc`, `tentaflow_client_free`,
+`tentaflow_client_init` (`ClientInit`), `tentaflow_client_wake` (`ClientWake`) i po
+jednym `tf_cli__<nazwa>(in_ptr, in_len) -> i32` (`ClientEvent {params, detail, state}`).
+Licznik paliwa dodaje `__tf_fuel_set` / `__tf_fuel_get`.
+
+Importy, wszystkie z modułu `tentaflow_client`:
+
+| Import | Działanie |
+|---|---|
+| `state_read` | wartość stanu panelu pod ścieżką |
+| `state_write` | operacje na stanie, tylko pod `__ui`, `__draft`, `__optimistic` |
+| `collection_item` | mapa CBOR `{0: collection tstr, 1: id tstr, 2: fields [tstr]}`. Odczyt od 1 do 32 nazwanych pól wiersza o dokładnym identyfikatorze. Wynik zawiera tylko istniejące pola. Brak wiersza daje `null`. |
+| `collection_query` | do 256 rekordów kolekcji panelu i liczba pasujących |
+| `render` | `SlotContent`, `SlotClear`, `SlotShow`, `SlotHide` albo `Command` |
+| `run_local` | wykonanie `Handler` `Local` albo `Backend` bez zmian optymistycznych (nigdy `Both` ani `Client`) |
+| `server_call`, `server_call_drop` | wywołanie funkcji serwera i rezygnacja z niego |
+| `timer`, `timer_drop` | jednorazowe obudzenie po 10 ms - 60 s |
+| `watch`, `unwatch` | obserwacja ścieżki stanu oraz zakończenie obserwacji ścieżki lub rekordu |
+| `watch_item` | Wejście jak w `collection_item`. Obserwacja obecności rekordu i wybranych pól w kolekcji panelu. Obudzenie po zatwierdzeniu całej paczki. Ten sam limit i identyfikatory co `watch`. |
+| `i18n` | tekst z tabeli panelu |
+| `local_date` | dzień w strefie czasowej przeglądarki jako liczba YYYYMMDD |
+| `now_ms`, `random_bytes`, `log` | czas, do 256 losowych bajtów, linia konsoli do 1 KiB |
+| `fuel_exhausted` | wołany tylko przez licznik paliwa |
+
+Na wejściu przez adres `#/addon-app?addonId=…&panelId=…&itemId=…`
+klient może raz pobrać id przez `ClientCx::take_panel_item()` w obsłudze
+`Loaded`. Wartość trafia do nietrwałej ścieżki `__ui.__panel_item`.
+Sam adres nie przyznaje dostępu. Addon sprawdza uprawnienia bieżącego
+użytkownika na serwerze przed otwarciem zasobu.
+
+Kod importu: 0 gotowe, 1 odmowa reguły, 2 brak, 5 złe wejście, 6 za mały bufor
+(wymagana długość pod `out_len_ptr`), 11 limit. `server_call`, `timer`, `watch` i `watch_item`
+zwracają dodatni identyfikator albo zanegowany kod. Kod eksportu: 0 gotowe,
+1 złe wejście, 2 błąd, 3 za mały bufor.
+
+Każde wejście do modułu to **odcinek**. Jego skutki (zapisy, renderowanie,
+wywołania) strona stosuje razem, w kolejności, dopiero po powrocie. Odcinek
+zakończony pułapką nie zostawia żadnych skutków.
+
+Po stronie serwera: `tf_srv__<nazwa>(args_ptr, args_len, out_ptr, out_cap,
+out_len_ptr) -> i32` i, dla `mutates`, `tf_auth__<nazwa>(args_ptr, args_len) -> i32`.
+Zaufany kontekst wywołania daje funkcja hosta `call_context_v1`.
+
+### 22.4 Cykl życia i limity
+
+Instancja należy do jednej epoki panelu: `fetching` → `compiling` →
+`initializing` → `ready`, a kończy się jako `failed`, `trapped` albo `destroyed`.
+Nowa powłoka tworzy nową instancję. Koniec epoki (resynchronizacja, zerwane
+połączenie, zamknięcie panelu) niszczy bieżącą razem z jej licznikami i
+wywołaniami. Pamięć modułu nie jest więc miejscem na nic trwałego.
+
+| Limit | Wartość |
+|---|---|
+| Paliwo na odcinek | 20 000 000 |
+| Koszt importu | 1000 + 1 za bajt wejścia i wyjścia; `collection_query` dodatkowo 500 za każdy element przeszukiwanej kolekcji |
+| `collection_query` na odcinek | 8 |
+| Zdarzenia czekające na `init` | 16 (najstarsze wypada z toastem) |
+| Czasomierze / obserwacje | 16 / 32 |
+| Wywołania serwera w toku | 64 |
+| Instancje na stronie | 8 (kolejna niszczy najstarszą ukrytą) |
+| Linie `log` | 100 na sekundę |
+
+Wyczerpane paliwo, pamięć ponad `max_memory_mb`, inna pułapka albo trzy kolejne
+odcinki dłuższe niż 50 ms wyłączają moduł do następnej powłoki (`trapped`, toast
+`addon.client_disabled`). Reszta panelu działa dalej. Odczyt dużego stanu płaci
+za każdy bajt, więc drzewo albo listę bez górnej granicy trzeba czytać przez
+`collection_query`, a nie `state_read`.
+
+### 22.5 `ServerCall`, `CancelRead` i `ServerReply`
+
+`ServerCall` (0x0132) niesie addon, panel, epokę, nazwę funkcji, argumenty jako
+kanoniczne bajty CBOR, `idempotency_key` (bstr 16, dokładnie dla `mutates`) i
+`user_gesture`. Wywołanie jedzie torem panelu (§6.5.1) z torem z deskryptora;
+`latest` i `stream` wypierają wcześniejsze wywołania tej samej funkcji z tego
+samego połączenia. Limit czasu jest ten sam co dla akcji: 2 s, `stream` 120 s.
+Odpowiedź to zawsze jeden `ServerReply` (0x0133), po komunikatach wywołania, w tej
+samej kolejce.
+
+Gdy kod klienta przestaje czekać na odczyt, host usuwa niewysłane żądanie.
+Dla wysłanej funkcji `latest` z `mutates = false` host przesyła raz
+`CancelRead` (0x0134) z polami `0 addon_id`, `1 panel_id`, `2 panel_epoch`
+i `3 intent` (identyfikator oryginalnego wywołania). Core sprawdza deskryptor
+funkcji, użytkownika, połączenie, panel, epokę oraz intencję. Zadanie
+oczekujące opuszcza kolejkę, a działające otrzymuje sygnał przerwania.
+Wyszukiwanie frazy sprawdza go przy odczycie kolejnych stron. Bramka kończy
+oczekiwanie na zdalnym węźle przez zamknięcie strumienia odpowiedzi.
+Spóźnione lub powtórzone anulowanie niczego nie zmienia. Jedyny `ServerReply`
+rozlicza pierwotną intencję bez budzenia porzuconego zadania w WASM.
+Sam `CancelRead` nie wymaga potwierdzenia. Po przekroczeniu czasu oczekiwania
+albo zakończeniu modułu host anuluje oczekujący odczyt przed usunięciem
+intencji. Zamknięcie panelu w Core przerywa odczyty `latest` tej epoki
+również po utracie łączności. Zapisy zachowują własne zasady rozliczenia.
+
+Core sprawdza przy przyjęciu, przed startem, na wybranym workerze i przed oddaniem
+wyniku: sesję logowania, aktywne konto i członkostwo w organizacji, widoczność
+addonu, uprawnienie `ui`, gotowy panel w tej epoce, generację kodu, zatwierdzenie
+paczki i rozmiar argumentów. Wynik, którego nie wolno już oddać, jest
+zatrzymywany.
+
+`result` to `Result<T, E>` funkcji (`{0: 0, 1: T}` albo `{0: 1, 1: E}`). Moduł
+klienta dostaje go jako `ServerReplyBody` z jednym `ServerOutcome`:
+
+| Wynik | Znaczenie | Ponowienie z tym samym kluczem |
+|---|---|---|
+| 0 `Ok` | funkcja odpowiedziała (także własnym błędem `E`) | - |
+| 1 `Superseded` | wyparte przez nowsze wywołanie lub anulowane | nie |
+| 2 `RateLimited` | odmowa, `retry_after_ms` | nie, nowe wywołanie |
+| 3 `Unavailable` | kod niedopuszczony albo nieznana funkcja | nie |
+| 4 `AddonUnloaded` | addon wyłączony albo podmieniony | nie |
+| 5 `Disconnected` | brak odpowiedzi, wynik nieznany | tak |
+| 6 `QueueOverflowed` | wynik przepadł w kolejce, nieznany | tak |
+| 7 `StaleKey` | klucz za stary albo wynik nieustalony | nie |
+| 8 `Protocol` | niezgodność protokołu | nie |
+| 9 `Rejected` | odmowa z kodem błędu | nie |
+| 10 `QueueExpired` | 10 s w torze, nie uruchomione | tak |
+| 11 `Error` | funkcja się przerwała | nie |
+
+Strona ogłasza `Disconnected` sama, gdy odpowiedź nie przyjdzie w 30 s (`stream`:
+150 s).
+
+**Idempotencja mutacji.** Klucz wystawia host przeglądarki, nigdy moduł: 8 B czasu
+(ms, big endian) i 8 B losowych. Ponowienie (`retry_of`) wymaga tej samej funkcji
+i tych samych bajtów argumentów. Core zapisuje rezerwację w `addon_idempotency`
+przed wykonaniem i wynik po nim:
+- klucz z gotowym wynikiem oddaje zapisany wynik **bez ponownego wykonania**, ale
+  najpierw pyta addon (`tf_auth__`, funkcja `replay`), czy użytkownik nadal może go
+  zobaczyć; kontekst ma wtedy rodzaj `auth_replay`;
+- klucz w trakcie wykonania: `CallInProgress`; klucz o nieustalonym wyniku (błąd,
+  pułapka, restart węzła w trakcie): `StaleIdempotencyKey`;
+- ten sam klucz z innymi argumentami: `TypeMismatch`, z inną sesją logowania:
+  `PermissionDenied`, z inną wersją paczki: `CapabilityNotGranted`;
+- przyjmowane są klucze nie starsze niż 23 h i nie dalej niż 5 min w przyszłości,
+  wiersze żyją 24 h, najwyżej 1024 na użytkownika i addon (pełna tabela odmawia
+  tylko nowym kluczom). Dolna granica czasu nigdy się nie cofa, więc cofnięty
+  zegar nie pozwala wykonać mutacji drugi raz.
+
+Gwarancja dotyczy jednego wykonania na jednym węźle. Nie zastępuje transakcji w
+samym addonie.
+
+### 22.6 Granica zapisu (K11)
+
+- Kod klienta i fragmenty, które renderuje, piszą stan tylko pod `__ui`, `__draft` i
+  `__optimistic`. Stan addonu zmienia wyłącznie Core.
+- `render` dotyczy tylko slotów z `SlotDecl.owner = client`; addon z serwera nie
+  wypełnia takiego slotu. Fragment przechodzi `validate_tree` w przeglądarce
+  (`tentaflow-ui-validate-wasm`) przed zastosowaniem.
+- Fragment klienta i `run_local` mogą wskazać tylko akcję, którą panel już
+  zadeklarował, i tylko akcje lokalne z `local_caps`. Rozstrzyga zawsze Core.
+- Walidacja w przeglądarce chroni panel przed błędem modułu, nie Core przed stroną:
+  argumenty `ServerCall` są tak samo niezaufane jak parametry akcji.

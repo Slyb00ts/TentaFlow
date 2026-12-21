@@ -9911,7 +9911,7 @@ pub fn agent_runs_list(
 #[handler(variant = "AgentRunDetailRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
-pub fn agent_run_detail(
+pub async fn agent_run_detail(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -9920,7 +9920,7 @@ pub fn agent_run_detail(
         _ => return Err(ProtocolError::bad_request("expected AgentRunDetailRequest")),
     };
     let actor_id = user_id_to_uuid(&require_user_id(ctx)?);
-    let run = repository::get_agent_run(&ctx.state.db, &payload.run_id)
+    let mut run = repository::get_agent_run(&ctx.state.db, &payload.run_id)
         .map_err(db_err)?
         .ok_or_else(|| {
             ProtocolError::not_found(format!("agent run not found: {}", payload.run_id))
@@ -9932,6 +9932,24 @@ pub fn agent_run_detail(
             "agent run not found: {}",
             payload.run_id
         )));
+    }
+    if run.result.is_none()
+        && run.status == "completed"
+        && run.user_id.as_deref() == Some(actor_id.as_str())
+    {
+        let org_id = ctx
+            .org_context
+            .as_ref()
+            .map(|org| org.org_id.as_str())
+            .unwrap_or(crate::services::org::DEFAULT_ORG_ID);
+        run.result = crate::project_studio::citations::DocumentAccess::agent_result(
+            &ctx.state.db,
+            &run.id,
+            org_id,
+            &actor_id,
+            None,
+        )
+        .await;
     }
     let run_json = serde_json::to_string(&run)
         .map_err(|e| ProtocolError::internal(format!("agent run encode failed: {}", e)))?;

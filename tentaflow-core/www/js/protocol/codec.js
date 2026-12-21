@@ -7902,6 +7902,22 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  projectStudioNotesListRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesListRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioNotesWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesWatchRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourcesListRequest). payload: { projectId }. */
   projectStudioSourcesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -8218,6 +8234,12 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       String(payload.jobId ?? payload.job_id ?? ''),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioChatAccessWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioChatAccessWatchRequest(payload.projectId, payload.messageIds);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 

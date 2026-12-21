@@ -186,6 +186,9 @@ pub struct CollectionCursor {
     pub collection_id: String,
     #[n(1)]
     pub seq: u64,
+    /// Opaque identity of the store that issued this cursor, when scoped.
+    #[n(2)]
+    pub origin: Option<u64>,
 }
 
 /// `CollectionDelta` (0x0124). Addon→Core→Frontend.
@@ -228,6 +231,9 @@ pub struct CollectionDelta {
     pub reset: bool,
     #[n(9)]
     pub final_chunk: bool,
+    /// Set by Core. Sequence numbers are comparable only within one store.
+    #[n(10)]
+    pub origin: Option<u64>,
 }
 
 /// What a receiver at a known cursor does with one delta
@@ -294,7 +300,7 @@ pub fn item_id(item: &Value) -> Result<&str, CollectionDeltaError> {
     }
 }
 
-fn is_valid_item_id(id: &str) -> bool {
+pub fn is_valid_item_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= ITEM_ID_MAX_LEN
 }
 
@@ -335,6 +341,8 @@ impl CollectionDelta {
     /// The continuity rule (§6.9) for a receiver at `cursor`. The single
     /// source of truth for Core, the SDKs and the browser.
     ///
+    /// Only a reset can change the origin. Its sequence may restart below
+    /// the previous store's counter even if the panel is still open.
     /// Outside a reset: `seq <= cursor` is already held, `base_seq <= cursor
     /// < seq` applies and `base_seq > cursor` is a gap. Overlapping windows
     /// are safe because items are whole and removes idempotent, so two
@@ -352,6 +360,13 @@ impl CollectionDelta {
     /// ([`DeltaCursor::reported`]), where the addon may legitimately restart
     /// from a lower `seq`. A newer reset starts over and applies.
     pub fn continuity(&self, cursor: DeltaCursor) -> DeltaContinuity {
+        if self.origin != cursor.origin {
+            return if self.reset {
+                DeltaContinuity::Apply
+            } else {
+                DeltaContinuity::Gap
+            };
+        }
         if self.reset && cursor.reported {
             return DeltaContinuity::Apply;
         }
@@ -383,6 +398,7 @@ impl CollectionDelta {
         let resetting_before = before.is_some_and(|c| c.resetting);
         DeltaCursor {
             seq: self.seq,
+            origin: self.origin,
             resetting: !self.final_chunk && (self.reset || resetting_before),
             reported: false,
         }
@@ -395,6 +411,8 @@ impl CollectionDelta {
 pub struct DeltaCursor {
     /// `seq` of the last applied delta, or the cursor reported in `PanelOpen`.
     pub seq: u64,
+    /// The store that supplied the last applied or reported sequence.
+    pub origin: Option<u64>,
     /// A reset chunk without `final_chunk` was applied and its last chunk has
     /// not arrived yet.
     pub resetting: bool,
@@ -408,6 +426,7 @@ impl DeltaCursor {
     pub fn at(seq: u64) -> Self {
         Self {
             seq,
+            origin: None,
             resetting: false,
             reported: false,
         }
@@ -417,6 +436,7 @@ impl DeltaCursor {
     pub fn reported(seq: u64) -> Self {
         Self {
             seq,
+            origin: None,
             resetting: false,
             reported: true,
         }
@@ -436,6 +456,7 @@ mod tests {
 
     fn delta() -> CollectionDelta {
         CollectionDelta {
+            origin: None,
             addon_id: "sdk-showcase".into(),
             panel_id: "collections".into(),
             panel_epoch: 3,
@@ -605,6 +626,7 @@ mod tests {
             mid,
             DeltaCursor {
                 seq: 349,
+                origin: None,
                 resetting: true,
                 reported: false
             }

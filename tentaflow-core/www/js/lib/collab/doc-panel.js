@@ -2,7 +2,7 @@
 // File: lib/collab/doc-panel.js
 // Purpose: The documents one addon panel opens itself (`RichEditor.doc_id`,
 //          SPEC §2.4-§2.6). One controller per panel session decides, for
-//          every document the panel wants - the one its editor shows and
+//          every document the panel wants - the ones its editors show and
 //          those with unsaved changes - how it gets a handle: `Open` over
 //          the collab channel for a document of the panel's collection
 //          (`writable` not null), or the addon's `reissue` action for one
@@ -13,7 +13,7 @@
 //          for that action's outcome instead. Requests go only while the
 //          panel has a shell of the current epoch; after a reconnect or a
 //          new shell every wanted document without a handle is recovered:
-//          the shown one first, then unsaved ones oldest first, at most 8
+//          the visible ones first, then unsaved ones oldest first, at most 8
 //          `Open`s and one `reissue` batch of at most 16 ids in flight. A
 //          handle that answers a request nobody wants any more is left at
 //          once. The editor and the history read the same store entry.
@@ -45,6 +45,8 @@ export const OPEN_RATE_RETRY_MS = [250, 500, 1000, 2000];
 export const REISSUE_RATE_RETRIES_MAX = 4;
 // The one automatic retry after an error or an answer without the entry.
 export const AUTO_RETRY_MS = 1000;
+// A room can lose its authority while the dashboard socket and panel stay live.
+const ROOM_RETRY_MS = [500, 1000, 2000, 4000, 8000, 15_000, 30_000];
 // A handle claimed without its `Hello` for this long is left (§2.4).
 export const HELLO_TIMEOUT_MS = 20_000;
 // `HandleLimit`: how long a hidden entry still saving may take to free one.
@@ -104,11 +106,11 @@ export class PanelDocs {
     // The panel has a shell of the current epoch: requests may go.
     this.ready = false;
     this.closed = false;
-    this.editor = null;
+    this.editors = new Set();
     // d -> per-document request state (see `state`).
     this.docs = new Map();
-    // The shown document and the one the creating path names.
-    this.shown = null;
+    // At most one live view per document. Focus never owns the handle.
+    this.shown = new Map();
     this.creating = null;
     this.reissueBatch = null;
     // Nonces of this panel's reissue attempts on the current connection.
@@ -149,7 +151,12 @@ export class PanelDocs {
     }).catch((e) => console.error('[doc-panel] document store unavailable:', e?.message ?? e));
   }
 
-  /// Registers the panel's editor (one per panel). `config`:
+  // The handle map, create action and recovery lane belong to the panel.
+  get editor() {
+    return this.editors.values().next().value ?? null;
+  }
+
+  /// Registers one view of the panel's documents. `config`:
   ///   docId() -> string | null        the shown document
   ///   writableOf(d) -> { value: true | false | null, token }
   ///   handles() -> object | null      the addon's `HandleEntry` map
@@ -158,26 +165,44 @@ export class PanelDocs {
   ///   setAccess(value)                writes `access_path`
   ///   reissueActionId, createActionId
   ///   onView(view)                    `{ phase, entry, doc }` for the editor
-  /// Returns `{ update(), dispose() }`.
+  /// Returns `{ update(), resumePending(), retry(), dispose() }`.
   bindEditor(config) {
-    if (this.editor) this.unbindEditor();
-    this.editor = config;
+    const first = this.editor;
+    if (first && (first.channel !== config.channel || first.reissueActionId !== config.reissueActionId
+      || first.createActionId !== config.createActionId)) {
+      throw new TypeError('RichEditor views of one panel must share the document channel');
+    }
+    this.editors.add(config);
     this.evaluate();
     return {
-      update: () => this.evaluate(),
-      retry: () => this.retry(),
+      update: () => { if (this.editors.has(config)) this.evaluate(); },
+      resumePending: () => {
+        // Only the first editor supplies permissions for hidden documents.
+        // Look at pending entries, not every row in a large collection reset.
+        if (this.editor !== config || !this.store || !this.ready || !this.host.connected()) return;
+        for (const entry of this.store.entries.values()) {
+          const d = entry.docId;
+          if (!entry.docMode || entry.panel !== this || this.shown.has(d) || !entry.holdsPending()) continue;
+          const ds = this.docs.get(d);
+          if (ds?.reissuePhase && this.needsRequest(d, ds)) {
+            this.evaluate();
+            return;
+          }
+        }
+      },
+      retry: () => {
+        const d = config.docId();
+        if (this.shown.get(d) === config) this.retry(d);
+      },
       dispose: () => {
-        if (this.editor === config) this.unbindEditor();
+        if (!this.editors.delete(config)) return;
+        if (this.editors.size) this.evaluate();
+        else {
+          this.endCreating(false);
+          this.syncShown();
+        }
       },
     };
-  }
-
-  unbindEditor() {
-    const config = this.editor;
-    this.editor = null;
-    this.endCreating(false);
-    this.setShown(null);
-    if (config) config.setAccess(null);
   }
 
   // ---- lifecycle ----
@@ -230,13 +255,13 @@ export class PanelDocs {
       if (ds.helloTimer !== null) clearTimeout(ds.helloTimer);
       ds.helloTimer = null;
     }
-    this.editor = null;
-    this.shown = null;
+    this.editors.clear();
+    this.shown.clear();
     if (this.store) this.store.panelClosed(this);
   }
 
   /// The user asked to try the shown document again.
-  retry(d = this.shown) {
+  retry(d) {
     if (!d) return;
     const ds = this.state(d);
     this.clearTimer(ds);
@@ -245,6 +270,7 @@ export class PanelDocs {
     ds.openRate = 0;
     ds.reissueRate = 0;
     ds.autoRetried = false;
+    ds.roomRetry = null;
     ds.closedBeforeHello = 0;
     ds.handleLimitRetried = false;
     const entry = this.store?.resolve(this.addonId, d);
@@ -277,6 +303,7 @@ export class PanelDocs {
         openRate: 0,
         reissueRate: 0,
         autoRetried: false,
+        roomRetry: null,
         closedBeforeHello: 0,
         handleLimitRetried: false,
         helloTimer: null,
@@ -315,17 +342,17 @@ export class PanelDocs {
     return this.store ? this.store.resolve(this.addonId, d) : null;
   }
 
-  /// `wanted` (§2.4): the shown document and every document of this panel
+  /// `wanted` (§2.4): visible documents and every document of this panel
   /// whose unsaved changes need a handle.
   wanted(d) {
-    if (d === this.shown) return true;
+    if (this.shown.has(d)) return true;
     const entry = this.entry(d);
     return !!entry && entry.panel === this && entry.holdsPending();
   }
 
   writable(d) {
-    if (!this.editor) return { value: null, token: null };
-    return this.editor.writableOf(d) ?? { value: null, token: null };
+    const editor = this.shown.get(d) ?? this.editor;
+    return editor?.writableOf(d) ?? { value: null, token: null };
   }
 
   // ---- evaluation ----
@@ -365,33 +392,37 @@ export class PanelDocs {
   }
 
   pass() {
-    const editor = this.editor;
-    const next = editor ? editor.docId() : null;
-    this.setShown(typeof next === 'string' && next ? next : null);
+    this.syncShown();
     this.trackCreating();
     this.readMap();
-    this.upgrade();
+    for (const d of this.shown.keys()) this.upgrade(d);
     if (this.ready && this.host.connected()) this.pump();
     this.publishView();
   }
 
-  setShown(d) {
-    if (d === this.shown) return;
-    const prev = this.shown;
-    this.shown = d;
-    if (prev !== null && this.store) {
-      const entry = this.entry(prev);
+  syncShown() {
+    // Read every binding before hiding anything. Moving a document from
+    // one pane to the other in the same patch must keep its entry alive.
+    const previous = this.shown;
+    const next = new Map();
+    for (const editor of this.editors) {
+      const d = editor.docId();
+      if (typeof d === 'string' && d && !next.has(d)) next.set(d, editor);
+    }
+    this.shown = next;
+    for (const [d, editor] of previous) {
+      if (next.get(d) !== editor) editor.setAccess(null);
+      if (next.has(d) || !this.store) continue;
+      const entry = this.entry(d);
       if (entry && entry.panel === this) this.store.hide(entry);
     }
-    if (this.editor) this.editor.setAccess(null);
-    if (d !== null && this.store) {
+    for (const [d, editor] of next) {
+      if (previous.get(d) === editor) continue;
       const entry = this.entry(d);
       // An entry of this document still saving shows again instead of a
       // new request (§2.5), with the access its live handle has.
-      if (entry) {
-        this.store.show(entry, this);
-        if (this.editor && entry.handle !== null) this.editor.setAccess(entry.access);
-      }
+      if (entry && !previous.has(d)) this.store.show(entry, this);
+      editor.setAccess(entry && entry.handle !== null ? entry.access : null);
     }
   }
 
@@ -539,9 +570,14 @@ export class PanelDocs {
     }
     if (ds.inflight?.kind === 'reissue') ds.inflight = null;
     if (created) this.endCreating(true);
-    if (he.kind === 'gone' || he.kind === 'retry') {
-      ds.reissuePhase = he.kind;
-      if (he.kind === 'gone' && entry && entry.holdsPending()) entry.setAside('gone');
+    if (he.kind === 'retry') {
+      this.reissueFailed(d, ds);
+      return;
+    }
+    if (he.kind === 'gone') {
+      ds.reissuePhase = 'gone';
+      ds.roomRetry = null;
+      if (entry?.holdsPending()) entry.setAside('gone');
       return;
     }
     ds.reissuePhase = null;
@@ -550,7 +586,7 @@ export class PanelDocs {
       if (!own.includes(he.handle)) this.store.client.leave(he.handle);
       return;
     }
-    this.claim(d, he.handle, null, epoch, 'map');
+    this.claim(d, he.handle, epoch, 'map');
   }
 
   /// The addon removed the document's entry (a closed tab, an expired
@@ -574,12 +610,13 @@ export class PanelDocs {
 
   /// `epoch`: the panel epoch of the request that brought the handle;
   /// `source`: 'open' or 'map'.
-  claim(d, handle, access, epoch, source) {
+  claim(d, handle, epoch, source) {
     const ds = this.state(d);
     ds.handleSource = source;
+    ds.roomRetry = null;
     const entry = this.store.entryFor(this.addonId, d);
     entry.panel = this;
-    if (d === this.shown && !entry.shown) this.store.show(entry, this);
+    if (this.shown.has(d) && !entry.shown) this.store.show(entry, this);
     ds.handleEpoch = epoch;
     if (ds.helloTimer !== null) clearTimeout(ds.helloTimer);
     ds.helloTimer = null;
@@ -598,7 +635,6 @@ export class PanelDocs {
         this.evaluate();
       }, HELLO_TIMEOUT_MS);
     }
-    if (access !== null && this.editor && d === this.shown) this.editor.setAccess(access);
     return entry;
   }
 
@@ -617,7 +653,8 @@ export class PanelDocs {
     ds.closedBeforeHello = 0;
   }
 
-  /// `Hello` of the entry's handle (doc-store calls it).
+  /// Only Hello binds the grant to a live handle. Opened may be followed
+  /// by a timeout or Closed, or the greeting may already be buffered.
   helloReceived(entry) {
     const ds = this.state(entry.docId);
     if (ds.helloTimer !== null) clearTimeout(ds.helloTimer);
@@ -625,7 +662,7 @@ export class PanelDocs {
     ds.closedBeforeHello = 0;
     ds.local = null;
     ds.reissuePhase = null;
-    if (this.editor && entry.docId === this.shown) this.editor.setAccess(entry.access);
+    this.shown.get(entry.docId)?.setAccess(entry.access);
     this.evaluate();
   }
 
@@ -636,7 +673,7 @@ export class PanelDocs {
     const reasonBefore = entry.closedReason;
     if (ds.helloTimer !== null) clearTimeout(ds.helloTimer);
     ds.helloTimer = null;
-    if (this.editor && entry.docId === this.shown) this.editor.setAccess(null);
+    this.shown.get(entry.docId)?.setAccess(null);
     if (!greeted) {
       // Closed before its Hello: one automatic attempt more (§2.4).
       ds.closedBeforeHello += 1;
@@ -646,6 +683,10 @@ export class PanelDocs {
         ds.attempt = null;
         entry.closedReason = null;
       }
+    } else if (reason === 'unavailable' || reason === 'remote_storage') {
+      ds.attempt = null;
+      ds.roomRetry = 0;
+      this.retryRoom(ds);
     } else if (reason === 'expired') {
       // A handle of an earlier epoch expiring after the new shell came is
       // recovered now; one of this epoch waits for the next shell.
@@ -663,15 +704,23 @@ export class PanelDocs {
     this.evaluate();
   }
 
+  // Retain the unsaved update and its original client id until a fresh
+  // handle confirms that it may be replayed (or refuses the document).
+  retryRoom(ds) {
+    if (ds.roomRetry === null || ds.roomRetry >= ROOM_RETRY_MS.length) return false;
+    const delay = ROOM_RETRY_MS[ds.roomRetry++];
+    this.later(ds, delay, () => {});
+    return true;
+  }
+
   // ---- requests ----
 
   /// Sends what the wanted documents without a handle need, in recovery
-  /// order: the shown one first, then unsaved ones by their oldest change.
+  /// order: visible ones first, then unsaved ones by their oldest change.
   pump() {
-    const order = [];
-    if (this.shown !== null) order.push(this.shown);
+    const order = [...this.shown.keys()];
     const pending = this.store.entries ? [...this.store.entries.values()]
-      .filter((e) => e.docMode && e.panel === this && e.docId !== this.shown && e.holdsPending())
+      .filter((e) => e.docMode && e.panel === this && !this.shown.has(e.docId) && e.holdsPending())
       .sort((a, b) => (a.pendingSince ?? 0) - (b.pendingSince ?? 0)) : [];
     for (const e of pending) order.push(e.docId);
     let opens = this.store.client.pendingOpens();
@@ -699,7 +748,8 @@ export class PanelDocs {
     if (ds.inflight || ds.timer !== null || ds.waitShell || ds.local) return false;
     if (this.creating && this.creating.d === d) return false;
     const entry = this.entry(d);
-    if (entry && (entry.transport !== 'none' || entry.closedReason)) return false;
+    const retrying = ds.roomRetry !== null && ['unavailable', 'remote_storage'].includes(entry?.closedReason);
+    if (entry && (entry.transport !== 'none' || (entry.closedReason && !retrying))) return false;
     // The collection outranks an earlier `gone` / `retry` (§2.4): access back.
     if (ds.reissuePhase && this.writable(d).value === null) return false;
     return true;
@@ -755,7 +805,8 @@ export class PanelDocs {
       else this.refused(d, ds, answer.reason);
     } else if (answer.kind === 'timeout') {
       // As after the retries ran out; a late `Opened` is left by the client.
-      ds.local = 'retry';
+      if (ds.roomRetry !== null) this.refused(d, ds, 'unavailable');
+      else ds.local = 'retry';
     } else {
       // The connection went: recovered after the next shell.
       ds.waitShell = true;
@@ -777,7 +828,7 @@ export class PanelDocs {
         return false;
       }
       if (entry.handle === null) {
-        this.claim(d, answer.handle, null, request.epoch, 'open');
+        this.claim(d, answer.handle, request.epoch, 'open');
         return true;
       }
       // The Read handle keeps showing the note until the Write handle's
@@ -795,7 +846,7 @@ export class PanelDocs {
       }
       return true;
     }
-    const entry = this.claim(d, answer.handle, answer.access, request.epoch, 'open');
+    const entry = this.claim(d, answer.handle, request.epoch, 'open');
     entry.upgradeBlocked = want === 'write' && answer.access === 'read' ? { handle: answer.handle, token } : null;
     return true;
   }
@@ -818,9 +869,14 @@ export class PanelDocs {
         ds.local = 'busy';
         break;
       default: {
+        if (reason === 'unavailable' && this.retryRoom(ds)) break;
+        const routeLost = ds.roomRetry !== null;
+        ds.roomRetry = null;
         ds.local = 'unavailable';
         const entry = this.entry(d);
-        if (entry && entry.holdsPending()) entry.setAside('unavailable');
+        if (entry && (routeLost || entry.holdsPending())) {
+          entry.setAside(entry.closedReason === 'remote_storage' ? 'remote_storage' : 'unavailable');
+        }
         break;
       }
     }
@@ -889,6 +945,18 @@ export class PanelDocs {
     }
   }
 
+  reissueFailed(d, ds) {
+    if (ds.roomRetry === null) {
+      ds.reissuePhase = 'retry';
+      return;
+    }
+    // A draft has no collection item to trigger another Open. Keep its
+    // pending edits on the same recovery schedule as a listed document.
+    ds.attempt = null;
+    ds.reissuePhase = null;
+    this.refused(d, ds, 'unavailable');
+  }
+
   reissueOutcome(batch, outcome) {
     if (this.reissueBatch !== batch) return;
     this.reissueBatch = null;
@@ -899,11 +967,11 @@ export class PanelDocs {
       if (!ds.inflight || ds.inflight.kind !== 'reissue' || ds.inflight.nonce !== batch.nonce) continue;
       ds.inflight = null;
       if (status === 'ok' || status === 'error') {
-        if (!ds.autoRetried) {
+        if (ds.roomRetry === null && !ds.autoRetried) {
           ds.autoRetried = true;
           this.later(ds, AUTO_RETRY_MS, () => { ds.attempt = null; });
         } else {
-          ds.reissuePhase = 'retry';
+          this.reissueFailed(d, ds);
         }
       } else if (status === 'rate_limited') {
         if (ds.reissueRate < REISSUE_RATE_RETRIES_MAX) {
@@ -911,14 +979,14 @@ export class PanelDocs {
           const wait = Number(outcome.retryAfterMs);
           this.later(ds, Number.isFinite(wait) && wait > 0 ? wait : AUTO_RETRY_MS, () => { ds.attempt = null; });
         } else {
-          ds.reissuePhase = 'retry';
+          this.reissueFailed(d, ds);
         }
       } else if (status === 'rejected'
         && (outcome.errorCode === ERROR_STALE_PANEL_EPOCH || outcome.errorCode === ERROR_UNKNOWN_PANEL)) {
         ds.attempt = null;
         ds.waitShell = true;
       } else {
-        ds.reissuePhase = 'retry';
+        this.reissueFailed(d, ds);
       }
     }
     this.evaluate();
@@ -926,9 +994,8 @@ export class PanelDocs {
 
   /// §2.6 rule 7: a live Read handle whose collection item changed to
   /// writable asks once for Write; the Read handle shows the note meanwhile.
-  upgrade() {
-    const d = this.shown;
-    if (d === null || !this.ready || !this.host.connected()) return;
+  upgrade(d) {
+    if (!this.ready || !this.host.connected()) return;
     const entry = this.entry(d);
     const ds = this.state(d);
     if (!entry || entry.transport !== 'live' || entry.access !== 'read' || ds.inflight) return;
@@ -949,15 +1016,17 @@ export class PanelDocs {
   shelvedHidden() {
     if (!this.store || this.closed) return [];
     return [...this.store.entries.values()]
-      .filter((e) => e.docMode && e.panel === this && e.docId !== this.shown && e.hasShelved())
+      .filter((e) => e.docMode && e.panel === this && !this.shown.has(e.docId) && e.hasShelved())
       .sort((a, b) => (a.pendingSince ?? 0) - (b.pendingSince ?? 0));
   }
 
   publishView() {
-    const editor = this.editor;
-    if (!editor) return;
-    const d = this.shown;
-    if (d === null) {
+    for (const editor of this.editors) this.publishEditor(editor);
+  }
+
+  publishEditor(editor) {
+    const d = editor.docId();
+    if (this.shown.get(d) !== editor) {
       editor.onView({ phase: 'empty', entry: null, doc: null, shelf: this.shelf });
       return;
     }
@@ -974,6 +1043,9 @@ export class PanelDocs {
     else if (ds.reissuePhase === 'gone') phase = 'unavailable';
     else if (ds.reissuePhase === 'retry') phase = 'retry';
     else phase = entry ? 'updating' : 'loading';
-    editor.onView({ phase, entry, doc: d, shelf: this.shelf });
+    // Keep the loading view mounted between Opened and Hello. A reconnect
+    // with an existing document keeps showing its local changes.
+    const waiting = phase === 'loading' && entry && !entry.ready && !entry.holdsPending();
+    editor.onView({ phase, entry: waiting ? null : entry, doc: d, shelf: this.shelf });
   }
 }

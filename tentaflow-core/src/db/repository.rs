@@ -157,6 +157,16 @@ mod core_sync_repository_tests {
         still.extend(moved("assign"));
         revoke_node_user_assignment(&db, "n1", &user, "primary").expect("revoke");
         still.extend(moved("revoke"));
+        let group = create_group(&db, "Editors", "").expect("group");
+        add_user_to_group(&db, &group, &user).expect("membership");
+        still.extend(moved("join group"));
+        upsert_permission(&db, "notes", "group", &group, "collab", "deny", None)
+            .expect("group permission");
+        still.extend(moved("group permission"));
+        remove_user_from_group(&db, &group, &user).expect("leave");
+        still.extend(moved("leave group"));
+        upsert_permission_default(&db, "notes", "collab", "deny", None).expect("default");
+        still.extend(moved("permission default"));
         set_user_role(&db, &user, "admin").expect("role");
         still.extend(moved("admin flag"));
         set_user_role(&db, &user, "user").expect("role");
@@ -1033,7 +1043,10 @@ pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Re
     Ok(true)
 }
 
-fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
+pub(crate) fn read_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     let value = conn
         .query_row(
@@ -1041,16 +1054,52 @@ fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
             rusqlite::params![key],
             |row| row.get::<_, String>(0),
         )
-        .optional()?
-        .unwrap_or_else(|| "0".to_string());
+        .optional()?;
+    parse_sync_permission_epoch(value)
+}
+
+fn parse_sync_permission_epoch(value: Option<String>) -> Result<u64> {
     value
+        .as_deref()
+        .unwrap_or("0")
         .parse::<u64>()
         .map_err(|e| anyhow::anyhow!("Nieprawidłowa epoka permissions sync: {}", e))
 }
 
 pub fn get_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
-    let conn = acquire(pool)?;
+    let conn = acquire_read(pool)?;
     read_sync_permission_epoch_with_conn(&conn, org_id)
+}
+
+/// A single SQLite snapshot binds the absence of relevant rules to the
+/// commit epoch. SQL checks tables, while rooms also resolve both logical
+/// document IDs and physical row IDs.
+pub(crate) fn sql_policy_snapshot(
+    pool: &DbPool,
+    org_id: &str,
+    addon_id: &str,
+    include_documents: bool,
+) -> Result<(u64, bool)> {
+    let conn = acquire_read(pool)?;
+    let (value, configured) = conn
+        .prepare_cached(
+            "SELECT (SELECT value FROM settings WHERE key = ?1),
+                    EXISTS(SELECT 1 FROM sync_policies WHERE org_id = ?2 AND addon_id = ?3
+                           AND is_enabled = 1 AND (?4 OR resource_id = ''))",
+        )?
+        .query_row(
+            rusqlite::params![
+                sync_permission_epoch_key(org_id),
+                org_id,
+                addon_id,
+                include_documents
+            ],
+            |row| Ok((row.get(0)?, row.get::<_, bool>(1)?)),
+        )?;
+    // Only core resources can inherit policies from the default org.
+    let inherited = addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+        && org_id != crate::services::org::DEFAULT_ORG_ID;
+    Ok((parse_sync_permission_epoch(value)?, configured || inherited))
 }
 
 /// Odczytuje setting z automatycznym deszyfrowaniem (jesli klucz jest wrazliwy)
@@ -9344,7 +9393,7 @@ const AGENT_COLS: &str = "id, name, display_name, description, system_prompt, mo
 pub const AGENT_ON_CHILD_COMPLETE_VALUES: &[&str] = &["notify", "continue"];
 
 const AGENT_RUN_COLS: &str = "id, agent_id, parent_run_id, flow_execution_id, user_id, org_id, \
-     status, prompt, result, exit_reason, iterations, total_tokens, prompt_tokens, \
+     status, prompt, CASE WHEN document_access IS NULL THEN result END, exit_reason, iterations, total_tokens, prompt_tokens, \
      completion_tokens, model, run_log, last_heartbeat_at, started_at, finished_at, created_at, \
      origin, actor_kind, actor_id, actor_user_id, correlation_id";
 
@@ -9723,6 +9772,26 @@ pub fn get_agent_run(pool: &DbPool, id: &str) -> Result<Option<DbAgentRun>> {
     Ok(result)
 }
 
+/// Protected replies never appear in ordinary run projections, including
+/// administrator views. The caller must validate the references before use.
+pub(crate) fn protected_agent_result(
+    pool: &DbPool,
+    run_id: &str,
+    org: &str,
+    user: &str,
+) -> Result<Option<(String, String)>> {
+    let conn = acquire_read(pool)?;
+    Ok(conn
+        .query_row(
+            "SELECT result, document_access FROM agent_runs \
+         WHERE id = ?1 AND user_id = ?2 AND COALESCE(org_id, ?4) = ?3 AND status = 'completed' \
+         AND document_access IS NOT NULL AND result IS NOT NULL",
+            rusqlite::params![run_id, user, org, crate::services::org::DEFAULT_ORG_ID],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// Applies a lifecycle/counter update to a run. `started_at`/`finished_at` are
 /// stamped from the flags so the caller never races the wall clock per field;
 /// `last_heartbeat_at` always advances (the watchdog reads it). Returns the
@@ -9745,6 +9814,7 @@ pub fn update_agent_run_status(
         "UPDATE agent_runs SET \
          status = CASE WHEN ?12 AND status = 'cancelled' THEN status ELSE ?2 END, \
          result = CASE WHEN ?12 AND status = 'cancelled' THEN result ELSE COALESCE(?3, result) END, \
+         document_access = CASE WHEN ?12 AND status = 'cancelled' THEN document_access ELSE COALESCE(?13, document_access) END, \
          exit_reason = CASE WHEN ?12 AND status = 'cancelled' THEN exit_reason ELSE COALESCE(?4, exit_reason) END, \
          iterations = COALESCE(?5, iterations), \
          total_tokens = COALESCE(?6, total_tokens), \
@@ -9768,6 +9838,7 @@ pub fn update_agent_run_status(
             update.set_started as i64,
             update.set_finished as i64,
             update.keep_cancelled as i64,
+            update.document_access,
         ],
         |row| row.get::<_, String>(0),
         )
@@ -9882,8 +9953,9 @@ pub fn list_agent_runs_by_parent(pool: &DbPool, parent_run_id: &str) -> Result<V
 
 // --- Agent mailbox (runtime, not synced - Harness §3.6 level 2) ---
 
-const AGENT_MAILBOX_COLS: &str =
-    "id, run_id, target_session_id, target_agent_id, payload, created_at, delivered_at";
+const AGENT_MAILBOX_COLS: &str = "id, run_id, target_session_id, target_agent_id, payload, \
+    created_at, delivered_at, EXISTS(SELECT 1 FROM agent_runs r \
+    WHERE r.id = agent_mailbox.run_id AND r.document_access IS NOT NULL)";
 
 fn row_to_agent_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAgentMailbox> {
     Ok(DbAgentMailbox {
@@ -9894,6 +9966,7 @@ fn row_to_agent_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAgentMail
         payload: row.get(4)?,
         created_at: row.get(5)?,
         delivered_at: row.get(6)?,
+        document_protected: row.get(7)?,
     })
 }
 
@@ -9986,7 +10059,7 @@ pub fn mark_mailbox_delivered_for_run(pool: &DbPool, run_id: &str) -> Result<usi
 pub fn redact_agent_run(pool: &DbPool, id: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let rows = conn.execute(
-        "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL WHERE id = ?1",
+        "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL, document_access = NULL WHERE id = ?1",
         rusqlite::params![id],
     )?;
     Ok(rows > 0)
@@ -10030,7 +10103,7 @@ pub fn purge_agent_runtime_before(
     )?;
     let runs = tx.execute(
         &format!(
-            "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL \
+            "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL, document_access = NULL \
              WHERE finished_at IS NOT NULL AND finished_at < ?3 \
                AND status IN ({terminal}) \
                AND {org_match} \
@@ -12990,6 +13063,7 @@ fn add_user_to_group_tx(
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(tx)?;
         record_core_capture_tx(
             tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
@@ -13011,6 +13085,7 @@ pub fn remove_user_from_group(pool: &DbPool, group_id: &str, user_id: &str) -> R
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
@@ -13482,6 +13557,7 @@ pub fn update_group(pool: &DbPool, id: &str, name: &str, description: &str) -> R
         rusqlite::params![name, description, id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserGroup,
@@ -13539,6 +13615,7 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
         rusqlite::params![id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         // Same reason as `delete_user_account`: an account grant naming a group
         // that no longer exists would stay in the table as an access rule
         // pointing at nothing.
@@ -13561,26 +13638,6 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
 // =============================================================================
 // Addon Permissions (tabela addon_permissions - migracja 14)
 // =============================================================================
-
-/// Ustawia (INSERT OR REPLACE) uprawnienie addonu (boolean: przyznane/nieprzyznane).
-pub fn set_addon_permission(
-    pool: &DbPool,
-    addon_id: &str,
-    subject_type: &str,
-    subject_id: i64,
-    permission_id: &str,
-    granted: bool,
-) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO addon_permissions (addon_id, subject_type, subject_id, permission_id, granted) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(addon_id, subject_type, subject_id, permission_id) \
-         DO UPDATE SET granted = excluded.granted",
-        rusqlite::params![addon_id, subject_type, subject_id, permission_id, granted as i32],
-    )?;
-    Ok(())
-}
 
 /// Pobiera wszystkie uprawnienia danego addonu.
 pub fn get_addon_permissions(pool: &DbPool, addon_id: &str) -> Result<Vec<AddonPermission>> {
@@ -15462,6 +15519,25 @@ pub fn revoke_node_user_assignment(
     Ok(())
 }
 
+/// A peer can act for a member only during its active assignment.
+pub(crate) fn node_assigned_to_member(
+    pool: &DbPool,
+    node_id: &str,
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM node_user_assignments a \
+         JOIN user_accounts u ON u.id = a.user_id \
+         JOIN org_memberships m ON m.user_id = u.id \
+         WHERE a.node_id = ?1 AND m.org_id = ?2 AND u.id = ?3 AND u.is_active = 1 \
+           AND julianday(a.valid_from) <= julianday('now') AND a.valid_until IS NULL)",
+        rusqlite::params![node_id, org_id, user_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Lista aktywnych przypisan danego node/device.
 pub fn list_active_node_user_assignments(
     pool: &DbPool,
@@ -15678,6 +15754,25 @@ pub fn upsert_sync_resource_acl(
     bump_sync_permission_epoch_with_conn(&tx, org_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// A table-wide authority check covers every row only when no logical
+/// or physical resource has an override. The caller must fence the scan
+/// with the same permission epoch that covered this lookup.
+pub(crate) fn has_sync_row_rules(
+    pool: &DbPool,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM sync_resource_acl
+          WHERE org_id=?1 AND addon_id=?2 AND resource_type=?3 AND resource_id<>'')
+        OR EXISTS(SELECT 1 FROM sync_policies
+          WHERE org_id=?1 AND addon_id=?2 AND resource_type IN (?3,'') AND resource_id<>'' AND is_enabled=1)",
+    )?;
+    Ok(stmt.query_row([org_id, addon_id, resource_type], |row| row.get(0))?)
 }
 
 /// Pobiera metadata dostepu zasobu.
@@ -18018,6 +18113,7 @@ pub fn set_addon_visibility(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -18028,11 +18124,16 @@ pub fn set_addon_visibility(
 /// a newer HLC and overwrite an admin's earlier "hidden" edit fleet-wide (LWW).
 pub fn seed_addon_visibility(pool: &DbPool, addon_id: &str, group_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
         "INSERT INTO addon_visibility (addon_id, group_id, visible) VALUES (?1, ?2, 1) \
          ON CONFLICT(addon_id, group_id) DO NOTHING",
         rusqlite::params![addon_id, group_id],
     )?;
+    if changed > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -18098,6 +18199,7 @@ pub fn set_addon_admin_only(pool: &DbPool, addon_id: &str, admin_only: bool) -> 
         )
         .optional()?;
     if let Some(row) = row {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::AddonInstance,
@@ -18625,6 +18727,7 @@ pub fn upsert_permission(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -18677,6 +18780,7 @@ pub fn upsert_permission_default(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -18688,12 +18792,17 @@ pub fn upsert_permission_default(
 /// permission never blocks seeding the others.
 pub fn seed_permission_default(pool: &DbPool, addon_id: &str, permission_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
         "INSERT INTO addon_permission_defaults (addon_id, permission_id, grant_mode) \
          VALUES (?1, ?2, 'allow') \
          ON CONFLICT(addon_id, permission_id) DO NOTHING",
         rusqlite::params![addon_id, permission_id],
     )?;
+    if changed > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -18891,15 +19000,13 @@ pub fn resolve_permission(
         .optional()?
         .unwrap_or(0);
     if admin_only != 0 {
-        let is_admin: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM group_members ugm \
+        let is_admin: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM group_members ugm \
                  JOIN user_groups g ON g.id = ugm.group_id \
                  WHERE ugm.user_id = ?1 AND g.name = 'admins'",
-                rusqlite::params![user_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+            rusqlite::params![user_id],
+            |row| row.get(0),
+        )?;
         return Ok((is_admin > 0, "admin_only".to_string()));
     }
     // 2. user explicit (allow/deny)
@@ -18929,8 +19036,7 @@ pub fn resolve_permission(
         .query_map(rusqlite::params![addon_id, user_id, permission_id], |row| {
             row.get(0)
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     if grants.iter().any(|g| g == "deny") {
         return Ok((false, "group".to_string()));
     }
@@ -19732,6 +19838,7 @@ pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(true)
 }
@@ -24389,6 +24496,7 @@ fn row_to_conversation_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbCo
         node_id: row.get(11)?,
         created_at: row.get(12)?,
         citations_json: row.get(13)?,
+        document_access: row.get(14)?,
     })
 }
 
@@ -24417,8 +24525,8 @@ pub fn insert_conversation_messages(
         let affected = tx.execute(
             "INSERT OR IGNORE INTO conversation_messages
                 (session_id, seq, role, content, reasoning_content, tool_calls,
-                 tool_call_id, name, payload_ref, payload_kind, node_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 tool_call_id, name, payload_ref, payload_kind, node_id, document_access)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![
                 session_id,
                 next_seq,
@@ -24431,6 +24539,7 @@ pub fn insert_conversation_messages(
                 m.payload_ref,
                 m.payload_kind,
                 m.node_id,
+                m.document_access,
             ],
         )?;
         inserted += affected;
@@ -24453,7 +24562,7 @@ pub fn recent_conversation_messages(
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
-                citations_json
+                citations_json, document_access
          FROM (
             SELECT * FROM conversation_messages
             WHERE session_id = ?1
@@ -24484,7 +24593,7 @@ pub fn conversation_messages_with_first(
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
-                citations_json
+                citations_json, document_access
          FROM conversation_messages
          WHERE session_id = ?1
            AND (seq IN (SELECT seq FROM conversation_messages WHERE session_id = ?1
@@ -24523,6 +24632,7 @@ pub fn append_project_chat_message(
     role: &str,
     content: &str,
     citations_json: Option<&str>,
+    document_refs: &str,
 ) -> Result<i64> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -24532,9 +24642,17 @@ pub fn append_project_chat_message(
         |r| r.get(0),
     )?;
     tx.execute(
-        "INSERT INTO conversation_messages (session_id, seq, role, content, citations_json) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![session_id, next_seq, role, content, citations_json],
+        "INSERT INTO conversation_messages \
+            (session_id, seq, role, content, citations_json, payload_kind, payload_ref) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 'project_chat', ?6)",
+        rusqlite::params![
+            session_id,
+            next_seq,
+            role,
+            content,
+            citations_json,
+            document_refs
+        ],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;

@@ -50,6 +50,7 @@ process.on('unhandledRejection', () => {});
 
 const { TfTabs, TfTab } = await import('./tf-tabs.js');
 const { TfChip } = await import('./tf-chip.js');
+const { TfSearchbox } = await import('./tf-searchbox.js');
 const { TfTable, TfColumn } = await import('./tf-table.js');
 const { TfAgentActivity } = await import('./tf-agent-activity.js');
 
@@ -261,3 +262,28 @@ test('tf-menu: an anchored panel is in the top layer while it shows', async () =
 // ---------------------------------------------------------------------------
 // 13. tf-select - setOptions replaces the light-DOM options too
 // ---------------------------------------------------------------------------
+
+test('tf-searchbox cancels an obsolete query and waits for IME commit', async () => {
+  const box = new TfSearchbox();
+  box.setAttribute('debounce', '0');
+  document.body.appendChild(box);
+  const input = box.querySelector('input');
+  const sent = [];
+  box.addEventListener('search', (event) => sent.push(event.detail.value));
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  input.value = 'old';
+  input.dispatchEvent(new Event('input'));
+  box.value = 'new';
+  await tick();
+  assert.equal(input.value, 'new');
+  input.dispatchEvent(new Event('compositionstart'));
+  input.value = 'とう';
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await tick();
+  assert.deepEqual(sent, []);
+  input.value = '東京';
+  input.dispatchEvent(new Event('compositionend'));
+  await tick();
+  assert.deepEqual(sent, ['東京']);
+});

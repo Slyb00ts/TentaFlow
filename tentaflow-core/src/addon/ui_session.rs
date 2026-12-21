@@ -163,6 +163,20 @@ impl CompletionMark {
     }
 }
 
+/// One addon call, as Core tells the senders of a collection apart: the
+/// windows of two senders may look the same on the wire, so continuity alone
+/// cannot say whose chunk continues a reset. A call keeps its id from its
+/// first message to its last, whatever worker it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CallId(u64);
+
+impl CallId {
+    pub fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// Basis of a background message for one connection (`SessionState::basis_at`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundBasis {
@@ -173,6 +187,10 @@ pub enum BackgroundBasis {
     /// before more than `COMPLETION_HISTORY` later answers and is not sent.
     Expired,
 }
+
+/// Reason of a `PanelReset` for a panel whose collection misses changes; the
+/// browser reopens it and reports what it holds.
+pub const COLLECTION_GAP: &str = "collection_gap";
 
 /// Panel epochs are unique in the process, not per connection: an addon keys
 /// per-tab state by epoch, and two tabs of one user must never share a key.
@@ -264,10 +282,24 @@ pub struct CollectionTrack {
     /// The `PanelOpen` reported no cursor: the browser holds nothing of the
     /// collection and takes only a reset until it has one. A delta of
     /// another sender (a background push) reaching the panel between its
-    /// shell and the open's own reset is skipped here, as the browser would
-    /// take it for a gap and reopen the panel, superseding the open still
-    /// rendering; the open's reset carries what it changed.
+    /// shell and the open's own reset waits in `waiting`.
     holds_nothing: bool,
+    /// Scopes the browser report or queued windows before the first delivery.
+    initial_origin: Option<u64>,
+    /// The call whose chunked reset the connection is taking. Only its chunks
+    /// continue the reset; a window of any other sender carries what changed,
+    /// not what the missing chunks hold, also when its base fits.
+    reset_by: Option<CallId>,
+    /// Calls that sent the first chunk of a reset and not yet its last one.
+    mid_reset: Vec<CallId>,
+    /// Windows of other senders that arrived before the reset the connection
+    /// waits for was complete. The browser would take one for a gap and
+    /// reopen the panel, superseding the open still rendering - over and over
+    /// while the background keeps working - so they follow the reset instead.
+    waiting: VecDeque<WaitingWindow>,
+    /// Highest `seq` of a waiting window that was dropped. A reset ending
+    /// below it leaves the connection without those changes.
+    dropped_to: u64,
     /// Items the connection holds, known from the first reset on; `None`
     /// while the base the browser kept from earlier is unknown to Core.
     /// Shared so a batch checkpoint costs no copy of the set.
@@ -275,6 +307,36 @@ pub struct CollectionTrack {
     /// A delta was refused for exceeding `max_items`: the browser lacks it,
     /// so nothing more is delivered until the panel reopens.
     poisoned: bool,
+}
+
+/// A delta held back until the reset of its collection is complete. Shared so
+/// a batch checkpoint copies no items.
+#[derive(Debug, Clone)]
+struct WaitingWindow {
+    item: Arc<OutboxItem>,
+    seq: u64,
+    bytes: usize,
+    source: DeltaSource,
+}
+
+/// Bytes of windows one collection may hold back. Past it the lowest versions
+/// are dropped first: those are the ones the reset most likely covers.
+const WAITING_WINDOWS_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Who sent a collection delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeltaSource {
+    call: CallId,
+    /// Set for a delta that waited behind a reset: whether it is a chunk of a
+    /// reset itself, which was known when it arrived.
+    waited: Option<bool>,
+}
+
+impl DeltaSource {
+    /// A delta as `call` sends it.
+    pub fn live(call: CallId) -> Self {
+        Self { call, waited: None }
+    }
 }
 
 /// Why a collection delta is not delivered to one connection.
@@ -298,37 +360,93 @@ pub enum CollectionStep {
     Deliver,
     /// The connection already holds everything the delta carries.
     AlreadyHeld,
-    /// The connection holds nothing of the collection yet and the delta is
-    /// not a reset: the reset the panel's open sends carries it.
-    AwaitingReset,
+    /// It follows the reset the connection waits for or is taking from
+    /// another call ([`SessionState::hold_collection_delta`]).
+    Hold(DeltaSource),
 }
 
 impl CollectionTrack {
-    fn new(decl: &CollectionDecl, holds_nothing: bool) -> Self {
+    fn new(decl: &CollectionDecl, reported: Option<&(u64, Option<u64>)>) -> Self {
         Self {
             max_items: decl.max_items,
             derived: decl.is_derived(),
             cursor: None,
-            holds_nothing,
+            holds_nothing: reported.is_none(),
+            initial_origin: reported.and_then(|(_, origin)| *origin),
+            reset_by: None,
+            mid_reset: Vec::new(),
+            waiting: VecDeque::new(),
+            dropped_to: 0,
             items: None,
             poisoned: false,
         }
     }
 
-    fn apply(&mut self, delta: &CollectionDelta) -> Result<CollectionStep, CollectionRefusal> {
+    /// Whether the delta is a chunk of a reset, following each call's resets
+    /// as they arrive.
+    fn is_reset_chunk(&mut self, delta: &CollectionDelta, source: DeltaSource) -> bool {
+        if let Some(known) = source.waited {
+            return known;
+        }
+        let open = self.mid_reset.contains(&source.call);
+        if delta.final_chunk {
+            self.mid_reset.retain(|c| *c != source.call);
+        } else if delta.reset && !open {
+            self.mid_reset.push(source.call);
+        }
+        delta.reset || open
+    }
+
+    fn apply(
+        &mut self,
+        delta: &CollectionDelta,
+        source: DeltaSource,
+    ) -> Result<CollectionStep, CollectionRefusal> {
         if self.derived {
             return Err(CollectionRefusal::Derived);
         }
         if self.poisoned {
             return Err(CollectionRefusal::Poisoned);
         }
+        let origin = self.cursor.map_or(self.initial_origin, |c| c.origin);
+        if origin != delta.origin {
+            // Even while a reset is in progress, an unrelated clock cannot tell
+            // us that a window is already held or safe to replay afterwards.
+            if !delta.reset && (self.cursor.is_some() || !self.holds_nothing) {
+                return Err(CollectionRefusal::Gap);
+            }
+            self.initial_origin = delta.origin;
+            self.waiting.clear();
+            self.dropped_to = 0;
+            self.mid_reset.clear();
+            self.reset_by = None;
+            self.cursor = None;
+        }
+        let reset_chunk = self.is_reset_chunk(delta, source);
+        let hold = CollectionStep::Hold(DeltaSource {
+            waited: Some(reset_chunk),
+            ..source
+        });
         if self.cursor.is_none() && self.holds_nothing && !delta.reset {
-            return Ok(CollectionStep::AwaitingReset);
+            return Ok(hold);
         }
         // Without a cursor the delta continues the one the browser reported
         // in `PanelOpen`, which the browser checks itself.
         if let Some(cursor) = self.cursor {
-            match delta.continuity(cursor) {
+            let foreign = cursor.resetting && self.reset_by != Some(source.call);
+            // The rest of a reset whose beginning did not apply here: what it
+            // lacks is missing, however well its base fits.
+            let orphan = reset_chunk && !delta.reset && !cursor.resetting;
+            let continuity = if !foreign && !orphan {
+                delta.continuity(cursor)
+            } else if delta.seq <= cursor.seq {
+                DeltaContinuity::AlreadyHeld
+            } else if foreign && !self.reset_abandoned() {
+                return Ok(hold);
+            } else {
+                DeltaContinuity::Gap
+            };
+            match continuity {
                 DeltaContinuity::Apply => {}
                 DeltaContinuity::AlreadyHeld => return Ok(CollectionStep::AlreadyHeld),
                 DeltaContinuity::Gap => return Err(CollectionRefusal::Gap),
@@ -363,8 +481,75 @@ impl CollectionTrack {
             }
             None => {}
         }
-        self.cursor = Some(delta.cursor_after(self.cursor));
+        let cursor = delta.cursor_after(self.cursor);
+        self.reset_by = cursor.resetting.then_some(source.call);
+        self.cursor = Some(cursor);
         Ok(CollectionStep::Deliver)
+    }
+
+    fn hold(&mut self, window: WaitingWindow) {
+        self.waiting.push_back(window);
+        let mut bytes: usize = self.waiting.iter().map(|w| w.bytes).sum();
+        while bytes > WAITING_WINDOWS_MAX_BYTES {
+            let lowest = (0..self.waiting.len()).min_by_key(|i| self.waiting[*i].seq);
+            let Some(dropped) = lowest.and_then(|i| self.waiting.remove(i)) else {
+                break;
+            };
+            bytes -= dropped.bytes;
+            self.dropped_to = self.dropped_to.max(dropped.seq);
+        }
+    }
+
+    /// The waiting window the connection takes next, in arrival order: any
+    /// once no reset is awaited or in progress, else a chunk of that reset.
+    fn next_waiting(&mut self) -> Option<WaitingWindow> {
+        if !self.cursor?.resetting {
+            return self.waiting.pop_front();
+        }
+        let next = self.waiting.iter().position(|w| self.continues_reset(w))?;
+        self.waiting.remove(next)
+    }
+
+    fn continues_reset(&self, window: &WaitingWindow) -> bool {
+        window.source.waited == Some(true) && self.reset_by == Some(window.source.call)
+    }
+
+    /// The reset in progress will never get its last chunk.
+    fn reset_abandoned(&self) -> bool {
+        self.reset_by
+            .is_some_and(|call| !self.mid_reset.contains(&call))
+            && !self.waiting.iter().any(|w| self.continues_reset(w))
+    }
+
+    /// What the connection holds stays incomplete unless the panel reopens:
+    /// nothing still on its way brings the missing part.
+    fn is_torn(&self) -> bool {
+        if self.poisoned {
+            return false;
+        }
+        self.reset_abandoned()
+            || self.waiting.is_empty()
+                && self
+                    .cursor
+                    .is_some_and(|c| !c.resetting && c.seq < self.dropped_to)
+    }
+
+    /// `call` sends nothing more. A reset it left without its last chunk is
+    /// no reset: its waiting chunks go. Returns whether it left one.
+    fn end_call(&mut self, call: CallId) -> bool {
+        if !self.mid_reset.contains(&call) {
+            return false;
+        }
+        self.mid_reset.retain(|c| *c != call);
+        let dropped_to = &mut self.dropped_to;
+        self.waiting.retain(|w| {
+            let cut = w.source.call == call && w.source.waited == Some(true);
+            if cut {
+                *dropped_to = w.seq.max(*dropped_to);
+            }
+            !cut
+        });
+        true
     }
 }
 
@@ -430,29 +615,60 @@ pub enum UiCallKind {
     StreamCompletion,
 }
 
+/// Bound by Core after reading the server function descriptor. The browser
+/// can stop only a non-mutating call in its own panel epoch.
+#[derive(Debug)]
+pub(crate) struct ReadIntent {
+    pub epoch: u64,
+    pub intent: u64,
+    pub cancelled: tokio_util::sync::CancellationToken,
+}
+
 /// Shared between a lane job and the addon call it runs. `superseded` is set
 /// when a newer call of the same action replaced this one on a `latest` /
 /// `stream` lane, or when its connection went away; host functions then refuse
 /// the call's UI messages and ephemeral writes so the addon stops early.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LaneTicket {
+    call: CallId,
     superseded: AtomicBool,
+    pub(crate) read: OnceLock<ReadIntent>,
     /// The addon code generation the call was admitted under, plus one
     /// (0 = not pinned): the call runs on that code or not at all.
     code_pin: AtomicU64,
+    /// The panel cursor, SQL read and emitted deltas must name one store.
+    pub(crate) store_origin: OnceLock<u64>,
 }
 
 impl LaneTicket {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+        Arc::new(Self {
+            call: CallId::next(),
+            superseded: AtomicBool::new(false),
+            read: OnceLock::new(),
+            code_pin: AtomicU64::new(0),
+            store_origin: OnceLock::new(),
+        })
+    }
+
+    /// Identity of the call the ticket was issued for.
+    pub fn call(&self) -> CallId {
+        self.call
     }
 
     pub fn supersede(&self) {
         self.superseded.store(true, Ordering::Release);
+        if let Some(read) = self.read.get() {
+            read.cancelled.cancel();
+        }
     }
 
     pub fn is_superseded(&self) -> bool {
         self.superseded.load(Ordering::Acquire)
+            || self
+                .read
+                .get()
+                .is_some_and(|read| read.cancelled.is_cancelled())
     }
 
     /// Pins the call to the addon code generation it was admitted under.
@@ -563,11 +779,9 @@ impl OutboxItem {
     /// the envelope leaves, so the widest one is assumed; the time stamp of
     /// a later send has the same CBOR width.
     fn encoded_size(&self, session_id: SessionId) -> usize {
-        let envelope = self.clone().envelope(
-            session_id,
-            u64::MAX,
-            chrono::Utc::now().timestamp_millis(),
-        );
+        let envelope =
+            self.clone()
+                .envelope(session_id, u64::MAX, chrono::Utc::now().timestamp_millis());
         minicbor::to_vec(&envelope).map_or(0, |b| b.len())
     }
 
@@ -912,6 +1126,7 @@ impl UiOutbox {
 #[derive(Debug, Clone)]
 pub struct PanelOwnership {
     pub(crate) client: super::bundled::PanelClient,
+    pub(crate) reads: tokio_util::sync::CancellationToken,
     pub panel_epoch: u64,
     pub state_revision: u64,
     pub declared_slots: HashSet<String>,
@@ -926,9 +1141,11 @@ pub struct PanelOwnership {
     /// Locale of the `PanelOpen` that opened the panel, for the addon's i18n
     /// table in the shell.
     pub locale: Option<String>,
-    /// Collections the `PanelOpen` reported a cursor for; the browser holds
-    /// nothing of any other.
-    reported_collections: HashSet<String>,
+    /// A reopened panel may already be current and receive no first delta.
+    reported_collections: HashMap<String, (u64, Option<u64>)>,
+    pub(crate) observes_collab_store: bool,
+    pub(crate) observes_collab_notices: bool,
+    pub(crate) store_watch: Option<Arc<tokio_util::sync::DropGuard>>,
     /// Set to `true` after `register_shell` succeeds. Prevents double
     /// registration for the same panel open cycle.
     shell_registered: bool,
@@ -944,6 +1161,7 @@ impl PanelOwnership {
     fn new(panel_epoch: u64) -> Self {
         Self {
             panel_epoch,
+            reads: tokio_util::sync::CancellationToken::new(),
             state_revision: 0,
             declared_slots: HashSet::new(),
             declared_actions: HashMap::new(),
@@ -952,7 +1170,10 @@ impl PanelOwnership {
             declared_templates: HashSet::new(),
             collections: HashMap::new(),
             locale: None,
-            reported_collections: HashSet::new(),
+            reported_collections: HashMap::new(),
+            observes_collab_store: false,
+            observes_collab_notices: false,
+            store_watch: None,
             client: None,
             shell_registered: false,
             client_slots: HashSet::new(),
@@ -962,6 +1183,32 @@ impl PanelOwnership {
 
     pub fn declares_collection(&self, collection_id: &str) -> bool {
         self.collections.contains_key(collection_id)
+    }
+
+    pub(crate) fn server_collections(&self) -> impl Iterator<Item = &str> {
+        self.collections
+            .iter()
+            .filter(|(_, track)| !track.derived)
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// The boolean distinguishes a send in this panel from a browser
+    /// cursor. Only the former can have initialized companion state in
+    /// this epoch. A browser cannot invent a collection through PanelOpen.
+    pub(crate) fn resume_cursor(&self, id: &str, origin: Option<u64>) -> Option<(u64, bool)> {
+        let track = self.collections.get(id)?;
+        if track.derived || track.poisoned {
+            return None;
+        }
+        match track.cursor {
+            Some(cursor) if cursor.resetting || cursor.origin != origin => None,
+            Some(cursor) => Some((cursor.seq, true)),
+            None => self
+                .reported_collections
+                .get(id)
+                .filter(|(_, reported)| *reported == origin)
+                .map(|(seq, _)| (*seq, false)),
+        }
     }
 }
 
@@ -1067,6 +1314,9 @@ struct OpenPanel {
 
 impl OpenPanel {
     fn into_closed(self) -> ClosedPanel {
+        // The browser may have left without a CancelRead frame. This
+        // epoch alone owns the read jobs, even across shell checkpoints.
+        self.ownership.reads.cancel();
         ClosedPanel {
             addon_id: self.addon_id,
             panel_id: self.panel_id,
@@ -1111,6 +1361,10 @@ pub struct SessionState {
     /// mirror (`opening` to `ready`) only when the operation succeeds
     /// ([`Self::commit_shells`]); a restored checkpoint drops them.
     shell_commits: Vec<(String, String, u64)>,
+    /// Collections (addon, panel, id) whose panel was reopened because a call
+    /// ended without completing their reset, until a reset completes. An
+    /// addon that fails the same way on every open would reopen it forever.
+    reopened_for: HashSet<(String, String, String)>,
 }
 
 impl std::fmt::Debug for SessionState {
@@ -1144,6 +1398,7 @@ impl SessionState {
             outbox,
             opens,
             shell_commits: Vec::new(),
+            reopened_for: HashSet::new(),
         }
     }
 
@@ -1196,7 +1451,12 @@ impl SessionState {
     /// Removes the panel that the `PanelOpen` with correlation `open_intent`
     /// opened, whether its shell came or not; nothing when that panel is
     /// gone or was opened again since.
-    pub fn close_panel_by_intent(&mut self, addon_id: &str, panel_id: &str, open_intent: u64) -> Option<ClosedPanel> {
+    pub fn close_panel_by_intent(
+        &mut self,
+        addon_id: &str,
+        panel_id: &str,
+        open_intent: u64,
+    ) -> Option<ClosedPanel> {
         let idx = self.find_panel(addon_id, panel_id)?;
         if self.open_panels[idx].ownership.open_intent != Some(open_intent) {
             return None;
@@ -1299,7 +1559,13 @@ impl SessionState {
     pub fn open_panel_epochs(&self) -> Vec<(String, String, u64)> {
         self.open_panels
             .iter()
-            .map(|p| (p.addon_id.clone(), p.panel_id.clone(), p.ownership.panel_epoch))
+            .map(|p| {
+                (
+                    p.addon_id.clone(),
+                    p.panel_id.clone(),
+                    p.ownership.panel_epoch,
+                )
+            })
             .collect()
     }
 
@@ -1442,7 +1708,7 @@ impl SessionState {
         ownership.collections = collections
             .iter()
             .map(|c| {
-                let track = CollectionTrack::new(c, !reported.contains(&c.id));
+                let track = CollectionTrack::new(c, reported.get(&c.id));
                 (c.id.clone(), track)
             })
             .collect();
@@ -1457,11 +1723,110 @@ impl SessionState {
         addon_id: &str,
         panel_id: &str,
         delta: &CollectionDelta,
+        source: DeltaSource,
     ) -> Result<CollectionStep, CollectionRefusal> {
-        self.get_panel_mut(addon_id, panel_id)
+        let track = self
+            .get_panel_mut(addon_id, panel_id)
             .and_then(|o| o.collections.get_mut(&delta.collection_id))
-            .ok_or(CollectionRefusal::NotDeclared)?
-            .apply(delta)
+            .ok_or(CollectionRefusal::NotDeclared)?;
+        let resetting = delta.reset || track.reset_by.is_some();
+        let step = track.apply(delta, source)?;
+        if step == CollectionStep::Deliver && resetting && track.reset_by.is_none() {
+            self.reopened_for.remove(&(
+                addon_id.to_owned(),
+                panel_id.to_owned(),
+                delta.collection_id.clone(),
+            ));
+        }
+        Ok(step)
+    }
+
+    /// Keeps a delta [`Self::apply_collection_delta`] put behind a reset until
+    /// [`Self::next_waiting_delta`] hands it out. `bytes` is its encoded size.
+    pub fn hold_collection_delta(&mut self, item: OutboxItem, source: DeltaSource, bytes: usize) {
+        let UiPayload::CollectionDelta(delta) = &item.payload else {
+            return;
+        };
+        let seq = delta.seq;
+        let (addon_id, panel_id, collection_id) = (
+            delta.addon_id.clone(),
+            delta.panel_id.clone(),
+            delta.collection_id.clone(),
+        );
+        if let Some(track) = self
+            .get_panel_mut(&addon_id, &panel_id)
+            .and_then(|o| o.collections.get_mut(&collection_id))
+        {
+            track.hold(WaitingWindow {
+                item: Arc::new(item),
+                seq,
+                bytes,
+                source,
+            });
+        }
+    }
+
+    /// The next delta whose reset has arrived meanwhile, in arrival order.
+    pub fn next_waiting_delta(&mut self, addon_id: &str) -> Option<(OutboxItem, DeltaSource)> {
+        self.open_panels
+            .iter_mut()
+            .filter(|p| p.addon_id == addon_id)
+            .flat_map(|p| p.ownership.collections.values_mut())
+            .find_map(CollectionTrack::next_waiting)
+            .map(|w| (Arc::unwrap_or_clone(w.item), w.source))
+    }
+
+    /// Whether the collection misses something nothing on its way brings, once
+    /// [`Self::next_waiting_delta`] has no more to hand out.
+    pub fn collection_torn(&self, addon_id: &str, panel_id: &str, collection_id: &str) -> bool {
+        self.get_panel(addon_id, panel_id)
+            .and_then(|o| o.collections.get(collection_id))
+            .is_some_and(CollectionTrack::is_torn)
+    }
+
+    /// `call` returned, trapped or was cut off: a panel it left with half a
+    /// reset is reset. `opened` is the panel and epoch the call opened: one
+    /// with windows waiting for a first reset the open did not send is reset
+    /// as well. Each collection asks for that once until a reset of it
+    /// completes; after that a later sender (a job) may still send the reset,
+    /// and the next window past half a reset is a gap. Returns the panels to
+    /// release.
+    pub fn end_call(
+        &mut self,
+        addon_id: &str,
+        call: CallId,
+        opened: Option<(&str, u64)>,
+    ) -> Vec<ClosedPanel> {
+        let mut unfinished = Vec::new();
+        for panel in self
+            .open_panels
+            .iter_mut()
+            .filter(|p| p.addon_id == addon_id)
+        {
+            let opened = opened == Some((panel.panel_id.as_str(), panel.ownership.panel_epoch));
+            for (id, track) in &mut panel.ownership.collections {
+                let torn = track.end_call(call) && track.is_torn();
+                let unfilled = opened && track.cursor.is_none() && !track.waiting.is_empty();
+                if torn || unfilled {
+                    unfinished.push((addon_id.to_owned(), panel.panel_id.clone(), id.clone()));
+                }
+            }
+        }
+        let mut released = Vec::new();
+        for key in unfinished {
+            let (panel_id, collection_id) = (key.1.clone(), key.2.clone());
+            if self.reopened_for.insert(key) {
+                released.extend(self.reset_panel(addon_id, &panel_id, COLLECTION_GAP));
+            } else {
+                tracing::warn!(
+                    addon = %addon_id,
+                    panel = %panel_id,
+                    collection = %collection_id,
+                    "a call ended again without completing the collection's reset"
+                );
+            }
+        }
+        released
     }
 
     /// Closes a panel whose browser copy can no longer be brought up to date
@@ -1839,6 +2204,9 @@ pub struct SessionRegistry {
     streams: super::ui_stream::UiStreams,
     /// Completion actions Core has promised to run on these panels.
     completions: HostCompletions,
+    /// Calls that sent a chunked reset, so the end of any other call costs no
+    /// walk over the connections.
+    resets: Mutex<HashSet<CallId>>,
 }
 
 impl SessionRegistry {
@@ -2046,41 +2414,54 @@ impl SessionRegistry {
                         continue;
                     }
                 }
-                // Closed and told under one lock: a panel reopened since the
-                // snapshot keeps its new epoch, and no terminal message
-                // reaches the browser after that reopen.
-                let mut released = Vec::new();
-                {
-                    let mut state = connection.lock();
-                    for (panel_id, epoch) in panels {
-                        let Some(closed) = state.close_panel_epoch(&addon_id, &panel_id, epoch)
-                        else {
-                            continue;
-                        };
-                        let item = OutboxItem {
-                            payload: UiPayload::PanelError(PanelError {
-                                addon_id: addon_id.clone(),
-                                panel_id: panel_id.clone(),
-                                code: tentaflow_sdk_spec::ErrorCode::AddonUnloaded,
-                                message: "addon unloaded".to_owned(),
-                            }),
-                            correlation_id: None,
-                            basis_seq: None,
-                        };
-                        released.push(closed);
-                        if let EnqueueOutcome::Overflowed(reset) = state.enqueue(item) {
-                            released.extend(reset);
-                        }
-                    }
-                }
-                self.release_closed(released);
+                self.unload_panel_epochs(&connection, &addon_id, panels);
             }
         }
     }
 
+    /// Close and enqueue under one lock. A panel reopened since the
+    /// authorization check must not receive the old epoch's terminal error.
+    pub(crate) fn unload_panel_epochs(
+        &self,
+        connection: &UiConnection,
+        addon_id: &str,
+        panels: impl IntoIterator<Item = (String, u64)>,
+    ) {
+        let mut released = Vec::new();
+        {
+            let mut state = connection.lock();
+            for (panel_id, epoch) in panels {
+                let Some(closed) = state.close_panel_epoch(addon_id, &panel_id, epoch) else {
+                    continue;
+                };
+                let item = OutboxItem {
+                    payload: UiPayload::PanelError(PanelError {
+                        addon_id: addon_id.to_owned(),
+                        panel_id,
+                        code: tentaflow_sdk_spec::ErrorCode::AddonUnloaded,
+                        message: "addon unloaded".to_owned(),
+                    }),
+                    correlation_id: None,
+                    basis_seq: None,
+                };
+                released.push(closed);
+                if let EnqueueOutcome::Overflowed(reset) = state.enqueue(item) {
+                    released.extend(reset);
+                }
+            }
+        }
+        self.release_closed(released);
+    }
+
     /// Tells the browser to open again a panel Core already closed
     /// ([`Self::close_addon_panels`]), under a fresh epoch.
-    pub fn reset_closed_panel(&self, connection_id: u64, addon_id: &str, panel_id: &str, reason: &str) {
+    pub fn reset_closed_panel(
+        &self,
+        connection_id: u64,
+        addon_id: &str,
+        panel_id: &str,
+        reason: &str,
+    ) {
         self.send_closed_panel(
             connection_id,
             UiPayload::PanelReset(PanelReset {
@@ -2149,8 +2530,10 @@ impl SessionRegistry {
         {
             ownership.open_intent = Some(open_intent);
             ownership.locale = is_panel_locale(locale).then(|| locale.to_owned());
-            ownership.reported_collections =
-                cursors.iter().map(|c| c.collection_id.clone()).collect();
+            ownership.reported_collections = cursors
+                .iter()
+                .map(|c| (c.collection_id.clone(), (c.seq, c.origin)))
+                .collect();
         }
     }
 
@@ -2185,6 +2568,39 @@ impl SessionRegistry {
             .collect();
         found.sort_by_key(|c| c.connection_id);
         found
+    }
+
+    /// Notes that `call` sends a collection reset in chunks.
+    pub fn note_chunked_reset(&self, call: CallId) {
+        self.resets.lock().insert(call);
+    }
+
+    /// Settles what `call` left unfinished on the panels it painted (see
+    /// [`SessionState::end_call`]): those of `connection_id`, or of every
+    /// connection for a background call. Called with no session lock held.
+    pub fn end_call(&self, addon_id: &str, call: CallId, connection_id: Option<u64>) {
+        if !self.resets.lock().remove(&call) {
+            return;
+        }
+        let connections: Vec<Arc<UiConnection>> = match connection_id {
+            Some(id) => self.get(id).into_iter().collect(),
+            None => self.connections.read().values().cloned().collect(),
+        };
+        for connection in connections {
+            let released = connection.lock().end_call(addon_id, call, None);
+            self.release_closed(released);
+        }
+    }
+
+    /// [`Self::end_call`] of a `PanelOpen` that rendered its panel.
+    pub fn end_panel_open(&self, addon_id: &str, stamp: &UiCallStamp) {
+        let call = stamp.ticket.call();
+        self.resets.lock().remove(&call);
+        if let Some(connection) = self.get(stamp.connection_id) {
+            let opened = Some((stamp.panel_id.as_str(), stamp.panel_epoch));
+            let released = connection.lock().end_call(addon_id, call, opened);
+            self.release_closed(released);
+        }
     }
 
     /// Ends the streams bound to the closed panels and drops the ephemeral
@@ -2521,9 +2937,28 @@ mod tests {
         assert!(SessionState::validate_state_path_writable("__ui.x").is_ok());
     }
 
+    /// Two senders of one collection.
+    const FEED: DeltaSource = DeltaSource {
+        call: CallId(u64::MAX),
+        waited: None,
+    };
+    const TICK: DeltaSource = DeltaSource {
+        call: CallId(u64::MAX - 1),
+        waited: None,
+    };
+
+    /// A window of `source` put behind a reset.
+    fn behind(source: DeltaSource) -> Result<CollectionStep, CollectionRefusal> {
+        Ok(CollectionStep::Hold(DeltaSource {
+            waited: Some(false),
+            ..source
+        }))
+    }
+
     fn delta(base: u64, seq: u64, reset: bool, ids: &[&str], removes: &[&str]) -> CollectionDelta {
         use tentaflow_sdk_spec::protocol::value::Value;
         CollectionDelta {
+            origin: None,
             addon_id: "a".into(),
             panel_id: "p".into(),
             panel_epoch: 0,
@@ -2550,7 +2985,7 @@ mod tests {
                 .get_panel_mut("a", "p")
                 .unwrap()
                 .reported_collections
-                .insert("rows".into());
+                .insert("rows".into(), (1, None));
         }
         register_plain_shell(&mut state, "a", "p", 1);
         state
@@ -2577,18 +3012,18 @@ mod tests {
     // shell and the open's reset made the browser reopen the panel, which
     // superseded the open still rendering - dozens of times in a row.
     #[test]
-    fn a_cold_panel_skips_deltas_until_its_reset() {
+    fn a_cold_panel_takes_no_deltas_before_its_reset() {
         let mut state = panel_with_rows_opened(100, false);
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(7, 8, false, &["x"], &[])),
-            Ok(CollectionStep::AwaitingReset)
+            state.apply_collection_delta("a", "p", &delta(7, 8, false, &["x"], &[]), TICK),
+            behind(TICK)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 8, true, &["x"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 8, true, &["x"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[])),
+            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
     }
@@ -2598,30 +3033,30 @@ mod tests {
         let mut state = panel_with_rows(100);
         // The first delta continues the browser's own cursor.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(7, 8, false, &["x"], &[])),
+            state.apply_collection_delta("a", "p", &delta(7, 8, false, &["x"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[])),
+            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[])),
+            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[]), FEED),
             Ok(CollectionStep::AlreadyHeld)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(10, 11, false, &["z"], &[])),
+            state.apply_collection_delta("a", "p", &delta(10, 11, false, &["z"], &[]), FEED),
             Err(CollectionRefusal::Gap)
         );
         // A reset starts over from any cursor.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 20, true, &["z"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 20, true, &["z"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         let mut other = delta(20, 21, false, &[], &[]);
         other.collection_id = "other".into();
         assert_eq!(
-            state.apply_collection_delta("a", "p", &other),
+            state.apply_collection_delta("a", "p", &other, FEED),
             Err(CollectionRefusal::NotDeclared)
         );
     }
@@ -2634,36 +3069,36 @@ mod tests {
     fn overlapping_windows_of_two_senders_continue_the_collection() {
         let mut state = panel_with_rows(100);
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 5, true, &["a", "b"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 5, true, &["a", "b"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         // The action wrote seq 6 and 7 and sends everything after 4.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(4, 7, false, &["b", "c"], &[])),
+            state.apply_collection_delta("a", "p", &delta(4, 7, false, &["b", "c"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         // The tick read from its own mark 5 up to 8.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(5, 8, false, &["c", "d"], &["a"])),
+            state.apply_collection_delta("a", "p", &delta(5, 8, false, &["c", "d"], &["a"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         // A delta built before both arrives last: the connection holds it.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(5, 6, false, &["a"], &[])),
+            state.apply_collection_delta("a", "p", &delta(5, 6, false, &["a"], &[]), FEED),
             Ok(CollectionStep::AlreadyHeld)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(3, 8, false, &["a"], &[])),
+            state.apply_collection_delta("a", "p", &delta(3, 8, false, &["a"], &[]), FEED),
             Ok(CollectionStep::AlreadyHeld)
         );
         // Changes 9..=10 never reached this connection.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(10, 11, false, &["e"], &[])),
+            state.apply_collection_delta("a", "p", &delta(10, 11, false, &["e"], &[]), FEED),
             Err(CollectionRefusal::Gap)
         );
         // The refused gap left the cursor where it was.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["e"], &[])),
+            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["e"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
     }
@@ -2671,7 +3106,7 @@ mod tests {
     /// A reset in chunks 349..=352 with a tick's window (320, 352] arriving
     /// between chunks 350 and 351. Delivering the window would move the
     /// cursor to 352 and skip chunks 351/352 as held, losing their items for
-    /// good; it is a gap instead, and the reset's own chunks still continue.
+    /// good; it waits behind the reset instead, whose own chunks continue.
     #[test]
     fn a_chunked_reset_is_not_continued_by_another_senders_window() {
         let mut state = panel_with_rows(100);
@@ -2680,42 +3115,42 @@ mod tests {
             ..delta(base, seq, reset, ids, &[])
         };
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 300, true, &["old"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 300, true, &["old"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(348, 349, true, false, &["a"])),
+            state.apply_collection_delta("a", "p", &chunk(348, 349, true, false, &["a"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(349, 350, false, false, &["b"])),
+            state.apply_collection_delta("a", "p", &chunk(349, 350, false, false, &["b"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(320, 352, false, true, &["b"])),
-            Err(CollectionRefusal::Gap)
+            state.apply_collection_delta("a", "p", &chunk(320, 352, false, true, &["b"]), TICK),
+            behind(TICK)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(350, 351, false, false, &["c"])),
+            state.apply_collection_delta("a", "p", &chunk(350, 351, false, false, &["c"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(351, 352, false, true, &["d"])),
+            state.apply_collection_delta("a", "p", &chunk(351, 352, false, true, &["d"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         // The reset is complete: the same window is now simply held, and a
         // late, older reset from another sender changes nothing.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(320, 352, false, true, &["b"])),
+            state.apply_collection_delta("a", "p", &chunk(320, 352, false, true, &["b"]), FEED),
             Ok(CollectionStep::AlreadyHeld)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(339, 340, true, true, &["x"])),
+            state.apply_collection_delta("a", "p", &chunk(339, 340, true, true, &["x"]), FEED),
             Ok(CollectionStep::AlreadyHeld)
         );
         // Windows reaching back to the cursor apply again.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(330, 353, false, true, &["e"])),
+            state.apply_collection_delta("a", "p", &chunk(330, 353, false, true, &["e"]), FEED),
             Ok(CollectionStep::Deliver)
         );
     }
@@ -2730,16 +3165,71 @@ mod tests {
             ..delta(base, seq, reset, &["a"], &[])
         };
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(9, 10, true, false)),
+            state.apply_collection_delta("a", "p", &chunk(9, 10, true, false), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(5, 12, false, true)),
+            state.apply_collection_delta("a", "p", &chunk(5, 12, false, true), TICK),
+            behind(TICK)
+        );
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &chunk(10, 11, false, true), FEED),
+            Ok(CollectionStep::Deliver)
+        );
+    }
+
+    #[test]
+    fn a_new_store_can_replace_an_incomplete_reset_with_a_lower_clock() {
+        let mut state = panel_with_rows_opened(1, false);
+        let mut early = delta(105, 106, false, &["old"], &[]);
+        early.origin = Some(5);
+        let Ok(CollectionStep::Hold(source)) = state.apply_collection_delta("a", "p", &early, TICK)
+        else {
+            panic!("a cold panel must wait for its reset");
+        };
+        state.hold_collection_delta(
+            OutboxItem {
+                payload: UiPayload::CollectionDelta(early),
+                correlation_id: None,
+                basis_seq: None,
+            },
+            source,
+            WAITING_WINDOWS_MAX_BYTES + 1,
+        );
+        let mut partial = delta(0, 100, true, &["first"], &[]);
+        partial.origin = Some(7);
+        partial.final_chunk = false;
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &partial, FEED),
+            Ok(CollectionStep::Deliver)
+        );
+        let panel = state.get_panel("a", "p").unwrap();
+        assert_eq!(panel.resume_cursor("rows", Some(7)), None);
+        let mut foreign = delta(1, 2, false, &["second"], &[]);
+        foreign.origin = Some(9);
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &foreign, TICK),
             Err(CollectionRefusal::Gap)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &chunk(10, 11, false, true)),
+            state.get_panel("a", "p").unwrap().collections["rows"].dropped_to,
+            0
+        );
+        let mut moved = delta(0, 2, true, &["second"], &[]);
+        moved.origin = Some(9);
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &moved, TICK),
             Ok(CollectionStep::Deliver)
+        );
+        let panel = state.get_panel("a", "p").unwrap();
+        assert_eq!(panel.resume_cursor("rows", Some(7)), None);
+        assert_eq!(panel.resume_cursor("rows", Some(9)), Some((2, true)));
+        assert!(!state.collection_torn("a", "p", "rows"));
+        let mut foreign = delta(1, 101, false, &["first"], &[]);
+        foreign.origin = Some(7);
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &foreign, FEED),
+            Err(CollectionRefusal::Gap)
         );
     }
 
@@ -2748,17 +3238,37 @@ mod tests {
     #[test]
     fn a_catch_up_delta_continues_the_browser_cursor() {
         let mut state = panel_with_rows(100);
+        let reported = &mut state.get_panel_mut("a", "p").unwrap().reported_collections;
+        reported.insert("rows".into(), (42, None));
+        reported.insert("undeclared".into(), (99, None));
+        let panel = state.get_panel("a", "p").unwrap();
+        assert_eq!(panel.server_collections().collect::<Vec<_>>(), ["rows"]);
+        assert_eq!(panel.resume_cursor("undeclared", None), None);
+        assert_eq!(panel.resume_cursor("rows", None), Some((42, false)));
+        assert_eq!(panel.resume_cursor("rows", Some(88)), None);
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(42, 45, false, &["x", "y"], &["z"])),
+            state.apply_collection_delta(
+                "a",
+                "p",
+                &delta(42, 45, false, &["x", "y"], &["z"]),
+                FEED
+            ),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(43, 46, false, &["y"], &[])),
+            state.apply_collection_delta("a", "p", &delta(43, 46, false, &["y"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(44, 45, false, &["x"], &[])),
+            state.apply_collection_delta("a", "p", &delta(44, 45, false, &["x"], &[]), FEED),
             Ok(CollectionStep::AlreadyHeld)
+        );
+        assert_eq!(
+            state
+                .get_panel("a", "p")
+                .unwrap()
+                .resume_cursor("rows", None),
+            Some((46, true))
         );
     }
 
@@ -2767,19 +3277,19 @@ mod tests {
     fn overlapping_windows_count_a_repeated_item_once() {
         let mut state = panel_with_rows(3);
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 2, true, &["a", "b"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 2, true, &["a", "b"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(1, 3, false, &["b", "c"], &[])),
+            state.apply_collection_delta("a", "p", &delta(1, 3, false, &["b", "c"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(2, 4, false, &["c", "a"], &[])),
+            state.apply_collection_delta("a", "p", &delta(2, 4, false, &["c", "a"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(3, 5, false, &["c", "d"], &[])),
+            state.apply_collection_delta("a", "p", &delta(3, 5, false, &["c", "d"], &[]), FEED),
             Err(CollectionRefusal::TooManyItems)
         );
     }
@@ -2822,14 +3332,14 @@ mod tests {
             delta(1, 2, false, &["y"], &[]),
         ] {
             assert_eq!(
-                state.apply_collection_delta("a", "p", &d),
+                state.apply_collection_delta("a", "p", &d, FEED),
                 Err(CollectionRefusal::Derived)
             );
         }
         let mut source = delta(0, 1, true, &["n"], &[]);
         source.collection_id = "notes".into();
         assert_eq!(
-            state.apply_collection_delta("a", "p", &source),
+            state.apply_collection_delta("a", "p", &source, FEED),
             Ok(CollectionStep::Deliver)
         );
     }
@@ -2838,25 +3348,25 @@ mod tests {
     fn collection_max_items_counts_what_the_connection_holds() {
         let mut state = panel_with_rows(3);
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 1, true, &["a", "b"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 1, true, &["a", "b"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         // Replacing an item and removing one keeps the count within bounds.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(1, 2, false, &["a", "c"], &["b"])),
+            state.apply_collection_delta("a", "p", &delta(1, 2, false, &["a", "c"], &["b"]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(2, 3, false, &["d"], &[])),
+            state.apply_collection_delta("a", "p", &delta(2, 3, false, &["d"], &[]), FEED),
             Ok(CollectionStep::Deliver)
         );
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(3, 4, false, &["e"], &[])),
+            state.apply_collection_delta("a", "p", &delta(3, 4, false, &["e"], &[]), FEED),
             Err(CollectionRefusal::TooManyItems)
         );
         // The browser lacks that delta: nothing more until it reopens.
         assert_eq!(
-            state.apply_collection_delta("a", "p", &delta(0, 5, true, &["a"], &[])),
+            state.apply_collection_delta("a", "p", &delta(0, 5, true, &["a"], &[]), FEED),
             Err(CollectionRefusal::Poisoned)
         );
     }
@@ -3144,7 +3654,20 @@ mod tests {
         let a = reg.open_panel(1, "notes", "main").unwrap();
         let b = reg.open_panel(2, "notes", "main").unwrap();
 
+        let read = |id| {
+            reg.get(id)
+                .unwrap()
+                .lock()
+                .get_panel("notes", "main")
+                .unwrap()
+                .reads
+                .child_token()
+        };
+        let first = read(1);
+        let other_read = read(2);
         assert!(reg.close_panel(1, "notes", "main", a));
+        assert!(first.is_cancelled());
+        assert!(!other_read.is_cancelled());
         assert!(reg
             .get(1)
             .unwrap()
@@ -3492,7 +4015,10 @@ mod tests {
         assert!(queued_bytes > UI_OUTBOX_MAX_BYTES - UI_HOST_RESERVE_BYTES);
         assert!(queued_bytes <= UI_OUTBOX_MAX_BYTES);
         assert_eq!(outbox.close_code(), Some(UI_OUTBOX_CLOSE));
-        assert!(outbox.pop_encoded().is_none(), "the closed outbox sends nothing");
+        assert!(
+            outbox.pop_encoded().is_none(),
+            "the closed outbox sends nothing"
+        );
     }
 
     fn reset_item(panel: &str, epoch: u64) -> OutboxItem {
@@ -3564,7 +4090,10 @@ mod tests {
         }
         assert_eq!(overflows, UI_RETAINED_MAX + 1);
         assert_eq!(outbox.close_code(), Some(UI_RETAINED_CLOSE));
-        assert!(outbox.pop_encoded().is_none(), "the resync replaces delivery");
+        assert!(
+            outbox.pop_encoded().is_none(),
+            "the resync replaces delivery"
+        );
 
         let outbox = UiOutbox::new();
         let mut state = SessionState::with_outbox(outbox.clone());
@@ -3617,7 +4146,10 @@ mod tests {
             assert!(outbox.bytes() <= UI_OUTBOX_MAX_BYTES);
             // Every other answer carries a valid result an overflow must drop.
             let result = if i % 2 == 0 { 512 * 1024 } else { 60 * 1024 };
-            assert_ne!(state.enqueue(reply_item(i + 1, result)), EnqueueOutcome::Closed);
+            assert_ne!(
+                state.enqueue(reply_item(i + 1, result)),
+                EnqueueOutcome::Closed
+            );
             assert!(outbox.bytes() <= UI_OUTBOX_MAX_BYTES);
         }
         assert_eq!(
@@ -3628,7 +4160,10 @@ mod tests {
         let frames: Vec<Vec<u8>> = std::iter::from_fn(|| outbox.pop_encoded()).collect();
         let sent: usize = frames.iter().map(Vec::len).sum();
         // Only the msg_id width differs: the budget assumes the widest one.
-        assert!(counted >= sent && counted - sent <= 8 * len, "{counted} vs {sent}");
+        assert!(
+            counted >= sent && counted - sent <= 8 * len,
+            "{counted} vs {sent}"
+        );
         let got: Vec<UiPayload> = frames.iter().map(|b| decode(b).payload).collect();
         assert!(got.iter().any(|p| matches!(p, UiPayload::PanelReset(_))));
         for payload in &got {
@@ -3710,8 +4245,9 @@ mod tests {
             matches!(&outcome, EnqueueOutcome::Overflowed(closed) if closed.len() == 1),
             "{outcome:?}"
         );
-        let got: Vec<Envelope<UiPayload>> =
-            std::iter::from_fn(|| outbox.pop_encoded()).map(|b| decode(&b)).collect();
+        let got: Vec<Envelope<UiPayload>> = std::iter::from_fn(|| outbox.pop_encoded())
+            .map(|b| decode(&b))
+            .collect();
         assert!(got.iter().any(|e| matches!(
             &e.payload,
             UiPayload::PanelReset(r) if r.panel_id == "p"
@@ -3861,7 +4397,11 @@ mod tests {
         while outbox.pop_encoded().is_some() {}
         registry.unload_hidden_panels(&db, None);
         assert!(outbox.pop_encoded().is_none(), "the outage ended the panel");
-        assert!(registry.get(1).unwrap().lock().has_open_panel_for_addon("addon-a"));
+        assert!(registry
+            .get(1)
+            .unwrap()
+            .lock()
+            .has_open_panel_for_addon("addon-a"));
     }
 
     /// Regression (final review, 5): a lookup that answered "hidden" before
@@ -3888,7 +4428,11 @@ mod tests {
             reopen.open_panel(1, "addon-a", "main").unwrap();
         });
         registry.unload_hidden_panels(&db, None);
-        assert!(registry.get(1).unwrap().lock().has_open_panel_for_addon("addon-a"));
+        assert!(registry
+            .get(1)
+            .unwrap()
+            .lock()
+            .has_open_panel_for_addon("addon-a"));
         let unloaded = std::iter::from_fn(|| outbox.pop_encoded()).any(|bytes| {
             matches!(
                 minicbor::decode::<tentaflow_sdk_spec::Envelope<UiPayload>>(&bytes)

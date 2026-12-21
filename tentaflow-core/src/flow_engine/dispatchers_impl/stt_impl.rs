@@ -67,6 +67,7 @@ impl SttDispatcher for SttDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.private_documents = provenance.private_documents;
         rctx.exact_model = provenance.exact_model;
         // Keep "no STT service" typed (downcastable) through the flow engine
         // so the HTTP edge can answer 503 instead of a generic 500.

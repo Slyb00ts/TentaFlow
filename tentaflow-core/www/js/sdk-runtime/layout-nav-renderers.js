@@ -146,17 +146,10 @@ function renderNavTabs(component, ctx) {
       tfTab.setAttribute('data-nav-panel-id', panelId);
     }
 
-    // Reactive label - tf-tab uses textContent (innerHTML) as label source
     const applyLabel = () => {
       const v = resolveBindRef(labelBind, ctx.store);
       const text = v == null ? '' : String(v);
-      // tf-tab stores original label in _btn._label and uses it in _update()
-      if (tfTab._btn) {
-        tfTab._btn._label = text;
-        tfTab._update();
-      } else {
-        tfTab.textContent = text;
-      }
+      if (tfTab.getAttribute('label') !== text) tfTab.setAttribute('label', text);
     };
     applyLabel();
     const offLabel = subscribeBindRef(labelBind, ctx.store, applyLabel);

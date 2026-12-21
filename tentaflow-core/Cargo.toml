@@ -112,6 +112,7 @@ tentaflow-slam = { workspace = true }
 # Collaborative editing rooms (Notes N4): the note converter and the Yjs
 # document it writes. yrs is pinned in the root manifest.
 tentaflow-richdoc = { workspace = true }
+pulldown-cmark = { workspace = true }
 yrs = { workspace = true }
 
 # Direct CBOR codec for the mesh::ufp2 wire bytes (encode/decode of
@@ -482,6 +483,7 @@ wasm-encoder = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
 
 [dev-dependencies]
+tentaflow-ui-validate-wasm = { workspace = true }
 wat = { workspace = true }
 # The protocol simulation stops a partition's disk between two durable steps.
 tentaflow-bus = { workspace = true, features = ["crash-points"] }

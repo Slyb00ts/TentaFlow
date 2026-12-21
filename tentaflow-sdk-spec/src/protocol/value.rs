@@ -87,14 +87,11 @@ impl<C> Encode<C> for Value {
                 let mut indexed: Vec<(Vec<u8>, &(Value, Value))> =
                     Vec::with_capacity(entries.len());
                 for entry in entries {
-                    let mut key_bytes = Vec::new();
-                    {
-                        let mut key_enc = Encoder::new(&mut key_bytes);
-                        entry.0.encode(&mut key_enc, ctx).expect(
-                            "Vec writer is infallible; Value::encode only fails on writer errors",
-                        );
-                    }
-                    indexed.push((key_bytes, entry));
+                    let mut key_enc = Encoder::new(Vec::new());
+                    entry.0.encode(&mut key_enc, ctx).expect(
+                        "Vec writer is infallible; Value::encode only fails on writer errors",
+                    );
+                    indexed.push((key_enc.into_writer(), entry));
                 }
                 indexed.sort_by(|a, b| a.0.cmp(&b.0));
                 for (_, (k, v)) in &indexed {

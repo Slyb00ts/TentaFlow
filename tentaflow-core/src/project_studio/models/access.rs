@@ -156,15 +156,18 @@ pub fn evaluate_project_access(
     let functions = active_member.map_or_else(Vec::new, |member| member.functions.clone());
     let project_admin = active_member.is_some_and(|member| member.project_admin);
     let ended = project.lifecycle == "ended";
-    let is_owner = project.owner_user_id == active_member.map_or("", |member| member.user_id.as_str());
-    let has_access = if ended {
-        is_owner || root_owner || app_admin
+    let is_owner =
+        project.owner_user_id == active_member.map_or("", |member| member.user_id.as_str());
+    let member_access = if ended {
+        is_owner || root_owner
     } else {
-        active_member.is_some() || app_admin
+        active_member.is_some()
     };
+    let has_access = member_access || app_admin;
     let enabled_modules: Vec<String> =
         serde_json::from_str(&project.modules_json).unwrap_or_default();
     let archived = project.status != "active";
+    let mut can_read_linked_notes = false;
     let areas = ProjectArea::ALL
         .into_iter()
         .map(|area| {
@@ -179,6 +182,10 @@ pub fn evaluate_project_access(
             let enabled = has_access
                 && (module.is_empty() || enabled_modules.iter().any(|value| value == module));
             let mut level = function_level(&functions, catalogue, area);
+            if area == ProjectArea::Knowledge {
+                can_read_linked_notes =
+                    member_access && enabled && (project_admin || level >= Read);
+            }
             if area != ProjectArea::SecurityConfidential {
                 if project_admin {
                     level = Admin;
@@ -213,6 +220,7 @@ pub fn evaluate_project_access(
         can_manage_members: has_access && project_admin && !archived && !ended,
         can_manage_settings: false,
         ended,
+        can_read_linked_notes,
     };
     access.can_create_tasks = has_access
         && !archived

@@ -1,12 +1,12 @@
 // =============================================================================
 // File: tf-person-picker.js
-// Description: <tf-person-picker> - searchable listbox of people and (optionally)
-//   agents for assigning, reassigning and handing work over. Each row shows an
+// Description: <tf-person-picker> - searchable listbox of people, groups,
+//   projects and agents for sharing and assigning work. Each row shows an
 //   avatar with initials, the name, the function, a load badge (>= 90 % warns,
 //   > 100 % is "overloaded"), an absence tag and a suggestion tag. Suggested
 //   people come first inside their group.
 //
-//   Data in:  `.items = [{ id, name, role?, initials?, kind?: 'person'|'agent',
+//   Data in:  `.items = [{ id, name, role?, initials?, kind?: 'person'|'agent'|'group'|'project',
 //             load?: number, absence?: string, suggestion?: string,
 //             disabled?: string }]` - every string arrives already formatted
 //             and translated by the caller; `disabled` is the reason shown as
@@ -14,6 +14,8 @@
 //             `multiple` attribute).
 //   Events:   `change` (detail: { value, items }) on every selection change,
 //             `activate` (detail: { item }) on Enter or a double click.
+//   The remote attribute asks the caller to populate items on the search
+//   event (detail.value). A new query invalidates previous results at once.
 //   Keyboard: the search box owns typing; ArrowDown enters the list, the list
 //             moves with Up/Down/Home/End, Space selects (toggles when
 //             multiple), Enter selects and activates, typing returns to search.
@@ -34,6 +36,8 @@ import './tf-empty-state.js';
 
 const HIGH_LOAD = 90;
 const OVER_LOAD = 100;
+const KINDS = ['person', 'group', 'project', 'agent'];
+const ICONS = new Map([['agent', 'bot'], ['group', 'users'], ['project', 'folder']]);
 
 let nextUid = 1;
 
@@ -52,7 +56,7 @@ function initialsOf(name) {
 }
 
 class TfPersonPicker extends HTMLElement {
-  static get observedAttributes() { return ['multiple', 'label']; }
+  static get observedAttributes() { return ['multiple', 'label', 'placeholder', 'remote']; }
 
   constructor() {
     super();
@@ -90,6 +94,17 @@ class TfPersonPicker extends HTMLElement {
   }
 
   get multiple() { return this.hasAttribute('multiple'); }
+  get remote() { return this.hasAttribute('remote'); }
+
+  get query() { return this._searchInput()?.value ?? ''; }
+  set query(value) {
+    if (!this._built) this._build();
+    const box = this.querySelector('tf-searchbox');
+    box.value = value;
+    this._query = fold(value).trim();
+    if (this.remote) this.items = [];
+    else this._render();
+  }
 
   get items() { return this._items; }
   set items(list) {
@@ -143,34 +158,37 @@ class TfPersonPicker extends HTMLElement {
   // order (usually alphabetical) survives among equals.
   _ordered(kind) {
     return this._items
-      .filter((it) => (it.kind === 'agent' ? 'agent' : 'person') === kind && this._matches(it))
+      .filter(it => (KINDS.includes(it.kind) ? it.kind : 'person') === kind && (this.remote || this._matches(it)))
       .sort((a, b) => Number(Boolean(b.suggestion)) - Number(Boolean(a.suggestion)));
   }
 
   _render() {
-    const people = this._ordered('person');
-    const agents = this._ordered('agent');
-    this._visible = [...people, ...agents];
+    const groups = KINDS.map(kind => [kind, this._ordered(kind)]).filter(([, rows]) => rows.length);
+    this._visible = groups.flatMap(([, rows]) => rows);
     const listLabel = this.getAttribute('label') || t('list_label');
     this._list.setAttribute('aria-label', listLabel);
     this._list.setAttribute('aria-multiselectable', this.multiple ? 'true' : 'false');
     const searchInput = this._searchInput();
-    if (searchInput) searchInput.setAttribute('aria-label', t('search'));
+    const placeholder = this.getAttribute('placeholder') || t('search');
+    this.querySelector('tf-searchbox').setAttribute('placeholder', placeholder);
+    if (searchInput) searchInput.setAttribute('aria-label', placeholder);
 
-    const grouped = people.length > 0 && agents.length > 0;
-    const group = (name, rows) => {
+    const grouped = groups.length > 1;
+    const group = ([kind, rows]) => {
       const html = rows.map((it) => this._rowHtml(it)).join('');
       if (!grouped) return html;
+      const name = kind === 'agent' ? t('group_agents')
+        : kind === 'person' && rows.some(it => it.load != null) ? t('group_people') : t(kind);
       return `<div role="group" aria-label="${escapeAttr(name)}"><div class="tf-pp__group" aria-hidden="true">${escapeHtml(name)}</div>${html}</div>`;
     };
-    this._list.innerHTML = group(t('group_people'), people) + group(t('group_agents'), agents);
+    this._list.innerHTML = groups.map(group).join('');
 
     if (!this._visible.some((it) => it.id === this._activeId)) {
       this._activeId = (this._visible.find((it) => this._selected.has(it.id) && !it.disabled)
         ?? this._visible.find((it) => !it.disabled))?.id ?? null;
     }
     this._syncActive();
-    this._empty.hidden = this._visible.length > 0;
+    this._empty.hidden = this._visible.length > 0 || (this.remote && !this._query);
     this._list.hidden = this._visible.length === 0;
   }
 
@@ -179,10 +197,10 @@ class TfPersonPicker extends HTMLElement {
   }
 
   _rowHtml(item) {
-    const isAgent = item.kind === 'agent';
+    const icon = ICONS.get(item.kind);
     const selected = this._selected.has(item.id);
-    const avatar = isAgent
-      ? `<span class="tf-pp__agent-icon" aria-hidden="true"><svg width="16" height="16"><use href="#i-bot"/></svg></span>`
+    const avatar = icon
+      ? `<span class="tf-pp__kind-icon" aria-hidden="true"><svg width="16" height="16"><use href="#i-${icon}"/></svg></span>`
       : `<tf-avatar size="sm" initials="${escapeAttr(item.initials || initialsOf(item.name))}"></tf-avatar>`;
     const tags = [];
     if (item.suggestion) tags.push(`<tf-chip variant="tag" tone="success" size="xs" label="${escapeAttr(item.suggestion)}"></tf-chip>`);
@@ -190,7 +208,7 @@ class TfPersonPicker extends HTMLElement {
     const over = typeof item.load === 'number' && item.load > OVER_LOAD;
     if (over) tags.push(`<tf-chip variant="tag" tone="critical" size="xs" label="${escapeAttr(t('overloaded'))}"></tf-chip>`);
     let load = '';
-    if (!isAgent && typeof item.load === 'number') {
+    if (!icon && typeof item.load === 'number') {
       const tone = over ? 'danger' : item.load >= HIGH_LOAD ? 'warning' : 'neutral';
       load = `<tf-badge class="tf-pp__load" tone="${tone}" value="${item.load}%" title="${escapeAttr(t('load_title', { percent: item.load }))}"></tf-badge>`;
     }
@@ -255,7 +273,10 @@ class TfPersonPicker extends HTMLElement {
   _onInput(e) {
     if (e.target !== this._searchInput()) return;
     this._query = fold(e.target.value).trim();
-    this._render();
+    if (this.remote) {
+      this.items = [];
+      this._empty.hidden = true;
+    } else this._render();
   }
 
   _onKeyDown(e) {
@@ -308,7 +329,7 @@ class TfPersonPicker extends HTMLElement {
     const item = this._rowFromEvent(e);
     if (!item) return;
     this._select(item);
-    this._list.focus();
+    if (!this._list.hidden) this._list.focus();
   }
 
   _onDblClick(e) {

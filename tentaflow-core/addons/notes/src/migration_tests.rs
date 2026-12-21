@@ -227,9 +227,21 @@ fn migration_006_is_deterministic_across_replicas() {
     // After the migration the tick indexes every note once: tags of the
     // text join the explicit ones.
     let rows = testdb::rows(conn, &crate::index::pending_stmt(0, 5000));
-    let (stmts, reached, _) = crate::index::batch_stmts(&rows, 5000);
-    testdb::exec_all(conn, &stmts);
-    assert_eq!(reached, Some(2000));
+    let mut remaining = rows.as_slice();
+    let mut mark = 0;
+    while !remaining.is_empty() {
+        let (stmts, reached, _) = crate::index::batch_stmts(&mut remaining);
+        let reached = reached.unwrap();
+        assert!(reached > mark);
+        testdb::exec_all(conn, &stmts);
+        mark = reached;
+        // A restart after any commit must resume at the next unindexed note.
+        if let Some(next) = remaining.first() {
+            let resumed = testdb::rows(conn, &crate::index::pending_stmt(mark, 1));
+            assert_eq!(resumed[0][1], next[1]);
+        }
+    }
+    assert_eq!(mark, 2000);
     assert!(
         testdb::scalar_i64(
             conn,
@@ -265,10 +277,19 @@ fn migration_007_fills_note_view_without_moving_the_clock() {
         .filter(|(t, _)| *t != "notes")
         .collect();
     let before: Vec<Vec<String>> = kept.iter().map(|(_, sql)| dump(&conn, sql)).collect();
-    testdb::migrate(&conn, Some("007"), None);
+    testdb::migrate(&conn, Some("007"), Some("009"));
     for ((table, sql), old) in kept.iter().zip(&before) {
         assert_eq!(&dump(&conn, sql), old, "{table} changed");
     }
+    // 009 starts the folder trees where the fan-out stands: none is owed.
+    testdb::migrate(&conn, Some("009"), Some("024"));
+    let mark = |name: &str| {
+        testdb::scalar_i64(
+            &conn,
+            &format!("SELECT seq FROM note_feed_marks WHERE name = '{name}'"),
+        )
+    };
+    assert_eq!(mark("folders"), mark("fanout"));
     assert_eq!(
         dump(
             &conn,
@@ -284,8 +305,15 @@ fn migration_007_fills_note_view_without_moving_the_clock() {
         299
     );
 
-    // From now on the view drives the index and has its own clock.
     let clock = testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock");
+    // Legacy text still waiting on its first index keeps its original
+    // position. The upgrade must not manufacture a new panel revision.
+    testdb::migrate(&conn, Some("024"), None);
+    assert_eq!(
+        testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock"),
+        clock
+    );
+    assert_eq!(testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_view v JOIN notes n ON n.id=v.note_id WHERE v.feed_seq=n.feed_seq AND v.feed_seq>0"), 299);
     let live = testdb::strings(
         &conn,
         "SELECT id FROM notes WHERE deleted_at IS NULL AND purged_at IS NULL ORDER BY id LIMIT 1",
@@ -348,12 +376,18 @@ enum Scope {
 }
 
 /// The same rule Core applies when the addon writes (storage_sql_exec.rs
-/// `classify_statement`), checked here on the addon's real schema: the
+/// `prepare_write`), checked here on the addon's real schema: the
 /// statement's own accesses are all local or all replicated, and a local
 /// write fires no trigger writing a replicated table.
 fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, String> {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     use std::sync::{Arc, Mutex};
+    // SQLite also supplies an accessor for a view or CTE. Only an actual
+    // trigger is exempt from the statement's local/replicated read split.
+    let triggers = testdb::strings(
+        conn,
+        "SELECT lower(name) FROM sqlite_schema WHERE type='trigger'",
+    );
     let seen: Arc<Mutex<Vec<(String, bool, bool)>>> = Arc::default();
     let sink = Arc::clone(&seen);
     conn.authorizer(Some(move |ctx: AuthContext<'_>| {
@@ -364,9 +398,12 @@ fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, Str
             | AuthAction::Update { table_name, .. } => (table_name, true),
             _ => return Authorization::Allow,
         };
+        let trigger = ctx
+            .accessor
+            .is_some_and(|name| triggers.iter().any(|t| t.eq_ignore_ascii_case(name)));
         sink.lock()
             .unwrap()
-            .push((table.to_ascii_lowercase(), write, ctx.accessor.is_some()));
+            .push((table.to_ascii_lowercase(), write, trigger));
         Authorization::Allow
     }))
     .unwrap();
@@ -413,13 +450,21 @@ fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, Str
     Ok(Scope::Local)
 }
 
+pub fn assert_local(conn: &Connection, stmts: &[(String, Vec<tentaflow_addon_sdk::SqlValue>)]) {
+    let local = manifest_local_tables();
+    for (sql, _) in stmts {
+        assert_eq!(classify(conn, sql, &local), Ok(Scope::Local), "{sql}");
+    }
+}
+
 /// Every write the addon builds passes Core's local-table classification,
 /// and the ones writing derived data are local (never captured).
 #[test]
 fn every_write_statement_respects_the_local_table_split() {
     use crate::{db, feed, folders, index, trash};
     let local = manifest_local_tables();
-    assert_eq!(local.len(), 14, "{local:?}");
+    assert_eq!(local.len(), 20, "{local:?}");
+    assert!(local.iter().any(|name| name == "note_folder_changes"));
     let conn = testdb::migrated();
     for table in &local {
         assert_eq!(
@@ -433,8 +478,10 @@ fn every_write_statement_respects_the_local_table_split() {
     }
     let derived = index::derive("Tytuł", "#tag [[Cel]]", &["x".into()]);
     let mut expect_local: Vec<(String, Vec<tentaflow_addon_sdk::SqlValue>)> =
-        index::index_stmts("n", &derived);
+        index::index_stmts("n", &derived, None);
     expect_local.push(feed::mark_stmt(feed::MARK_FANOUT, 1));
+    expect_local.push(db::props_guard_stmt("n", 1));
+    expect_local.push(db::sharing::guard_stmt("note", "n", "u1", "[]"));
     expect_local.extend(feed::prune_removals_stmts(1));
     for (sql, p) in [
         crate::drafts::claim_stmt("d", "u1", 1, 1, None),
@@ -444,18 +491,6 @@ fn every_write_statement_respects_the_local_table_split() {
     ] {
         expect_local.push((sql.to_string(), p));
     }
-    let m = feed::Member {
-        user_id: "u".into(),
-        groups: vec!["g".into()],
-        active: true,
-    };
-    expect_local.extend(feed::members_stmts(
-        std::slice::from_ref(&m),
-        &[],
-        &["u".to_string()],
-        1,
-    ));
-    expect_local.extend(feed::members_stmts(&[], &[m], &[], 1));
     expect_local.push((
         "INSERT OR IGNORE INTO note_node (id, node_id) VALUES (1, ?)".into(),
         vec![],
@@ -471,13 +506,13 @@ fn every_write_statement_respects_the_local_table_split() {
         materialized_ms: 1,
         authored_here: true,
         edited: true,
+        edited_ms: 1,
+        update_count: 1,
     };
-    let (sql, p) = index::view_stmt(&doc, 1);
+    let (sql, p) = index::view_stmt(&doc);
     expect_local.push((sql.to_string(), p));
     expect_local.push(index::provisional_view_stmt("n", "t", "m"));
-    for (sql, _) in &expect_local {
-        assert_eq!(classify(&conn, sql, &local), Ok(Scope::Local), "{sql}");
-    }
+    assert_local(&conn, &expect_local);
 
     let stamp = db::Stamp {
         ms: 1,
@@ -489,7 +524,7 @@ fn every_write_statement_respects_the_local_table_split() {
         access: a.into(),
     };
     let mut expect_replicated: Vec<(String, Vec<tentaflow_addon_sdk::SqlValue>)> = vec![
-        db::insert_note_stmt("n", "o", "u1", None, &[], &stamp),
+        db::insert_note_stmt("n", "o", "u1", None, "{}", &stamp),
         db::lww_update_stmt(
             "n",
             &[
@@ -501,10 +536,6 @@ fn every_write_statement_respects_the_local_table_split() {
             &stamp,
             1,
         ),
-        {
-            let (s, p) = crate::analysis::enqueue_stmt("n", 1, "", "j");
-            (s.to_string(), p)
-        },
         {
             let (s, p) = folders::insert_stmt("f", "o", "u1", None, "F", "i", &stamp);
             (s.to_string(), p)
@@ -520,15 +551,20 @@ fn every_write_statement_respects_the_local_table_split() {
         ),
         ("INSERT OR IGNORE INTO note_title_aliases (note_id, title_norm, created_at) VALUES (?, ?, ?)".into(), vec![]),
     ];
-    expect_replicated.extend(db::share_diff_stmts(
-        "n",
-        &[e("read")],
-        &[e("write")],
-        "u1",
-        &stamp,
-    ));
-    expect_replicated.extend(db::share_diff_stmts("n", &[], &[e("read")], "u1", &stamp));
-    expect_replicated.extend(db::share_diff_stmts("n", &[e("read")], &[], "u1", &stamp));
+    for (current, wanted) in [
+        (vec![e("read")], vec![e("write")]),
+        (vec![], vec![e("read")]),
+        (vec![e("read")], vec![]),
+    ] {
+        expect_replicated.extend(
+            db::share_diff_stmts(false, "n", &current, &wanted, "u1", &stamp, |_| Ok(vec![1]))
+                .unwrap(),
+        );
+        expect_replicated.extend(
+            db::share_diff_stmts(true, "f", &current, &wanted, "u1", &stamp, |_| Ok(vec![1]))
+                .unwrap(),
+        );
+    }
     expect_replicated.extend(trash::trash_stmts("n", 1, &stamp));
     expect_replicated.extend(trash::restore_stmts("n", &stamp));
     expect_replicated.extend(trash::purge_stmts("n", 1, 2));

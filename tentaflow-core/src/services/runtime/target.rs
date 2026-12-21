@@ -30,7 +30,7 @@ pub enum ResolvedExecutionTarget {
         handle: BackendHandle,
     },
     /// Forward the request to a peer that owns the model. The executor
-    /// bumps `ctx.hop_count` (rejecting loops) and dispatches over mesh
+    /// checks the next hop (rejecting loops) and dispatches over mesh
     /// QUIC. `service_id` lives in the **target node's** SQLite namespace
     /// - never confuse with a local id.
     MeshForward {

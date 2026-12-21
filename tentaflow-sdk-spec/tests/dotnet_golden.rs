@@ -55,7 +55,7 @@ use tentaflow_sdk_spec::protocol::ids::Hash32;
 use tentaflow_sdk_spec::protocol::ids::{IdempotencyKey, SessionId};
 use tentaflow_sdk_spec::protocol::sql::{SqlStatement, SqlValue};
 use tentaflow_sdk_spec::protocol::ui::a11y::EventKind;
-use tentaflow_sdk_spec::protocol::ui::action::{ActionStatus, ServerCall, ServerReply};
+use tentaflow_sdk_spec::protocol::ui::action::{ActionStatus, CancelRead, ServerCall, ServerReply};
 use tentaflow_sdk_spec::protocol::ui::actions::Button;
 use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
 use tentaflow_sdk_spec::protocol::ui::client_abi::{
@@ -257,6 +257,7 @@ fn panel_open_context_cursors() -> PanelOpenContext {
         prefers_high_contrast: true,
         assigned_epoch: 9,
         collection_cursors: vec![CollectionCursor {
+            origin: None,
             collection_id: "rows".into(),
             seq: 17,
         }],
@@ -295,6 +296,7 @@ fn item(id: &str, title: &str, count: u64) -> Value {
 
 fn collection_delta() -> UiPayload {
     UiPayload::CollectionDelta(CollectionDelta {
+        origin: None,
         addon_id: "hello-dotnet".into(),
         panel_id: "main".into(),
         panel_epoch: 7,
@@ -1117,6 +1119,7 @@ fn rich_editor() -> Component {
         reissue_action_id: None,
         creating_path: None,
         create_action_id: None,
+        dictation_prompt_path: None,
     }
     .into_component("editor")
     .expect("rich editor")
@@ -1154,6 +1157,7 @@ fn rich_editor_history() -> Component {
         reissue_action_id: None,
         creating_path: None,
         create_action_id: None,
+        dictation_prompt_path: None,
     }
     .into_component("editor")
     .expect("rich editor")
@@ -1209,6 +1213,8 @@ fn collab_materialize_input() -> CollabMaterializeInput {
             materialized_ms: 1_767_225_600_000,
             authored_here: true,
             edited: true,
+            edited_ms: 1_767_225_599_999,
+            update_count: 2,
         }],
     }
 }
@@ -1561,6 +1567,7 @@ fn rich_editor_doc() -> Component {
         reissue_action_id: Some("reissue_doc".into()),
         creating_path: Some(path(&["__ui", "creating"])),
         create_action_id: Some("create_note".into()),
+        dictation_prompt_path: None,
     }
     .into_component("editor")
     .expect("rich editor doc")
@@ -1651,6 +1658,15 @@ fn server_call_payload() -> UiPayload {
         args: vec![0x82, 0x01, 0x02],
         idempotency_key: Some(IdempotencyKey::from_bytes([0x3c; 16])),
         user_gesture: true,
+    })
+}
+
+fn cancel_read_payload() -> UiPayload {
+    UiPayload::CancelRead(CancelRead {
+        addon_id: "notes".into(),
+        panel_id: "main".into(),
+        panel_epoch: 7,
+        intent: 12,
     })
 }
 
@@ -1975,6 +1991,7 @@ fn produced() -> Vec<(&'static str, Vec<u8>)> {
         ("server_reply_payload", to_vec(&server_reply_payload())),
         ("client_wake_reply", to_vec(&client_wake_reply())),
         ("server_call_payload", to_vec(&server_call_payload())),
+        ("cancel_read_payload", to_vec(&cancel_read_payload())),
         (
             "server_reply_queue_expired",
             to_vec(&server_reply_refused(ActionStatus::Rejected {
@@ -2223,6 +2240,7 @@ fn client_module_vectors_decode_back() {
     }
     for p in [
         server_call_payload(),
+        cancel_read_payload(),
         server_reply_payload(),
         panel_close_open_intent(),
         panel_shell_client(),

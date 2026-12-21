@@ -213,8 +213,13 @@ Typy wejsc: `tentaflow-sdk-spec/src/protocol/export.rs`.
 | `on_request` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` |
 | `on_event` | `(in_ptr, in_len) -> i32` |
 | `on_panel_open` | `(panel_ptr, panel_len, epoch: i64, ctx_ptr, ctx_len) -> i32` (sekcja 6) |
+| `on_knowledge_manifest` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dla `[[knowledge_source]]` |
+| `on_knowledge_fetch` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dla `[[knowledge_source]]` |
+| `on_knowledge_check` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dla `[[knowledge_source]]` |
 | `on_collab_materialize` | `(in_ptr, in_len) -> i32` (tylko addon z `[[collab_store]]`) |
 | `on_collab_access` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` (tylko addon z `[[collab_store]]`) |
+| `tf_srv__<nazwa>` | `(args_ptr, args_len, out_ptr, out_cap, out_len_ptr) -> i32` (funkcja `#[server]`, nizej) |
+| `tf_auth__<nazwa>` | `(args_ptr, args_len) -> i32` (tylko funkcja z `mutates`, nizej) |
 
 ### `on_request`
 
@@ -243,12 +248,125 @@ SDK Rust: `read_tool_request` / `read_json_tool_request` (params jako
 `serde_json`) i `write_response` / `write_json_response`. SDK C#: nadpisanie
 `AddonRuntime.OnRequest(ToolRequest) -> Value`.
 
+### `tf_srv__<nazwa>` i `tf_auth__<nazwa>` (funkcje serwera)
+
+Eksporty generowane przez makro `#[server]` SDK Rust; woła je kod klienta
+addonu przez `ServerCall` (`docs/ADDON_BINARY_PROTOCOL_v1.md` §22.5).
+Wejscie: argument `A` funkcji jako kanoniczne CBOR. Wyjscie:
+`Result<T, E>` (`{0: 0, 1: T}` albo `{0: 1, 1: E}`) do zadeklarowanego
+`max_reply_bytes`.
+
+Kody: `0` gotowe, `1` zle argumenty, `2` blad, `3` odpowiedz za duza. Inaczej
+niz przy `on_request`, Core NIE ponawia wywolania po `3`: funkcja mogla juz
+zmienic dane.
+
+`tf_auth__<nazwa>` odpowiada, czy uzytkownik nadal moze zobaczyc zapisany wynik
+tej mutacji (`0` = tak, kazda inna wartosc = nie). Core wola ja przed oddaniem
+zapisanego wyniku; nie wolno jej niczego zmieniac.
+
+Funkcja serwera ma limit czasu swojego toru, te same funkcje hosta co akcja
+panelu i tego samego uzytkownika. Kto i z jakiego panelu wola, mowi
+`call_context_v1` (sekcja 6), nigdy argumenty.
+
 ### `on_event`
 
 Wejscie: CBOR `EventDelivery {0: event_type, 1: payload (Value),
 2?: source_addon, 3?: source_user, 4: timestamp_ms}`. `source_addon` nie ma
 przy zdarzeniu systemowym, `source_user` przy zdarzeniu bez uzytkownika.
 SDK Rust: `read_event_delivery`; SDK C#: `AddonRuntime.OnEvent(EventDelivery)`.
+
+### Indeksy wiedzy dodatku
+
+Deklaracja `[[knowledge_source]]` zawiera identyfikator `id` i wymaga
+uprawnienia `knowledge.read`. Core wywołuje eksporty w organizacji właściciela
+poza ścieżką narzędzi LLM. Kontrakt CBOR definiuje `tentaflow-sdk-spec/src/protocol/knowledge.rs`.
+
+- `on_knowledge_manifest` przyjmuje identyfikator źródła, właściciela, opcjonalny
+  ostatni identyfikator i limit. Zwraca maksymalnie 128 par identyfikatora i numeru
+  rewizji, w kolejności rosnącej, bez powtarzania kursora. Rewizja obejmuje również
+  zmiany widoczności i metadanych. Dopiero pusta strona kończy odczyt.
+- `on_knowledge_fetch` zwraca treść, metadane, dowody dostępu i wycofania w jednym
+  odczycie bazy. Core porównuje rewizję z manifestem i oblicza skrót SHA-256
+  z długości tytułu w bajtach jako u64 big-endian, tytułu UTF-8 i treści UTF-8.
+  Podczas skanu żąda do ośmiu dokumentów prywatnych albo czterech wspólnych.
+  Powiadomienia o zmianach obsługuje w grupach do czterech dokumentów.
+  Kod `PayloadTooLarge` (21) dla wielu dokumentów powoduje podział żądania na
+  połowy. Core wymaga poprawnych odpowiedzi obu części przed zastosowaniem zmian.
+  Ten sam błąd przy jednym dokumencie przerywa operację.
+- `on_knowledge_check` sprawdza aktualną rewizję, właściciela i dowody dostępu
+  bez przesyłania treści. Core używa go m.in. do weryfikacji wyników wyszukiwania
+  i zapisanych odpowiedzi.
+- Błąd odczytu wymaga niezerowego kodu. Pusta lista oznacza poprawną odpowiedź
+  i może spowodować usunięcie dokumentów z indeksu.
+
+Otwarcie panelu przez użytkownika z prawem odczytu uruchamia w tle
+uzgodnienie jego prywatnego indeksu. Dodatek z prawem `knowledge.write`
+może potem wywołać `knowledge_changed_v1(in_ptr, in_len) -> i32` przez SDK
+`knowledge_changed(source, owner, doc_ids)`. Wejście CBOR zawiera od 1 do 256
+identyfikatorów. Wynik 0 oznacza przyjęcie powiadomienia i nie ujawnia,
+czy właściciel ma otwarty panel. Wywołanie użytkownika dotyczy tylko jego
+własnego indeksu. Usługa systemowa może powiadomić także poprzedniego
+właściciela. Powiadomienie nie tworzy indeksu ani nie przekazuje treści.
+Core scala identyfikatory przez 150 ms, sprawdza aktualny zakres przez
+`on_knowledge_fetch` i usuwa pominięte dokumenty. Przy ponad 512 różnych
+identyfikatorach w kolejce zleca pełne uzgodnienie.
+
+Eksporty otrzymują flagę `shared`. W trybie prywatnym dokument należy do
+użytkownika z żądania i lista podpisów jest pusta. W trybie wspólnym użytkownik
+z żądania inicjuje uzgodnienie całego źródła w organizacji. Eksport zwraca
+właściciela każdego dokumentu i dowody aktywnych udziałów w tej samej migawce.
+
+`knowledge_share_grant_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr)`
+przyjmuje CBOR `KnowledgeGrantInput`. SDK zwraca bajty podpisanego uprawnienia
+do przechowania wraz z udziałem. Wywołanie wymaga interaktywnego panelu,
+`knowledge.write` i `directory.read`. Core sprawdza osobę (1) lub grupę (2)
+w katalogu organizacji. Cała organizacja (3) wymaga prawa `<źródło>.share_org`.
+Udział dla projektu (4) i podpięcie do projektu (5) wymagają `projects.read`
+i członkostwa. Nowe podpięcie wymaga ponadto projektu otwartego do zapisu.
+Sam podpis podpięcia pozwala wskazać powiązanie osobom z dostępem do obu
+zasobów. Prawo do lektury pochodzi z własności lub z udziału typu 1 do 4.
+
+Podpis wiąże organizację, instancję, właściciela, źródło, dokument albo folder,
+rodzaj i identyfikator odbiorcy oraz czas przyznania dostępu. Core uznaje
+podpis lokalny lub podpis zaufanego węzła. Dla odziedziczonego udziału
+`KnowledgeWithdrawal.doc_id` wskazuje dokument z żądanej partii,
+a `collection_id` wskazuje folder, dla którego Core zapisuje wycofanie.
+Udostępnienie o tym samym lub starszym czasie pozostaje wycofane także
+po ponownym dostarczeniu dowodu z innej repliki.
+
+Po zatwierdzeniu udziałów panel wywołuje `knowledge_share_apply(source, doc_ids)`.
+Host `knowledge_share_apply_v1(in_ptr, in_len)` czyta CBOR `KnowledgeShareApplyInput`
+z listą od 1 do 64 identyfikatorów. Akcja lub wywołanie serwerowe panelu wymaga
+`knowledge.write` i `knowledge.read`. Dla magazynu zdalnego węzeł sesji przekazuje
+identyfikatory przez kanał mesh do węzła nadrzędnego. Węzeł przechowujący
+dokumenty pobiera treść i podpisy przez `on_knowledge_fetch`. Kod 0 potwierdza
+zakończenie aktualizacji wspólnego i osobistego indeksu. Błąd ABI dotyczy
+indeksu, zapis udziałów pozostaje w mocy.
+
+Przy ponownej kontroli dostępu Core przekazuje do `on_knowledge_check` wejście
+`KnowledgeFetchInput`. Eksport zwraca wpisy `KnowledgeCheck` z metadanymi
+i dowodami, bez treści dokumentów. Węzeł może dzięki temu sprawdzić dostęp
+czytelnika do cytowanego dokumentu także po zmianie udziałów.
+
+SDK udostępnia `knowledge_search_ids(source, phrase, limit)` dla nawigacji
+w źródle własnej instancji. Import `knowledge_search_ids_v1` ma pięć
+argumentów jak `knowledge_share_grant_v1`. Przyjmuje `KnowledgeSearchInput`
+w CBOR, a zwraca `KnowledgeSearchResult` z polami `0` (`ids`) i `1`
+(`pending`). Wymaga `knowledge.read` oraz akcji lub wywołania serwerowego
+panelu. Limit wynosi 1-50, a fraza do 1024 bajtów. Przed pierwszym
+uzgodnieniem bazy lub podczas odświeżania tekstu wynik ma `pending = true`.
+Można od razu wyświetlić sprawdzone dopasowania z dostępnych indeksów
+i ponowić odczyt. Widoki z subskrypcją dostają aktualizację po zapisie
+nowego stanu. Wyszukiwanie fraz nie czeka na obliczenie wektorów.
+Core otwiera bazy tylko do odczytu, sprawdza uprawnienia i aktualność
+każdego kandydata. Łączy wyniki naprzemiennie, zaczynając od prywatnych,
+i usuwa duplikaty. Treści innych źródeł nie trafiają do dodatku.
+
+Dla zdalnego magazynu współedycji Core wymaga `MESH_FEATURE_KNOWLEDGE`.
+Węzeł nadrzędny wykonuje zapytania indeksu, grafu i widoków wiedzy oraz
+kontroluje uprawnienia do dokumentów. Węzeł sesji przerywa widok po
+zmianie trasy lub utracie uprawnień użytkownika. Przy odczycie zapisanej
+historii sprawdza identyfikatory na węźle, który prowadzi rejestr wycofań.
 
 ### `on_collab_materialize` i `on_collab_access` (współedycja)
 
@@ -271,9 +389,16 @@ CollabMaterializeInput {0: store tstr,             // [[collab_store]] name
 CollabMaterialized {0: doc_id tstr, 1: title tstr, 2: markdown tstr (postać kanoniczna),
                     3: state_vector bstr (wektor stanu Yjs v1), 4: content_sha256 bstr(32)
                     (SHA-256 markdownu), 5: word_count u32, 6: schema u32 (meta.schema),
-                    7: materialized_ms i64, 8: authored_here bool, 10: edited bool}
+                    7: materialized_ms i64, 8: authored_here bool, 10: edited bool,
+                    11: edited_ms i64, 12: update_count u64}
                     // klucz 9 wycofany, nie wraca
 ```
+
+Core wylicza `edited_ms` (najpóźniejszy czas zapisu w ms Unix) oraz
+`update_count` (liczbę wierszy w dzienniku dokumentu) w tej samej transakcji
+odczytu co tekst. Addon może porównać liczbę porcji z liczbą zapisaną
+w widoku lokalnym, żeby wstrzymać eksport do czasu przeliczenia dokumentu.
+To działa również przy jednakowych znacznikach czasu oraz opóźnionej replikacji.
 
 Pola 8 i 10 opisują najnowszy zapisany wiersz porcji dokumentu
 (`created_at DESC, id DESC`, `created_at` w ms Unix), odczytany w tej samej
@@ -537,6 +662,13 @@ Renderowanie paneli UI w dashboardzie. Addon wysyla komunikaty kanalu UI
 
 **Wymagane uprawnienie:** `ui`
 
+Core sprawdza prawo `ui` użytkownika przy akcji `ui.<panel>.<akcja>`,
+przy zakończeniu strumienia oraz przy zadaniu `job.<nazwa>` uruchomionym
+z panelu. Rodzaj wywołania i panel ustala Core przy przyjęciu akcji.
+Sama nazwa narzędzia nie daje tych uprawnień. Zwykłe wywołanie narzędzia
+przez model nadal wymaga prawa `llm`. Funkcje hosta osobno sprawdzają
+dostęp do zasobów, w tym modeli, plików i indeksów.
+
 ### `ui_notify(title_ptr, title_len, body_ptr, body_len, level) -> i32`
 
 Powiadomienie dla uzytkownika. Tytul i tresc to teksty UTF-8; `level` to
@@ -566,7 +698,8 @@ odrzucana przy wywolaniu z przegladarki.
 Delty kolekcji (`CollectionDelta`, [B] §6.9) Core sprawdza per polaczenie
 regula ciaglosci `CollectionDelta::continuity(kursor)`: nakladajace sie okna
 dwoch nadawcow (odpowiedz akcji i tick) przechodza, delta, ktora polaczenie juz
-ma, jest pomijana, luka resetuje panel TYLKO na tym polaczeniu (`PanelReset`,
+ma, jest pomijana, okno trafiajace w trwajacy reset czeka na jego ostatnia
+porcje, luka resetuje panel TYLKO na tym polaczeniu (`PanelReset`,
 `collection_gap`). Delta dla kolekcji pochodnej (`CollectionDecl.derive`) jest
 odrzucana (`collection_derived`).
 
@@ -584,6 +717,12 @@ dla odrzuconego komunikatu albo wywolania wypartego przez nowsze wywolanie tej
 samej akcji (sygnal "przerwij prace").
 
 **SDK (Rust):** `ui_v1::render(&payload)`.
+
+### `ui_collection_cursor(id_ptr, id_len, out_ptr) -> i32`
+
+- Wymaga uprawnienia `ui`. Argumentem jest identyfikator kolekcji w UTF-8 (1 do 64 bajtow). Przy sukcesie host zapisuje osiem bajtow `u64` w porzadku little-endian i zwraca 0.
+- Host wybiera polaczenie, organizacje, uzytkownika, addon, panel i epoke z biezacego wywolania. Zwraca ostatni kompletny numer sekwencji kolekcji serwerowej. Bez aktywnego panelu lub kursora, dla kolekcji pochodnej i w trakcie resetu zwraca `NotFound`. Pozostale bledy to `Permission` i `Operation`.
+- W SDK Rust sluzy do tego `ui_v1::collection_cursor(id)`, w C# `Ui.CollectionCursor(id)`. Kursor moze pochodzic z `PanelOpen`. Wyznacza poczatek okna zmian. Core sprawdza jego pochodzenie wzgledem magazynu wybranego dla wywolania. Kursor z innego magazynu daje `NotFound`. Zmiana trasy w trakcie tego samego wywolania daje `NoAvailableTarget`. Przy publikacji przez `ui_render_cbor` taka zmiana przerywa wysylke kodem `ABI_ERR_OPERATION`. Addon zawsze ponownie sprawdza prawo odczytu wierszy. Rownolegle wyslane okna moga sie nakladac.
 
 ### `ui_render_cbor_to_v1(cbor_ptr, cbor_len, audience_ptr, audience_len) -> i32`
 
@@ -613,9 +752,22 @@ odbiorcow zamiast uzytkownika tla instancji.
 
 **SDK (Rust):** `ui_v1::render_to(&payload, &["user-a", "user-b"])`.
 
+### `call_context_v1(out_ptr, out_cap, out_len_ptr) -> i32`
+
+Kto i z jakiego panelu wykonuje biezace wywolanie UI. Wyjscie CBOR
+`CallContext {0: user_id, 1: panel_epoch, 2: panel_id, 3?: locale, 4: kind}`,
+`kind`: `action` 0, `server_call` 1, `auth_replay` 2, `panel_open` 3, `job` 4,
+`completion` 5. Dane pochodza ze stempla Core, nie z parametrow przegladarki.
+
+- Bez osobnego uprawnienia. Wywolanie bez stempla UI albo bez uzytkownika
+  (tick, event, narzedzie) -> `Operation`.
+- `locale` nie ma, gdy panel w tej epoce nie jest juz otwarty.
+- W `auth_replay` dziala `tf_auth__<nazwa>`: addon ma tylko sprawdzic dostep.
+
 ### Wywolania kanalu UI - limit czasu
 
-Akcja panelu (`ui.<panel>.<akcja>`) dziala z limitem czasu swojego toru:
+Akcja panelu (`ui.<panel>.<akcja>`) i funkcja serwera (`tf_srv__<nazwa>`)
+dzialaja z limitem czasu swojego toru:
 
 | Tor (`ActionLane`) | Limit |
 |--------------------|-------|
@@ -625,7 +777,8 @@ Akcja panelu (`ui.<panel>.<akcja>`) dziala z limitem czasu swojego toru:
 Na desktopie (wasmtime) limit egzekwuje przerwanie epoki (tick co 10 ms
 wedlug zegara sciennego, wiec akcja jest przerywana ok. 2,0-2,1 s po starcie):
 po jego przekroczeniu wywolanie konczy sie pulapka, przegladarka dostaje
-`ActionAck` ze statusem `Error` i kodem `AddonTimeout` (`0x1F03`), a instancja
+`ActionAck` (funkcja serwera: `ServerReply`) ze statusem `Error` i kodem
+`AddonTimeout` (`0x1F03`), a instancja
 WASM jest usuwana - nigdy nie wraca do puli (jej pamiec moze byc w polowie
 zapisu). Gdy byla ostatnia, Core buduje nowa z ta sama organizacja. Tor rusza
 dalej dopiero po powrocie wywolania.
@@ -642,6 +795,9 @@ Ograniczenia:
 - Mobile (wasmi) nie ma przerwania epoki: czas jest tylko mierzony
   (licznik przekroczen budzetu, log), akcja nie jest przerywana.
 - `on_panel_open` nie ma limitu, jest tylko mierzone.
+- Limit liczy sie od startu. Na start wywolanie z przegladarki czeka w torze
+  najwyzej 10 s; potem Core odmawia `QueueWaitExpired` (`0x120A`), a funkcja
+  addonu nie zostaje uruchomiona.
 
 Zadania zakonczenia strumienia (Core -> addon) maja w kazdym torze osobna
 rezerwe (`HOST_JOB_CAPACITY` = 16) poza limitem 16 zadan z przegladarki, wiec
@@ -682,8 +838,8 @@ akcja wywoluje `job_start_v1` i od razu wraca, a Core uruchamia handler
 addonu `job.<name>`:
 
 - **jako uzytkownik, ktorego wywolanie uruchomilo zadanie**, z jego
-  uprawnieniami - tak samo jak jego akcja (ta sama kontrola uprawnien `llm`
-  narzedzia, `check_permission` w funkcjach hosta widzi tego uzytkownika).
+  uprawnieniami. Core sprawdza prawo `ui` jak przy akcji panelu.
+  Funkcje hosta widzą tego użytkownika w `check_permission`.
   Uzytkownik pochodzi z pochodzenia wywolania (`AddonState::user_id`
   wywolania przegladarki), nigdy z wejscia addonu;
 - na wypozyczonym workerze tej samej instancji addonu (ta sama organizacja),
@@ -702,9 +858,9 @@ Kod: `src/addon/background/jobs.rs` (kolejka, limity, raportowanie),
 Wejscie CBOR `JobStartInput {0: name: tstr, 1: params: Value,
 2: on_complete?: tstr}`, wyjscie CBOR `JobStartOutput {0: job_id: tstr}`.
 
-- Wymaga uprawnienia `ui`. Dozwolone w akcji przegladarki, otwarciu panelu i
-  akcji zakonczenia (`StreamCompletion`) wywolania uzytkownika. Wywolanie
-  systemowe, tick, event, samo zadanie (zadanie nie uruchamia zadania),
+- Wymaga uprawnienia `ui`. Dozwolone w akcji przegladarki, funkcji serwera
+  (`ServerCall`), otwarciu panelu i akcji zakonczenia (`StreamCompletion`)
+  wywolania uzytkownika. Wywolanie systemowe, `tf_auth__*`, tick, event, samo zadanie (zadanie nie uruchamia zadania),
   wywolanie wyparte, zamkniety panel albo inna epoka -> `Operation`.
 - `name`: 1-128 znakow ASCII (litery, cyfry, `_`, `-`, `.`), bez prefiksu `__`;
   Core wola narzedzie `job.<name>`. Przegladarka siega tylko narzedzi
@@ -999,9 +1155,14 @@ CollabOpenInput  {0: doc_id tstr, 1: access CollabAccess (read=0, write=1),
 CollabOpenOutput {0: handle u64, 1: client_id u64}
 ```
 
-Wyłącznie w akcji przeglądarki albo `on_panel_open` żywego wywołania (nie
-w ticku, zdarzeniu, zadaniu, pracy w tle ani wywołaniu zastąpionym) -
-inaczej `Operation`. Użytkownik i połączenie pochodzą ze stempla wywołania,
+Wyłącznie w akcji przeglądarki, funkcji serwera (`ServerCall`) albo
+`on_panel_open` żywego wywołania (nie w ticku, zdarzeniu, zadaniu, pracy w
+tle, `tf_auth__*` ani wywołaniu zastąpionym) - inaczej `Operation`. Akcja i
+funkcja serwera potrzebują panelu z gotową powłoką w swojej epoce; tylko
+`on_panel_open` otwiera uchwyt, zanim powłoka dojdzie. Dokument istniejący w
+bazie przeglądarka otwiera sama ramką `Open` (§20.2 protokołu), bez tej
+funkcji; zostaje ona dla szkiców i dokumentów spoza kolekcji panelu. Uchwyty
+panelu zamykają się razem z nim. Użytkownik i połączenie pochodzą ze stempla wywołania,
 nie z wejścia. Core wydaje nowy `client_id` (< 2^53, nieobecny w dokumencie,
 zapisany w rejestrze `__tentaflow_collab_clients`; wpis bez żywego uchwytu
 znika po 7 dniach, gdy porcje dokumentu mają już struktury pod tym id, albo
@@ -1211,6 +1372,45 @@ jego sha256, ważne 10 min; addon wydaje je dla pliku, który ten użytkownik
 może czytać. Przeglądarka czyta nim plik przez `AddonFileReadRequest`
 (512 KiB na żądanie). Usunięcie pliku i `collab_revoke_v1` dokumentu
 cofają je od razu. Wymaga `file.read`.
+
+### `file_archive_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+SDK `file_archive` przyjmuje nazwę magazynu, operację `FileArchiveAction`
+i argumenty `FileArchiveArgs`. Zwraca `FileArchiveOutput`. Kodowanie CBOR
+opisuje sekcja o plikach w `ADDON_BINARY_PROTOCOL_v1.md`.
+
+Każda operacja wymaga `file.read` i bieżącego wywołania UI ze stemplem.
+`Open`, `Stage`, `Copy` i `Commit` wymagają także `file.write`. Uchwyt sesji
+jest związany z organizacją, instancją, magazynem, użytkownikiem, połączeniem
+i epoką panelu. Limit wynosi 3 sesje na połączenie, 16 na węzeł.
+Po 10 minutach bezczynności uchwyt wygasa. `Close` kończy sesję wcześniej.
+
+Przy zdalnym magazynie współedycji oba węzły wymagają `MESH_FEATURE_ARCHIVE`.
+Węzeł sesji przekazuje części pliku z `FileInput`, polecenia i części pobieranego
+ZIP przez ten sam strumień. Węzeł nadrzędny utrzymuje uchwyty i sprawdza
+uprawnienia użytkownika oraz węzła sesji. Zmiana połączenia unieważnia uchwyty.
+Brak dostępnej trasy do magazynu powoduje `NoAvailableTarget`.
+
+- `Open` zużywa prywatny uchwyt przesłanego pliku. Puste `path` oznacza ZIP,
+  nazwa oznacza pojedynczy plik. Wynik zawiera listę ścieżek. `Read` zwraca
+  zawartość wpisu według indeksu i pozostały limit zapisów. `Resolve` szuka
+  ścieżki względem wpisu, zwracając indeks tylko przy jednoznacznym wyniku.
+- `Stage` przygotowuje wskazany plik dla docelowego `scope_id`.
+  `Copy` przygotowuje zestaw plików dostępnych w `source_scope_id`.
+  Zwrócone identyfikatory pozwalają umieścić odwołania już w pierwszej wersji
+  dokumentu. `Commit` ponownie sprawdza uprawnienia do odczytu źródła kopii
+  i wymaga aktualnego prawa do zapisu w docelowym dokumencie.
+- `Create` zaczyna eksport. `Append` dodaje wpis `path` z bajtami `content`
+  i pliki `assets` sprawdzone w podanym zakresie. Jeżeli `Append` lub `Copy`
+  zwróci `pending`, należy zaczekać na pobranie z innego węzła i powtórzyć
+  operację. `Finish` zamyka ZIP i wydaje uchwyt dla `Command::Download`.
+  Ostatni fragment pobrania zużywa uchwyt. Odebranie dostępu do pliku
+  lub zakresu unieważnia powiązane sesje.
+
+Limit archiwum i łącznej zawartości wynosi 512 MiB, liczby wpisów 10 000,
+pojedynczej ścieżki 1024 bajty, sumy ścieżek 1 MiB, a zawartości przenoszonej
+bezpośrednio przez WASM 20 000 000 bajtów na wpis. Nadal obowiązują niższe
+limity magazynu. Ścieżki muszą być względne i mieścić się w archiwum.
 
 ### `file_delete_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
 

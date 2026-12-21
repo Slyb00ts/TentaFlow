@@ -58,6 +58,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.private_documents = provenance.private_documents;
         let runtime = self
             .runtime
             .read()

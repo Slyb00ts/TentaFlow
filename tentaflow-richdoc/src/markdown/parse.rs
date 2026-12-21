@@ -7,7 +7,7 @@
 // Example: let doc = parse("# Plan\n\nSee [[Budget]] #work\n");
 // =============================================================================
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -394,6 +394,7 @@ impl<'s> BlockParser<'s, '_> {
         let mut marker = None;
         let mut toks: Vec<Tok> = Vec::new();
         let mut marks = MarkState::default();
+        let mut slashes = 0..=0;
         let mut first = true;
         loop {
             let evs = self.ev;
@@ -414,28 +415,24 @@ impl<'s> BlockParser<'s, '_> {
                     break
                 }
                 Event::TaskListMarker(checked) if first => marker = Some(*checked),
-                Event::Text(text) => {
-                    push_text(&mut toks, text, self.src, range.clone(), &marks.marks())
-                }
+                Event::Text(text) => push_text(
+                    &mut toks,
+                    text,
+                    self.src,
+                    range.clone(),
+                    &marks.marks(),
+                    &mut slashes,
+                ),
                 Event::Code(text) => {
                     let mut m = marks.marks();
                     m.code = true;
-                    for c in text.chars() {
-                        toks.push(Tok::Item(Item::Ch(Cell {
-                            c,
-                            lit: true,
-                            src: range.start,
-                            marks: m.clone(),
-                            dead: false,
-                        })));
-                    }
+                    push_run(&mut toks, text, &m);
                 }
                 Event::SoftBreak => toks.push(Tok::Item(Item::Ch(Cell {
                     c: '\n',
                     lit: true,
                     src: range.start,
                     marks: marks.marks(),
-                    dead: false,
                 }))),
                 Event::HardBreak => toks.push(Tok::Item(Item::Atom(Inline::HardBreak))),
                 Event::FootnoteReference(label) => toks.push(Tok::Item(Item::Atom(
@@ -554,28 +551,89 @@ fn callout_kind(kind: BlockQuoteKind) -> CalloutKind {
     }
 }
 
+/// Consecutive text events with the same marks form one run, so a tag or
+/// mention can consume a prefix without depending on CommonMark chunking.
+fn push_run(toks: &mut Vec<Tok>, text: &str, marks: &Marks) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(Tok::Item(Item::Run {
+        text: run,
+        marks: prior,
+    })) = toks.last_mut()
+    {
+        if prior == marks {
+            run.push_str(text);
+            return;
+        }
+    }
+    toks.push(Tok::Item(Item::Run {
+        text: text.to_owned(),
+        marks: marks.clone(),
+    }));
+}
+
+fn delimiter(byte: u8) -> bool {
+    matches!(byte, b'[' | b']' | b'!' | b'{' | b'}' | b'@' | b'#' | b'=')
+}
+
 /// Characters of one text event. A character is literal when the source
 /// spells it as an escape or an entity: it can never be dialect syntax.
 /// pulldown-cmark starts a new text event at every backslash escape and
 /// leaves the backslash out of the range, so only the first character of an
 /// event can be escaped; an odd run of backslashes right before the range
 /// says it is.
-fn push_text(toks: &mut Vec<Tok>, text: &str, src: &str, range: Range<usize>, marks: &Marks) {
+fn push_text(
+    toks: &mut Vec<Tok>,
+    text: &str,
+    src: &str,
+    range: Range<usize>,
+    marks: &Marks,
+    slashes: &mut RangeInclusive<usize>,
+) {
     let source = &src[range.clone()];
     let base = range.start;
-    let backslashes = src[..base]
-        .bytes()
-        .rev()
-        .take_while(|&b| b == b'\\')
-        .count();
+    // One run of backslashes can yield thousands of text events. Find
+    // both boundaries once instead of rescanning every previous escape.
+    let escaped = if src[..base].ends_with('\\') {
+        if !slashes.contains(&base) {
+            let start = src[..base].trim_end_matches('\\').len();
+            let end = src.len() - src[base..].trim_start_matches('\\').len();
+            *slashes = start..=end;
+        }
+        (base - slashes.start()) % 2 == 1
+    } else {
+        false
+    };
+    let mut start = 0;
+    let mut separate = |i: usize, c: char, lit: bool, at: usize| {
+        push_run(toks, &text[start..i], marks);
+        toks.push(Tok::Item(Item::Ch(Cell {
+            c,
+            lit,
+            src: at,
+            marks: marks.clone(),
+        })));
+        start = i + c.len_utf8();
+    };
+    // These events map byte for byte to the source. All delimiters are
+    // ASCII, so only their offsets need a separate source location.
+    if !escaped && text == source && !text.contains('&') {
+        for (i, byte) in text.bytes().enumerate() {
+            if delimiter(byte) {
+                separate(i, char::from(byte), false, base + i);
+            }
+        }
+        push_run(toks, &text[start..], marks);
+        return;
+    }
     let mut p = 0usize;
     let mut aligned = true;
-    for (i, c) in text.chars().enumerate() {
+    for (i, c) in text.char_indices() {
         let rest = &source[p.min(source.len())..];
         let (lit, at) = if !aligned {
             (true, base + p.min(source.len()))
-        } else if i == 0 && backslashes % 2 == 1 && c.is_ascii_punctuation() && rest.starts_with(c)
-        {
+        } else if i == 0 && escaped && c.is_ascii_punctuation() && rest.starts_with(c) {
             p += c.len_utf8();
             (true, base)
         } else if let Some(len) = entity_len(rest) {
@@ -590,20 +648,21 @@ fn push_text(toks: &mut Vec<Tok>, text: &str, src: &str, range: Range<usize>, ma
             aligned = false;
             (true, base + p.min(source.len()))
         };
-        toks.push(Tok::Item(Item::Ch(Cell {
-            c,
-            lit,
-            src: at,
-            marks: marks.clone(),
-            dead: false,
-        })));
+        if lit || (c.is_ascii() && delimiter(c as u8)) {
+            separate(i, c, lit, at);
+        }
     }
+    push_run(toks, &text[start..], marks);
 }
 
 /// Byte length of a character reference at the start of `s`.
 fn entity_len(s: &str) -> Option<usize> {
     let rest = s.strip_prefix('&')?;
-    let semi = rest.find(';').filter(|&i| i > 0 && i <= 40)?;
+    let semi = rest
+        .bytes()
+        .take(41)
+        .position(|b| b == b';')
+        .filter(|&i| i > 0)?;
     let body = &rest[..semi];
     let ok = match body.strip_prefix('#') {
         Some(num) => match num.strip_prefix(['x', 'X']) {
@@ -628,6 +687,9 @@ fn paragraph(toks: Vec<Tok>, src: &str) -> Res<Block> {
             let mut text = String::new();
             for t in &rest {
                 match t {
+                    Tok::Item(Item::Run { text: run, marks }) if marks.is_empty() => {
+                        text.push_str(run)
+                    }
                     Tok::Item(Item::Ch(cell)) if !cell.lit && cell.marks.is_empty() => {
                         text.push(cell.c)
                     }

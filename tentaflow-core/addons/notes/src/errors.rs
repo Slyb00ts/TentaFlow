@@ -18,8 +18,17 @@ pub enum NotesError {
     NotFound,
     EmptyNote,
     NoWrite,
+    PermissionDenied,
     NoIdentity,
     UnknownDraft,
+    StorageUnavailable,
+    VaultInvalid,
+    VaultFiles,
+    VaultEmpty,
+    PropertiesChanged,
+    PropertiesInvalid,
+    TemplateMissing,
+    DailyTrashed,
     TitleTooLong {
         max_chars: usize,
     },
@@ -33,10 +42,10 @@ pub enum NotesError {
     OwnerMove,
     OwnerShare,
     PurgeNotTrashed,
-    LinkSelf,
-    LinkTargetMissing,
+    IndexBuilding,
     JobStopped,
     JobQuota,
+    TagsLimit,
     TagInvalid,
     TagSame,
     FolderNameEmpty,
@@ -45,6 +54,9 @@ pub enum NotesError {
     },
     FolderMissing,
     FolderCycle,
+    ShareIndex,
+    ShareChanged,
+    ShareProject,
     ShareOwner,
     ShareGroup,
     ShareUser,
@@ -53,12 +65,6 @@ pub enum NotesError {
     ShareDuplicate,
     ShareAccessUnknown,
     ShareSubjectUnknown,
-    SuggestionGone,
-    SuggestionNoAccess,
-    MergeGone,
-    MergeNoAccess,
-    MergeEntityMissing,
-    MergeChanged,
     /// Storage or another host service failed. `context` names the step
     /// (no user text); `detail` is the technical message, for the log only.
     Internal {
@@ -68,6 +74,14 @@ pub enum NotesError {
 }
 
 impl NotesError {
+    /// A refusal by the host is actionable without exposing its details.
+    pub fn from_host(context: &'static str, cause: tentaflow_addon_sdk::AbiError) -> Self {
+        match cause {
+            tentaflow_addon_sdk::AbiError::Permission => Self::PermissionDenied,
+            _ => Self::internal(context, cause),
+        }
+    }
+
     /// An `Internal` error of step `context` with the cause's text.
     pub fn internal(context: &'static str, cause: impl fmt::Display) -> Self {
         NotesError::Internal {
@@ -83,8 +97,17 @@ impl NotesError {
             NotFound => "notes.errors.not_found",
             EmptyNote => "notes.errors.empty_note",
             NoWrite => "notes.errors.no_write",
+            PermissionDenied => "notes.client.denied",
             NoIdentity => "notes.errors.no_identity",
             UnknownDraft => "notes.errors.unknown_draft",
+            StorageUnavailable => "notes.vault.unavailable",
+            VaultInvalid => "notes.vault.invalid",
+            VaultFiles => "notes.vault.files",
+            VaultEmpty => "notes.vault.empty",
+            PropertiesChanged => "notes.props.changed",
+            PropertiesInvalid => "notes.props.invalid",
+            TemplateMissing => "notes.templates.missing",
+            DailyTrashed => "notes.templates.trashed",
             TitleTooLong { .. } => "notes.errors.title_too_long",
             ContentTooLong { .. } => "notes.errors.content_too_long",
             OwnerPin => "notes.errors.owner_pin",
@@ -94,16 +117,19 @@ impl NotesError {
             OwnerMove => "notes.errors.owner_move",
             OwnerShare => "notes.errors.owner_share",
             PurgeNotTrashed => "notes.errors.purge_not_trashed",
-            LinkSelf => "notes.errors.link_self",
-            LinkTargetMissing => "notes.errors.link_target_missing",
+            IndexBuilding => "notes.errors.index_building",
             JobStopped => "notes.errors.job_stopped",
             JobQuota => "notes.errors.job_quota",
+            TagsLimit => "notes.errors.tags_limit",
             TagInvalid => "notes.errors.tag_invalid",
             TagSame => "notes.errors.tag_same",
             FolderNameEmpty => "notes.errors.folder_name_empty",
             FolderNameLong { .. } => "notes.errors.folder_name_long",
             FolderMissing => "notes.errors.folder_missing",
             FolderCycle => "notes.errors.folder_cycle",
+            ShareIndex => "notes.errors.share_index",
+            ShareChanged => "notes.errors.share_changed",
+            ShareProject => "notes.errors.share_project",
             ShareOwner => "notes.errors.share_owner",
             ShareGroup => "notes.errors.share_group",
             ShareUser => "notes.errors.share_user",
@@ -112,12 +138,6 @@ impl NotesError {
             ShareDuplicate => "notes.errors.share_duplicate",
             ShareAccessUnknown => "notes.errors.share_access_unknown",
             ShareSubjectUnknown => "notes.errors.share_subject_unknown",
-            SuggestionGone => "notes.errors.suggestion_gone",
-            SuggestionNoAccess => "notes.errors.suggestion_no_access",
-            MergeGone => "notes.errors.merge_gone",
-            MergeNoAccess => "notes.errors.merge_no_access",
-            MergeEntityMissing => "notes.errors.merge_entity_missing",
-            MergeChanged => "notes.errors.merge_changed",
             Internal { .. } => "notes.errors.internal",
         }
     }
@@ -146,8 +166,21 @@ impl fmt::Display for NotesError {
             NotFound => f.write_str("Notatka nie istnieje lub nie masz do niej dostępu."),
             EmptyNote => f.write_str("Podaj tytuł lub treść notatki."),
             NoWrite => f.write_str("Brak uprawnień do edycji tej notatki."),
+            PermissionDenied => {
+                f.write_str("Serwer odmówił wykonania operacji. Sprawdź uprawnienia.")
+            }
             NoIdentity => f.write_str("Brak tożsamości użytkownika dla tej akcji."),
             UnknownDraft => f.write_str("Nieznany szkic notatki."),
+            VaultInvalid => f.write_str("Nieprawidłowy plik Markdown lub ZIP."),
+            StorageUnavailable => {
+                f.write_str("Magazyn notatek jest niedostępny. Spróbuj ponownie za chwilę.")
+            }
+            VaultFiles => f.write_str("Nie udało się przenieść załączników notatki."),
+            VaultEmpty => f.write_str("Brak notatek do przeniesienia."),
+            PropertiesChanged => f.write_str("Właściwości notatki zmieniły się podczas edycji."),
+            PropertiesInvalid => f.write_str("Nieprawidłowe właściwości notatki."),
+            TemplateMissing => f.write_str("Nie znaleziono szablonu."),
+            DailyTrashed => f.write_str("Dzisiejsza notatka jest w koszu."),
             TitleTooLong { max_chars } => write!(f, "Tytuł może mieć najwyżej {max_chars} znaków."),
             ContentTooLong { max_kb } => write!(f, "Treść może mieć najwyżej {max_kb} KB."),
             OwnerPin => f.write_str("Tylko właściciel może przypiąć notatkę."),
@@ -157,12 +190,10 @@ impl fmt::Display for NotesError {
             OwnerMove => f.write_str("Tylko właściciel może przenosić notatkę do folderu."),
             OwnerShare => f.write_str("Tylko właściciel może zmieniać udostępnianie."),
             PurgeNotTrashed => f.write_str("Trwale można usunąć tylko notatkę z kosza."),
-            LinkSelf => f.write_str("Nie można powiązać notatki z samą sobą."),
-            LinkTargetMissing => {
-                f.write_str("Wybrana notatka nie istnieje lub nie masz do niej dostępu.")
-            }
+            IndexBuilding => f.write_str("Trwa indeksowanie notatek."),
             JobStopped => f.write_str("Zadanie przerwane."),
             JobQuota => f.write_str("Za dużo zadań w toku - spróbuj za chwilę."),
+            TagsLimit => f.write_str("Notatka może mieć najwyżej 32 tagi."),
             TagInvalid => f.write_str(
                 "Tag może zawierać litery, cyfry, '-', '_' i '/' (co najmniej jedna litera).",
             ),
@@ -175,6 +206,13 @@ impl fmt::Display for NotesError {
             FolderCycle => {
                 f.write_str("Nie można przenieść folderu do niego samego ani do jego podfolderu.")
             }
+            ShareIndex => {
+                f.write_str("Dostępy zapisano. Nie udało się odświeżyć indeksu wyszukiwania.")
+            }
+            ShareChanged => {
+                f.write_str("Uprawnienia zmieniły się podczas edycji. Otwórz okno ponownie.")
+            }
+            ShareProject => f.write_str("Ten projekt jest niedostępny. Sprawdź swoje uprawnienia."),
             ShareOwner => {
                 f.write_str("Właściciel ma zawsze pełny dostęp - nie dodawaj go do listy.")
             }
@@ -187,12 +225,6 @@ impl fmt::Display for NotesError {
             ShareDuplicate => f.write_str("Ten sam podmiot występuje na liście dwa razy."),
             ShareAccessUnknown => f.write_str("Nieznany poziom dostępu."),
             ShareSubjectUnknown => f.write_str("Nieznany typ podmiotu."),
-            SuggestionGone => f.write_str("Sugestia nie istnieje albo została już rozstrzygnięta."),
-            SuggestionNoAccess => f.write_str("Brak dostępu do encji tej sugestii."),
-            MergeGone => f.write_str("Scalenie nie istnieje albo zostało już cofnięte."),
-            MergeNoAccess => f.write_str("Brak dostępu do encji tego scalenia."),
-            MergeEntityMissing => f.write_str("Encja scalenia nie istnieje."),
-            MergeChanged => f.write_str("Scalenie zostało już zmienione innym scaleniem."),
             Internal { context, .. } => write!(f, "Błąd wewnętrzny dodatku Notatki ({context})."),
         }
     }

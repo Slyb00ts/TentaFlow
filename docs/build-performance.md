@@ -18,7 +18,8 @@ Profile mają jedno źródło w głównym `Cargo.toml`:
 | `test` | Dziedziczy `dev`, `debug=1`; zachowuje optymalizacje wybranych zależności | Testy i iteracje nad kodem testowanym |
 | `release` | `opt-level=3`, ThinLTO, 4 jednostki generowania kodu, bez incremental, `strip=true` | Wydanie produkcyjne |
 | `release-fast` | `opt-level=3`, LTO wyłączone, 4 jednostki generowania kodu, incremental, `strip=false` | Codzienna praca z optymalizowanym kodem |
-| `release-wasm` | `opt-level="s"`, ThinLTO, 1 jednostka generowania kodu | Rozmiar wynikowego WASM; używany przez zagnieżdżone buildy |
+| `release-wasm` | `opt-level="s"`, ThinLTO, 1 jednostka generowania kodu | Serwerowe moduły addonów, renderer wokseli i TentaQuant |
+| `release-wasm-ui` | `opt-level="z"`, pełne LTO, dziedziczy `release-wasm` | Przeglądarkowe moduły addonów, protokół i walidator fragmentów UI. Usunięcie nieużywanego kodu przed naliczaniem kosztu WASM ogranicza też liczbę wstawionych kontroli. |
 | `bench` | Dziedziczy `release`, `debug=1`, `strip=false` | Benchmarki i przypisywanie próbek profilowania do kodu |
 
 `debug=1` oznacza ograniczone informacje debugowania: pomaga odtworzyć stos

@@ -13,7 +13,7 @@ use super::slot::StateEntry;
 /// `SlotContent` (0x0110). Addon→Frontend.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
-pub struct SlotContent {
+pub struct SlotContent<F = Component> {
     #[n(0)]
     pub addon_id: String,
     #[n(1)]
@@ -23,7 +23,7 @@ pub struct SlotContent {
     #[n(3)]
     pub slot_id: String,
     #[n(4)]
-    pub fragment: Component,
+    pub fragment: F,
     /// Atomic state mutations applied in the same wire frame as `fragment`.
     /// Caller MUST sort by canonical encoded StatePath bytes; we do not re-sort here.
     #[n(5)]

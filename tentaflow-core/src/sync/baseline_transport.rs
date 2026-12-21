@@ -112,7 +112,7 @@ where
 // =============================================================================
 
 /// Pelna sekwencja joinera nad jednym strumieniem. Zaklada ze single-flight stan
-/// jest juz armed (faza `Elected` z `begin_baseline_adopt_after_confirm`), a
+/// jest juz armed (faza `Elected` z `arm_baseline_after_confirm`), a
 /// `donor_node_id` to remote node_id zweryfikowany przez wywolujacego (== donor
 /// z elekcji ORAZ == iroh remote_id po stronie polaczenia). Wykonuje:
 /// Elect -> Ack(validate) -> Receiving -> Header -> chunki(+ack) ->

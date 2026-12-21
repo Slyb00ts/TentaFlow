@@ -85,6 +85,7 @@ function renderLinkButton(component, ctx) {
       btn.setAttribute('icon', iconName);
     } else {
       const icon = renderIcon(iconLeadingRaw, 'LinkButton.icon_leading');
+      icon.setAttribute('slot', 'icon');
       btn.appendChild(icon);
     }
   }
@@ -94,6 +95,7 @@ function renderLinkButton(component, ctx) {
   // Trailing icon appended after label
   if (iconTrailingRaw != null) {
     const icon = renderIcon(iconTrailingRaw, 'LinkButton.icon_trailing');
+    icon.setAttribute('slot', 'trailing-icon');
     btn.appendChild(icon);
   }
 
@@ -138,6 +140,7 @@ function renderLink(component, ctx) {
       btn.setAttribute('icon', iconName);
     } else {
       const icon = renderIcon(leadingIconRaw, 'Link.leading_icon');
+      icon.setAttribute('slot', 'icon');
       btn.appendChild(icon);
     }
   }
@@ -146,6 +149,7 @@ function renderLink(component, ctx) {
 
   if (trailingIconRaw != null) {
     const icon = renderIcon(trailingIconRaw, 'Link.trailing_icon');
+    icon.setAttribute('slot', 'trailing-icon');
     btn.appendChild(icon);
   }
 
@@ -196,6 +200,7 @@ function renderFab(component, ctx) {
     btn.setAttribute('icon', iconName);
   } else {
     const iconEl = renderIcon(iconRaw, 'Fab.icon');
+    iconEl.setAttribute('slot', 'icon');
     btn.appendChild(iconEl);
   }
 

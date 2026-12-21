@@ -3698,11 +3698,10 @@ projekt w wierszu meta w N7, `JetBrains Mono` lokalnie, stan indeksu w N5.
   `__ui.ed_version.<note_id>`). Ścieżka jest per notatka, bo id wersji należy do dokumentu jednej notatki; po
   przełączeniu karty edytor nie dostaje wersji innej notatki.
 - **Tylko dla piszących** (decyzja właściciela): Historia jest wtedy, gdy uchwyt pokoju edytora jest `Write`
-  (`can_write && !trashed`, to samo `writable`, z którym otwierany jest pokój). Ramka panelu jest statyczna w
-  powłoce, więc ma dwa paski kart: `ws-ctx-tabs` (z Historią) i `ws-ctx-tabs-read` (bez), przełączane flagą
-  `ed.history`, którą `send_editor_slot` ustawia przy każdym wysłaniu edytora (`false` dla pustego stanu i
-  usuniętej notatki, `false` w stanie początkowym). Czytelnik, któremu zostało `__ui.ctx_tab = "history"` z
-  innej notatki, widzi Powiązania (przypadek `history` w `tab_visible`). Core i tak egzekwuje dostęp przez uchwyt.
+  (`can_write && !trashed`, to samo `writable`, z którym otwierany jest pokój). Od 21 grudnia 2026
+  panel ma jeden pasek `ws-ctx-tabs`. Pole `TabItem.visible_when` śledzi dostęp aktywnej części
+  edytora. Przy zmianie roli SDK dodaje lub usuwa wyłącznie kartę Historia. Czytelnik z zapamiętanym
+  wyborem `history` widzi Powiązania. Core sprawdza dostęp przez uchwyt.
 - **`RichEditor.version_path`** (13) = ta sama ścieżka `__ui.ed_version.<note_id>`, ustawiana tylko przy
   `writable`.
 - **Szerokość edytora przy zamkniętym panelu kontekstu**: obejście w addonie (`__ui.ctx_width` = 100%,
@@ -3728,7 +3727,7 @@ projekt w wierszu meta w N7, `JetBrains Mono` lokalnie, stan indeksu w N5.
   do odczytu):
   - właściciel 1440 i 390: pasek `ws-ctx-tabs` z Historią, `ws-ctx-pane-history` widoczny po kliknięciu, panel
     `DocHistory` z renderera P8e-H („Oznacz wersję”, „Nie ma jeszcze wersji...”);
-  - czytelnik 1440 i 390: widoczny tylko `ws-ctx-tabs-read` (bez Historii), panel Powiązań wypełniony, brak
+  - czytelnik przy szerokości 1440 i 390 widzi pasek bez Historii, panel Powiązań wypełniony, brak
     `ws-ctx-pane-history`;
   - szerokość edytora bez obejścia (renderer `Split` P8d-F): otwarty panel 561 px, zamknięty 876 px (= cały
     wiersz `ws-note-pane`), po ponownym otwarciu 561 px.
@@ -5327,3 +5326,54 @@ Każdy klawisz, także w bazie N3a i w pustym textarea, raportuje 24-40 ms; hand
 - e2e: `notes-folders-trash` (z nowym sprawdzeniem: rodzic listuje poddrzewo, licznik 2) i `notes-wikilinks-fts` 6/6 dwa razy; jeden wcześniejszy przebieg 4/6 (tag bez notatek nie zniknął, lista folderu) przy równoległych buildach innych agentów, nie powtórzył się.
 - Różnice, które zostają (wycinki `scratchpad/fid2/px/n01-*`, `n10-*`): autor w meta z nazwą (makieta: same awatary, nasza nazwa zwija się pierwsza - decyzja z N2); "Zapisano" bez godziny; chipy zakresów telefonu bez liczników (Chip nie ma licznika) i aktywny wypełniony zamiast obrysu akcentu (renderer); tytuł w edytorze telefonu większy niż w makiecie i przypinka 28 px zamiast 44 (renderer/rozmiar dotykowy); "Udostępnij" na telefonie bez etykiety; tytuł ekranu telefonu 500 zamiast 800 (styl H3 renderera); dane testowe inne niż w makiecie.
 - Zatrzymane zgodnie z decyzją właściciela (podział handlerów na klienta i serwer); brak nowych prac layoutowych. Bez commitu.
+
+## P10 - weryfikacja wspólnego SDK i Notatek
+
+### Granice odpowiedzialności
+
+Kod panelu w Rust jest kompilowany do WASM. Część przeglądarkowa obsługuje m.in. wybór
+karty i folderu, lokalne filtry i stan dialogów. Część serwerowa odczytuje dane, sprawdza
+dostęp i publikuje zmiany. Współedycja i trwały zapis dokumentu korzystają z Core.
+Listy, karty, drzewo, edytor, historia, graf i wyniki wyszukiwania mają wspólne
+komponenty SDK. Mechanizm [aktualizacji przyrostowych](../addon-client-server/W10-WYNIK.md)
+jest dostępny również dla innych addonów.
+
+Karty współautorów wymieniają przyrostowe zmiany dokumentu Yjs. Zmiana
+pojedynczego pola kolekcji powiadamia obserwatorów tego pola po zatwierdzeniu całej
+paczki. Zmiana kolejności przenosi wiersz z jego kontrolkami. Otwieranie innego dokumentu
+wymienia zawartość edytora, a przy zmianie magazynu albo przerwie w ciągłości danych
+klient może potrzebować nowej migawki kolekcji. W tych sytuacjach zachowanie starej treści
+mogłoby pokazać inny dokument lub dane, do których użytkownik utracił dostęp.
+
+### Odtwarzanie i pomiary
+
+- Testy SDK obejmują 600 wygenerowanych paczek aktualizacji panelu. W jednej z sekwencji
+  karta otrzymywała stan aktywny przed dołączeniem do DOM. Po poprawce komponent
+  stosuje zapamiętany stan podczas montowania.
+- W tytule dwóch współautorów zmiana emoji o wspólnej pierwszej jednostce UTF-16
+  mogła pozostawić dwa znaki zastępcze u drugiej osoby. Test regresji sprawdza wspólny
+  tekst po synchronizacji. Osobna próba 2500 zmian naprzemiennych przeszła poprawnie.
+- Zmiana roli wpływa na widoczność Historii w istniejącym pasku kart. Zamknięcie
+  dokumentu unieważnia akcje jego menu tabeli i okna odsyłacza. Po zmianie dokumentu
+  spóźniony wynik wyboru pliku nie trafia do kolejnej notatki.
+- Osobne raporty obejmują [współedycję i wznowienia](N4b.md), [prywatny i wspólny
+  indeks](../notatki-n5/plan-pomiaru.md), [pomiary wektorów](../notatki-n5/wektory.md),
+  [graf](../notatki-n6/wyniki-grafu.md), [Projekty](n7-prywatnosc.md)
+  oraz [historię, telefon i przenoszenie notatek](n8.md).
+
+### Aktualizacja istniejącej instancji
+
+W panelu addonów wybierz „Aktualizuj” przy Notatkach także wtedy, gdy numer wersji
+to nadal `0.5.0`. Zmieniła się zawartość pakietu. W sieci z innym węzłem wykonującym
+kod zatwierdź tam również lokalny pakiet. Po aktualizacji sprawdź uprawnienia
+[manifestu](../../../tentaflow-core/addons/notes/manifest.toml) dla zwykłego użytkownika.
+Akcje panelu wymagają `ui`, a operacje SQL, współedycja i dostęp do plików mają własne
+uprawnienia.
+
+- Indeks korzysta z `knowledge.read` i `knowledge.write`. Wyszukiwanie słów w SQLite
+  addonu działa również bez indeksu wiedzy.
+- Powiązania z projektami wymagają `projects.read`. Dołączenie ich treści do wyszukiwania
+  wymaga `knowledge.federate` i dostępu osoby do danego projektu.
+- Modele współdzielone z Projektami działają pod aliasami `rag-embeddings` i `rag-llm`.
+  Za dyktowanie odpowiada opcjonalny `notes-stt`. Samo otwarcie i pisanie w notatce
+  nie wymaga tych modeli.

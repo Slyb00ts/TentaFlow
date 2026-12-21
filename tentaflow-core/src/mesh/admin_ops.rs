@@ -91,23 +91,9 @@ pub fn mirror_trusted_peer_to_registry(
     }
 }
 
-/// Po potwierdzonym parowaniu obie strony decyduja role baseline-adopt i utrwala
-/// single-flight stan adopcji. Gdy lokalny nod jest JOINEREM, zapisuje stan w
-/// fazie `Elected` i (gdy mesh manager dostepny) odpala w tle transport iroh:
-/// dial dawcy na ALPN_BASELINE, sekwencja `BaselineElect` -> `BaselineAck` ->
-/// `BaselineHeader` + `BaselineChunk`*, zlozenie i atomowy import przez
-/// `core_baseline::run_baseline_adopt`. Gdy lokalny nod jest DAWCA, zapisuje
-/// tylko role - to dawca odpowiada na przychodzacy `BaselineElect` snapshotem
-/// (handler ALPN_BASELINE w `iroh_manager`).
-///
-/// Elekcja i stan single-flight sa utrwalane SYNCHRONICZNIE (blokuja split-brain
-/// natychmiast); samo pobranie snapshotu przez joinera idzie w tle (sieciowe,
-/// moze trwac) i jest wznawialne przy starcie z trwalego stanu `Elected`.
-fn begin_baseline_adopt_after_confirm(
-    db: &DbPool,
-    remote_node_id: &str,
-    quic_mesh: &Option<Arc<IrohMeshManager>>,
-) {
+/// Persist the election before network I/O so a failed confirmation
+/// delivery leaves a resumable state. Dial only after the peer can trust us.
+fn arm_baseline_after_confirm(db: &DbPool, remote_node_id: &str) -> Option<u64> {
     use crate::sync::core_baseline::{
         begin_adopt_atomic, BaselinePhase, BaselineRole, BeginOutcome,
     };
@@ -133,33 +119,44 @@ fn begin_baseline_adopt_after_confirm(
         &donor_epoch,
         BaselinePhase::Elected,
     ) {
-        Ok(BeginOutcome::Started) | Ok(BeginOutcome::Resume(_)) => {}
+        Ok(BeginOutcome::Started | BeginOutcome::Resume(_)) => Some(donor_epoch.counter),
         Err(e) => {
             warn!(
                 peer = %remote_node_id,
                 "baseline adopt: atomic election failed (single-flight conflict?): {}",
                 e
             );
-            return;
+            None
         }
     }
+}
 
-    info!(
-        peer = %remote_node_id,
-        "baseline adopt: arming as JOINER - pulling peer baseline in background (donor settled by content)"
-    );
-    if let Some(qm) = quic_mesh.clone() {
-        let donor_node_id = remote_node_id.to_string();
-        let epoch_seen = donor_epoch.counter;
-        tokio::spawn(async move {
-            pull_baseline_with_hint_retry(&qm, &donor_node_id, epoch_seen).await;
-        });
-    } else {
-        warn!(
-            peer = %remote_node_id,
-            "baseline adopt: brak mesh managera - joiner wznowi pull przy starcie"
-        );
-    }
+/// A successful send only queues PairingConfirm. The initiator sends its
+/// trusted keys back after checking the PIN and recording us as trusted.
+/// This is a scheduling signal only. Both ends still check trust on dial.
+async fn wait_for_pairing_reply(
+    mut events: tokio::sync::broadcast::Receiver<crate::mesh::iroh_manager::IrohMeshEvent>,
+    remote: &str,
+    local: &str,
+) {
+    use crate::mesh::iroh_manager::IrohMeshEvent;
+    use tokio::sync::broadcast::error::RecvError;
+
+    // A dropped broadcast must not leave the election idle until restart.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(IrohMeshEvent::TrustedKeysSyncReceived { node_id, keys })
+                    if node_id == remote && keys.iter().any(|(id, _, _)| id == local) =>
+                {
+                    break;
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+        }
+    })
+    .await;
 }
 
 /// Pulls the donor baseline, retrying with backoff while the donor's contact hints
@@ -171,7 +168,7 @@ fn begin_baseline_adopt_after_confirm(
 /// the retries) falls through to the durable `Elected` state, which the startup resume
 /// finishes - so this only shortens the common "hints arrive late" delay, never replaces
 /// the resume fallback.
-async fn pull_baseline_with_hint_retry(
+pub(super) async fn pull_baseline_with_hint_retry(
     qm: &Arc<IrohMeshManager>,
     donor_node_id: &str,
     epoch_seen: u64,
@@ -181,6 +178,9 @@ async fn pull_baseline_with_hint_retry(
     const BACKOFF_SECS: [u64; 5] = [2, 4, 8, 16, 16];
     let mut attempt = 0usize;
     loop {
+        if !qm.is_trusted(donor_node_id) {
+            return;
+        }
         match qm.pull_baseline_from_donor(donor_node_id, epoch_seen).await {
             Ok(()) => {
                 if attempt > 0 {
@@ -672,7 +672,13 @@ pub async fn initiate_pairing(
                         )
                     })?;
                 send_pairing_bootstrap(qm, security, &remote_hints.node_id, local_node_id).await?;
-                begin_baseline_adopt_after_confirm(&security.db, &remote_hints.node_id, quic_mesh);
+                if let Some(epoch) = arm_baseline_after_confirm(&security.db, remote_node_id) {
+                    let donor = remote_node_id.to_owned();
+                    let qm = Arc::clone(qm);
+                    tokio::spawn(async move {
+                        pull_baseline_with_hint_retry(&qm, &donor, epoch).await;
+                    });
+                }
                 completed = true;
             }
             Ok(PairingAttemptOutcome::Pending) => {
@@ -813,13 +819,7 @@ pub async fn confirm_pairing(
         pending_hints.as_ref(),
     );
 
-    // Receiver-side election: arm the single-flight baseline-adopt state BEFORE any
-    // unreliable network send/bootstrap below. The peer is already trusted and the
-    // pending row is cleared, so if a send fails afterwards the receiver still has a
-    // durable `Elected` row that krok 2 can resume from - instead of a trusted peer
-    // with no adopt state and no retry. `decide_roles` is pure, so both ends compute
-    // the identical donor/joiner split.
-    begin_baseline_adopt_after_confirm(&security.db, remote_node_id, quic_mesh);
+    let armed = arm_baseline_after_confirm(&security.db, remote_node_id);
 
     if let Some(ref qm) = quic_mesh {
         if let Some(ref hints) = pending_hints {
@@ -853,6 +853,7 @@ pub async fn confirm_pairing(
                 ));
             }
         };
+        let replies = armed.map(|epoch| (epoch, qm.subscribe()));
         qm.send_pairing_confirm(remote_node_id, &data)
             .await
             .map_err(|e| {
@@ -867,6 +868,15 @@ pub async fn confirm_pairing(
                 )
             })?;
 
+        if let Some((epoch, events)) = replies {
+            let donor = remote_node_id.to_owned();
+            let local = security.ed25519_public_key_hex();
+            let qm = Arc::clone(qm);
+            tokio::spawn(async move {
+                wait_for_pairing_reply(events, &donor, &local).await;
+                pull_baseline_with_hint_retry(&qm, &donor, epoch).await;
+            });
+        }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         send_pairing_bootstrap(qm, security, remote_node_id, local_node_id).await?;
     }
@@ -1090,6 +1100,26 @@ mod baseline_adopt_admin_tests {
         Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]))
     }
 
+    #[tokio::test]
+    async fn baseline_waits_for_the_confirmed_peer_to_list_us() {
+        use crate::mesh::iroh_manager::IrohMeshEvent::TrustedKeysSyncReceived;
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let announce = |peer: &str, listed: &str| {
+            tx.send(TrustedKeysSyncReceived {
+                node_id: peer.into(),
+                keys: vec![(listed.into(), String::new(), String::new())],
+            })
+            .unwrap();
+        };
+        announce("third", "local");
+        announce("remote", "third");
+        let reply = wait_for_pairing_reply(rx, "remote", "local");
+        tokio::pin!(reply);
+        assert!(futures::poll!(&mut reply).is_pending());
+        announce("remote", "local");
+        assert!(futures::poll!(&mut reply).is_ready());
+    }
+
     #[test]
     fn rejects_untrusted_donor() {
         let db = setup_test_db();
@@ -1112,8 +1142,7 @@ pub struct AdoptStartOutcome {
 }
 
 /// Admin-inicjowana adopcja baseline'u od JAWNIE wskazanego dawcy. W odroznieniu
-/// od `begin_baseline_adopt_after_confirm` (auto po pairingu, role z nizszego
-/// node_id) admin podaje dawce explicit: `decide_roles(.., proposed_donor=donor)`
+/// od `arm_baseline_after_confirm` admin podaje dawce explicit: `decide_roles(.., proposed_donor=donor)`
 /// wymusza, ze wskazany peer jest dawca, a lokalny nod joinerem.
 ///
 /// Bezpieczenstwo: dawca MUSI byc zaufanym sparowanym peerem (`is_trusted`);

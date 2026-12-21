@@ -13,8 +13,10 @@
 // Example: let (handle, client_id) = collab::global().open(request)?;
 // =============================================================================
 
+pub mod authority;
 pub mod handles;
 pub mod hooks;
+pub(crate) mod live;
 pub mod materialize;
 pub mod presence;
 pub mod room;
@@ -45,7 +47,7 @@ use handles::{
     Admission, BrowserOpens, BrowserSide, CollabConnection, CollabOutbox, Handle, HandleRegistry,
     OpenGate, Origin, OutboxKind, OutboxPush, PanelRef, PendingOpen, SessionOrg,
 };
-use room::{Effects, NoteSize, Room, VersionDue, BATCH_DELAY, ROW_MAX_BYTES, SYNC_PIECE_BYTES};
+use room::{Effects, NoteSize, Room, VersionDue, ROW_MAX_BYTES, SYNC_PIECE_BYTES};
 use store::{CreateRow, NewRow, UpdateKind};
 use tentaflow_sdk_spec::protocol::collab::COLLAB_NOTE_MAX_BYTES;
 use validate::Refusal;
@@ -117,8 +119,6 @@ pub enum CollabError {
     /// Not a UI call with a live stamp, or the connection is not the
     /// caller's.
     NotUiCall,
-    /// The instance stores its SQL on another node (N4b, J25).
-    RemoteStorage,
     Quota,
     Refused(&'static str),
     TooLarge,
@@ -139,7 +139,6 @@ impl CollabError {
         match self {
             CollabError::NotDeclared => "not_declared",
             CollabError::NotUiCall => "not_a_panel_call",
-            CollabError::RemoteStorage => "collab_remote_storage",
             CollabError::Quota => "quota_exceeded",
             CollabError::Refused(kind) => kind,
             CollabError::TooLarge => "too_large",
@@ -165,12 +164,22 @@ impl CollabError {
         }
     }
 
+    fn as_task_error(&self) -> CollabTaskError {
+        match self {
+            Self::Invalid => CollabTaskError::Stale,
+            Self::TooLarge => CollabTaskError::TooLarge,
+            Self::NoteFull => CollabTaskError::NoteFull,
+            Self::Busy | Self::Quota => CollabTaskError::RateLimited,
+            Self::Refused(_) => CollabTaskError::Denied,
+            _ => CollabTaskError::Failed,
+        }
+    }
+
     pub fn as_abi(&self) -> crate::addon::errors::AbiError {
         use crate::addon::errors::AbiError;
         match self {
             CollabError::NotDeclared => AbiError::Permission,
             CollabError::NotUiCall => AbiError::Operation,
-            CollabError::RemoteStorage => AbiError::NoAvailableTarget,
             CollabError::Quota => AbiError::QuotaExceeded,
             CollabError::TooLarge | CollabError::NoteFull => AbiError::PayloadTooLarge,
             CollabError::Busy => AbiError::Timeout,
@@ -227,6 +236,8 @@ pub struct WriteRequest {
     /// The browser handle the write is made through: refused once it closed
     /// (a revoke), checked right before the row is written.
     pub via: Option<Arc<Handle>>,
+    /// A relay write records its outcome in the same transaction as the update.
+    pub receipt: Option<store::Receipt>,
     /// The text is a dictation transcript: once written, the addon hears
     /// `collab.dictated`.
     pub dictated: bool,
@@ -302,6 +313,12 @@ pub struct CollabService {
 }
 
 static SERVICE: OnceLock<CollabService> = OnceLock::new();
+
+pub(crate) fn has_open_rooms() -> bool {
+    SERVICE
+        .get()
+        .is_some_and(|service| !service.rooms.lock().is_empty())
+}
 
 /// The process-wide service.
 pub fn global() -> &'static CollabService {
@@ -409,8 +426,7 @@ impl CollabService {
         // the released one's last write.
         let (room, client_id, handle) = loop {
             let room = self.room(&request.key, &request.decl)?;
-            let client_id =
-                issue_client_id(room.state_vector().as_ref(), &request.key, &request.user_id)?;
+            let client_id = issue_client_id(room.state_vector().as_ref(), &room, &request.user_id)?;
             let handle_id = loop {
                 let id = random_id();
                 if !self.handles.contains(id) {
@@ -498,13 +514,15 @@ impl CollabService {
     /// Closes the handles of a document (all, or those of `user_id`) with
     /// `Closed{revoked}`. Returns how many closed.
     pub fn revoke(&self, key: &RoomKey, user_id: Option<&str>) -> u32 {
+        let forwarded =
+            authority::close_matching(|h| &h.room == key && user_id.is_none_or(|u| h.user_id == u));
         let Some(room) = self.rooms.lock().get(key).cloned() else {
-            return 0;
+            return forwarded;
         };
         let fx = room.close_participants(user_id, CollabCloseReason::Revoked);
         let closed = fx.closed.len() as u32;
         self.apply(&room, fx);
-        closed
+        closed + forwarded
     }
 
     /// A browser `Open` (§2.2 of the client-server spec): rate and request
@@ -551,11 +569,13 @@ impl CollabService {
         if validate_doc_id(&doc_id).is_err() {
             return refuse(CollabOpenRefusal::Unavailable);
         }
-        // Does not depend on the document: the same answer for one that
-        // exists and one that does not.
-        let Some((decl, org_id)) = gate(&addon_id) else {
+        // A storage policy refusal must not disclose the physical row to the browser.
+        let started = Instant::now();
+        let Ok((decl, org_id, remote)) = gate(&addon_id, &doc_id) else {
             return refuse(CollabOpenRefusal::Unavailable);
         };
+        crate::services::pipeline_rate::note_duration("collab.gate", &addon_id, started.elapsed());
+        let _timer = crate::services::pipeline_rate::timer("collab.open", &addon_id);
         let panel = PanelRef {
             addon_id: addon_id.clone(),
             panel_id,
@@ -583,6 +603,20 @@ impl CollabService {
         if self.addon_closed(&key.addon_id) {
             return refuse(CollabOpenRefusal::Unavailable);
         }
+        if let Some(remote) = remote {
+            let origin = Origin::Browser {
+                request_id,
+                panel: panel.clone(),
+            };
+            let Ok((handle, frames)) =
+                authority::reserve(&remote, &connection, &mut mirror, key, origin, want, 0)
+            else {
+                return refuse(CollabOpenRefusal::Unavailable);
+            };
+            drop(mirror);
+            remote.open_browser(handle, frames);
+            return;
+        }
         let registered = loop {
             // `Busy` answers only a user the addon let in (at publication):
             // an instance out of rooms refuses like a document without
@@ -591,7 +625,7 @@ impl CollabService {
                 break Err(CollabOpenRefusal::Unavailable);
             };
             let Ok(client_id) =
-                issue_client_id(room.state_vector().as_ref(), &key, &connection.user_id)
+                issue_client_id(room.state_vector().as_ref(), &room, &connection.user_id)
             else {
                 break Err(CollabOpenRefusal::Unavailable);
             };
@@ -750,7 +784,19 @@ impl CollabService {
                     closing.push((room, fx));
                 }
                 None => {
-                    handle.close();
+                    if handle.close() && handle.relay.is_some() && !handle.is_unpublished_browser()
+                    {
+                        if let Some(connection) = self.connection(handle.connection_id) {
+                            self.queue(
+                                handle.connection_id,
+                                &connection.outbox,
+                                &[CollabFrame::Closed {
+                                    handle: id,
+                                    reason: CollabCloseReason::Expired,
+                                }],
+                            );
+                        }
+                    }
                     self.handles.remove(id);
                     tasks::handle_closed(id);
                     // The panel left the mirror with its handles.
@@ -810,6 +856,9 @@ impl CollabService {
     }
 
     fn room_of(&self, handle: &Handle) -> Option<Arc<Room>> {
+        if handle.relay.is_some() {
+            return None;
+        }
         self.rooms.lock().get(&handle.room).cloned()
     }
 
@@ -825,7 +874,21 @@ impl CollabService {
     // ---------------------------------------------------------------------
 
     /// Handles one decoded frame of `connection_id`.
-    pub fn on_frame(&self, connection_id: u64, frame: CollabFrame) -> Result<(), Refusal> {
+    pub fn on_frame(&self, connection_id: u64, mut frame: CollabFrame) -> Result<(), Refusal> {
+        // Recording references belong to the browser gateway that received
+        // the chunks. Only the resulting editor update travels to the room.
+        if !matches!(frame, CollabFrame::Transcribe { .. }) {
+            if let Some(id) = authority::handle_id(&mut frame).copied() {
+                if let Some(h) = self.own_handle(connection_id, id) {
+                    if let Some(relay) = &h.relay {
+                        if h.is_active() || matches!(frame, CollabFrame::Leave { .. }) {
+                            relay.forward(&h, frame)?;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
         let now = Instant::now();
         match frame {
             CollabFrame::Part {
@@ -874,7 +937,7 @@ impl CollabService {
                 // that `Hello`.
                 let fresh = if h.needs_client() {
                     room.state_vector()
-                        .and_then(|sv| fresh_client_id(&sv, &h.room, &h.user_id))
+                        .and_then(|sv| fresh_client_id(&sv, &room, &h.user_id))
                 } else {
                     None
                 };
@@ -962,6 +1025,7 @@ impl CollabService {
                     title: None,
                     insert_at: None,
                     selection: None,
+                    receipt: None,
                     via: Some(h.clone()),
                     dictated: false,
                     version: None,
@@ -1039,6 +1103,7 @@ impl CollabService {
                     title: None,
                     insert_at: Some(at),
                     selection,
+                    receipt: None,
                     via: Some(h.clone()),
                     dictated,
                     version: None,
@@ -1073,6 +1138,7 @@ impl CollabService {
                     file_id: file_id.clone(),
                     grant: None,
                     expires_ms: None,
+                    name: None,
                     error,
                 };
                 let busy = no_grant(Some(CollabTaskError::RateLimited));
@@ -1118,7 +1184,15 @@ impl CollabService {
                 seq,
                 final_,
             } => {
-                let Some((h, room)) = self.target(connection_id, handle) else {
+                let Some(h) = self.handle_of(connection_id, handle) else {
+                    return Ok(());
+                };
+                let room = self.room_of(&h);
+                let Some(decl) = room
+                    .as_ref()
+                    .map(|r| r.decl.clone())
+                    .or_else(|| hooks::decl_of(&h.room.org_id, &h.room.addon_id))
+                else {
                     return Ok(());
                 };
                 let refused = |error| CollabFrame::Transcript {
@@ -1138,7 +1212,7 @@ impl CollabService {
                             let frame = tasks::transcribe(
                                 &*exports,
                                 &task_handle,
-                                &room.decl,
+                                &decl,
                                 &upload_ref,
                                 seq,
                                 final_,
@@ -1155,7 +1229,11 @@ impl CollabService {
                             } = &frame
                             {
                                 if !text.trim().is_empty() {
-                                    transcript_inserted(&room, task_handle.user_id.clone());
+                                    if let Some(room) = &room {
+                                        transcript_inserted(room, task_handle.user_id.clone());
+                                    } else if let Some(relay) = &task_handle.relay {
+                                        relay.dictated();
+                                    }
                                 }
                             }
                             frame
@@ -1250,10 +1328,10 @@ impl CollabService {
                     return Ok(());
                 }
                 let busy = written(Some(CollabTaskError::RateLimited));
-                let user = h.user_id.clone();
+                let writer = h.clone();
                 self.answer(connection_id, &h, busy, move || {
                     vec![written(
-                        global().mark_version(&room, &user, name.trim()).err(),
+                        global().mark_version(&room, &writer, name.trim()).err(),
                     )]
                 });
                 Ok(())
@@ -1379,6 +1457,7 @@ impl CollabService {
         version: &VersionRecord,
         actor: Option<&str>,
         name: Option<(&str, &str)>,
+        via: Option<&Handle>,
     ) -> Result<(), CollabError> {
         let new = versions::NewVersion {
             kind: version.kind,
@@ -1386,7 +1465,7 @@ impl CollabService {
             name,
             actor,
         };
-        match versions::record(&room.key, &room.decl, snapshot, new) {
+        match versions::record(&room.key, &room.decl, snapshot, new, via) {
             Ok(changed) => {
                 if changed {
                     self.push_versions(room);
@@ -1443,7 +1522,7 @@ impl CollabService {
                 kind: VersionKind::Session,
                 restored_from: None,
             };
-            let _ = self.record_version(room, &snapshot, &session, None, None);
+            let _ = self.record_version(room, &snapshot, &session, None, None, None);
         }
     }
 
@@ -1452,10 +1531,10 @@ impl CollabService {
     fn mark_version(
         &self,
         room: &Arc<Room>,
-        user: &str,
+        handle: &Handle,
         name: &str,
     ) -> Result<(), CollabTaskError> {
-        if room.decl.versions_table.is_none() {
+        if handle.is_closed() || !handle.can_write() || room.decl.versions_table.is_none() {
             return Err(CollabTaskError::Denied);
         }
         let first = room.first_write_lock();
@@ -1474,8 +1553,15 @@ impl CollabService {
             kind: VersionKind::Session,
             restored_from: None,
         };
-        self.record_version(room, &snapshot, &session, Some(user), Some((name, user)))
-            .map_err(|_| CollabTaskError::Failed)
+        self.record_version(
+            room,
+            &snapshot,
+            &session,
+            Some(&handle.user_id),
+            Some((name, &handle.user_id)),
+            Some(handle),
+        )
+        .map_err(|error| error.as_task_error())
     }
 
     /// `RestoreVersion`: the version's title and body written over the live
@@ -1511,12 +1597,8 @@ impl CollabService {
             kind: VersionKind::Session,
             restored_from: None,
         };
-        if self
-            .record_version(room, &current, &session, Some(&h.user_id), None)
-            .is_err()
-        {
-            return Err(CollabTaskError::Failed);
-        }
+        self.record_version(room, &current, &session, Some(&h.user_id), None, Some(h))
+            .map_err(|error| error.as_task_error())?;
         let request = WriteRequest {
             key: room.key.clone(),
             decl: room.decl.clone(),
@@ -1529,6 +1611,7 @@ impl CollabService {
             title: None,
             insert_at: None,
             selection: None,
+            receipt: None,
             via: Some(h.clone()),
             dictated: false,
             version: Some(VersionRecord {
@@ -1658,6 +1741,12 @@ impl CollabService {
                 let Some(handle) = self.handles.get(handle_id) else {
                     continue;
                 };
+                if let Some(relay) = &handle.relay {
+                    if relay.regreet(&handle, &outbox, version) == OutboxPush::Overflow {
+                        self.rebuild(connection_id, &outbox);
+                    }
+                    continue;
+                }
                 let Some(room) = self.room_of(&handle) else {
                     continue;
                 };
@@ -1726,26 +1815,51 @@ impl CollabService {
                     return Err(CollabError::Busy);
                 }
             }
-            let client_id =
-                issue_client_id(room.state_vector().as_ref(), &request.key, &request.author)?;
             let first = room.first_write_lock();
             if room.is_retired() {
                 continue;
             }
+            if let Some(receipt) = &request.receipt {
+                if let Some(answer) = receipt.result(&room.key)? {
+                    break (
+                        room.clone(),
+                        Effects::default(),
+                        Ok((answer.status, answer.content_sha256)),
+                    );
+                }
+                if request.create_row.is_some() && store::parent_exists(&room.key, &room.decl)? {
+                    return Err(CollabError::Refused("parent_exists"));
+                }
+            }
+            let client_id = issue_client_id(room.state_vector().as_ref(), &room, &request.author)?;
             let version = request.version.clone().or_else(|| {
-                (room.participant_count() == 0).then_some(VersionRecord {
-                    kind: VersionKind::Write,
-                    restored_from: None,
-                })
+                (room.decl.versions_table.is_some() && room.participant_count() == 0).then_some(
+                    VersionRecord {
+                        kind: VersionKind::Write,
+                        restored_from: None,
+                    },
+                )
             });
             let mut fx = Effects::default();
-            let written = write_locked(&room, client_id, &request, version.is_some(), &mut fx);
+            let written = write_locked(&room, client_id, &request, version.as_ref(), &mut fx)
+                .and_then(|(status, content_sha256)| {
+                    if let Some(receipt) = &request.receipt {
+                        if status != CollabApplyStatus::Applied {
+                            receipt.remember(
+                                &room.key,
+                                &room.decl,
+                                tentaflow_sdk_spec::CollabApplyOutput {
+                                    status,
+                                    content_sha256,
+                                },
+                            )?;
+                        }
+                    }
+                    Ok((status, content_sha256))
+                });
             drop(first);
-            if let (Some(version), Some(snapshot)) = (version, fx.version.take()) {
-                // The write stands either way; a lost version is logged and
-                // the room takes one again at its next version point.
-                let _ =
-                    self.record_version(&room, &snapshot, &version, Some(&request.author), None);
+            if version.is_some() && matches!(written, Ok((CollabApplyStatus::Applied, _))) {
+                self.push_versions(&room);
             }
             break (room, fx, written);
         };
@@ -1783,7 +1897,7 @@ impl CollabService {
             if self.instance_stopping(key) {
                 return Err(CollabError::Refused("stopping"));
             }
-            if let Some(room) = rooms.get(key) {
+            if let Some(room) = rooms.get(key).filter(|room| !room.is_retired()) {
                 return Ok(room.clone());
             }
             let instance: Vec<Arc<Room>> = rooms
@@ -1822,7 +1936,9 @@ impl CollabService {
         if !room.claim_load() {
             return;
         }
+        let timer = crate::services::pipeline_rate::timer("collab.load", &room.key.addon_id);
         run_blocking(move || {
+            let _timer = timer;
             let started = Instant::now();
             let mut retries = LOAD_RETRY_DELAYS.iter();
             let error = loop {
@@ -1921,7 +2037,7 @@ impl CollabService {
         let fresh: HashMap<u64, u64> = room
             .needing_client()
             .into_iter()
-            .filter_map(|h| Some((h.id, fresh_client_id(&sv, &room.key, &h.user_id)?)))
+            .filter_map(|h| Some((h.id, fresh_client_id(&sv, room, &h.user_id)?)))
             .collect();
         let installed = room.install(loaded, token, size, &fresh);
         let done = matches!(installed, room::Installed::Done(_));
@@ -2054,16 +2170,23 @@ impl CollabService {
         for handle in &closed {
             self.retire_handle(handle);
         }
-        if fx.flush_now {
-            self.flush(room.clone(), None);
-        } else if fx.flush_later {
-            self.flush(room.clone(), Some(BATCH_DELAY));
-        }
-        if fx.reload {
-            self.reload(room.clone());
-        }
-        if fx.materialize {
-            materialize::schedule(&room.key, &room.decl, materialize::ROOM_IDLE);
+        if room.is_retired() {
+            let mut rooms = self.rooms.lock();
+            if rooms.get(&room.key).is_some_and(|r| Arc::ptr_eq(r, room)) {
+                rooms.remove(&room.key);
+            }
+        } else {
+            if fx.flush_now {
+                self.flush(room.clone(), None);
+            } else if fx.flush_later {
+                self.flush(room.clone(), Some(room.batch_delay()));
+            }
+            if fx.reload {
+                self.reload(room.clone());
+            }
+            if fx.materialize {
+                materialize::schedule(&room.key, &room.decl, materialize::ROOM_IDLE);
+            }
         }
         if let Some(author) = fx.created {
             room_created(room, author);
@@ -2128,7 +2251,7 @@ impl CollabService {
             .filter(|r| r.key.addon_id == addon_id)
             .cloned()
             .collect();
-        let mut closed = 0;
+        let mut closed = authority::close_matching(|h| h.room.addon_id == addon_id);
         for room in rooms {
             let fx = room.close_participants(None, CollabCloseReason::Revoked);
             closed += fx.closed.len() as u32;
@@ -2155,8 +2278,14 @@ impl CollabService {
         user_id: &str,
         allowed: Option<CollabAccess>,
     ) -> u32 {
+        let forwarded = authority::close_matching(|h| {
+            &h.room == key
+                && h.user_id == user_id
+                && (allowed.is_none()
+                    || (allowed == Some(CollabAccess::Read) && h.requested == CollabAccess::Write))
+        });
         let Some(room) = self.room_of_key(key) else {
-            return 0;
+            return forwarded;
         };
         // A browser handle not published yet keeps its open: a read-only
         // answer lowers its ceiling, so the publication grants at most read.
@@ -2178,7 +2307,7 @@ impl CollabService {
         );
         let closed = fx.closed.len() as u32;
         self.apply(&room, fx);
-        closed
+        closed + forwarded
     }
 
     /// Graceful shutdown: every room writes what its participants typed and its
@@ -2336,13 +2465,18 @@ impl CollabService {
         room.seal(true);
         let (more, stored) = persist_queue(room);
         fx.merge(more);
+        if room.is_retired() {
+            drop(first);
+            self.apply(room, fx);
+            return false;
+        }
         if stored {
             self.version_edits(room, VersionDue::Edited);
         }
         let (more, due) = room.maintain(Instant::now() + room::ROOM_IDLE_RELEASE);
         fx.merge(more);
         if let Some((state, upto, schema)) = due.save {
-            if let Err(e) = store::save_state(&room.key, &state, upto, schema) {
+            if let Err(e) = store::save_state(&room.key, &room.decl, &state, upto, schema) {
                 tracing::warn!(addon = %room.key.addon_id, error = e.kind(), "collab: state save failed");
             }
         }
@@ -2388,24 +2522,36 @@ impl CollabService {
         }
         rt.spawn(async {
             let mut tick = tokio::time::interval(MAINTENANCE_TICK);
+            let mut checks = hooks::StorageChecks::default();
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
-                let _ = tokio::task::spawn_blocking(|| global().maintain()).await;
+                checks = tokio::task::spawn_blocking(move || {
+                    global().maintain(&mut checks);
+                    checks
+                })
+                .await
+                .unwrap_or_default();
             }
         });
     }
 
     /// One maintenance pass over every room.
-    fn maintain(&self) {
+    fn maintain(&self, checks: &mut hooks::StorageChecks) {
         let now = Instant::now();
         let rooms: Vec<Arc<Room>> = self.rooms.lock().values().cloned().collect();
+        if let Some(exports) = hooks::exports() {
+            checks.check(&*exports, &rooms, now);
+        }
         for room in rooms {
+            if room.is_retired() {
+                continue;
+            }
             let (mut fx, due) = room.maintain(now);
             fx.merge(room.close_unconfirmed(now));
             self.apply(&room, fx);
             if let Some((state, upto, schema)) = due.save {
-                if let Err(e) = store::save_state(&room.key, &state, upto, schema) {
+                if let Err(e) = store::save_state(&room.key, &room.decl, &state, upto, schema) {
                     tracing::warn!(addon = %room.key.addon_id, error = e.kind(), "collab: state save failed");
                 }
             }
@@ -2435,12 +2581,8 @@ fn write_error(
         Ok((CollabApplyStatus::Applied | CollabApplyStatus::Unchanged, _)) => None,
         // A base the note moved past, or a position in edits the room does
         // not hold yet: the browser reads it again.
-        Ok(_) | Err(CollabError::Invalid) => Some(CollabTaskError::Stale),
-        Err(CollabError::TooLarge) => Some(CollabTaskError::TooLarge),
-        Err(CollabError::NoteFull) => Some(CollabTaskError::NoteFull),
-        Err(CollabError::Busy | CollabError::Quota) => Some(CollabTaskError::RateLimited),
-        Err(CollabError::Refused(_)) => Some(CollabTaskError::Denied),
-        Err(_) => Some(CollabTaskError::Failed),
+        Ok(_) => Some(CollabTaskError::Stale),
+        Err(error) => Some(error.as_task_error()),
     }
 }
 
@@ -2560,9 +2702,10 @@ fn prepare_write(
     room: &Room,
     client_id: u64,
     request: &WriteRequest,
+    version: bool,
 ) -> Result<Prepared, CollabError> {
     let snapshot = room.snapshot().ok_or(CollabError::Busy)?;
-    let mut outcome = compute_write(&snapshot, client_id, request)?;
+    let mut outcome = compute_write(&snapshot, client_id, request, version)?;
     let Some(data) = outcome.update.take() else {
         return Ok(Prepared::Unchanged(
             outcome.status,
@@ -2597,7 +2740,7 @@ fn write_locked(
     room: &Room,
     client_id: u64,
     request: &WriteRequest,
-    version: bool,
+    version: Option<&VersionRecord>,
     fx: &mut Effects,
 ) -> Result<(CollabApplyStatus, Hash32), CollabError> {
     for attempt in 1..=WRITE_ATTEMPTS {
@@ -2607,7 +2750,7 @@ fn write_locked(
             if !stored || !room.begin_commit(None) {
                 return Err(CollabError::Busy);
             }
-            return match prepare_write(room, client_id, request) {
+            return match prepare_write(room, client_id, request, version.is_some()) {
                 Ok(Prepared::Ready(ready)) => commit_write(room, request, ready, version, fx),
                 Ok(Prepared::Unchanged(status, sha, _)) => {
                     fx.merge(room.end_commit(None));
@@ -2619,7 +2762,7 @@ fn write_locked(
                 }
             };
         }
-        let prepared = prepare_write(room, client_id, request)?;
+        let prepared = prepare_write(room, client_id, request, version.is_some())?;
         let (queued, stored) = persist_queue(room);
         fx.merge_write(queued);
         if !stored {
@@ -2650,22 +2793,56 @@ fn commit_write(
     room: &Room,
     request: &WriteRequest,
     ready: ReadyWrite,
-    version: bool,
+    version: Option<&VersionRecord>,
     fx: &mut Effects,
 ) -> Result<(CollabApplyStatus, Hash32), CollabError> {
-    let stored = if request.via.as_deref().is_some_and(Handle::is_closed) {
-        Err(CollabError::Refused("handle_closed"))
-    } else {
+    let stored = (|| {
         let pending = room.pending_create_row();
         let create = request.create_row.as_ref().or(pending.as_ref());
+        let guard = match (&request.receipt, request.via.as_deref()) {
+            (Some(receipt), _) => Some(store::WriteGuard::Apply(
+                receipt,
+                tentaflow_sdk_spec::CollabApplyOutput {
+                    status: ready.outcome.status,
+                    content_sha256: ready.outcome.sha,
+                },
+            )),
+            (_, Some(handle)) => Some(store::WriteGuard::live(handle, &room.decl)?),
+            _ => None,
+        };
+        // The metadata must not depend on the session surviving the
+        // content commit, especially for a restore's source version.
+        let history = if let Some(record) = version {
+            let snapshot = ready
+                .outcome
+                .snapshot
+                .as_ref()
+                .ok_or(CollabError::Corrupt)?;
+            versions::statement(
+                &room.key,
+                &room.decl,
+                snapshot,
+                versions::NewVersion {
+                    kind: record.kind,
+                    restored_from: record.restored_from.as_deref(),
+                    name: None,
+                    actor: Some(&request.author),
+                },
+                Some((&ready.data, &request.author)),
+            )?
+        } else {
+            None
+        };
         store::persist(
             &room.key,
             &room.decl,
             &[(request.author.as_str(), ready.rows.as_slice())],
             create,
+            guard,
+            history,
         )
         .map(|()| pending.is_some() && room.mark_created())
-    };
+    })();
     match stored {
         Ok(created) => {
             let row_ids = ready
@@ -2678,7 +2855,7 @@ fn commit_write(
                 row_ids,
                 pieces: ready.fanout,
                 size: ready.outcome.size,
-                version,
+                version: version.is_some(),
             })));
             if created {
                 fx.created = Some(request.author.clone());
@@ -2732,7 +2909,18 @@ fn persist_batch(room: &Room, batch: room::Batch) -> (Effects, bool) {
         .iter()
         .map(|run| (run.author.as_str(), run.rows.as_slice()))
         .collect();
-    let outcome = store::persist(&room.key, &room.decl, &runs, pending.as_ref());
+    let outcome = batch
+        .authorization_epoch(&room.key, &room.decl)
+        .and_then(|epoch| {
+            store::persist(
+                &room.key,
+                &room.decl,
+                &runs,
+                pending.as_ref(),
+                epoch.map(store::WriteGuard::Session),
+                None,
+            )
+        });
     let created = (outcome.is_ok() && pending.is_some() && room.mark_created())
         .then(|| batch.runs[0].author.clone());
     tracing::debug!(
@@ -2751,8 +2939,9 @@ fn persist_batch(room: &Room, batch: room::Batch) -> (Effects, bool) {
         // Retried after a pause, not in a tight loop.
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let room_key = room.key.clone();
+            let delay = room.retry_delay();
             rt.spawn(async move {
-                tokio::time::sleep(RETRY_DELAY).await;
+                tokio::time::sleep(delay).await;
                 let room = global().rooms.lock().get(&room_key).cloned();
                 match room {
                     Some(room) if room.is_loaded() => global().flush(room, None),
@@ -2772,7 +2961,7 @@ fn store_epoch(room: &Room) -> bool {
     let Some(epoch) = room.unsaved_epoch() else {
         return true;
     };
-    match store::save_epoch(&room.key, epoch) {
+    match store::save_epoch(&room.key, &room.decl, epoch) {
         Ok(()) => {
             room.epoch_stored(epoch);
             true
@@ -2826,6 +3015,7 @@ struct WriteOutcome {
     status: CollabApplyStatus,
     sha: Hash32,
     update: Option<Vec<u8>>,
+    snapshot: Option<yrs::Snapshot>,
     /// The document's exact size with the update.
     size: NoteSize,
 }
@@ -2833,19 +3023,19 @@ struct WriteOutcome {
 /// [`issue_client_id`] for a handle whose tab dropped its copy; `None`
 /// (logged) when it cannot be registered, and the room then closes the
 /// handle rather than greet it under its old id.
-fn fresh_client_id(sv: &yrs::StateVector, key: &RoomKey, user_id: &str) -> Option<u64> {
-    issue_client_id(Some(sv), key, user_id)
+fn fresh_client_id(sv: &yrs::StateVector, room: &Room, user_id: &str) -> Option<u64> {
+    issue_client_id(Some(sv), room, user_id)
         .map_err(|e| {
-            tracing::warn!(addon = %key.addon_id, error = e.kind(), "collab: client id not renewed")
+            tracing::warn!(addon = %room.key.addon_id, error = e.kind(), "collab: client id not renewed")
         })
         .ok()
 }
 
-/// A client id for `user_id` on the document of `key`: random, not in the
+/// A client id for `user_id` on the room's document: random, not in the
 /// document (`sv`, when it is loaded) and registered on this node.
 fn issue_client_id(
     sv: Option<&yrs::StateVector>,
-    key: &RoomKey,
+    room: &Room,
     user_id: &str,
 ) -> Result<u64, CollabError> {
     loop {
@@ -2853,7 +3043,7 @@ fn issue_client_id(
         if sv.is_some_and(|sv| sv.contains_client(&yrs::ClientID::new(id))) {
             continue;
         }
-        if store::register_client(key, id, user_id)? {
+        if store::register_client(&room.key, &room.decl, id, user_id)? {
             return Ok(id);
         }
     }
@@ -2867,6 +3057,7 @@ fn compute_write(
     snapshot: &room::Snapshot,
     client_id: u64,
     request: &WriteRequest,
+    version: bool,
 ) -> Result<WriteOutcome, CollabError> {
     let copy = tentaflow_richdoc::new_ydoc(Some(client_id));
     copy.transact_mut()
@@ -2887,6 +3078,7 @@ fn compute_write(
             status,
             sha: current_sha,
             update: None,
+            snapshot: None,
             size: before,
         })
     };
@@ -3045,6 +3237,7 @@ fn compute_write(
         status: CollabApplyStatus::Applied,
         sha: Hash32(Sha256::digest(markdown.as_bytes()).into()),
         update: Some(update),
+        snapshot: version.then(|| txn.snapshot()),
         size,
     })
 }
@@ -3093,4 +3286,4 @@ fn run_blocking(f: impl FnOnce() + Send + 'static) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

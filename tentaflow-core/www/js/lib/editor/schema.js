@@ -3,13 +3,13 @@
 // Purpose: ProseMirror schema of rich notes. Node and mark specs (names,
 //          content, attributes, defaults) come only from the generated
 //          `richdoc-schema.js` (tentaflow-richdoc, the converter's own
-//          definition); this file adds the DOM mapping. `documentFitsSchema`
+//          definition); this file adds the DOM mapping. `initialDocument`
 //          checks a Yjs document before y-prosemirror is bound to it, because
 //          the binding DELETES unknown nodes, marks and attributes from the
 //          shared document (P0 K3) - a tab with an older bundle would strip
 //          everybody's newer content.
 // Example: const schema = buildSchema(vendor.model);
-//          if (!documentFitsSchema(vendor.Y, ydoc).ok) openReadOnly();
+//          if (!initialDocument(vendor.Y, ydoc, schema).doc) openReadOnly();
 // =============================================================================
 
 import {
@@ -30,6 +30,11 @@ const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
 // at the ends, so `java\tscript:` reads as `javascript:`; such a value is
 // never a link.
 const UNSAFE_LINK_CHARS = /[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f\u3000\ufeff]/;
+
+// A file id is resolved inside the open document, never by URL navigation.
+export function attachmentId(src) {
+  return typeof src === 'string' ? /^att:([A-Za-z0-9_-]{1,128})$/.exec(src)?.[1] ?? null : null;
+}
 
 /// The link target as written when the URL parser reads it as web, mail or a
 /// relative target of the note; null for anything else (javascript:, data:,
@@ -201,8 +206,20 @@ const NODE_DOM = {
 
 const MARK_DOM = {
   link: {
-    toDOM: (m) => ['a', { href: safeHref(m.attrs.href), title: m.attrs.title, rel: 'noopener noreferrer' }, 0],
+    toDOM: (m) => {
+      const fileId = attachmentId(m.attrs.href);
+      const attrs = fileId
+        ? { 'data-attachment': fileId, role: 'link', tabindex: 0 }
+        : { href: safeHref(m.attrs.href), rel: 'noopener noreferrer' };
+      return ['a', { ...attrs, title: m.attrs.title }, 0];
+    },
     parseDOM: [{
+      tag: 'a[data-attachment]:not([href])',
+      getAttrs: (dom) => {
+        const href = `att:${dom.getAttribute('data-attachment')}`;
+        return attachmentId(href) ? { href, title: dom.getAttribute('title') || null } : false;
+      },
+    }, {
       tag: 'a[href]',
       getAttrs: (dom) => {
         const href = safeHref(dom.getAttribute('href'));
@@ -249,48 +266,81 @@ const MARK_ATTRS = new Map(RICHDOC_MARKS.map((m) => [m.name, new Set(Object.keys
 /// y-prosemirror stores overlapping marks of one type as `name--<hash>`.
 const markName = (key) => key.replace(/--[a-zA-Z0-9+/=]{8}$/, '');
 
-function checkText(ytext) {
+function readText(Y, schema, ytext, children, offset) {
+  // A single visible ContentString cannot contain marks or embeds. Most
+  // paragraphs need no delta, attribute map or formatted runs on open.
+  const items = Y.getTypeChildren(ytext);
+  if (items.length === 1 && !items[0].deleted && items[0].content instanceof Y.ContentString) {
+    const text = items[0].content.str;
+    if (text) children[offset++] = schema.text(text);
+    return offset;
+  }
   for (const op of ytext.toDelta()) {
     if (typeof op.insert !== 'string') return 'embedded content in text';
-    for (const [key, value] of Object.entries(op.attributes || {})) {
+    const marks = op.attributes && [];
+    for (const key in op.attributes) {
+      const value = op.attributes[key];
       const name = markName(key);
       const allowed = MARK_ATTRS.get(name);
       if (!allowed) return `mark ${name}`;
       if (value && typeof value === 'object') {
         for (const attr of Object.keys(value)) if (!allowed.has(attr)) return `mark attribute ${name}.${attr}`;
       }
+      marks.push(schema.mark(name, value));
     }
+    children[offset++] = schema.text(op.insert, marks);
   }
-  return null;
+  return offset;
 }
 
-function checkElement(Y, el) {
-  const allowed = NODE_ATTRS.get(el.nodeName);
-  if (!allowed || el.nodeName === 'doc' || el.nodeName === 'text') return `node ${el.nodeName}`;
-  for (const attr of Object.keys(el.getAttributes())) if (!allowed.has(attr)) return `attribute ${el.nodeName}.${attr}`;
-  return checkChildren(Y, el);
-}
-
-function checkChildren(Y, parent) {
-  for (const child of parent.toArray()) {
-    const problem = child instanceof Y.XmlText ? checkText(child)
-      : child instanceof Y.XmlElement ? checkElement(Y, child)
-        : 'unknown child type';
-    if (problem) return problem;
+function readChildren(Y, schema, parent, mapping) {
+  // Avoid a temporary array and spare capacity for every paragraph and
+  // list item. One Y.XmlText can supply zero or several marked spans.
+  const children = new Array(parent.length);
+  let seen = 0;
+  let size = 0;
+  for (let child = parent.firstChild; child; child = child.nextSibling) {
+    seen++;
+    if (child instanceof Y.XmlText) {
+      size = readText(Y, schema, child, children, size);
+      if (typeof size === 'string') return size;
+      continue;
+    }
+    if (!(child instanceof Y.XmlElement)) return 'unknown child type';
+    const name = child.nodeName;
+    const allowed = NODE_ATTRS.get(name);
+    if (!allowed || name === 'doc' || name === 'text') return `node ${name}`;
+    const attrs = child.getAttributes();
+    for (const attr in attrs) if (!allowed.has(attr)) return `attribute ${name}.${attr}`;
+    const content = readChildren(Y, schema, child, mapping);
+    if (typeof content === 'string') return content;
+    const node = schema.node(name, allowed.size ? attrs : null, content);
+    mapping.set(child, node);
+    children[size++] = node;
   }
-  return null;
+  // A non-XML value in the sequence has no nextSibling.
+  if (seen !== parent.length) return 'unknown child type';
+  children.length = size;
+  return children;
 }
 
-/// Whether this page's schema knows everything the document holds:
-/// `meta.schema` not newer than ours and every node, mark and attribute
-/// known. `{ok: false, problem}` means: open read-only, never bind y-prosemirror.
-export function documentFitsSchema(Y, ydoc) {
+/// Build the initial tree and the element mapping ySyncPlugin needs in the
+/// same pass that checks the schema. No binding may see a partial result:
+/// y-prosemirror removes unrecognized content from the shared document.
+export function initialDocument(Y, ydoc, schema) {
   const version = ydoc.getMap('meta').get('schema');
-  if (typeof version === 'number' && version > RICHDOC_SCHEMA_VERSION) {
-    return { ok: false, problem: `schema ${version}` };
+  if (typeof version === 'number' && version > RICHDOC_SCHEMA_VERSION) return { problem: `schema ${version}` };
+  const body = ydoc.getXmlFragment('body');
+  const mapping = new Map();
+  try {
+    const children = readChildren(Y, schema, body, mapping);
+    if (typeof children === 'string') return { problem: children };
+    const doc = children.length ? schema.node('doc', null, children) : schema.topNodeType.createAndFill();
+    return { doc, mapping, body };
+  } catch (error) {
+    if (error instanceof RangeError) return { problem: 'invalid document structure' };
+    throw error;
   }
-  const problem = checkChildren(Y, ydoc.getXmlFragment('body'));
-  return problem ? { ok: false, problem } : { ok: true, problem: null };
 }
 
 /// Plain text of the body, block per line - the read-only view of a document

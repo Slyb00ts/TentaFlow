@@ -9,8 +9,8 @@
 //       The `label` attribute overrides the text (reactive updates via
 //       setAttribute), `removable` adds a × button emitting a `remove` event,
 //       and a child with slot="lead" (e.g. avatar) is kept before the label.
-//       `variant="tag"` + `tone` + `size` renders a static tag (.tf-tag--*
-//       classes) instead of the status pill; `icon` works there too.
+//       `variant="tag"` + `tone` + `size` renders a tag (.tf-tag--*
+//       classes) with optional `icon` and `removable` controls.
 //       `icon="<sprite-id>"` puts a 12px leading glyph before the label and
 //       `mono` switches the chip to the monospace face with normal casing -
 //       the pair used for machine-readable context (branch name, mode, profile)
@@ -63,10 +63,12 @@ class TfChip extends HTMLElement {
   }
 
   connectedCallback() {
-    if (!this._span) this._build();
+    if (!this._span) {
+      this._build();
+      this._update();
+    }
     this.addEventListener('keydown', this._onKeyDown);
     this.addEventListener('click', this._onClick);
-    this._update();
   }
 
   disconnectedCallback() {
@@ -74,8 +76,16 @@ class TfChip extends HTMLElement {
     this.removeEventListener('click', this._onClick);
   }
 
-  attributeChangedCallback() {
-    if (this._span) this._update();
+  attributeChangedCallback(name, prev, next) {
+    if (!this._span || prev === next) return;
+    if (name === 'label') {
+      const label = next ?? this._label;
+      if (this._labelNode.data !== label) this._labelNode.data = label;
+    } else if (name === 'active' && !this._span.classList.contains('tf-tag')) {
+      this._span.classList.toggle('active', next !== null);
+    } else {
+      this._update();
+    }
   }
 
   _build() {
@@ -100,10 +110,10 @@ class TfChip extends HTMLElement {
     const label = this.hasAttribute('label')
       ? this.getAttribute('label')
       : this._label;
+    this._labelNode = document.createTextNode(label);
     span.textContent = '';
 
     if ((this.getAttribute('variant') || '') === 'tag') {
-      // Static read-only tag variant - reuses .tf-tag styling, label only.
       const tone = (this.getAttribute('tone') || '').toLowerCase();
       const size = (this.getAttribute('size') || '').toLowerCase();
       const cls = ['tf-tag'];
@@ -117,7 +127,7 @@ class TfChip extends HTMLElement {
           `<svg class="tf-chip-icon" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${tagIcon}"/></svg>`;
         span.appendChild(tmp.firstChild);
       }
-      span.appendChild(document.createTextNode(label));
+      this._appendLabel();
       this.removeAttribute('role');
       this.removeAttribute('tabindex');
       return;
@@ -164,15 +174,7 @@ class TfChip extends HTMLElement {
       mark.textContent = prefix;
       span.appendChild(mark);
     }
-    span.appendChild(document.createTextNode(label));
-    if (this.hasAttribute('removable')) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tf-chip__remove';
-      btn.setAttribute('aria-label', I18n.t('components.remove'));
-      btn.textContent = '×';
-      span.appendChild(btn);
-    }
+    this._appendLabel();
 
     if (this.hasAttribute('clickable')) {
       this.setAttribute('role', 'button');
@@ -180,6 +182,18 @@ class TfChip extends HTMLElement {
     } else {
       this.removeAttribute('role');
       this.removeAttribute('tabindex');
+    }
+  }
+
+  _appendLabel() {
+    this._span.appendChild(this._labelNode);
+    if (this.hasAttribute('removable')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tf-chip__remove';
+      btn.setAttribute('aria-label', I18n.t('components.remove'));
+      btn.textContent = '×';
+      this._span.appendChild(btn);
     }
   }
 

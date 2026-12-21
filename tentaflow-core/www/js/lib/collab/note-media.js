@@ -1,6 +1,6 @@
 // =============================================================================
 // File: lib/collab/note-media.js
-// Purpose: Images of a collab document, kept in this tab only.
+// Purpose: Attachments of a collab document, read inside this tab only.
 //          - Attachments (`att:<file_id>`): `ReadAttachment` gives a read grant
 //            bound to this connection, the bytes come through
 //            lib/addon-files.js and become a `blob:` URL.
@@ -19,6 +19,7 @@
 // =============================================================================
 
 import { readAddonFile } from '/js/lib/addon-files.js';
+import { downloadBytes } from '/js/lib/download.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { isRasterImage } from '/js/lib/external-image.js';
 import { EDITOR_IMAGE_MAX_BYTES } from '/js/lib/editor/images.js';
@@ -32,7 +33,7 @@ const FETCH_TIMEOUT_MS = 90_000;
 /// `private_address`, `not_image`, `too_large`, `failed`, `rate_limited`,
 /// `not_found`), `not_displayable`, `offline`, `busy` or a read
 /// availability.
-export class ImageTaskError extends Error {
+class ImageTaskError extends Error {
   constructor(code) {
     super(code);
     this.code = code;
@@ -117,24 +118,43 @@ const offlineAware = (error) => {
   throw error;
 };
 
+async function readAttachment(entry, fileId, maxBytes, ended) {
+  const reply = await entry.request(
+    { kind: 'read_attachment', fileId },
+    (f) => (f.kind === 'attachment' && f.fileId === fileId) || f.kind === 'resync',
+  ).catch(offlineAware);
+  if (ended()) throw new ImageTaskError('offline');
+  if (reply.kind === 'resync') throw new ImageTaskError('busy');
+  if (!reply.grant) throw new ImageTaskError(reply.error || 'not_found');
+  let file;
+  try {
+    file = await readAddonFile(reply.grant, { maxBytes, aborted: ended });
+  } catch (e) {
+    if (ended()) throw new ImageTaskError('offline');
+    throw new ImageTaskError(e?.code === 'RateLimited' ? 'rate_limited' : (e?.code || 'failed'));
+  }
+  if (ended()) throw new ImageTaskError('offline');
+  return { ...file, name: reply.name };
+}
+
+export async function downloadAttachment(entry, fileId, canceled) {
+  const sessionClosed = sessionEnded(ApiBinary.sessionGeneration());
+  const handle = entry.handle;
+  const ended = () => sessionClosed() || canceled() || entry.handle !== handle || !entry.joined;
+  const file = await readAttachment(entry, fileId, 512 * 1024 * 1024, ended);
+  if (ended()) return;
+  // A different author can set the filename and MIME type. Keep a single
+  // neutral download, even for HTML, SVG or a misleading path.
+  const name = String(file.name ?? '').split(/[\\/]/).pop()
+    .replace(/[<>:"|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '_')
+    .replace(/^[. ]+|[. ]+$/g, '');
+  downloadBytes(name || 'attachment', file.bytes);
+}
+
 /// The `blob:` URL of attachment `fileId` of `entry`'s document.
 export function attachmentImage(entry, fileId) {
   return lease(`att\u0000${entry.addonId}\u0000${entry.docId}\u0000${fileId}`, async (ended) => {
-    const reply = await entry.request(
-      { kind: 'read_attachment', fileId },
-      (f) => (f.kind === 'attachment' && f.fileId === fileId) || f.kind === 'resync',
-    ).catch(offlineAware);
-    if (ended()) throw new ImageTaskError('offline');
-    if (reply.kind === 'resync') throw new ImageTaskError('busy');
-    if (!reply.grant) throw new ImageTaskError(reply.error || 'not_found');
-    let file;
-    try {
-      file = await readAddonFile(reply.grant, { maxBytes: EDITOR_IMAGE_MAX_BYTES, aborted: ended });
-    } catch (e) {
-      if (ended()) throw new ImageTaskError('offline');
-      throw new ImageTaskError(e?.code === 'RateLimited' ? 'rate_limited' : (e?.code || 'failed'));
-    }
-    if (ended()) throw new ImageTaskError('offline');
+    const file = await readAttachment(entry, fileId, EDITOR_IMAGE_MAX_BYTES, ended);
     return blobUrl(file.mime, file.bytes);
   });
 }

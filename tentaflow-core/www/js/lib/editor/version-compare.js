@@ -17,6 +17,7 @@
 
 import { getVersion } from '/js/lib/collab/doc-tasks.js';
 import { attachmentImage } from '/js/lib/collab/note-media.js';
+import { attachmentId } from './schema.js';
 import { diffDocuments, diffText, attributeWords } from '/js/lib/editor/version-diff.js';
 import {
   versionAvatars, authorNames, versionTitle, versionDetail, formatDate, formatTime,
@@ -435,9 +436,9 @@ export class VersionCompare {
     const previous = this.leases;
     this.leases = [];
     for (const figure of root.querySelectorAll('figure.tf-rich-editor__image[data-src]')) {
-      const att = /^att:([A-Za-z0-9_-]{1,128})$/.exec(figure.dataset.src);
+      const att = attachmentId(figure.dataset.src);
       if (!att) continue;
-      const lease = attachmentImage(this.entry, att[1]);
+      const lease = attachmentImage(this.entry, att);
       this.leases.push(lease);
       lease.promise.then((url) => {
         if (!this.leases.includes(lease)) return;

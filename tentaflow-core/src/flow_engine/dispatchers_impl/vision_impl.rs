@@ -57,6 +57,7 @@ fn frame_from(rgb: Vec<u8>, width: u32, height: u32) -> CvFrameLocal {
 fn runtime_ctx(caller_addon_id: Option<String>, provenance: CallProvenance) -> RuntimeContext {
     let mut ctx = RuntimeContext::new(None, provenance.origin, provenance.actor);
     ctx.nested_in_run = provenance.nested_in_run;
+    ctx.private_documents = provenance.private_documents;
     ctx.addon_id = caller_addon_id;
     ctx
 }

@@ -63,7 +63,7 @@ const SENT_CAPACITY: usize = 8192;
 /// work by. The same again is not sent; a newer row that moves the
 /// once-only work to another node (`authored_here`) or turns a backfill
 /// into an edit (`edited`) is.
-type Sent = (Hash32, String, bool, bool);
+type Sent = (Hash32, String, bool, bool, u64);
 
 fn sent_key(doc: &CollabMaterialized) -> Sent {
     (
@@ -71,6 +71,7 @@ fn sent_key(doc: &CollabMaterialized) -> Sent {
         doc.title.clone(),
         doc.authored_here,
         doc.edited,
+        doc.update_count,
     )
 }
 
@@ -101,7 +102,7 @@ fn state() -> &'static Mutex<State> {
 /// call postpones it (debounce), never past [`MAX_WAIT`] after the first.
 pub fn schedule(key: &RoomKey, decl: &Arc<CollabStoreDecl>, delay: Duration) {
     let now = Instant::now();
-    {
+    let start = {
         let mut state = state().lock();
         let until = state.backoff.get(key).map(|&(_, until)| until);
         let entry = state.pending.entry(key.clone()).or_insert_with(|| Pending {
@@ -114,9 +115,17 @@ pub fn schedule(key: &RoomKey, decl: &Arc<CollabStoreDecl>, delay: Duration) {
         if let Some(until) = until {
             entry.due = entry.due.max(until);
         }
-    }
+        // Backfill schedules each document separately. While this instance
+        // is busy a full scan cannot pick up any of its new work. The ticker
+        // picks it up after the running group returns.
+        delay.is_zero()
+            && entry.due <= now
+            && !state
+                .running
+                .contains(&(key.org_id.clone(), key.addon_id.clone()))
+    };
     global().start_ticker();
-    if delay.is_zero() {
+    if start {
         run_due(now);
     }
 }
@@ -232,7 +241,11 @@ fn run_group(instance: &(String, String), mut docs: Docs) -> usize {
             };
             let settled = |key: &RoomKey| {
                 if let Some(seq) = mark {
-                    store::clear_pending_mark(key, seq);
+                    store::clear_pending_marks(
+                        &key.org_id,
+                        &key.addon_id,
+                        [(key.doc_id.as_str(), seq)],
+                    );
                 }
             };
             let doc = match materialize_doc(&key, &decl) {
@@ -353,10 +366,13 @@ fn hand_over(
                     state.sent.insert(key.clone(), sent.clone());
                 }
             }
-            for (key, _, _, mark) in &keys {
-                if let Some(seq) = mark {
-                    store::clear_pending_mark(key, *seq);
-                }
+            store::clear_pending_marks(
+                org_id,
+                addon_id,
+                keys.iter()
+                    .filter_map(|(key, _, _, mark)| mark.map(|seq| (key.doc_id.as_str(), seq))),
+            );
+            for (key, _, _, _) in &keys {
                 global().mark_unindexed(key, false);
             }
             stored
@@ -435,5 +451,7 @@ fn describe(
         materialized_ms: chrono::Utc::now().timestamp_millis(),
         authored_here: newest.authored_here(),
         edited: newest.edited(),
+        edited_ms: newest.created_at,
+        update_count: newest.update_count,
     })
 }

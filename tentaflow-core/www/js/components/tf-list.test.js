@@ -270,6 +270,9 @@ test('a tab holds no focusable control; Delete clicks the selected tab\'s close 
   list.navigable = true;
   list.selectedKey = 'b';
   const box = list.querySelector('.tf-list');
+  const close = list.querySelector('[data-key="b"] .close');
+  close.replaceWith(close.cloneNode(false));
+  list.refresh(new Set(['b']));
   const inner = list.querySelector('[data-key="b"] .close button');
   assert.ok(inner, 'tf-button renders its inner button');
   assert.equal(inner.getAttribute('tabindex'), '-1');
@@ -317,6 +320,14 @@ test('a click on a control inside a row is that control\'s: no item-click, no se
   plain.querySelector('.tf-list-item').appendChild(control);
   let fired = false;
   plain.addEventListener('item-click', () => { fired = true; });
+  control.focus();
+  const text = plain.querySelector('.tf-list-item-title').firstChild;
+  plain.items = [{ id: '1', title: 'B', sub: 'Details', chip: 'New', icon: 'info' }];
+  assert.ok(document.activeElement === control, 'the focused control was detached');
+  assert.equal(text.data, 'B');
+  plain.items = [{ id: '1', title: 'C' }];
+  assert.equal(plain.querySelector('.tf-list-item').textContent, 'C');
+  assert.ok(document.activeElement === control, 'the focused control was detached');
   control.click();
   assert.equal(fired, false);
 });

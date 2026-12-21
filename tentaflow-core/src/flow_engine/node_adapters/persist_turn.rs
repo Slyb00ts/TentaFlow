@@ -96,7 +96,7 @@ impl NodeAdapter for PersistTurnNodeAdapter {
                     }
                 }
             }
-            ctx.history.append_batch(&session, delta).await?;
+            ctx.history.append_batch(&session, delta, Some(ctx)).await?;
         }
 
         // A run opened for this turn ends with it. Without this its row stayed
@@ -111,7 +111,12 @@ impl NodeAdapter for PersistTurnNodeAdapter {
             envelope.meta.get("agent_run_id").and_then(|v| v.as_str()),
             crate::agents::agent_run_manager_global(),
         ) {
-            manager.close_turn_run(run_id, envelope.payload.as_text().unwrap_or_default());
+            let access = crate::project_studio::citations::DocumentAccess::for_context(ctx)?;
+            manager.close_turn_run(
+                run_id,
+                envelope.payload.as_text().unwrap_or_default(),
+                access.as_deref(),
+            );
         }
 
         Ok((**envelope).clone())

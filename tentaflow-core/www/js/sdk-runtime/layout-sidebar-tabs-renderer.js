@@ -25,6 +25,8 @@
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/nav.rs`.
 // =============================================================================
 
+import '../components/tf-tabs.js';
+import { placeChildren, setAttr, setText } from '../lib/dom-patch.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -33,7 +35,7 @@ import {
   createCleanupScope,
   localBindPath,
   localSetState,
-  jsonKey,
+  componentDeepEqual,
 } from './component-renderer.js';
 import {
   resolveBindRef,
@@ -177,6 +179,46 @@ function parseSidebar(component, ctx) {
 // Sidebar / Tabs element -> controller ({ update(component) -> bool }).
 const CONTROLLERS = new WeakMap();
 
+// Sidebar and Tabs validate unique ids before rendering. Keep each item's
+// subscriptions with its DOM node, even when its siblings change order.
+// A rejected update must leave the previous handlers and bindings live.
+function navigationItems(ctx) {
+  let live = new Map();
+  const release = (items, keep) => {
+    for (const [id, row] of items) {
+      if (keep?.get(id) === row) continue;
+      row.scope.dispose();
+      row.element?.remove();
+    }
+  };
+  ctx.registerCleanup(() => release(live));
+  return (build) => {
+    const next = new Map();
+    const item = (id, fields, render) => {
+      let row = live.get(id);
+      if (!row || !componentDeepEqual(row.fields, fields)) {
+        const scope = createCleanupScope();
+        row = { fields, scope };
+        next.set(id, row);
+        row.element = render({ ...ctx, registerCleanup: (fn) => scope.add(fn) });
+      } else {
+        next.set(id, row);
+      }
+      return row.element;
+    };
+    let result;
+    try {
+      result = build(item);
+    } catch (error) {
+      release(next, live);
+      throw error;
+    }
+    release(live, next);
+    live = next;
+    return result;
+  };
+}
+
 function renderSidebar(component, ctx) {
   let cfg = parseSidebar(component, ctx);
 
@@ -201,15 +243,43 @@ function renderSidebar(component, ctx) {
     root.appendChild(footer);
   }
 
-  // Items and the collapsed binding are rebuilt on update; the slot regions
-  // are not, so their content survives.
-  const itemsScope = createCleanupScope();
-  const itemCtx = { ...ctx, registerCleanup: (fn) => itemsScope.add(fn) };
-  const buildItems = () => {
-    itemsScope.dispose();
-    const rows = cfg.items.map((item, i) =>
-      renderSidebarItem(item, `Sidebar.items[${i}]`, itemCtx, false, root));
-    list.replaceChildren(...rows);
+  const updateItems = navigationItems(ctx);
+  const buildItems = (items) => {
+    const groups = [];
+    const rows = updateItems((take) => {
+      const row = (item, path, parent) => {
+        if (!Array.isArray(item)) throw new TypeError(`${path}: SidebarItem must be a FieldMap`);
+        assertOnlyKnownFields(item, SIDEBAR_ITEM_KEYS, `${path} (SidebarItem)`);
+        const id = requireString(ctx.readField(item, 0), `${path}.id`);
+        const children = requireArray(ctx.readField(item, 7) ?? [], `${path}.children`);
+        if (parent != null && children.length) {
+          throw new DisplayError(`${path}.children: nested items may not have their own children`);
+        }
+        // A submenu change leaves the parent link and its bindings alone.
+        const fields = item.filter(([key]) => key !== 7);
+        const el = take(id, [parent, fields], (own) => renderSidebarItem(id, fields, path, own, root));
+        if (parent == null) {
+          const nodes = children.map((child, i) => row(child, `${path}.children[${i}]`, id));
+          groups.push({ el, nodes });
+        }
+        return el;
+      };
+      return items.map((item, i) => row(item, `Sidebar.items[${i}]`, null));
+    });
+    for (const { el, nodes } of groups) {
+      let sub = el.children[1];
+      if (!nodes.length) {
+        sub?.remove();
+        continue;
+      }
+      if (!sub) {
+        sub = document.createElement('ul');
+        sub.classList.add('tf-sidebar__sub');
+        el.appendChild(sub);
+      }
+      placeChildren(sub, nodes);
+    }
+    placeChildren(list, rows);
   };
   const collapsedScope = createCleanupScope();
   const bindCollapsed = () => {
@@ -226,12 +296,9 @@ function renderSidebar(component, ctx) {
     applyCollapsed();
     collapsedScope.add(subscribeBindRef(cfg.collapsedBind, ctx.store, applyCollapsed));
   };
-  buildItems();
+  buildItems(cfg.items);
   bindCollapsed();
-  ctx.registerCleanup(() => {
-    itemsScope.dispose();
-    collapsedScope.dispose();
-  });
+  ctx.registerCleanup(() => collapsedScope.dispose());
 
   CONTROLLERS.set(root, {
     update(next) {
@@ -240,22 +307,16 @@ function renderSidebar(component, ctx) {
         return false;
       }
       const prev = cfg;
+      if (!componentDeepEqual(prev.items, nextCfg.items)) buildItems(nextCfg.items);
       cfg = nextCfg;
-      if (jsonKey(prev.items) !== jsonKey(cfg.items)) buildItems();
-      if (jsonKey(prev.collapsedBind) !== jsonKey(cfg.collapsedBind)) bindCollapsed();
+      if (!componentDeepEqual(prev.collapsedBind, cfg.collapsedBind)) bindCollapsed();
       return true;
     },
   });
   return root;
 }
 
-function renderSidebarItem(item, path, ctx, isNested, root) {
-  if (!Array.isArray(item)) {
-    throw new TypeError(`${path}: SidebarItem must be a FieldMap`);
-  }
-  assertOnlyKnownFields(item, SIDEBAR_ITEM_KEYS, `${path} (SidebarItem)`);
-
-  const id = requireString(ctx.readField(item, 0), `${path}.id`);
+function renderSidebarItem(id, item, path, ctx, root) {
   checkLimits('SidebarItem', { id }, path);
 
   const labelBind = ctx.readField(item, 2);
@@ -275,14 +336,6 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
   if (actionId != null && localAction != null) {
     throw new TypeError(`${path}: action_id and local_action are mutually exclusive`);
   }
-  const childrenRaw = ctx.readField(item, 7) ?? null;
-  if (childrenRaw != null && !Array.isArray(childrenRaw)) {
-    throw new TypeError(`${path}.children: expected Array<SidebarItem>`);
-  }
-  // The catalog allows one level of nesting; Core does not check it.
-  if (isNested && childrenRaw != null && childrenRaw.length > 0) {
-    throw new DisplayError(`${path}.children: nested items may not have their own children`);
-  }
 
   const li = document.createElement('li');
   li.classList.add('tf-sidebar__item');
@@ -299,7 +352,7 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
   labelEl.classList.add('tf-sidebar__label');
   const applyLabel = () => {
     const v = resolveBindRef(labelBind, ctx.store);
-    labelEl.textContent = v == null ? '' : String(v);
+    setText(labelEl, v ?? '');
   };
   applyLabel();
   ctx.registerCleanup(subscribeBindRef(labelBind, ctx.store, applyLabel));
@@ -313,8 +366,8 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
     badgeEl.classList.add('tf-sidebar__badge');
     const applyBadge = () => {
       const text = badgeDisplay(badgeSrc, ctx.store);
-      badgeEl.textContent = text == null ? '' : text;
-      badgeEl.hidden = text == null;
+      setText(badgeEl, text ?? '');
+      setAttr(badgeEl, 'hidden', text == null);
     };
     applyBadge();
     link.appendChild(badgeEl);
@@ -326,8 +379,7 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
     const applyActive = () => {
       const active = ctx.store.read(activePath) === true;
       link.classList.toggle('is-active', active);
-      if (active) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
+      setAttr(link, 'aria-current', active ? 'page' : null);
     };
     applyActive();
     ctx.registerCleanup(ctx.store.subscribe(activePath, applyActive));
@@ -354,17 +406,6 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
 
   li.appendChild(link);
 
-  if (childrenRaw != null && childrenRaw.length > 0) {
-    const sub = document.createElement('ul');
-    sub.classList.add('tf-sidebar__sub');
-    for (let i = 0; i < childrenRaw.length; i++) {
-      sub.appendChild(
-        renderSidebarItem(childrenRaw[i], `${path}.children[${i}]`, ctx, true, root)
-      );
-    }
-    li.appendChild(sub);
-  }
-
   return li;
 }
 
@@ -374,8 +415,8 @@ function renderSidebarItem(item, path, ctx, isNested, root) {
 
 export const TABS_TAG = 0x010B;
 const TABS_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
-// TabItem: 0=id, 1=label, 2=icon, 3=badge, 4=locked, 5=content_template_id.
-const TAB_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5]);
+// TabItem: 0=id, 1=label, 2=icon, 3=badge, 4=locked, 5=content_template_id, 6=visible_when.
+const TAB_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
 
 function parseTabs(component, ctx) {
   assertOnlyKnownFields(component.fields, TABS_FIELD_KEYS, 'Tabs');
@@ -419,9 +460,11 @@ function parseTabs(component, ctx) {
       iconName: iconRefName(ctx.readField(item, 2) ?? null),
       badgeSrc: badgeSource(ctx.readField(item, 3) ?? null, `Tabs.items[${i}].badge`),
       templateId,
+      visibleWhen: ctx.readField(item, 6) ?? null,
     };
   });
-  return { variant, rawItems, items, activeIdBind, contentSlot, density };
+  const conditions = items.map(t => t.visibleWhen).filter(bind => bind != null);
+  return { variant, rawItems, items, conditions, activeIdBind, contentSlot, density };
 }
 
 function renderTabs(component, ctx) {
@@ -471,10 +514,10 @@ function renderTabs(component, ctx) {
     if (!tab || tab.templateId == null) {
       const shown = [...instances.values()];
       defer(() => {
-        for (const { instance } of shown) instance.element.hidden = true;
-        templatePane.hidden = true;
-        content.classList.remove('tf-tabs-content--off');
-      });
+        for (const { instance } of shown) setAttr(instance.element, 'hidden', true);
+        setAttr(templatePane, 'hidden', true);
+        content.classList.toggle('tf-tabs-content--off', false);
+      }, templatePane);
       return;
     }
     let entry = instances.get(tab.id);
@@ -497,59 +540,50 @@ function renderTabs(component, ctx) {
     }
     const shown = [...instances];
     defer(() => {
-      for (const [id, other] of shown) other.instance.element.hidden = id !== tab.id;
-      templatePane.hidden = false;
-      content.classList.add('tf-tabs-content--off');
-    });
+      for (const [id, other] of shown) setAttr(other.instance.element, 'hidden', id !== tab.id);
+      setAttr(templatePane, 'hidden', false);
+      content.classList.toggle('tf-tabs-content--off', true);
+    }, templatePane);
   };
 
-  const tabsScope = createCleanupScope();
-  const tabCtx = { ...ctx, registerCleanup: (fn) => tabsScope.add(fn) };
-  // The items the strip shows now, and the tab it marks active ('' for
-  // none: tf-tabs would otherwise mark its first tab).
-  let builtItems = null;
-  let markedActive = null;
-  const markActive = (activeId) => {
-    markedActive = activeId;
-    tfTabs.value = activeId;
-  };
-  // Only the strip: the template instances follow the configuration where
-  // it changes (`plan`), never here.
-  const buildStrip = (c) => {
-    builtItems = c.rawItems;
-    tabsScope.dispose();
-    const tabs = c.items.map((item) => renderTab(item, tabCtx));
-    // Once connected, tf-tabs owns its children (viewport, scroller, chevrons):
-    // only the tf-tab elements are swapped, and a tab connected onto the host
-    // is adopted into the scroller in append order.
-    for (const old of tfTabs.querySelectorAll('tf-tab')) old.remove();
-    for (const tab of tabs) tfTabs.appendChild(tab);
-    if (markedActive !== null) tfTabs.value = markedActive;
+  const updateItems = navigationItems(ctx);
+  let builtItems;
+  const buildStrip = (c, items, value) => {
+    const raw = items === c.items ? c.rawItems : items.map(item => c.rawItems[item.index]);
+    if (componentDeepEqual(builtItems, raw)) {
+      tfTabs.value = value;
+      return;
+    }
+    const focused = tfTabs.ownerDocument.activeElement?.closest('tf-tab');
+    const owned = focused && tfTabs.contains(focused);
+    const tabs = updateItems((take) => items.map((item, index) =>
+      take(item.id, raw[index], (own) => renderTab(item, own))));
+    builtItems = raw;
+    tfTabs.placeTabs(tabs, value, owned && !tfTabs.contains(focused) ? focused.id : null);
   };
 
   const activeScope = createCleanupScope();
-  // Client view state (`__ui`) starts out empty: until something is written
-  // there the first enabled tab is the active one, so the strip and the
-  // content never show "nothing selected".
-  const activeIdOf = (c) => {
-    const raw = resolveBindRef(c.activeIdBind, ctx.store);
-    const activeId = raw == null ? null : String(raw);
-    if (localBindPath(c.activeIdBind) && !c.items.some((t) => t.id === activeId)) {
-      const first = c.items.find((t) => !t.locked);
-      return first ? first.id : null;
-    }
-    return activeId;
-  };
-  // A tab that does not resolve to one of the items is shown as none, in
-  // the strip as in the content.
+  const visible = (item) => item.visibleWhen == null || resolveBindRef(item.visibleWhen, ctx.store) === true;
   const applyActive = () => {
-    const activeId = activeIdOf(cfg);
-    const marked = cfg.items.some((t) => t.id === activeId) ? activeId : '';
-    defer(() => markActive(marked));
-    showContentFor(activeId);
+    const c = cfg;
+    const items = c.conditions.length ? c.items.filter(visible) : c.items;
+    const raw = resolveBindRef(c.activeIdBind, ctx.store);
+    const selected = raw == null ? null : String(raw);
+    // Keep the user's choice while its tab is unavailable. The same
+    // visible list drives the highlight and the template's slot ownership.
+    const active = items.find(t => t.id === selected)
+      ?? (localBindPath(c.activeIdBind) ? items.find(t => !t.locked) : null);
+    defer(() => {
+      tfTabs.provisional = active != null && active.id !== selected;
+      buildStrip(c, items, active?.id ?? '');
+    }, tfTabs);
+    showContentFor(active?.id);
   };
   const subscribeActive = () => {
-    activeScope.add(subscribeBindRef(cfg.activeIdBind, ctx.store, plannedSubscriber(applyActive)));
+    const update = plannedSubscriber(applyActive);
+    for (const bind of [cfg.activeIdBind, ...cfg.conditions]) {
+      activeScope.add(subscribeBindRef(bind, ctx.store, update));
+    }
   };
   const bindActive = () => {
     activeScope.dispose();
@@ -558,17 +592,15 @@ function renderTabs(component, ctx) {
   };
 
   const applyLook = (c) => {
-    tfTabs.setAttribute('variant', TABS_VARIANT_MAP[c.variant] || 'solid');
+    setAttr(tfTabs, 'variant', TABS_VARIANT_MAP[c.variant] || 'solid');
     for (const d of DENSITIES) {
       root.classList.toggle(`tf-tabs-container--density-${d}`, d === c.density);
     }
   };
 
   applyLook(cfg);
-  buildStrip(cfg);
   bindActive();
   ctx.registerCleanup(() => {
-    tabsScope.dispose();
     activeScope.dispose();
     for (const { instance } of instances.values()) {
       ctx.releaseSlots(instance.element);
@@ -588,6 +620,7 @@ function renderTabs(component, ctx) {
     e.stopImmediatePropagation();
     // View state on a client-owned path is written locally: the strip, the
     // content and anything else bound to it switch without a round trip.
+    if (!cfg.items.some(t => t.id === selectedId && !t.locked && visible(t))) return;
     const localPath = localBindPath(cfg.activeIdBind);
     if (localPath) {
       ctx.runLocal(localSetState(localPath, selectedId), { item_id: selectedId });
@@ -640,7 +673,6 @@ function renderTabs(component, ctx) {
       if (own === undefined) return false;
       plans.delete(next);
       applyLook(own);
-      if (jsonKey(builtItems) !== jsonKey(own.rawItems)) buildStrip(own);
       return true;
     },
   };
@@ -658,12 +690,7 @@ function renderTab(item, ctx) {
   const applyLabel = () => {
     const v = resolveBindRef(item.labelBind, ctx.store);
     const text = v == null ? '' : String(v);
-    if (tfTab._btn) {
-      tfTab._btn._label = text;
-      tfTab._update();
-    } else {
-      tfTab.textContent = text;
-    }
+    if (tfTab.getAttribute('label') !== text) tfTab.setAttribute('label', text);
   };
   applyLabel();
   ctx.registerCleanup(subscribeBindRef(item.labelBind, ctx.store, applyLabel));
@@ -673,8 +700,7 @@ function renderTab(item, ctx) {
   if (item.badgeSrc != null) {
     const applyBadge = () => {
       const text = badgeDisplay(item.badgeSrc, ctx.store);
-      if (text == null) tfTab.removeAttribute('count');
-      else tfTab.setAttribute('count', text);
+      setAttr(tfTab, 'count', text);
     };
     applyBadge();
     ctx.registerCleanup(subscribeBindRef(item.badgeSrc.bind, ctx.store, applyBadge));

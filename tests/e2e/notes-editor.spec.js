@@ -503,8 +503,10 @@ test.describe('Notes N4 editor', () => {
     const foreign = watchForeignRequests(context, PORT);
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });
-    const response = await page.goto(`${baseUrl(PORT)}/`);
-    const csp = response.headers()['content-security-policy'] ?? '';
+    // Asked for apart from the page: WebKit reports no headers for a document
+    // it takes from its cache.
+    const csp = (await page.request.get(`${baseUrl(PORT)}/`)).headers()['content-security-policy'] ?? '';
+    await page.goto(`${baseUrl(PORT)}/`);
     await openNotes(page, node.addonId);
     const id = await newNote(page, 'Plan wdrożenia Q3');
     await editorReady(page, id);

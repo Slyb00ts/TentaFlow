@@ -13,7 +13,7 @@
 // obiektami od dispatcher'a (snake_case + bare arrays per chunk 3.1).
 // =============================================================================
 
-import { isPrefixOf } from './state-store.js';
+import { cloneStateValue, isPrefixOf, stateValuesEqual } from './state-store.js';
 import { dateTimeFormat } from '../lib/intl-cache.js';
 import { checkLimits, DisplayError, UI_BIND_LIMITS } from './ui-limits.js';
 import { guarded, isPlanned, plannedSubscriber } from './display-guard.js';
@@ -318,6 +318,35 @@ function subscribeInto(bindRef, store, callback, offs) {
 // collection's field (a folder's subtree) also follows that collection.
 function subscribeCollectionRef(bindRef, store, callback, offs) {
   const collection = collectionOf(bindRef, store);
+  // Planned callbacks can roll back, so only effects keep a snapshot.
+  // A tag edit leaves a trash count unchanged, just as a new folder
+  // count leaves a list filtered by the folder's subtree unchanged.
+  if (collection && !isPlanned(callback)) {
+    let value = resolveChecked(bindRef, store);
+    const changed = guarded(() => {
+      const next = resolveChecked(bindRef, store);
+      if (stateValuesEqual(value, next)) return;
+      value = next;
+      callback();
+    });
+    if (bindRef.kind === 'collection_count') {
+      offs.push(collection.subscribe(changed));
+      for (const c of bindRef.conditions || []) subscribeInto(c.value, store, changed, offs);
+      return;
+    }
+    let currentId;
+    let unsubscribe;
+    const follow = () => {
+      const id = store.read(bindRef.id_path);
+      if (id === currentId) return;
+      unsubscribe?.();
+      currentId = id;
+      unsubscribe = typeof id === 'string' ? collection.subscribeItem(id, [bindRef.field], changed) : null;
+    };
+    follow();
+    offs.push(store.subscribe(bindRef.id_path, () => { follow(); changed(); }), () => unsubscribe?.());
+    return;
+  }
   if (collection) {
     const listener = () => callback();
     if (isPlanned(callback)) plannedSubscriber(listener);
@@ -495,7 +524,10 @@ export function createStoreScope(base, opts = {}) {
   };
   const subscribe = (path, callback) => {
     if (hasItem && isItemPath(path)) {
-      const entry = { callback: guarded(callback) };
+      // State patches can mutate a row in place. Keep only the bound value,
+      // so unrelated fields cannot invalidate a control or its focus.
+      const segments = path.slice(1);
+      const entry = { callback: guarded(callback), segments, value: cloneStateValue(readRelative(item, segments)) };
       itemListeners.add(entry);
       return () => itemListeners.delete(entry);
     }
@@ -517,10 +549,13 @@ export function createStoreScope(base, opts = {}) {
     store,
     get item() { return item; },
     setItem(next) {
-      if (next === item) return;
       item = next;
       for (const entry of [...itemListeners]) {
-        if (itemListeners.has(entry)) entry.callback({ path: [{ kind: 'key', value: ITEM_ROOT }], store });
+        if (!itemListeners.has(entry)) continue;
+        const value = readRelative(next, entry.segments);
+        if (stateValuesEqual(entry.value, value)) continue;
+        entry.value = cloneStateValue(value);
+        entry.callback({ path: [{ kind: 'key', value: ITEM_ROOT }], store });
       }
     },
   };

@@ -104,6 +104,9 @@ impl LlmDispatcherImpl {
             gateway_node_id(&self.node_id),
             crate::compliance::ai_gateway::token_quota_enabled(),
         );
+        if req.provenance.private_documents.is_some() {
+            gateway = gateway.with_private_documents();
+        }
         if is_process {
             gateway = gateway.with_strict_quota_reads();
         }
@@ -226,6 +229,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.private_documents = provenance.private_documents;
         // Cancel + deadline są egzekwowane na poziomie wrappera bo
         // ModelRuntimeExecutor::execute_chat nie eksponuje tych pól.
         // select! w pierwszej kolejności sprawdza cancel/deadline, więc
@@ -366,6 +370,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.private_documents = provenance.private_documents;
         // Pre-handoff: budowa streamu też podlega cancel/deadline. Gdy
         // resolver/strategy się zacina lub backend nie zdąży otworzyć
         // strumienia w czasie, abort'ujemy zanim zwrócimy stream do callera.

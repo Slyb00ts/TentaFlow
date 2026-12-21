@@ -112,10 +112,12 @@ export function renderSearchBox(component, ctx) {
   // event and re-emit a single synthetic event tagged `__tfReemit`:
   //   - 'search' → { query, action_id }  (Combobox/Autocomplete remote shape)
   //   - 'input' / 'change' → { value, kind: 'tstr' } (Input/Textarea shape)
+  // Only edits write back. Commit follows the box's own debounce or Enter,
+  // so a handler need not listen to blur or run its own second timer.
   const reemit = (name, detail) => {
     const ce = new CustomEvent(name, { bubbles: false, detail });
     ce.__tfReemit = true;
-    el.dispatchEvent(name === 'search' ? ce : tagBoundEdit(ce, bindPath));
+    el.dispatchEvent(name === 'input' || name === 'change' ? tagBoundEdit(ce, bindPath) : ce);
   };
   const onSearch = (e) => {
     if (e.__tfReemit) return;
@@ -123,6 +125,7 @@ export function renderSearchBox(component, ctx) {
     const query = e.detail && typeof e.detail.value === 'string'
       ? e.detail.value : el.value;
     reemit('search', { query, action_id: onSearchActionId });
+    reemit('commit', { value: query, kind: 'tstr' });
   };
   const onInput = (e) => {
     if (e.__tfReemit) return;

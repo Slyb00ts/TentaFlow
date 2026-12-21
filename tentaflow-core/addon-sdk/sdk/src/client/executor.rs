@@ -57,6 +57,7 @@ struct Lane {
 
 #[derive(Default)]
 struct Executor {
+    segment: u64,
     next_task: u64,
     tasks: BTreeMap<u64, Task>,
     ready: VecDeque<u64>,
@@ -195,9 +196,20 @@ pub(crate) fn wake_up(w: ClientWake) -> Result<(), ()> {
     run_segment()
 }
 
+impl super::runtime::ClientCx {
+    /// Events drained in the same segment precede the host applying any of its
+    /// effects. A queued click cannot be a response to a notice from that segment.
+    pub fn segment_id(&self) -> u64 {
+        with(|e| e.segment)
+    }
+}
+
 /// Polls ready tasks until none can move.
 fn run_segment() -> Result<(), ()> {
-    with(|e| e.failed = false);
+    with(|e| {
+        e.segment += 1;
+        e.failed = false;
+    });
     while let Some((id, mut future)) = with(|e| {
         while let Some(id) = e.ready.pop_front() {
             if let Some(future) = e.tasks.get_mut(&id).and_then(|t| t.future.take()) {

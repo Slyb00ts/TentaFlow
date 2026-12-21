@@ -50,6 +50,7 @@
 //          list.orientation = 'horizontal'; // a tab bar
 // =============================================================================
 
+import { setAttr, setText } from '../lib/dom-patch.js';
 import { isMacPlatform } from '/js/utils.js';
 
 // Upper bound on rows held in the DOM by a virtual list. The overscan shrinks
@@ -87,6 +88,34 @@ function scrollingAncestor(el) {
 }
 // Used while the list has no layout yet (not attached, display:none).
 const FALLBACK_VIEWPORT_PX = 480;
+// Revealing an intermediate selection moves the next tab out from under
+// the pointer. Only automatic scrolling waits. The selection is immediate
+// and arrow keys reveal their target synchronously in _reveal.
+const TAB_REVEAL_DELAY_MS = 120;
+
+// Shared by keyed items and the SDK's virtual rows. Preserve the pressed
+// title node even when a subtitle arrives between pointerdown and click.
+export function updateListBody(item, body) {
+  if (!body) {
+    body = document.createElement('div');
+    body.className = 'tf-list-item-body';
+    const title = document.createElement('span');
+    title.className = 'tf-list-item-title';
+    body.appendChild(title);
+  }
+  const title = body.firstElementChild;
+  setText(title, item.title || '');
+  let sub = title.nextElementSibling;
+  if (item.sub) {
+    if (!sub) {
+      sub = document.createElement('span');
+      sub.className = 'tf-list-item-sub';
+      body.appendChild(sub);
+    }
+    setText(sub, item.sub);
+  } else sub?.remove();
+  return body;
+}
 
 class TfList extends HTMLElement {
   static get observedAttributes() {
@@ -96,6 +125,7 @@ class TfList extends HTMLElement {
   constructor() {
     super();
     this._container = null;
+    this._itemRows = new Map();
     this._items = [];
     this._selectedIndex = -1;
     this._source = null;
@@ -109,11 +139,13 @@ class TfList extends HTMLElement {
     // Index rendered even outside the virtual window (the row the keyboard
     // just selected), until the next scroll recomputes the window.
     this._pinned = -1;
+    this._draggedKey = null;
+    this._dragRetained = false;
     this._orientation = 'vertical';
     // A tab bar brings the newly selected tab into its scrolled row once the
     // row exists and is laid out (a new tab arrives after its selection).
     this._revealAlong = false;
-    this._revealFrame = 0;
+    this._revealTimer = 0;
   }
 
   connectedCallback() {
@@ -132,9 +164,9 @@ class TfList extends HTMLElement {
       cancelAnimationFrame(this._frame);
       this._frame = 0;
     }
-    if (this._revealFrame) {
-      cancelAnimationFrame(this._revealFrame);
-      this._revealFrame = 0;
+    if (this._revealTimer) {
+      clearTimeout(this._revealTimer);
+      this._revealTimer = 0;
     }
   }
 
@@ -155,8 +187,9 @@ class TfList extends HTMLElement {
   }
 
   /// `{ count, keyAt(i), renderRow(i, key) -> Element, releaseRow?(el, key),
-  /// rowHeight? }`. Setting it drops every row of the previous source.
+  /// rowHeight?, draggable? }`. Setting it drops every row of the previous source.
   set rowSource(source) {
+    this._itemRows.clear();
     this._releaseRows();
     this._items = [];
     this._selectedIndex = -1;
@@ -175,8 +208,18 @@ class TfList extends HTMLElement {
 
   /// Re-reads `count` and the keys and renders the rows now in view. A row
   /// whose key is still shown keeps its element; only moved rows get a new
-  /// position.
-  refresh() {
+  /// position. When only content changed, a tab may have gained or
+  /// lost its close control without moving in the list.
+  refresh(changedKeys) {
+    if (changedKeys) {
+      if (this._horizontal) {
+        for (const key of changedKeys) {
+          const entry = this._rows.get(key);
+          if (entry) this._tameTabControls(entry.row);
+        }
+      }
+      return;
+    }
     this._pinned = -1;
     if (this._source && this._container) this._renderRows();
   }
@@ -185,19 +228,27 @@ class TfList extends HTMLElement {
   set selectedKey(key) {
     const next = key == null ? null : String(key);
     if (next === this._selectedKey) return;
+    const previous = this._selectedKey;
     this._selectedKey = next;
-    for (const [k, entry] of this._rows) this._markSelected(entry.row, k);
+    for (const k of [previous, next]) {
+      const entry = this._rows.get(k);
+      if (entry) this._markSelected(entry.row, k);
+    }
     this._syncActiveDescendant();
+    if (this._revealTimer) {
+      clearTimeout(this._revealTimer);
+      this._revealTimer = 0;
+    }
     this._revealAlong = next !== null && this._horizontal;
     this._scheduleRevealAlong();
   }
 
   _scheduleRevealAlong() {
-    if (!this._revealAlong || this._revealFrame || !this.isConnected) return;
-    this._revealFrame = requestAnimationFrame(() => {
-      this._revealFrame = 0;
+    if (!this._revealAlong || this._revealTimer || !this.isConnected) return;
+    this._revealTimer = setTimeout(() => {
+      this._revealTimer = 0;
       this._revealSelectedAlong();
-    });
+    }, TAB_REVEAL_DELAY_MS);
   }
 
   // Scrolls the row just enough to show the selected tab whole, at once:
@@ -222,6 +273,7 @@ class TfList extends HTMLElement {
 
   /// A focusable listbox whose selection the keyboard moves (rowSource mode).
   set navigable(on) {
+    if (this._navigable === !!on) return;
     this._navigable = !!on;
     if (this._container) this._applyNavigable();
   }
@@ -275,6 +327,32 @@ class TfList extends HTMLElement {
     return this._rows.size;
   }
 
+  // Only the owning list can resolve an event inside a row. A nested list
+  // or a stale element with the same data-key cannot stand in for it.
+  rowAt(target) {
+    if (target?.closest?.('tf-list,tf-tree') !== this) return null;
+    const row = target.closest('.tf-list-item');
+    if (!row || target.closest(INTERACTIVE)?.closest('.tf-list-item') === row) return null;
+    const index = Number(row.dataset.index);
+    if (!Number.isInteger(index) || index < 0) return null;
+    if (this._source) {
+      const key = row.dataset.key;
+      const entry = this._rows.get(key);
+      if (entry?.row !== row || entry.index !== index || index >= this._source.count
+        || String(this._source.keyAt(index)) !== key) return null;
+      return { row, key, index };
+    }
+    const key = this._items[index]?.id;
+    return this._itemRows.get(key)?.row === row ? { row, key, index } : null;
+  }
+
+  // Removing the native drag source ends the gesture in some browsers.
+  // Reserve its place only until the drop or cancellation.
+  set draggedKey(key) {
+    this._draggedKey = key;
+    if (key == null && this._dragRetained) this._onScroll();
+  }
+
   _checkSource(source) {
     if (typeof source.keyAt !== 'function' || typeof source.renderRow !== 'function') {
       throw new TypeError('tf-list.rowSource needs keyAt() and renderRow()');
@@ -305,14 +383,12 @@ class TfList extends HTMLElement {
   _applyNavigable() {
     const c = this._container;
     const on = this._navigable && !!this._source;
-    c.setAttribute('role', on ? (this._horizontal ? 'tablist' : 'listbox') : 'list');
-    if (on && this._alongLine) c.setAttribute('aria-orientation', 'horizontal');
-    else c.removeAttribute('aria-orientation');
-    if (on) c.setAttribute('tabindex', '0');
-    else c.removeAttribute('tabindex');
+    setAttr(c, 'role', on ? (this._horizontal ? 'tablist' : 'listbox') : 'list');
+    setAttr(c, 'aria-orientation', on && this._alongLine ? 'horizontal' : null);
+    setAttr(c, 'tabindex', on ? '0' : null);
     const role = this._rowRole();
     for (const [key, entry] of this._rows) {
-      entry.row.setAttribute('role', role);
+      setAttr(entry.row, 'role', role);
       this._markSelected(entry.row, key);
       this._tameTabControls(entry.row);
     }
@@ -341,8 +417,9 @@ class TfList extends HTMLElement {
       el.setAttribute('tabindex', '-1');
       el.setAttribute('aria-hidden', 'true');
     }
-    if (this._closeControl(row)) row.setAttribute('aria-keyshortcuts', 'Delete');
-    else row.removeAttribute('aria-keyshortcuts');
+    if (this._closeControl(row)) {
+      if (row.getAttribute('aria-keyshortcuts') !== 'Delete') row.setAttribute('aria-keyshortcuts', 'Delete');
+    } else row.removeAttribute('aria-keyshortcuts');
   }
 
   // The one control of a tab Delete clicks, or null (none or several).
@@ -354,16 +431,16 @@ class TfList extends HTMLElement {
   _markSelected(row, key) {
     const selected = key === this._selectedKey;
     row.classList.toggle('selected', selected);
-    if (this._navigable) row.setAttribute('aria-selected', selected ? 'true' : 'false');
-    else row.removeAttribute('aria-selected');
+    setAttr(row, 'aria-selected', this._navigable ? String(selected) : null);
   }
 
   _syncActiveDescendant() {
     const c = this._container;
     if (!c) return;
     const entry = this._selectedKey === null ? null : this._rows.get(this._selectedKey);
-    if (this._navigable && entry) c.setAttribute('aria-activedescendant', entry.row.id);
-    else c.removeAttribute('aria-activedescendant');
+    if (this._navigable && entry) {
+      if (c.getAttribute('aria-activedescendant') !== entry.row.id) c.setAttribute('aria-activedescendant', entry.row.id);
+    } else c.removeAttribute('aria-activedescendant');
   }
 
   // Display index of `key`, or -1.
@@ -448,71 +525,87 @@ class TfList extends HTMLElement {
   // interpolated strings) and class-bearing fields are reduced to a safe token.
   _renderItems() {
     this.removeAttribute('virtual');
+    this._spacer?.remove();
     this._spacer = null;
     const compact = this.hasAttribute('compact');
-    const items = this._items;
-
-    if (!items.length) {
-      this._container.replaceChildren();
-      return;
-    }
-
     const classToken = (v) => String(v).replace(/[^a-zA-Z0-9_-]/g, '');
-
-    const frag = document.createDocumentFragment();
-    items.forEach((item, i) => {
-      const row = document.createElement('div');
-      row.className = 'tf-list-item'
+    const next = new Map();
+    this._items.forEach((item, i) => {
+      const key = typeof item.id === 'string' && !next.has(item.id) ? item.id : i;
+      const previous = this._itemRows.get(key);
+      const classes = 'tf-list-item'
         + (item.severity ? ` severity-${classToken(item.severity)}` : '')
         + (this._selectedIndex === i ? ' selected' : '')
         + (compact ? ' compact' : '');
-      row.dataset.index = String(i);
-
-      if (item.icon) {
-        const iconWrap = document.createElement('div');
-        iconWrap.className = 'tf-list-item-icon';
-        const SVG_NS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(SVG_NS, 'svg');
-        svg.setAttribute('width', '16');
-        svg.setAttribute('height', '16');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '2');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        svg.setAttribute('aria-hidden', 'true');
-        const use = document.createElementNS(SVG_NS, 'use');
-        use.setAttribute('href', `#i-${item.icon}`);
-        svg.appendChild(use);
-        iconWrap.appendChild(svg);
-        row.appendChild(iconWrap);
+      const { icon, title, sub, chip, chipTone } = item;
+      const entry = previous ?? { row: document.createElement('div') };
+      const { row } = entry;
+      if (!previous || previous.title !== title || previous.sub !== sub) {
+        entry.body = updateListBody(item, entry.body);
+        if (!previous) row.appendChild(entry.body);
+        entry.title = title;
+        entry.sub = sub;
       }
-
-      const body = document.createElement('div');
-      body.className = 'tf-list-item-body';
-      const title = document.createElement('span');
-      title.className = 'tf-list-item-title';
-      title.textContent = item.title || '';
-      body.appendChild(title);
-      if (item.sub) {
-        const sub = document.createElement('span');
-        sub.className = 'tf-list-item-sub';
-        sub.textContent = item.sub;
-        body.appendChild(sub);
+      if (entry.icon !== icon) {
+        if (icon) {
+          if (!entry.iconEl) {
+            entry.iconEl = this._itemIcon();
+            row.prepend(entry.iconEl);
+          }
+          setAttr(entry.iconEl.firstChild.firstChild, 'href', `#i-${icon}`);
+        } else {
+          entry.iconEl?.remove();
+          entry.iconEl = null;
+        }
+        entry.icon = icon;
       }
-      row.appendChild(body);
-
-      if (item.chip) {
-        const chip = document.createElement('span');
-        chip.className = `tf-chip ${item.chipTone ? classToken(item.chipTone) : 'info'}`;
-        chip.textContent = item.chip;
-        row.appendChild(chip);
+      if (entry.chip !== chip || entry.chipTone !== chipTone) {
+        if (chip) {
+          if (!entry.chipEl) {
+            entry.chipEl = document.createElement('span');
+            row.appendChild(entry.chipEl);
+          }
+          setAttr(entry.chipEl, 'class', `tf-chip ${chipTone ? classToken(chipTone) : 'info'}`);
+          setText(entry.chipEl, chip);
+        } else {
+          entry.chipEl?.remove();
+          entry.chipEl = null;
+        }
+        entry.chip = chip;
+        entry.chipTone = chipTone;
       }
-
-      frag.appendChild(row);
+      if (row.className !== classes) row.className = classes;
+      if (row.dataset.index !== String(i)) row.dataset.index = String(i);
+      next.set(key, entry);
     });
+    for (const [key, { row }] of this._itemRows) {
+      if (!next.has(key)) row.remove();
+    }
+    let cursor = this._container.firstElementChild;
+    for (const { row } of next.values()) {
+      if (row !== cursor) this._container.insertBefore(row, cursor);
+      cursor = row.nextElementSibling;
+    }
+    this._itemRows = next;
+  }
 
-    this._container.replaceChildren(frag);
+  _itemIcon() {
+    const iconWrap = document.createElement('div');
+    iconWrap.className = 'tf-list-item-icon';
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(SVG_NS, 'use');
+    svg.appendChild(use);
+    iconWrap.appendChild(svg);
+    return iconWrap;
   }
 
   // ---------------------------------------------------------------------------
@@ -537,13 +630,11 @@ class TfList extends HTMLElement {
         this._spacer.className = 'tf-list__spacer';
         this._container.appendChild(this._spacer);
       }
-      const total = `${count * h}px`;
-      if (this._spacer.style.height !== total) this._spacer.style.height = total;
-      // Layout is read once per pass; every write below comes after it.
-      const view = this._viewWindow();
-      const visible = Math.min(MAX_VIRTUAL_ROWS, Math.ceil(view.height / h) + 1);
+      const view = this._windowOver(count * h);
+      const budget = MAX_VIRTUAL_ROWS - Number(this._draggedKey != null) - Number(this._pinned >= 0);
+      const visible = Math.min(budget, Math.ceil(view.height / h) + 1);
       const overscan = Math.max(0, Math.min(Math.ceil(visible / 2),
-        Math.floor((MAX_VIRTUAL_ROWS - visible) / 2)));
+        Math.floor((budget - visible) / 2)));
       start = Math.max(0, Math.min(Math.floor(view.top / h), count - 1) - overscan);
       end = Math.min(count, start + visible + 2 * overscan);
       host = this._spacer;
@@ -560,6 +651,18 @@ class TfList extends HTMLElement {
     if (virtual && this._pinned >= 0 && this._pinned < count) {
       const key = String(source.keyAt(this._pinned));
       if (!wanted.has(key)) wanted.set(key, this._pinned);
+    }
+    this._dragRetained = false;
+    if (virtual && this._draggedKey != null && !wanted.has(this._draggedKey)) {
+      const key = this._draggedKey;
+      let index = this._rows.get(key)?.index;
+      if (!(index >= 0 && index < count && String(source.keyAt(index)) === key)) {
+        index = source.indexOf?.(key);
+      }
+      if (index >= 0 && index < count && String(source.keyAt(index)) === key) {
+        wanted.set(key, index);
+        this._dragRetained = true;
+      }
     }
 
     for (const [key, entry] of this._rows) {
@@ -579,6 +682,7 @@ class TfList extends HTMLElement {
         row.setAttribute('role', this._rowRole());
         row.id = `tf-list-row-${++rowIdSeq}`;
         row.dataset.key = key;
+        if (source.draggable) row.draggable = true;
         this._markSelected(row, key);
         const content = source.renderRow(index, key);
         if (content) row.appendChild(content);
@@ -608,6 +712,25 @@ class TfList extends HTMLElement {
     }
     this._syncActiveDescendant();
     this._scheduleRevealAlong();
+  }
+
+  /// Gives the list its height for `total` pixels of rows and returns the
+  /// part on screen. Layout is read once per pass and, for a list that
+  /// scrolls itself, before the height is written: its own height does not
+  /// follow the rows, so reading after the write would only lay the page out
+  /// for nothing. A list as tall as its rows has to be measured as it became.
+  _windowOver(total) {
+    const c = this._container;
+    const height = `${total}px`;
+    const changed = this._spacer.style.height !== height;
+    const own = changed && c.clientHeight;
+    if (own && c.scrollHeight - own > 1) {
+      const top = Math.max(0, Math.min(c.scrollTop, total - own));
+      this._spacer.style.height = height;
+      return { top, height: own };
+    }
+    if (changed) this._spacer.style.height = height;
+    return this._viewWindow();
   }
 
   /// `{ top, height }`: the part of the rows (in list pixels) on screen. A
@@ -682,10 +805,9 @@ class TfList extends HTMLElement {
     if (!item) return;
 
     if (this.hasAttribute('selectable')) {
+      this._container.children[this._selectedIndex]?.classList.remove('selected');
       this._selectedIndex = index;
-      this._container.querySelectorAll('.tf-list-item').forEach((el, i) => {
-        el.classList.toggle('selected', i === index);
-      });
+      row.classList.add('selected');
     }
 
     this.dispatchEvent(new CustomEvent('item-click', {

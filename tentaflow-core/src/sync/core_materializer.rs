@@ -507,16 +507,31 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             &operation.body.hlc_timestamp,
         )?;
     }
-    // The outbox trusts its cached targets until the permission epoch moves, so a
-    // revocation from another node has to move it like a local one.
+    // The outbox caches targets by epoch. SQL and document transactions
+    // also compare it at commit, including writes already in a room queue.
     if rows > 0 {
         use crate::db::repository as db;
         let moved = match descriptor.kind {
-            CoreSyncResourceKind::OrgMembership | CoreSyncResourceKind::SyncExplicitShare => {
+            CoreSyncResourceKind::OrgMembership
+            | CoreSyncResourceKind::SyncExplicitShare
+            | CoreSyncResourceKind::SyncResourceAcl
+            | CoreSyncResourceKind::SyncUserOrgProfile => {
                 let org_id = field_string(operation, "org_id")?;
                 db::bump_sync_permission_epoch_with_conn(&tx, &org_id).map(|_| ())
             }
-            CoreSyncResourceKind::NodeUserAssignment => {
+            CoreSyncResourceKind::NodeUserAssignment
+            | CoreSyncResourceKind::UserGroup
+            | CoreSyncResourceKind::GroupMember
+            | CoreSyncResourceKind::AddonPermission
+            | CoreSyncResourceKind::AddonPermissionDefault
+            | CoreSyncResourceKind::AddonVisibility => {
+                db::bump_every_sync_permission_epoch_with_conn(&tx)
+            }
+            CoreSyncResourceKind::AddonInstance
+                if operation.body.action != ActionType::Update
+                    || operation.body.changed_fields.contains_key("is_enabled")
+                    || operation.body.changed_fields.contains_key("admin_only") =>
+            {
                 db::bump_every_sync_permission_epoch_with_conn(&tx)
             }
             CoreSyncResourceKind::UserAccount
@@ -735,6 +750,8 @@ pub(crate) fn changes_cached_identity(operation: &SyncOperation) -> bool {
             CoreSyncResourceKind::UserAccount
                 | CoreSyncResourceKind::UserGroup
                 | CoreSyncResourceKind::GroupMember
+                | CoreSyncResourceKind::AddonPermission
+                | CoreSyncResourceKind::AddonPermissionDefault
         )
     })
 }
@@ -2974,15 +2991,17 @@ fn apply_sync_policy(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
-    match operation.body.action {
+    // A partial update and a deletion may carry only the policy id.
+    // Invalidate the affected organization from the row actually changed.
+    let org: Option<String> = match operation.body.action {
         ActionType::Insert => tx
-            .execute(
+            .query_row(
                 "INSERT INTO sync_policies \
                  (policy_id, org_id, addon_id, resource_type, resource_id, mode, authority_node_id, retention_days, is_enabled) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT(org_id, addon_id, resource_type, resource_id) DO UPDATE SET \
                  policy_id = excluded.policy_id, mode = excluded.mode, authority_node_id = excluded.authority_node_id, \
-                 retention_days = excluded.retention_days, is_enabled = excluded.is_enabled",
+                 retention_days = excluded.retention_days, is_enabled = excluded.is_enabled RETURNING org_id",
                 rusqlite::params![
                     operation.body.resource_id,
                     field_string(operation, "org_id")?,
@@ -2994,16 +3013,17 @@ fn apply_sync_policy(
                     optional_present_i64(operation, "retention_days")?,
                     field_bool_or(operation, "is_enabled", true)?,
                 ],
+                |row| row.get(0),
             )
-            .map_err(sql_error),
+            .optional(),
         ActionType::Update => tx
-            .execute(
+            .query_row(
                 "UPDATE sync_policies SET \
                  mode = COALESCE(?2, mode), \
                  authority_node_id = CASE WHEN ?3 THEN ?4 ELSE authority_node_id END, \
                  retention_days = CASE WHEN ?5 THEN ?6 ELSE retention_days END, \
                  is_enabled = COALESCE(?7, is_enabled) \
-                 WHERE policy_id = ?1",
+                 WHERE policy_id = ?1 RETURNING org_id",
                 rusqlite::params![
                     operation.body.resource_id,
                     optional_present_string(operation, "mode")?,
@@ -3013,16 +3033,28 @@ fn apply_sync_policy(
                     nullable_update_i64(operation, "retention_days")?.1,
                     optional_present_bool(operation, "is_enabled")?,
                 ],
+                |row| row.get(0),
             )
-            .map_err(sql_error)
-            .and_then(require_existing(operation)),
+            .optional(),
         ActionType::Delete => tx
-            .execute(
-                "DELETE FROM sync_policies WHERE policy_id = ?1",
+            .query_row(
+                "DELETE FROM sync_policies WHERE policy_id = ?1 RETURNING org_id",
                 rusqlite::params![operation.body.resource_id],
+                |row| row.get(0),
             )
-            .map_err(sql_error),
+            .optional(),
     }
+    .map_err(sql_error)?;
+    let Some(org) = org else {
+        return if operation.body.action == ActionType::Update {
+            require_existing(operation)(0)
+        } else {
+            Ok(0)
+        };
+    };
+    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, &org)
+        .map_err(|e| store_error("sync permission epoch", e))?;
+    Ok(1)
 }
 
 fn apply_sync_resource_acl(
@@ -13588,6 +13620,81 @@ mod tests {
         assert!(!has_old_group(&donor));
         deliver(since, &joiner);
         assert_eq!(state(&joiner), want, "a change of the donor's was refused");
+    }
+
+    #[test]
+    fn replicated_policy_and_acl_invalidate_outstanding_writes_only_in_their_org() {
+        let source = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let target = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        for db in [&source, &target] {
+            let mut conn = db.write().unwrap();
+            let tx = conn.transaction().unwrap();
+            seed_node(&tx, "main", false);
+            seed_node(&tx, "new", false);
+            seed_node(&tx, "peer", true);
+            tx.commit().unwrap();
+        }
+        let org = DEFAULT_ORG_ID;
+        let epoch = |id| repository::get_sync_permission_epoch(&target, id).unwrap();
+        let other = crate::services::org::repo::create_organization(
+            &target, "Other", "other", None, None, None, None,
+        )
+        .unwrap()
+        .org_id;
+        let unrelated = epoch(&other);
+        let apply = |op: &SyncOperation| {
+            let before = epoch(org);
+            assert_eq!(apply_core_operation(&target, op).unwrap(), 1);
+            let after = epoch(org);
+            assert!(after > before);
+            assert_eq!(epoch(&other), unrelated);
+            assert_eq!(apply_core_operation(&target, op).unwrap(), 0);
+            assert_eq!(epoch(org), after);
+        };
+        repository::upsert_sync_policy(
+            &source,
+            "place",
+            org,
+            "notes",
+            Some("notes"),
+            None,
+            "authority_write",
+            Some("main"),
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(!repository::has_sync_row_rules(&source, org, "notes", "notes").unwrap());
+        repository::upsert_sync_resource_acl(
+            &source, org, "notes", "notes", "doc", None, None, None, None, "own",
+        )
+        .unwrap();
+        let mut ops = s3_sent(&source, "peer");
+        ops.retain(|op| {
+            matches!(
+                op.body.table_name.as_str(),
+                "sync_policies" | "sync_resource_acl"
+            ) && field_string(op, "addon_id").is_ok_and(|id| id == "notes")
+        });
+        assert_eq!(ops.len(), 2);
+        for op in &ops {
+            apply(op);
+        }
+        assert!(repository::has_sync_row_rules(&target, org, "notes", "notes").unwrap());
+        assert!(!repository::has_sync_row_rules(&target, org, "notes", "folders").unwrap());
+        let mut policy = ops
+            .into_iter()
+            .find(|op| op.body.table_name == "sync_policies")
+            .unwrap();
+        policy.body.action = ActionType::Update;
+        policy.body.changed_fields =
+            BTreeMap::from([("authority_node_id".into(), FieldValue::String("new".into()))]);
+        policy.body.hlc_timestamp.wall_time_ms += 1;
+        apply(&policy);
+        policy.body.action = ActionType::Delete;
+        policy.body.changed_fields.clear();
+        policy.body.hlc_timestamp.wall_time_ms += 1;
+        apply(&policy);
     }
 
     /// Delivers the operations one after another. What has to wait for another

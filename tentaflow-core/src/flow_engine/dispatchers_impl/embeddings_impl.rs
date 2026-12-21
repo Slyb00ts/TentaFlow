@@ -125,6 +125,8 @@ impl EmbeddingsDispatcher for EmbeddingsDispatcherImpl {
             provenance.actor,
         );
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.exact_model = provenance.exact_model;
+        rctx.private_documents = provenance.private_documents;
         let runtime = match self.runtime.read().as_ref().cloned() {
             Some(runtime) => runtime,
             None => {

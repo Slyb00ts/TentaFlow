@@ -14,6 +14,16 @@ use serde::{Deserialize, Serialize};
 
 pub mod access;
 
+/// A linked document visible to the caller in both the project and its addon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectNoteInfo {
+    pub addon_id: String,
+    pub doc_id: String,
+    pub title: String,
+    pub author: String,
+    pub updated_ms: i64,
+}
+
 /// Project row with the caller's authoritative area permissions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectInfo {
@@ -326,6 +336,8 @@ pub struct ChatInfo {
     pub chat_id: String,
     pub title: String,
     pub last_message_preview: String,
+    /// The displayed assistant row, empty for an absent or user preview.
+    pub preview_message_id: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -2952,6 +2964,39 @@ pub enum ProjectStudioPayload {
     TentaGrafBuildResponse {
         job_ids: Vec<String>,
     },
+    NotesListRequest {
+        project_id: String,
+        search: String,
+        offset: u32,
+        limit: u32,
+    },
+    NotesListResponse {
+        notes: Vec<ProjectNoteInfo>,
+        total: u32,
+    },
+    /// A snapshot on open, then only pages changed for this reader.
+    NotesWatchRequest {
+        project_id: String,
+        search: String,
+        offset: u32,
+        limit: u32,
+    },
+    /// The next page consists of zero-based indices into the previous page
+    /// followed by these new or edited rows. Missing rows leave the page.
+    NotesChanges {
+        order: Vec<u32>,
+        changed: Vec<ProjectNoteInfo>,
+        total: u32,
+    },
+    /// Watch an exact set of already displayed answers and previews.
+    ChatAccessWatchRequest {
+        project_id: String,
+        message_ids: Vec<String>,
+    },
+    /// Includes only ids from the request. No text is ever streamed here.
+    ChatVisibility {
+        hidden_message_ids: Vec<String>,
+    },
 }
 
 #[cfg(test)]
@@ -3334,8 +3379,9 @@ mod tests {
             can_manage_members: false,
             can_manage_settings: false,
             ended: false,
+            can_read_linked_notes: false,
         };
-        assert_eq!(crate::cbor::encode(&access).expect("access"),hex_bytes("ad6a6861735f616363657373f56d70726f6a6563745f61646d696ef4696170705f61646d696ef46869735f6f776e6572f4686172636869766564f46966756e6374696f6e738269646576656c6f706572667465737465726a657870697265735f6174f66f656e61626c65645f6d6f64756c657382657461736b7365746573747365617265617382a36461726561657461736b73656c6576656c65777269746567656e61626c6564f5a36461726561657465737473656c6576656c6561646d696e67656e61626c6564f57063616e5f6372656174655f7461736b73f57263616e5f6d616e6167655f6d656d62657273f47363616e5f6d616e6167655f73657474696e6773f465656e646564f4"));
+        assert_eq!(crate::cbor::encode(&access).expect("access"),hex_bytes("ae6a6861735f616363657373f56d70726f6a6563745f61646d696ef4696170705f61646d696ef46869735f6f776e6572f4686172636869766564f46966756e6374696f6e738269646576656c6f706572667465737465726a657870697265735f6174f66f656e61626c65645f6d6f64756c657382657461736b7365746573747365617265617382a36461726561657461736b73656c6576656c65777269746567656e61626c6564f5a36461726561657465737473656c6576656c6561646d696e67656e61626c6564f57063616e5f6372656174655f7461736b73f57263616e5f6d616e6167655f6d656d62657273f47363616e5f6d616e6167655f73657474696e6773f465656e646564f47563616e5f726561645f6c696e6b65645f6e6f746573f4"));
         assert_eq!(
             crate::cbor::decode::<ProjectAccessWire>(
                 &crate::cbor::encode(&access).expect("encode")

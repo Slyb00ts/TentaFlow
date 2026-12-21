@@ -26,6 +26,7 @@ import {
 } from './component-renderer.js';
 import { parseDimensionToken } from './data-specialised-renderer.js';
 import { I18n } from '../i18n.js';
+import { setAttr } from '../lib/dom-patch.js';
 import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
@@ -1289,6 +1290,7 @@ function updateSplit(_prev, next, el) {
 // =============================================================================
 
 const collapsePriority = (child) => Number(child.getAttribute('data-collapse-priority')) || 0;
+const overflowRows = new WeakMap();
 
 /// Keeps a one-row container (Cluster wrap=false, Flex row nowrap, Box row)
 /// free of overflow by hiding children that carry `Box.collapse_priority`,
@@ -1299,8 +1301,8 @@ const collapsePriority = (child) => Number(child.getAttribute('data-collapse-pri
 /// With `indicator` (Cluster.overflow_indicator) a "+N" chip ends the row
 /// while something is hidden; its width counts as part of the row, and it
 /// opens a panel holding the hidden children themselves, so their handlers
-/// keep working. The chip and panel exist only between reconciles: they are
-/// added in the layout frame and removed by the cleanup a rehost runs first.
+/// keep working. Planning needs to see each control in its original place,
+/// even while the panel is open. Only a structural commit restores the row.
 function watchCollapse(el, ctx, indicator = false) {
   if (typeof globalThis.ResizeObserver !== 'function') return;
   let frame = 0;
@@ -1313,8 +1315,8 @@ function watchCollapse(el, ctx, indicator = false) {
     && [...el.children].every((c) => c.hidden || c.classList.contains('tf-collapsed')
       || c.scrollWidth <= c.clientWidth + 1);
   const setChipCount = (n) => {
-    chip.setAttribute('label', `+${n}`);
-    chip.setAttribute('aria-label', I18n.t('components.collapse_more', { count: n }));
+    setAttr(chip, 'label', `+${n}`);
+    setAttr(chip, 'data-aria-label', I18n.t('components.collapse_more', { count: n }));
   };
   const ensureChip = () => {
     if (chip) return;
@@ -1323,8 +1325,8 @@ function watchCollapse(el, ctx, indicator = false) {
     chip.setAttribute('variant', 'ghost');
     chip.setAttribute('size', 'sm');
     // A non-modal panel of the row's own controls, not a menu of commands.
-    chip.setAttribute('aria-haspopup', 'dialog');
-    chip.setAttribute('aria-expanded', 'false');
+    chip.setAttribute('data-haspopup', 'dialog');
+    chip.setAttribute('data-expanded', 'false');
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
       if (panel) closePanel(); else openPanel();
@@ -1341,15 +1343,24 @@ function watchCollapse(el, ctx, indicator = false) {
   const layout = () => {
     frame = 0;
     if (panel) return;
-    const candidates = [...el.children].filter((c) => collapsePriority(c) > 0);
-    for (const k of candidates) k.classList.remove('tf-collapsed');
+    const candidates = [];
+    for (const child of el.children) {
+      // Reconciliation can clear the priority of a previously collapsed box.
+      child.classList.toggle('tf-collapsed', false);
+      if (collapsePriority(child) > 0) candidates.push(child);
+    }
+    if (chip && !chip.hidden) chip.hidden = true;
+    if (candidates.length === 0) {
+      resize?.disconnect();
+      resize = null;
+      watchChildren();
+      return;
+    }
+    if (fits()) { settle(); return; }
     // Only a child that takes part in the row can be given up for room: one
     // hidden by its own visibility (an unused tag slot) is neither collapsed
     // nor counted in "+N".
     const kids = candidates.filter((c) => !c.hidden && getComputedStyle(c).display !== 'none');
-    // Hidden rather than removed, so a chip holding focus keeps it.
-    if (chip) chip.hidden = true;
-    if (fits()) { settle(); return; }
     const levels = [...new Set(kids.map(collapsePriority))].sort((a, b) => b - a);
     let hidden = 0;
     for (const level of levels) {
@@ -1358,7 +1369,7 @@ function watchCollapse(el, ctx, indicator = false) {
         k.classList.add('tf-collapsed');
         hidden += 1;
       }
-      if (indicator) { ensureChip(); chip.hidden = false; setChipCount(hidden); }
+      if (indicator) { ensureChip(); setAttr(chip, 'hidden', false); setChipCount(hidden); }
       if (fits()) break;
     }
     settle();
@@ -1393,7 +1404,7 @@ function watchCollapse(el, ctx, indicator = false) {
     const r = chip.getBoundingClientRect();
     panel.style.top = `${Math.round(r.bottom + 6)}px`;
     panel.style.left = `${Math.round(Math.max(8, Math.min(r.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8)))}px`;
-    chip.setAttribute('aria-expanded', 'true');
+    setAttr(chip, 'data-expanded', 'true');
     settle();
     document.addEventListener('pointerdown', onDocPointer, true);
     document.addEventListener('keydown', onDocKey, true);
@@ -1409,29 +1420,62 @@ function watchCollapse(el, ctx, indicator = false) {
     moved = [];
     panel.remove();
     panel = null;
-    chip?.setAttribute('aria-expanded', 'false');
+    setAttr(chip, 'data-expanded', 'false');
     schedule();
+  }
+
+  if (indicator) {
+    overflowRows.set(el, {
+      children() {
+        if (!chip) return Array.from(el.children);
+        const held = new Map(moved.map(({ mark, k }) => [mark, k]));
+        return Array.from(el.childNodes, (n) => held.get(n) ?? n)
+          .filter((n) => n.nodeType === 1 && n !== chip && n !== panel);
+      },
+      beforePlace() {
+        closePanel();
+        dropChip();
+        schedule();
+      },
+    });
   }
 
   let resize = null;
   let mutations = null;
-  ctx.effect(() => {
+  // Only a direct Box can acquire a collapse priority. Ordinary rows have
+  // no reason to measure on resize or observe text edits in their subtree.
+  function watchChildren() {
+    mutations.disconnect();
+    const boxes = Array.from(el.children).filter((child) => child.classList.contains('tf-box'));
+    if (!boxes.some((box) => collapsePriority(box) > 0)) {
+      mutations.observe(el, { childList: true });
+      for (const box of boxes) mutations.observe(box, { attributeFilter: ['data-collapse-priority'] });
+      return;
+    }
+    mutations.observe(el, {
+      childList: true, subtree: true, characterData: true,
+      attributeFilter: ['data-collapse-priority', 'hidden'],
+    });
     resize = new ResizeObserver(schedule);
     resize.observe(el);
-    // Children come and go with reconcile, and a child Box may change its own
-    // priority or visibility in place.
-    mutations = new MutationObserver(schedule);
-    mutations.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-collapse-priority', 'hidden'] });
     schedule();
+  }
+  ctx.effect(() => {
+    mutations = new MutationObserver(() => {
+      if (resize) schedule();
+      else watchChildren();
+    });
+    watchChildren();
   });
   ctx.registerCleanup(() => {
+    if (indicator) overflowRows.delete(el);
     resize?.disconnect();
     mutations?.disconnect();
     closePanel();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     dropChip();
-    for (const k of el.children) k.classList.remove('tf-collapsed');
+    for (const k of el.children) k.classList.toggle('tf-collapsed', false);
   });
 }
 
@@ -1545,7 +1589,10 @@ function renderBox(component, ctx) {
 
 export const updateFlex = containerUpdater(5);
 export const updateStack = containerUpdater(2);
-export const updateCluster = containerUpdater(3);
+export const updateCluster = containerUpdater(3, {
+  children: (el) => overflowRows.get(el)?.children() ?? Array.from(el.children),
+  beforePlace: (el) => overflowRows.get(el)?.beforePlace(),
+});
 export const updateBox = containerUpdater(5);
 export const updateGrid = containerUpdater(4, { component: gridChildComponent, place: placeGridChild });
 export { updateSplit };

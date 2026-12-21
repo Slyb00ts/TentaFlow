@@ -35,7 +35,7 @@
 //                                  Debounce was triggered (sent instead of
 //                                  the values at send time)
 //   captureIncludeState(handler)   the handler's `include_state` values now
-//   dispatchClient(handler, detail, state, token)
+//   dispatchClient(handler, detail, state, token, paintPending)
 //                                  a Handler::Client event for the panel's
 //                                  client module, with its `include_state`
 //                                  values taken when the event happened;
@@ -87,7 +87,7 @@ export const LOCAL_ACTION_KINDS = Object.freeze([
 
 // Command kinds this runtime executes; the rest of §6.6 is ignored.
 export const EXECUTED_COMMAND_KINDS = Object.freeze([
-  'show_modal', 'hide_modal', 'focus', 'scroll', 'copy', 'confirm', 'toast', 'reset_form',
+  'show_modal', 'hide_modal', 'focus', 'scroll', 'copy', 'confirm', 'toast', 'reset_form', 'download',
 ]);
 
 // §10.3 limits, enforced by Core; the client only refuses to recurse deeper.
@@ -550,6 +550,27 @@ export class LocalActionExecutor {
         case 'focus': this._focus(command.component_id); break;
         case 'scroll': this._scroll(command.component_id, command.behavior); break;
         case 'copy': await this._copy(String(command.value ?? '')); break;
+        case 'download': {
+          // A grant belongs to the authenticated binary connection. An
+          // addon cannot turn this command into a URL or external fetch.
+          const grant = command.signed_url_ref;
+          const name = command.filename;
+          if (typeof grant !== 'string' || !/^(?:az|fg)-[a-f0-9]{32}$/.test(grant)
+            || typeof name !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(name)
+            || (grant.startsWith('az-') && !/\.zip$/i.test(name))) break;
+          try {
+            const [{ readAddonFile }, { downloadBytes }] = await Promise.all([
+              import('../lib/addon-files.js'), import('../lib/download.js'),
+            ]);
+            const { bytes, mime } = await readAddonFile(grant, {
+              maxBytes: 512 * 1024 * 1024, aborted: () => this._disposed,
+            });
+            if (!this._disposed) downloadBytes(name, bytes, mime);
+          } catch {
+            if (!this._disposed) h.toast({ tone: 'critical', title: I18n.t('common.error'), body: name });
+          }
+          break;
+        }
         case 'toast':
           h.toast({
             tone: command.tone,
@@ -622,7 +643,7 @@ export class LocalActionExecutor {
     if (h.kind === 'local') return this._runAction(h.action, ctx, depth);
     if (h.kind === 'client') {
       const state = ctx.includeState?.get(h) ?? this._host.captureIncludeState(h);
-      this._host.dispatchClient(h, ctx.detail, state, ctx.clientToken);
+      this._host.dispatchClient(h, ctx.detail, state, ctx.clientToken, !!ctx.paintPending);
       return undefined;
     }
     this._send(h, ctx);
@@ -663,13 +684,13 @@ export class LocalActionExecutor {
     if (!a || typeof a !== 'object') return undefined;
     const h = this._host;
     switch (a.kind) {
-      case 'show_modal': this._slot(a.slot_id, true); return undefined;
-      case 'hide_modal': this._slot(a.slot_id, false); return undefined;
-      case 'toggle_slot': this._slot(a.slot_id, !h.isSlotShown(a.slot_id)); return undefined;
-      case 'set_state': this._write(a.path, { kind: 'set', value: a.value }); return undefined;
-      case 'delete_state': this._write(a.path, { kind: 'delete' }); return undefined;
+      case 'show_modal': this._slot(ctx, a.slot_id, true); return undefined;
+      case 'hide_modal': this._slot(ctx, a.slot_id, false); return undefined;
+      case 'toggle_slot': this._slot(ctx, a.slot_id, !h.isSlotShown(a.slot_id)); return undefined;
+      case 'set_state': this._write(ctx, a.path, { kind: 'set', value: a.value }); return undefined;
+      case 'delete_state': this._write(ctx, a.path, { kind: 'delete' }); return undefined;
       case 'toggle':
-        this._write(a.path, { kind: 'set', value: !isTruthy(h.store.read(a.path)) });
+        this._write(ctx, a.path, { kind: 'set', value: !isTruthy(h.store.read(a.path)) });
         return undefined;
       case 'increment': {
         const next = addDelta(h.store.read(a.path), a.delta ?? 0);
@@ -677,7 +698,7 @@ export class LocalActionExecutor {
           console.warn('[local-actions] increment: the value at the path is not an integer');
           return undefined;
         }
-        this._write(a.path, { kind: 'set', value: next });
+        this._write(ctx, a.path, { kind: 'set', value: next });
         return undefined;
       }
       case 'navigate': h.navigate(a.panel_id); return undefined;
@@ -779,22 +800,22 @@ export class LocalActionExecutor {
       const list = a.kind === 'list_add'
         ? listAdd(current, value, a.max_len)
         : listReplace(current, this._listValue(a.old, ctx), value, a.max_len);
-      if (list) this._write(a.path, { kind: 'set', value: list });
-      if (a.select_path) this._write(a.select_path, { kind: 'set', value: selectionIdOf(value) });
+      if (list) this._write(ctx, a.path, { kind: 'set', value: list });
+      if (a.select_path) this._write(ctx, a.select_path, { kind: 'set', value: selectionIdOf(value) });
       return;
     }
     if (a.kind === 'list_move') {
       const list = listMove(current, value, a.delta);
-      if (list) this._write(a.path, { kind: 'set', value: list });
+      if (list) this._write(ctx, a.path, { kind: 'set', value: list });
       return;
     }
     const selected = a.select_path ? h.store.read(a.select_path) : undefined;
     const result = listRemove(current, value, selected);
     if (!result) return;
-    this._write(a.path, { kind: 'set', value: result.list });
+    this._write(ctx, a.path, { kind: 'set', value: result.list });
     if (!a.select_path || result.selected === selected) return;
-    if (result.selected === undefined) this._write(a.select_path, { kind: 'delete' });
-    else this._write(a.select_path, { kind: 'set', value: result.selected });
+    if (result.selected === undefined) this._write(ctx, a.select_path, { kind: 'delete' });
+    else this._write(ctx, a.select_path, { kind: 'set', value: result.selected });
   }
 
   // Resolves FIRED when the timer runs out, SUPERSEDED when a newer trigger
@@ -863,7 +884,7 @@ export class LocalActionExecutor {
     }
   }
 
-  _write(path, op) {
+  _write(ctx, path, op) {
     const h = this._host;
     if (!Array.isArray(path) || path.length < 2) return;
     const root = path[0] && path[0].kind === 'key' ? path[0].value : null;
@@ -873,12 +894,14 @@ export class LocalActionExecutor {
     }
     // The server never writes `__ui`, so its writes need no touch.
     if (root !== '__ui') h.recordLocalTouch({ paths: [path] });
-    if (!h.store.applyLocal(path, op)) console.warn('[local-actions] the state cannot hold the write');
+    if (h.store.applyLocal(path, op)) ctx.paintPending = true;
+    else console.warn('[local-actions] the state cannot hold the write');
   }
 
-  _slot(slotId, show) {
+  _slot(ctx, slotId, show) {
     const h = this._host;
     if (typeof slotId !== 'string' || !slotId) return;
+    ctx.paintPending = true;
     h.recordLocalTouch({ slots: [slotId] });
     if (show) h.showSlot(slotId);
     else h.hideSlot(slotId);

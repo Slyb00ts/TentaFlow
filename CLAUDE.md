@@ -541,8 +541,10 @@ key shapes are validated at manifest load; `bundled.rs` tests check the hook and
 Notable bundled addons: `eureka`, `company-lookup`, `contacts` (CRM source of truth), `memory`,
 `embeddings-chunker`, `notes` (`workspace` layout on the `notes` collection: tabs, folders,
 trash with 30-day retention and purge tombstones, `[[wiki-links]]` resolved per reader, FTS5
-word search; tags, links, FTS and feed clock are node-local tables kept by triggers; old note
-graph and hybrid RRF search stay as modes), `deep-research` (thin facade over the web-research service).
+word search, collaborative documents and Markdown or ZIP import. The workspace in `client.wasm`
+updates individual fragments through the SDK. The server checks direct, inherited and project
+access. Core indexes authorized documents through the shared knowledge pipeline for search,
+graphs and answers with citations), `deep-research` (thin facade over the web-research service).
 Every host fn and export payload is CBOR with uint keys and `wire_enum!` numbers (types in
 `tentaflow-sdk-spec/src/protocol/`, no JSON or TOML mode). `on_request` takes `ToolRequest
 {0: tool, 1: params (CborMap), 2: user_id, 3?: idempotency_key}` and replies one CBOR `Value`;
@@ -557,9 +559,9 @@ each other on handshake; rebuild all mesh nodes together.
 
 ### Addon UI channel
 
-Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.3, §10.3-§10.9. Code: `dispatch/ui_channel.rs`,
-`dispatch/ui_lanes.rs`, `addon/ui_session.rs`, `addon/ui_stream.rs`, `addon/host_functions/ui.rs`,
-`addon/background/jobs.rs`, `www/js/sdk-runtime/ui-freshness.js`.
+Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.3, §10.3-§10.9, §20, §22. Code: `dispatch/ui_channel.rs`,
+`dispatch/ui_lanes.rs`, `dispatch/addon_client.rs`, `addon/{ui_session,ui_stream,server_call}.rs`, `addon/host_functions/ui.rs`,
+`addon/background/jobs.rs`, `www/js/sdk-runtime/{ui-freshness,client-host,client-imports}.js`.
 - **Wire.** Structs and unions are uint-keyed maps; a union is `{0: discriminant, 1..n: variant fields}` (tuple
   payload at key 1, unit variant `{0: d}`, absent optional = no key, explicit null refused, key 0 first, keys
   strictly increasing, unknown keys refused) via `protocol/wire_union.rs` + `wire_union_meta!`. Unit enums are
@@ -580,12 +582,13 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
   blocks (refusal recorded as `__node_status/<node>` = `wire_rev_refused`). A missing, malformed, duplicate or
   different revision gives AddonWireRevRefused. Link and initialization failures also prevent enable.
   The bundler validates the stamped section before embedding the module.
-- **Lanes.** Every browser call (`Action`, `PanelOpen`) runs on the lane of (addon, user, panel), one worker at a
+- **Lanes.** Every browser call (`Action`, `ServerCall`, `PanelOpen`) runs on the lane of (addon, user, panel), one worker at a
   time, shared by all the user's tabs. `ActionLane` is `serial` (default), `latest` or `stream`, declared on the
   handler or on a component's `lane` field; the declaration read last wins. An admitted `latest`/`stream` call
   supersedes queued and running calls of the SAME action from the SAME connection: the running one gets
   `ABI_ERR_OPERATION` from `ui_render_cbor`, both get an ack with `ActionSuperseded` (0x1207). Caps: 16 queued per
-  lane, 32 lanes and 16 open panels per connection. A full lane answers `rate_limited` at once and never blocks.
+  lane, 32 lanes and 16 open panels per connection. A full lane answers `rate_limited` at once and never blocks; a call
+  that waited 10 s without starting is refused `QueueWaitExpired` (0x120A) and never runs.
 - **Hard action deadline.** `serial`/`latest` 2 s (`UI_HANDLER_BUDGET`), `stream` 120 s (`STREAM_ACTION_DEADLINE`).
   Desktop cuts an overrunning action with an epoch trap: ack `Error` + `AddonTimeout` (0x1F03), the trapped
   instance is never pooled again. A blocking host call (HTTP, LLM, SQL, sleep) is NOT interrupted. `PanelOpen` has
@@ -597,7 +600,7 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
   live completion id (`HostCompletions`) is refused `UnknownAction`. A completion id must never be a declared action.
 - **Ordered outbox.** Everything to the browser goes through the connection's `UiOutbox` (`UiChannelEnvelope`);
   `msg_id` is assigned on send, so it is continuous. The host sends `ActionAck` only after the call's messages,
-  on the same queue. On overflow (1024) the backlog is dropped and exactly one `PanelReset` per open panel is sent;
+  on the same queue. On overflow (1024 messages or 8 MiB, the last 1 MiB kept for host answers) the backlog is dropped and exactly one `PanelReset` per open panel is sent;
   queued acks and panel errors survive. The browser resyncs (PanelClose + PanelOpen) on a gap, PatchRejected or
   PanelReset. Actions are never replayed, except a debounced action that was never sent: it is held
   across a resync or disconnect (newest edit per handler, with the `include_state` values of its
@@ -625,6 +628,12 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
   (overlapping windows of several senders are fine), `d.seq <= seq` is AlreadyHeld, during a chunked reset
   only `base_seq == seq` continues, the first reset after PanelOpen always applies. The rule is mirrored in
   Core `ui_session.rs`, C# `Collections.cs` and browser `collection-store.js` - change all three together.
+  Core holds another sender's window that arrives before or between a reset's chunks and sends it behind the last one;
+  treated as a gap, it reopened the panel in a loop for as long as a fan-out worked through a backlog. Who sends is
+  known only to Core (`ui_session.rs` `CallId`, no mirror): a reset belongs to the call that began it, so no other
+  call's window continues it however well its base fits. A call that ends without the last chunk, or a held window
+  dropped over the 4 MiB cap that the reset does not cover, reopens the panel once per collection until a reset
+  completes.
 - **Revisions are Core's.** The host assigns state revisions per recipient; addons send 0/0. State messages
   before the panel's shell and split (`truncated`) snapshots are refused. An addon must NEVER keep its own
   revision or generation counter (static, KV or blob): pooled instances and several tabs make it wrong.
@@ -637,11 +646,24 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
   SlotShow/SlotHide (never SlotContent). `__ui` persists with a flush on `pagehide`. Editing chords and AltGr
   typing are never addon shortcuts. `[application] layout = "workspace"` hands the addon the main area.
   Two-way binds write the store only under `__ui` and `__draft`; a bind to addon state needs an Input/Change
-  handler that carries the value. `flush_debounce` sends pending debounced actions inside its step, so the
-  rest of the sequence follows them - every Notes editor switch must start with it (test
-  `every_editor_switch_starts_with_the_flush`). A debounced save is flushed on teardown, `pagehide` and
-  `visibilitychange`, and PanelClose waits for its ack. `ShortcutDecl.in_editable` is allowed only for Mod
-  chords, Escape and F1-F12.
+  handler that carries the value. `flush_debounce` sends pending debounced actions inside its step. A debounced
+  save is flushed on teardown, `pagehide` and `visibilitychange`, and PanelClose waits for its ack.
+  `ShortcutDecl.in_editable` is allowed only for Mod chords, Escape and F1-F12.
+- **Client code** (`[client]`, `client.wasm`, `#[client]` / `#[server]`). Core admits it only for a package compiled
+  into the LOCAL binary whose approved bundle hash matches (K9, `bundled::client_code_admitted`); module bytes never
+  come from the DB, sync or an upload. An instance belongs to one panel epoch, so nothing durable may live in its
+  memory. A client writes state only under `__ui` / `__draft` / `__optimistic`, renders only slots declared
+  `owner: client` and names only actions Core already knows (K11); those browser checks protect the panel, never Core:
+  `ServerCall` arguments are as untrusted as action params. Every segment has 20 M fuel and a state read pays per
+  byte, so an unbounded tree or list is read with `collection_query`, never `state_read`. A `#[server]` function
+  that writes MUST be `mutates` with a `replay` check: the browser host issues the idempotency key, a retry after a
+  lost reply returns the stored result instead of running twice, and `replay` (`tf_auth__*`) decides whether the
+  caller may still see it.
+- **Documents by `doc_id`.** With `RichEditor.doc_id` the browser opens a document of the panel's collection itself
+  (`CollabFrame::Open`); only drafts and documents outside it go through the addon's `reissue_action_id`, matched by
+  nonce. Handles close with the panel. A refused `Open` says `Unavailable` for missing and forbidden alike.
+- **Persisted `__ui`.** `UiDecl.persist` needs one `persist_shapes` entry per path; an id that is not
+  `prefix_<32 hex>` is dropped on reload without an error, so test ids must have the real shape too.
 - **Fuel.** `DEFAULT_FUEL_LIMIT` = 1 G per call, one constant for wasmtime and wasmi. On mobile (no epoch
   trap) fuel is the only hard bound on a runaway call.
 

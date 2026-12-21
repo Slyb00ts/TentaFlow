@@ -413,10 +413,8 @@ fn call_increment(
     );
 }
 
-/// Calls the addon's `on_panel_open` export with the given panel id and epoch,
-/// choosing its shape by signature like Core's `call_panel_open`: the
-/// five-argument export gets an empty context (`ctx_len` 0, an open that came
-/// from no browser), the three-argument one only the panel and epoch.
+/// Calls the addon's `on_panel_open` export with the given panel id and epoch
+/// and an empty context (`ctx_len` 0, an open that came from no browser).
 fn call_panel_open(
     store: &mut wasmtime::Store<AddonState>,
     instance: &wasmtime::Instance,
@@ -436,7 +434,6 @@ fn call_panel_open(
     memory.data_mut(&mut *store)[ptr as usize..ptr as usize + bytes.len()].copy_from_slice(bytes);
 
     let len = bytes.len() as i32;
-    // The one export shape Core calls (no browser context here: len 0).
     let result = instance
         .get_typed_func::<(i32, i32, i64, i32, i32), i32>(&mut *store, "on_panel_open")
         .expect("on_panel_open(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len) export")

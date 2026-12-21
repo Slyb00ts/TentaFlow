@@ -282,6 +282,9 @@ pub struct RichEditor {
     pub creating_path: Option<StatePath>,
     /// Addon action that creates a document; its result ends `creating`.
     pub create_action_id: Option<String>,
+    /// Document id under `__ui` for which to offer the microphone. Only an
+    /// explicit user click on the editor's prompt can start recording.
+    pub dictation_prompt_path: Option<StatePath>,
 }
 
 fn under_ui(p: &StatePath) -> bool {
@@ -328,6 +331,11 @@ impl RichEditor {
         if self.access_path.as_ref().is_some_and(|p| !under_ui(p)) {
             return Err("RichEditor: access_path must start with __ui");
         }
+        if self.dictation_prompt_path.as_ref().is_some_and(|p| {
+            !under_ui(p) || p.segments.len() < 2 || !self.dictation || self.doc_id.is_none()
+        }) {
+            return Err("RichEditor: dictation_prompt_path requires __ui, dictation and doc_id");
+        }
         if self.creating_path.as_ref().is_some_and(|p| !under_ui(p)) {
             return Err("RichEditor: creating_path must start with __ui");
         }
@@ -339,7 +347,7 @@ impl RichEditor {
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
         self.validate().map_err(minicbor::encode::Error::message)?;
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(25);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(26);
         e.push((0, encode_to_value(&self.doc_path)?));
         if let Some(v) = &self.read_only {
             e.push((1, encode_to_value(v)?));
@@ -409,6 +417,9 @@ impl RichEditor {
         if let Some(v) = &self.create_action_id {
             e.push((24, encode_to_value(v)?));
         }
+        if let Some(v) = &self.dictation_prompt_path {
+            e.push((25, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -440,6 +451,7 @@ impl RichEditor {
         let mut reissue_action_id = None;
         let mut creating_path = None;
         let mut create_action_id = None;
+        let mut dictation_prompt_path = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => doc_path = Some(decode_from_value(v)?),
@@ -467,6 +479,7 @@ impl RichEditor {
                 22 => reissue_action_id = Some(decode_from_value(v)?),
                 23 => creating_path = Some(decode_from_value(v)?),
                 24 => create_action_id = Some(decode_from_value(v)?),
+                25 => dictation_prompt_path = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("RichEditor", *other)),
             }
         }
@@ -498,6 +511,7 @@ impl RichEditor {
             reissue_action_id,
             creating_path,
             create_action_id,
+            dictation_prompt_path,
         };
         editor
             .validate()
@@ -638,6 +652,7 @@ mod tests {
             reissue_action_id: Some(reissue.into()),
             creating_path: Some(ui("creating")),
             create_action_id: Some(create.into()),
+            dictation_prompt_path: None,
         };
         assert_eq!(editor("reissue", "create").validate(), Ok(()));
         assert!(editor("", "create").validate().is_err());

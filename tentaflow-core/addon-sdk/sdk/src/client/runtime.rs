@@ -19,20 +19,20 @@ use tentaflow_sdk_spec::protocol::ui::client_abi::{
     ClientEvent, ClientInit, ClientWake, ServerOutcome, ServerReplyBody,
 };
 use tentaflow_sdk_spec::protocol::ui::client_module::{
-    ClientCollectionQuery, ClientCollectionResult, ClientLogLevel, ServerFnResult,
-    CLIENT_IMPORT_OUTPUT_TOO_SMALL, CLIENT_LOG_MAX_BYTES, CLIENT_RANDOM_BYTES_MAX, FN_RC_BAD_INPUT,
-    FN_RC_FAILED, FN_RC_OK,
+    ClientCollectionQuery, ClientCollectionResult, ClientItemFields, ClientLogLevel,
+    ServerFnResult, CLIENT_IMPORT_NOT_FOUND, CLIENT_IMPORT_OUTPUT_TOO_SMALL, CLIENT_IMPORT_REFUSED,
+    CLIENT_LOG_MAX_BYTES, CLIENT_RANDOM_BYTES_MAX, FN_RC_BAD_INPUT, FN_RC_FAILED, FN_RC_OK,
 };
-use tentaflow_sdk_spec::protocol::ui::component::Component;
 use tentaflow_sdk_spec::protocol::ui::error_code::ErrorCode;
 use tentaflow_sdk_spec::protocol::ui::handler::Handler;
 use tentaflow_sdk_spec::protocol::ui::inline::CollectionQuery;
 use tentaflow_sdk_spec::protocol::ui::patch::PatchOp;
 use tentaflow_sdk_spec::protocol::ui::slot_msg::{SlotClear, SlotContent};
-use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
+use tentaflow_sdk_spec::protocol::ui::ui_payload::{UiPayload, UiTag};
 use tentaflow_sdk_spec::protocol::value::Value;
 
 use super::executor::{self, ClientLane, HandlerStart, WakeKey};
+use super::SlotFragment;
 use crate::server_fn::decode_exact;
 
 mod host {
@@ -46,6 +46,13 @@ mod host {
             out_len_ptr: i32,
         ) -> i32;
         pub fn state_write(in_ptr: i32, in_len: i32) -> i32;
+        pub fn collection_item(
+            in_ptr: i32,
+            in_len: i32,
+            out_ptr: i32,
+            out_cap: i32,
+            out_len_ptr: i32,
+        ) -> i32;
         pub fn collection_query(
             in_ptr: i32,
             in_len: i32,
@@ -66,8 +73,10 @@ mod host {
         pub fn timer(ms: i32) -> i32;
         pub fn timer_drop(wake_id: i32);
         pub fn now_ms() -> i64;
+        pub fn local_date() -> i32;
         pub fn random_bytes(out_ptr: i32, len: i32) -> i32;
         pub fn watch(in_ptr: i32, in_len: i32) -> i32;
+        pub fn watch_item(in_ptr: i32, in_len: i32) -> i32;
         pub fn unwatch(watch_id: i32) -> i32;
         pub fn i18n(
             key_ptr: i32,
@@ -244,6 +253,16 @@ fn encode<T: Encode<()>>(value: &T) -> Result<Vec<u8>, ClientError> {
     minicbor::to_vec(value).map_err(|e| ClientError::Encode(e.to_string()))
 }
 
+fn item_fields(collection: &str, id: &str, fields: &[&str]) -> Result<Vec<u8>, ClientError> {
+    let target = ClientItemFields {
+        collection: collection.into(),
+        id: id.into(),
+        fields: fields.iter().map(|name| (*name).into()).collect(),
+    };
+    target.validate().map_err(ClientError::msg)?;
+    encode(&target)
+}
+
 fn effect(import: &'static str, code: i32) -> Result<(), ClientError> {
     if code == 0 {
         Ok(())
@@ -306,6 +325,25 @@ impl ClientCx {
         Ok(self.init()?.locale)
     }
 
+    /// Consumes the single item requested by an addon-app link. Treat its
+    /// value as untrusted input and check access before opening the item.
+    pub fn take_panel_item(&self) -> Result<Option<String>, ClientError> {
+        const PATH: &str = "__ui.__panel_item";
+        let item = match self.state_read::<String>(PATH) {
+            Ok(item) => item,
+            Err(ClientError::Import {
+                code: CLIENT_IMPORT_NOT_FOUND,
+                ..
+            }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        self.state_write(&[PatchOp {
+            path: crate::ui_v1::state_path(PATH),
+            op: crate::ui_v1::PatchOpKind::Delete,
+        }])?;
+        Ok(Some(item))
+    }
+
     /// The committed value of a dotted state path, decoded as `T`. Values a
     /// handler acts on should come from `EventDetail::state` (taken when the
     /// event happened), not from here (taken now).
@@ -329,6 +367,21 @@ impl ClientCx {
         })
     }
 
+    /// Selected fields of a committed row, or None when its exact id is
+    /// absent. Unlike a text condition, this lookup never folds case or accents.
+    pub fn collection_item(
+        &self,
+        collection: &str,
+        id: &str,
+        fields: &[&str],
+    ) -> Result<Option<Value>, ClientError> {
+        let input = item_fields(collection, id, fields)?;
+        let bytes = read("collection_item", |o, c, l| unsafe {
+            host::collection_item(ptr(&input), input.len() as i32, o, c, l)
+        })?;
+        decode(&bytes)
+    }
+
     /// The first `limit` (1-256) records of a collection matching `query`.
     pub fn collection_query(
         &self,
@@ -350,23 +403,48 @@ impl ClientCx {
     /// Sends one UI payload: slot content of client-owned slots, slot
     /// visibility, or a `Toast`/`Focus`/`Scroll`/`Copy` command.
     pub fn render(&self, payload: &UiPayload) -> Result<(), ClientError> {
-        let bytes = encode(payload)?;
+        // Encode only the five permitted [tag, body] pairs. Linking the full
+        // UI encoder pulls the server's panel, collection and batch codecs
+        // into every browser module that renders even a single slot.
+        let tag = payload.tag().as_u16();
+        let bytes = match payload {
+            UiPayload::SlotContent(body) => encode(&(tag, body))?,
+            UiPayload::SlotClear(body) => encode(&(tag, body))?,
+            UiPayload::SlotShow(body) => encode(&(tag, body))?,
+            UiPayload::SlotHide(body) => encode(&(tag, body))?,
+            UiPayload::Command(body) => encode(&(tag, body))?,
+            _ => {
+                return Err(ClientError::Import {
+                    import: "render",
+                    code: CLIENT_IMPORT_REFUSED,
+                })
+            }
+        };
+        Self::render_bytes(&bytes)
+    }
+
+    fn render_bytes(bytes: &[u8]) -> Result<(), ClientError> {
         effect("render", unsafe {
-            host::render(ptr(&bytes), bytes.len() as i32)
+            host::render(ptr(bytes), bytes.len() as i32)
         })
     }
 
     /// Renders `fragment` into the client-owned slot `slot_id` of this panel.
-    pub fn render_slot(&self, slot_id: &str, fragment: Component) -> Result<(), ClientError> {
+    pub fn render_slot(
+        &self,
+        slot_id: &str,
+        fragment: impl Into<SlotFragment>,
+    ) -> Result<(), ClientError> {
         let init = self.init()?;
-        self.render(&UiPayload::SlotContent(SlotContent {
+        let body = SlotContent {
             addon_id: init.addon_id,
             panel_id: init.panel_id,
             panel_epoch: init.epoch,
             slot_id: slot_id.to_owned(),
-            fragment,
+            fragment: fragment.into(),
             state_overlay: None,
-        }))
+        };
+        Self::render_bytes(&encode(&(UiTag::SlotContent.as_u16(), body))?)
     }
 
     /// Empties the client-owned slot `slot_id`.
@@ -410,6 +488,12 @@ impl ClientCx {
         unsafe { host::now_ms() }
     }
 
+    /// Calendar day in the browser's time zone, as an ISO date.
+    pub fn local_date(&self) -> String {
+        let d = unsafe { host::local_date() };
+        format!("{:04}-{:02}-{:02}", d / 10000, d / 100 % 100, d % 100)
+    }
+
     /// Fills `buf` from the browser's CSPRNG.
     pub fn random_bytes(&self, buf: &mut [u8]) -> Result<(), ClientError> {
         unsafe { fill_random(buf.as_mut_ptr(), buf.len()) }.map_err(|code| ClientError::Import {
@@ -434,9 +518,20 @@ impl ClientCx {
     pub fn watch(&self, dotted: &str) -> Result<Watch, ClientError> {
         let path = encode(&crate::ui_v1::state_path(dotted))?;
         let id = unsafe { host::watch(ptr(&path), path.len() as i32) };
-        let watch_id = issued("watch", id)?;
-        executor::track(WakeKey::Watch(watch_id));
-        Ok(Watch { watch_id })
+        Watch::register("watch", id)
+    }
+
+    /// Observes an item's presence and 1 to 32 fields. Other rows and
+    /// unrelated fields never wake the task. Shares the state watch limit.
+    pub fn watch_item(
+        &self,
+        collection: &str,
+        id: &str,
+        fields: &[&str],
+    ) -> Result<Watch, ClientError> {
+        let input = item_fields(collection, id, fields)?;
+        let id = unsafe { host::watch_item(ptr(&input), input.len() as i32) };
+        Watch::register("watch_item", id)
     }
 }
 
@@ -494,15 +589,58 @@ impl Drop for Sleep {
     }
 }
 
-/// An observed state path.
+/// An observed state path or collection item.
 pub struct Watch {
     watch_id: u32,
 }
 
 impl Watch {
+    fn register(import: &'static str, id: i32) -> Result<Self, ClientError> {
+        let watch_id = issued(import, id)?;
+        executor::track(WakeKey::Watch(watch_id));
+        Ok(Self { watch_id })
+    }
+
     /// Resolves with the number of changes since the last call, at least 1.
     pub fn changed(&mut self) -> Changed<'_> {
         Changed { watch: self }
+    }
+
+    /// Run a cancellable read or timer until an input changes. A change
+    /// already queued wins over a simultaneously available answer. Dropping
+    /// a future does not roll back a server mutation.
+    pub async fn until_changed<const N: usize, T>(
+        watches: [&mut Self; N],
+        task: impl Future<Output = T>,
+    ) -> Option<T> {
+        let mut changed = std::pin::pin!(Self::changed_any(watches));
+        let mut task = std::pin::pin!(task);
+        std::future::poll_fn(|cx| {
+            if changed.as_mut().poll(cx).is_ready() {
+                Poll::Ready(None)
+            } else {
+                task.as_mut().poll(cx).map(Some)
+            }
+        })
+        .await
+    }
+
+    /// Wait for any of the inputs of a derived view. Drain all changes
+    /// already queued, so a single commit needs only one new projection.
+    pub async fn changed_any<const N: usize>(watches: [&mut Self; N]) {
+        const { assert!(N > 0) };
+        std::future::poll_fn(|cx| {
+            let mut ready = false;
+            for watch in &watches {
+                ready |= executor::take_watch(watch.watch_id, cx) > 0;
+            }
+            if ready {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
     }
 }
 

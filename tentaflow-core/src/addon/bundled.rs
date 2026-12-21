@@ -66,6 +66,9 @@ pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
     // mozna by usunac legacy instalacje zanim szablon trafi do katalogu, czyniac
     // reinstall niemozliwym.
     prune_pre_split_bundled_installs(db, &reconciled);
+    if reconciled.contains("notes") {
+        super::lifecycle::retired::reconcile(db, None);
+    }
 
     Ok(())
 }

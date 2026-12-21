@@ -5,16 +5,15 @@
 //          collection; note tabs, Search and Graph tabs; the work area and
 //          the context panel), the palette, the shortcuts, the editor slot
 //          (a collaborative RichEditor bound to the note's room; the text
-//          never passes through the addon) and every workspace action -
-//          open, draft, wiki-link open, pin, move, trash, restore, purge,
-//          folder and tag operations (long ones as jobs), FTS and the
-//          palette's full-text source. Browser-only interactions (views, filters, tabs, panes,
-//          panel toggles) are local actions on `__ui`.
+//          never passes through the addon), drafts, wiki-links and palette.
+//          Client events and server functions share their contract in rpc.rs.
 // Example: ui_workspace::send_shell(&drafts::reserve(&ctx)?);
-//          ui_workspace::render_context(&ctx, active_tab(&params));
 // =============================================================================
 
 use crate::errors::NotesError;
+use crate::rpc;
+use crate::split::{self, workspace as panes};
+use crate::widgets::*;
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::ui_v1::{
@@ -24,16 +23,14 @@ use tentaflow_addon_sdk::ui_v1::{
     Accessibility, BadgeVariant, BindRef, BindSpec, BoxStyle, Button, ButtonSize, ButtonVariant,
     CachePolicy, Callout, Chip, ChipVariant, CollectionDecl, CollectionDerive, CollectionQuery,
     Command, Component, Density, DimensionToken, EmptyState, EmptyStateVariant, EventKind, Handler,
-    HandlerMap, IconButton, IconName, InlineBadge, Input, InputSize, InputType, InputVariant,
-    Inspector, List,
-    ListOrientation, LocalAction, Markdown, MarkdownFeature, MenuButton, MenuItem, MenuPlacement,
-    Modal, ModalSize, PaletteBackend, PaletteCommand, PaletteDecl, PaletteSource, PanelShell,
-    PersistField, PersistShape,
-    QueryCondition, QueryOp, QuerySortKey, QuerySortPreset, SearchBox, SearchVariant, Select,
-    SelectOption, SelectValue, ShortcutDecl, Sidebar, SidebarItem, SlotDecl, SlotDefault,
-    SlotSemantics, SlotVisibility, SortDirection, Split, SplitDivider, SplitOrientation, SplitSize,
-    StateCondition, StatePatch, TemplateDecl, TextStyle, Tone, Tree, TreeVariant, UiDecl,
-    UiPayload, Value as CborValue, ValueFormat,
+    HandlerMap, IconButton, IconName, InlineBadge, InputSize, List, ListOrientation, LocalAction,
+    Markdown, MarkdownFeature, MenuButton, MenuItem, MenuPlacement, Modal, ModalSize,
+    PaletteBackend, PaletteCommand, PaletteDecl, PaletteSource, PanelShell, PersistField,
+    PersistShape, QueryCondition, QueryOp, QuerySortKey, QuerySortPreset, SearchBox, SearchVariant,
+    ShortcutDecl, Sidebar, SidebarItem, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility,
+    SortDirection, Split, SplitDivider, SplitOrientation, SplitSize, StateCondition, StatePatch,
+    TemplateDecl, TextStyle, Tone, Tree, TreeVariant, UiDecl, UiPayload, Value as CborValue,
+    ValueFormat,
 };
 
 use tentaflow_addon_sdk::{collab_open, CollabAccess};
@@ -43,7 +40,7 @@ use crate::jobs::{self, Job};
 use crate::ui::{
     active_tab, add_tab, backend_handler, button, column, delete_state, desktop_only, entry, fail,
     follow_active, glyph, icon, in_zone, lit_bool, local, on, open_note_handler, open_note_literal,
-    pane_visible, param_str, phone_only, responsive_row, row, scope_badge, send_command, send_slot,
+    pane_visible, param_str, phone_only, responsive_row, row, scope_badge, send_command,
     send_state_patch, sequence, set_from, set_op, set_state, shown_when, t, t_with, tested, text_c,
     tr, with_a11y, with_visible_bound, zone, PhoneZone, TabRecord, TAB_DRAFT, TAB_GRAPH, TAB_NOTE,
     TAB_SEARCH, UI_ACTIVE_TAB, UI_LIST_SELECTED, UI_PH, UI_TABS,
@@ -57,16 +54,15 @@ const SLOT_SIDE: &str = "ws-side";
 const SLOT_MAIN: &str = "ws-main";
 const SLOT_STAGE: &str = "ws-stage";
 const SLOT_EDITOR: &str = "ws-editor";
-/// Meta row under the note's title (author, save state, sharing, folder,
-/// tags, the note menu), drawn by the editor beside its title.
-const SLOT_ED_META: &str = "ws-ed-meta-ctx";
+const SLOT_LEFT: &str = "ws-doc-left";
+const SLOT_RIGHT: &str = "ws-doc-right";
 /// Right of the note's title: the pin.
 const SLOT_ED_ASIDE: &str = "ws-ed-aside";
-const SLOT_DIALOG: &str = "ws-dialog";
-
+const SLOT_ED_ASIDE_RIGHT: &str = "ws-ed-aside-right";
 const TPL_TAB: &str = "ws-tab";
 const TPL_NOTE_ROW: &str = "ws-note-row";
 const TPL_TAG_ROW: &str = "ws-tag-row";
+const TPL_PROJECT_ROW: &str = "ws-project-row";
 const TPL_FTS_ROW: &str = "ws-fts-row";
 const TPL_SCOPE_FOLDER: &str = "ws-ph-folder";
 
@@ -78,10 +74,8 @@ const NOTE_ROW_PX: u32 = 76;
 
 // Browser-only paths.
 const UI_SIDE_OPEN: &str = "__ui.side_open";
-const UI_CTX_OPEN: &str = "__ui.ctx_open";
 const UI_SIDE_WIDTH: &str = "__ui.side_width";
 const UI_CTX_WIDTH: &str = "__ui.ctx_width";
-const UI_TREE_EXPANDED: &str = "__ui.tree_expanded";
 /// Sidebar layout: the note list beside the navigation instead of under it.
 /// A boolean, because a Show binding tests truthiness only.
 const UI_SIDE_BESIDE: &str = "__ui.side_beside";
@@ -93,79 +87,44 @@ const UI_FOCUS_MODE: &str = "__ui.__focus_mode";
 const UI_FOCUS_SIDE: &str = "__ui.focus_side";
 const UI_FOCUS_CTX: &str = "__ui.focus_ctx";
 const UI_SORT: &str = "__ui.sort";
-pub(crate) const UI_FOLDER: &str = "__ui.folder";
-pub(crate) const UI_TAG: &str = "__ui.tag";
 const UI_FILTER_TEXT: &str = "__ui.filter_text";
 /// The list's view: one map written by one step (`view` names it, the
 /// flags filter the list; an absent flag switches its condition off).
-const UI_Q: &str = "__ui.q";
 const UI_Q_TRASHED: &str = "__ui.q.trashed";
 const UI_Q_PINNED: &str = "__ui.q.pinned";
 const UI_Q_MINE: &str = "__ui.q.mine";
 const UI_Q_SHARED: &str = "__ui.q.shared";
 const UI_V_ALL: &str = "__ui.q.all";
 const UI_VIEW: &str = "__ui.q.view";
-const VIEW_ALL: &str = "all";
-const VIEW_PINNED: &str = "pinned";
-const VIEW_MINE: &str = "mine";
-const VIEW_SHARED: &str = "shared";
-const VIEW_TRASH: &str = "trash";
 const VIEW_FOLDER: &str = "folder";
+const VIEW_PROJECT: &str = "project";
 const VIEW_TAG: &str = "tag";
 const UI_SEARCH_FTS: &str = "__ui.search_fts";
-const UI_SEARCH_SEM: &str = "__ui.search_sem";
-const UI_FTS_QUERY: &str = "__ui.fts_query";
 const UI_FTS_PICK: &str = "__ui.fts_pick";
 /// Id of the note a clicked wiki-link names, written by the editor.
 const UI_LINK_TARGET: &str = "__ui.link_target";
-const UI_DLG_TEXT: &str = "__ui.dlg_text";
-const UI_DLG_TARGET: &str = "__ui.dlg_target";
-
 /// The editor's view mode and save state, kept by the browser.
 const UI_ED_MODE: &str = "__ui.ed_mode";
 const UI_ED_STATUS: &str = "__ui.ed_status";
 /// True while the editor's text has focus (written by the browser).
 const UI_ED_FOCUS: &str = "__ui.ed_focus";
+const UI_DICTATION_PROMPT: &str = "__ui.dictation_prompt";
 /// Version of the open note picked in its history (per note: a version id
 /// names one note's document only).
 pub(crate) const UI_ED_VERSION: &str = "__ui.ed_version";
 pub(crate) const UI_ED_ACCESS: &str = "__ui.ed_access";
-const UI_ED_CREATING: &str = "__ui.ed_creating";
 const UI_NEW_SPENT: &str = "__ui.ws.new_spent";
 const UI_TAB_CLOSING: &str = "__ui.tab_closing";
 
 pub(crate) const SP_ED_HANDLES: &str = "ed.handles";
-/// Folder id of the open note (null at the root), named in the meta row
-/// through the folders collection.
-const SP_ED_FOLDER: &str = "ed.folder";
-/// `{<note_id>: true}` for drafts whose first edit created the note
-/// ([`note_created`]); a draft's note controls show under its entry.
-const SP_ED_CREATED: &str = "ed.created";
-/// Tags of a note as the meta row lists them, per note id; the feed fan-out
-/// patches them when the index re-derives a note's tags.
-const SP_ED_TAGS: &str = "ed.tags";
-const SP_FTS: &str = "search.fts";
 const SP_PALETTE_FTS: &str = "palette.fts";
 const SP_JOB_RUNNING: &str = "jobs.running";
-/// Starting text of the dialog's name field; the field edits `UI_DLG_TEXT`.
-const SP_DLG_TEXT: &str = "dlg.text";
-
 /// Completion action of the workspace jobs; Core alone calls it, so no
 /// handler of the panel may name it.
 pub(crate) const JOB_DONE: &str = "job_done";
 
-/// Folder choice standing for the root (a Select needs a non-null value).
-const ROOT_TARGET: &str = "__root";
-
 const MAX_TITLE_CHARS: usize = 512;
-const MAX_TAGS: usize = 32;
-const MAX_TAG_CHARS: usize = 64;
-const MAX_QUERY_CHARS: usize = 256;
 const PALETTE_HITS: usize = 20;
-
-fn text(s: &str) -> CborValue {
-    CborValue::Text(s.to_string())
-}
 
 fn cond(field: &str, op: QueryOp, value: BindRef) -> QueryCondition {
     QueryCondition {
@@ -250,7 +209,11 @@ fn split(
 /// A column filling its parent's height, so only the scroll containers
 /// inside it (the list, the editor, the context panel) scroll; `zone` makes
 /// it one zone of the phone layout.
-fn full_height_column(id: &str, children: Vec<Component>, zone: Option<&str>) -> Component {
+pub(crate) fn full_height_column(
+    id: &str,
+    children: Vec<Component>,
+    zone: Option<&str>,
+) -> Component {
     let mut style = BoxStyle::new();
     style.height = Some(DimensionToken::Full);
     ui::Box {
@@ -298,6 +261,7 @@ fn persisted_ui() -> Vec<(&'static str, PersistShape)> {
         (UI_CTX_OPEN, PersistShape::Bool),
         (UI_SIDE_WIDTH, px()),
         (UI_CTX_WIDTH, px()),
+        (panes::WIDTH, px()),
         (UI_SIDE_BESIDE, PersistShape::Bool),
         (
             UI_TREE_EXPANDED,
@@ -323,7 +287,7 @@ fn persisted_ui() -> Vec<(&'static str, PersistShape)> {
         (UI_FOCUS_SIDE, PersistShape::Bool),
         (UI_FOCUS_CTX, PersistShape::Bool),
         (UI_ED_MODE, words(&["visual", "source", "reading"])),
-        (crate::ui_links::UI_CTX_TAB, crate::ui_links::ctx_tab_shape()),
+        (UI_CTX_TAB, crate::ui_links::ctx_tab_shape()),
         (
             UI_PH,
             PersistShape::Record {
@@ -341,7 +305,7 @@ fn persisted_ui() -> Vec<(&'static str, PersistShape)> {
 /// `new_id` is the draft id "Nowa notatka" opens next, issued to this user
 /// (`drafts::reserve`); empty when none could be issued.
 fn shell(new_id: &str, stt: bool) -> PanelShell {
-    let layout = full_height_column(
+    let mut layout = full_height_column(
         "ws-root",
         vec![
             split(
@@ -355,32 +319,41 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
             ),
             mode_bar(),
             dialog_modal(),
-            crate::ui_share::share_modal_component(),
+            crate::vault_rpc::modal(),
+            crate::ui_share::modal(),
         ],
         None,
     );
+    layout.handlers = Some(on(
+        EventKind::Loaded,
+        sequence(vec![
+            rpc::SHOW_CTX.handler(
+                ui::CborMap(vec![("loaded".into(), CborValue::Bool(true))]),
+                Vec::new(),
+            ),
+            client_handler(rpc::WATCH_PANEL, &[]),
+            client_handler(rpc::COMMIT_TAGS, &[]),
+            rpc::SEARCH_WORDS.handler(
+                ui::CborMap(vec![("loaded".into(), CborValue::Bool(true))]),
+                vec![state_path(UI_FTS_QUERY)],
+            ),
+        ]),
+    ));
     let mut initial_state = vec![
-        entry(crate::folders::TREE_PATH, CborValue::Array(Vec::new())),
+        entry(crate::folders::TREE_PATH, CborValue::Map(Vec::new())),
         entry(SP_ED_HANDLES, CborValue::Map(Vec::new())),
-        entry(SP_ED_FOLDER, CborValue::Null),
         entry(crate::ui::SP_STATUS_ON, CborValue::Bool(false)),
         entry(SP_ED_CREATED, CborValue::Map(Vec::new())),
-        entry(SP_ED_TAGS, CborValue::Map(Vec::new())),
-        entry(
-            SP_FTS,
-            CborValue::Map(vec![
-                (text("query"), text("")),
-                (text("items"), CborValue::Array(Vec::new())),
-            ]),
-        ),
         entry(SP_JOB_RUNNING, CborValue::Bool(false)),
-        entry(SP_DLG_TEXT, text("")),
+        entry(SP_REFRESH, CborValue::Null),
+        entry(SP_SEARCH_ACCESS, text("")),
+        entry(SP_SEARCH_TEXT, text("")),
+        entry(tentaflow_addon_sdk::COLLAB_STORE_REVISION, text("")),
     ];
     if !new_id.is_empty() {
         initial_state.push(entry(crate::ui::SP_NEW_ID, text(new_id)));
     }
-    initial_state.extend(crate::ui_graph::initial_graph_state());
-    initial_state.extend(crate::ui_search::initial_search_state());
+    initial_state.extend(crate::ui_knowledge::initial_graph_state());
     initial_state.extend(crate::ui_share::initial_share_state());
 
     let ui_default = |path: &str, value: CborValue| entry(path, value);
@@ -393,7 +366,7 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
         // Parents first: a slot's container is created by the static
         // fragment of the slot before it.
         slots: vec![
-            filled_slot_static_side(),
+            filled_slot_static_side(stt),
             static_slot(SLOT_MAIN, SlotSemantics::MainContent, main_fragment()),
             // Takes room only while a message is shown (`ui::show_status`).
             filled_slot(
@@ -407,62 +380,101 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
             static_slot(
                 SLOT_EDITOR,
                 SlotSemantics::MainContent,
-                editor_fragment(stt),
+                tested(
+                    full_height_column(
+                        "ws-ed",
+                        vec![split(
+                            "ws-note-split",
+                            SplitOrientation::Horizontal,
+                            SplitSize::Percent { value: 50.0 },
+                            SLOT_LEFT,
+                            SLOT_RIGHT,
+                            200,
+                            Some(panes::WIDTH),
+                        )],
+                        Some("editor"),
+                    ),
+                    "ws-ed",
+                ),
+            ),
+            static_slot(
+                SLOT_LEFT,
+                SlotSemantics::MainContent,
+                editor_fragment(stt, false),
             ),
             SlotDecl {
-                id: crate::ui_links::SLOT_CTX.into(),
-                semantics: SlotSemantics::SidePanel,
-                default_state: SlotDefault::Static {
-                    fragment: crate::ui_links::ctx_frame(None),
+                visibility: SlotVisibility::Conditional {
+                    path: state_path(panes::ON),
                 },
-                cache_policy: CachePolicy::None,
+                ..static_slot(
+                    SLOT_RIGHT,
+                    SlotSemantics::MainContent,
+                    editor_fragment(stt, true),
+                )
+            },
+            SlotDecl {
                 visibility: SlotVisibility::Conditional {
                     path: state_path(UI_CTX_OPEN),
                 },
-                max_payload_bytes: None,
-                owner: None,
+                ..static_slot(
+                    crate::ui_links::SLOT_CTX,
+                    SlotSemantics::SidePanel,
+                    crate::ui_links::ctx_frame(),
+                )
             },
-            filled_slot(
-                crate::ui_links::SLOT_CTX_BODY,
-                SlotSemantics::TabPane,
-                SlotVisibility::Always,
-            ),
-            filled_slot(
-                crate::ui_links::SLOT_CTX_BODY_READ,
-                SlotSemantics::TabPane,
-                SlotVisibility::Always,
-            ),
+            SlotDecl {
+                owner: Some(ui::SlotOwner::Client),
+                ..filled_slot(
+                    SLOT_CTX_BODY,
+                    SlotSemantics::TabPane,
+                    SlotVisibility::Always,
+                )
+            },
             // The editor supplies these hosts inside its title bar.
-            filled_slot(SLOT_ED_META, SlotSemantics::Custom, SlotVisibility::Always),
-            static_slot(SLOT_ED_ASIDE, SlotSemantics::Custom, aside_fragment()),
-            filled_slot(
-                crate::ui_search::SLOT_RESULTS,
-                SlotSemantics::MainContent,
-                SlotVisibility::Always,
+            SlotDecl {
+                owner: Some(ui::SlotOwner::Client),
+                ..filled_slot(SLOT_ED_META, SlotSemantics::Custom, SlotVisibility::Always)
+            },
+            SlotDecl {
+                owner: Some(ui::SlotOwner::Client),
+                ..filled_slot(
+                    split::SLOT_META,
+                    SlotSemantics::Custom,
+                    SlotVisibility::Always,
+                )
+            },
+            static_slot(SLOT_ED_ASIDE, SlotSemantics::Custom, aside_fragment(false)),
+            static_slot(
+                SLOT_ED_ASIDE_RIGHT,
+                SlotSemantics::Custom,
+                aside_fragment(true),
             ),
-            filled_slot(
-                crate::ui_graph::SLOT_DETAIL,
-                SlotSemantics::SidePanel,
-                SlotVisibility::Always,
-            ),
-            modal_slot(SLOT_DIALOG),
-            modal_slot(crate::ui_share::SLOT_SHARE_BODY),
-            modal_slot(crate::ui_share::SLOT_SHARE_FOOT),
+            SlotDecl {
+                owner: Some(ui::SlotOwner::Client),
+                ..modal_slot(SLOT_DIALOG)
+            },
+            SlotDecl {
+                default_state: SlotDefault::Static {
+                    fragment: crate::vault_rpc::body(),
+                },
+                ..modal_slot(crate::vault_rpc::SLOT)
+            },
         ],
         initial_state,
-        // A Modal renders open; the panel starts with both closed.
+        // A Modal renders open. The panel starts with all dialogs closed.
         initial_commands: vec![
             Command::HideModal {
-                slot_id: SLOT_DIALOG.into(),
+                slot_id: crate::vault_rpc::SLOT.into(),
             },
             Command::HideModal {
-                slot_id: crate::ui_share::SLOT_SHARE_BODY.into(),
+                slot_id: SLOT_DIALOG.into(),
             },
         ],
         ui: Some(UiDecl {
             defaults: vec![
                 ui_default(UI_SIDE_OPEN, CborValue::Bool(true)),
                 ui_default(UI_CTX_OPEN, CborValue::Bool(true)),
+                ui_default(UI_GRAPH_PROJECTS, CborValue::Bool(false)),
                 ui_default(UI_SIDE_BESIDE, CborValue::Bool(false)),
                 ui_default(UI_FOCUS_MODE, CborValue::Bool(false)),
                 ui_default(UI_TREE_EXPANDED, CborValue::Array(Vec::new())),
@@ -473,15 +485,18 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
                 ui_default(UI_SEARCH_FTS, CborValue::Bool(true)),
                 ui_default(UI_SEARCH_SEM, CborValue::Bool(false)),
                 ui_default(UI_FTS_QUERY, text("")),
+                ui_default(UI_FTS_ITEMS, CborValue::Array(Vec::new())),
                 ui_default(UI_ED_MODE, text("visual")),
-                ui_default(
-                    crate::ui_links::UI_CTX_TAB,
-                    text(crate::ui_links::CTX_TAB_LINKS),
-                ),
+                ui_default(panes::MODE, text("visual")),
+                ui_default(split::OPEN, CborValue::Bool(false)),
+                ui_default(split::PANES, split::value(None, None, false)),
+                ui_default(UI_CTX_TAB, text(crate::ui_links::CTX_TAB_LINKS)),
                 ui_default(UI_PH, PhoneZone::List.value()),
             ]
             .into_iter()
-            .chain(crate::ui_graph::ui_defaults())
+            .chain(crate::ui_search::defaults())
+            .chain(crate::ui_share::defaults())
+            .chain(crate::vault_rpc::defaults())
             .collect(),
             persist: persisted.iter().map(|(p, _)| state_path(p)).collect(),
             persist_shapes: persisted.into_iter().map(|(_, shape)| shape).collect(),
@@ -496,6 +511,10 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
                 root: note_row_template(),
             },
             TemplateDecl {
+                id: TPL_PROJECT_ROW.into(),
+                root: project_row_template(),
+            },
+            TemplateDecl {
                 id: TPL_TAG_ROW.into(),
                 root: tag_row_template(),
             },
@@ -508,28 +527,41 @@ fn shell(new_id: &str, stt: bool) -> PanelShell {
                 root: scope_folder_template(),
             },
             TemplateDecl {
+                id: TPL_DLG_FOLDER.into(),
+                root: text_c(TPL_DLG_FOLDER, bound("__item.title"), TextStyle::Body, None),
+            },
+            TemplateDecl {
+                id: crate::ui_links::TPL_IN_ROW.into(),
+                root: crate::ui_links::in_row_template(),
+            },
+            TemplateDecl {
                 id: crate::ui_links::TPL_OUT_ROW.into(),
                 root: crate::ui_links::out_row_template(),
             },
         ],
         collections: vec![
             CollectionDecl {
-                id: crate::feed::COLLECTION_ID.into(),
+                id: COLLECTION_ID.into(),
                 max_items: NOTES_MAX,
                 derive: None,
             },
             CollectionDecl {
-                id: crate::folders::COLLECTION_ID.into(),
+                id: FOLDERS.into(),
                 max_items: crate::folders::COLLECTION_MAX,
+                derive: None,
+            },
+            CollectionDecl {
+                id: PROJECTS.into(),
+                max_items: ui::COLLECTION_MAX_ITEMS,
                 derive: None,
             },
             CollectionDecl {
                 id: TAGS_COLLECTION.into(),
                 max_items: MAX_TAG_ROWS,
                 derive: Some(CollectionDerive {
-                    source: crate::feed::COLLECTION_ID.into(),
+                    source: COLLECTION_ID.into(),
                     field: "tags".into(),
-                    conditions: vec![not_trashed()],
+                    conditions: vec![not_trashed(), folder_filter(), project_filter()],
                 }),
             },
         ],
@@ -572,12 +604,12 @@ pub(crate) fn send_shell(new_id: &str) {
     crate::ui::send(UiPayload::PanelShell(shell(new_id, stt_ready())));
 }
 
-fn filled_slot_static_side() -> SlotDecl {
+fn filled_slot_static_side(stt: bool) -> SlotDecl {
     SlotDecl {
         id: SLOT_SIDE.into(),
         semantics: SlotSemantics::SidePanel,
         default_state: SlotDefault::Static {
-            fragment: sidebar_fragment(),
+            fragment: sidebar_fragment(stt),
         },
         cache_policy: CachePolicy::None,
         visibility: SlotVisibility::Conditional {
@@ -603,7 +635,7 @@ fn palette() -> PaletteDecl {
             PaletteSource {
                 id: "notes".into(),
                 label: t("notes.palette.notes"),
-                collection_id: crate::feed::COLLECTION_ID.into(),
+                collection_id: COLLECTION_ID.into(),
                 title_field: "title".into(),
                 subtitle_field: Some("owner_name".into()),
                 conditions: vec![not_trashed()],
@@ -612,11 +644,20 @@ fn palette() -> PaletteDecl {
             PaletteSource {
                 id: "folders".into(),
                 label: t("notes.palette.folders"),
-                collection_id: crate::folders::COLLECTION_ID.into(),
+                collection_id: FOLDERS.into(),
                 title_field: "title".into(),
                 subtitle_field: None,
                 conditions: Vec::new(),
                 handler: sequence(folder_scope_steps(Some(bound("__item.id")))),
+            },
+            PaletteSource {
+                id: PROJECTS.into(),
+                label: t("notes.projects.title"),
+                collection_id: PROJECTS.into(),
+                title_field: "name".into(),
+                subtitle_field: None,
+                conditions: Vec::new(),
+                handler: sequence(project_scope_steps(Some(bound("__item.id")))),
             },
             PaletteSource {
                 id: "tags".into(),
@@ -630,6 +671,9 @@ fn palette() -> PaletteDecl {
         ],
         commands: vec![
             command("new-note", "notes.palette.new_note", new_note_handler()),
+            command("daily", "notes.templates.daily", note_tool("daily")),
+            command("templates", "notes.templates.title", note_tool("templates")),
+            command("vault", "notes.vault.title", note_tool("vault")),
             command("search", "notes.palette.search", search_tab_handler()),
             command("graph", "notes.palette.graph", graph_tab_handler()),
             command(
@@ -676,14 +720,27 @@ fn palette() -> PaletteDecl {
 /// "Nowa notatka": a tab under the pre-issued draft id; the note row is
 /// written by its first save.
 fn new_note_handler() -> Handler {
-    create_handler(None)
+    create_handler(NewNote::Write)
+}
+
+fn note_tool(id: &str) -> Handler {
+    crate::properties::TEMPLATE_MENU.handler(
+        ui::CborMap(vec![("id".into(), text(id))]),
+        vec![state_path(UI_FOLDER)],
+    )
+}
+
+pub(crate) enum NewNote {
+    Write,
+    Dictate,
+    Link(BindRef),
 }
 
 /// A link row can outlive its resolution. The collection learns of a
 /// newly created target before the source note's links are indexed again.
 pub(crate) fn link_creation_visible(title: BindRef) -> BindRef {
     let matches = collection_count(
-        crate::feed::COLLECTION_ID,
+        COLLECTION_ID,
         vec![not_trashed(), cond("title", QueryOp::Eq, title)],
     );
     match_ref(
@@ -702,13 +759,25 @@ pub(crate) fn link_creation_visible(title: BindRef) -> BindRef {
 
 /// Reserve locally before adding the tab. Both entry points must reject
 /// another click until the server has published the next reservation.
-pub(crate) fn create_handler(title: Option<BindRef>) -> Handler {
+pub(crate) fn create_handler(start: NewNote) -> Handler {
     let refresh = || backend_handler("new_id_refresh", Vec::new(), &[UI_NEW_SPENT]);
     let mut steps = vec![
         set_from(UI_NEW_SPENT, bound(crate::ui::SP_NEW_ID)),
         set_from(UI_ED_CREATING, bound(crate::ui::SP_NEW_ID)),
     ];
-    let (kind, extra) = if let Some(title) = title {
+    if matches!(start, NewNote::Dictate) {
+        steps.push(set_from(UI_DICTATION_PROMPT, bound(crate::ui::SP_NEW_ID)));
+        steps.push(local(LocalAction::Conditional {
+            when: StateCondition::IsTruthy {
+                path: state_path(panes::NEW_RIGHT),
+            },
+            then: Box::new(set_state(panes::MODE, text("visual"))),
+            else_branch: Some(Box::new(set_state(UI_ED_MODE, text("visual")))),
+        }));
+    } else {
+        steps.push(delete_state(UI_DICTATION_PROMPT));
+    }
+    let (kind, extra) = if let NewNote::Link(title) = start {
         steps.push(set_from(crate::ui_links::UI_LINK_TITLE, title));
         (TAB_NOTE, crate::ui_links::UI_LINK_TITLE)
     } else {
@@ -716,7 +785,7 @@ pub(crate) fn create_handler(title: Option<BindRef>) -> Handler {
     };
     steps.extend([
         add_tab(bound(crate::ui::SP_NEW_ID), kind),
-        follow_active(),
+        set_from(UI_LIST_SELECTED, bound(UI_ACTIVE_TAB)),
         zone(PhoneZone::Editor),
         backend_handler("new_note", Vec::new(), &[UI_ACTIVE_TAB, extra, UI_TABS]),
     ]);
@@ -803,7 +872,7 @@ fn go_to_box() -> Component {
     let mut steps = search_tab_steps();
     steps.push(set_state(UI_SEARCH_FTS, CborValue::Bool(true)));
     steps.push(set_state(UI_SEARCH_SEM, CborValue::Bool(false)));
-    steps.push(backend_handler("fts_search", Vec::new(), &[]));
+    steps.push(client_handler(rpc::SEARCH_WORDS, &[UI_FTS_QUERY]));
     field.handlers = Some(on(EventKind::Change, sequence(steps)));
     let field = with_a11y(tested(field, "ws-go-to"), "notes.workspace.go_to");
     let mut row = ui::Box::try_from_component(&desktop_group(
@@ -820,51 +889,33 @@ fn graph_tab_handler() -> Handler {
         add_tab(lit(TAB_GRAPH), TAB_GRAPH),
         follow_active(),
         zone(PhoneZone::Work),
-        crate::ui_graph::refresh_handler(),
+        crate::ui_knowledge::refresh_handler(),
     ])
 }
 
-/// What becomes of the tab that just became active (a click, Enter, the
-/// neighbour of a closed one): the graph reloads, a note loads, the search
-/// keeps its state. No Sequence inside, so it can follow a step of one.
+// The strip has already selected the next tab. Compare it to the old list
+// selection before follow_active updates it, including on an inactive close.
 fn tab_activate_handler() -> Handler {
     let is = |tab: &str| StateCondition::Equals {
         path: state_path(UI_ACTIVE_TAB),
         value: CborValue::Text(tab.into()),
     };
     local(LocalAction::Conditional {
-        when: is(TAB_GRAPH),
-        then: Box::new(crate::ui_graph::refresh_handler()),
-        else_branch: Some(Box::new(local(LocalAction::Conditional {
-            when: is(TAB_SEARCH),
-            then: Box::new(local(LocalAction::Noop)),
-            else_branch: Some(Box::new(backend_handler(
-                "note_ctx",
-                Vec::new(),
-                &[UI_ACTIVE_TAB],
-            ))),
-        }))),
+        when: StateCondition::NotEqualsPath {
+            path: state_path(UI_ACTIVE_TAB),
+            other: state_path(UI_LIST_SELECTED),
+        },
+        then: Box::new(local(LocalAction::Conditional {
+            when: is(TAB_GRAPH),
+            then: Box::new(crate::ui_knowledge::refresh_handler()),
+            else_branch: Some(Box::new(local(LocalAction::Conditional {
+                when: is(TAB_SEARCH),
+                then: Box::new(local(LocalAction::Noop)),
+                else_branch: Some(Box::new(client_handler(rpc::SHOW_CTX, &[]))),
+            }))),
+        })),
+        else_branch: Some(Box::new(local(LocalAction::Noop))),
     })
-}
-
-/// The `__ui.q` map of view `view`. The trash flag is always present: the
-/// list shows trashed notes only in the trash.
-fn view_value(view: &str) -> CborValue {
-    let mut entries = vec![
-        (text("view"), text(view)),
-        (text("trashed"), CborValue::Bool(view == VIEW_TRASH)),
-    ];
-    let flag = match view {
-        VIEW_ALL => Some("all"),
-        VIEW_PINNED => Some("pinned"),
-        VIEW_MINE => Some("mine"),
-        VIEW_SHARED => Some("shared"),
-        _ => None,
-    };
-    if let Some(flag) = flag {
-        entries.push((text(flag), CborValue::Bool(true)));
-    }
-    CborValue::Map(entries)
 }
 
 /// Steps switching the list to `view`; the folder and tag scopes are
@@ -872,6 +923,7 @@ fn view_value(view: &str) -> CborValue {
 fn view_steps(view: &str) -> Vec<Handler> {
     vec![
         set_state(UI_Q, view_value(view)),
+        delete_state(UI_PROJECT),
         delete_state(UI_FOLDER),
         delete_state(UI_TAG),
     ]
@@ -882,6 +934,7 @@ fn view_steps(view: &str) -> Vec<Handler> {
 fn folder_scope_steps(value: Option<BindRef>) -> Vec<Handler> {
     let mut steps = vec![
         set_state(UI_Q, view_value(VIEW_FOLDER)),
+        delete_state(UI_PROJECT),
         delete_state(UI_TAG),
     ];
     if let Some(v) = value {
@@ -890,14 +943,25 @@ fn folder_scope_steps(value: Option<BindRef>) -> Vec<Handler> {
     steps
 }
 
-/// The tag chosen (by the list, or `value` from the palette) becomes the
-/// scope.
-fn tag_scope_steps(value: Option<BindRef>) -> Vec<Handler> {
+fn project_scope_steps(value: Option<BindRef>) -> Vec<Handler> {
     let mut steps = vec![
-        set_state(UI_Q, view_value(VIEW_TAG)),
+        set_state(UI_Q, view_value(VIEW_PROJECT)),
         delete_state(UI_FOLDER),
+        delete_state(UI_TAG),
     ];
     if let Some(v) = value {
+        steps.push(set_from(UI_PROJECT, v));
+    }
+    steps
+}
+
+/// The cloud narrows the current folder or project. An explicit tag from
+/// the editor or palette also works outside the current scope.
+fn tag_scope_steps(value: Option<BindRef>) -> Vec<Handler> {
+    let mut steps = vec![set_state(UI_Q, view_value(VIEW_TAG))];
+    if let Some(v) = value {
+        steps.push(delete_state(UI_FOLDER));
+        steps.push(delete_state(UI_PROJECT));
         steps.push(set_from(UI_TAG, v));
     }
     steps
@@ -966,7 +1030,7 @@ fn views_section() -> Component {
                     variant: BadgeVariant::Soft,
                     tone: Tone::Muted,
                     label: None,
-                    count: Some(collection_count(crate::feed::COLLECTION_ID, count)),
+                    count: Some(collection_count(COLLECTION_ID, count)),
                     icon: None,
                     pulse: false,
                 }),
@@ -1094,11 +1158,10 @@ fn folders_section() -> Component {
         "ws-folder-new",
         IconName::Plus,
         "notes.folders.new_root",
-        dialog_opener(backend_handler(
-            "folder_dialog",
-            vec![("id", text("new_root"))],
-            &[],
-        )),
+        rpc::FOLDER_DIALOG.handler(
+            ui::CborMap(vec![("id".into(), text("new_root"))]),
+            Vec::new(),
+        ),
     );
     let mut tree = Tree {
         nodes_path: state_path(crate::folders::TREE_PATH),
@@ -1115,6 +1178,7 @@ fn folders_section() -> Component {
             ),
             menu_item("rename", "notes.folders.rename", IconName::Edit, false),
             menu_item("move", "notes.folders.move", IconName::Arrow, false),
+            menu_item("share", "notes.share.open", IconName::Share, false),
             menu_item("delete", "notes.folders.delete", IconName::Trash, true),
         ]),
     }
@@ -1123,8 +1187,11 @@ fn folders_section() -> Component {
     let mut handlers = on(EventKind::Select, sequence(folder_scope_steps(None)));
     handlers.0.push((
         EventKind::ContextMenu,
-        dialog_opener(backend_handler("folder_dialog", Vec::new(), &[])),
+        client_handler(rpc::FOLDER_DIALOG, &[]),
     ));
+    handlers
+        .0
+        .push((EventKind::Drop, client_handler(rpc::DROP_FOLDER, &[])));
     tree.handlers = Some(handlers);
     let tree = with_a11y(tested(tree, "ws-folder-tree"), "notes.folders.title");
     folded_section(
@@ -1138,11 +1205,7 @@ fn folders_section() -> Component {
         ),
         vec![
             tree,
-            empty_hint(
-                "ws-folders-empty",
-                "notes.folders.empty",
-                crate::folders::COLLECTION_ID,
-            ),
+            empty_hint("ws-folders-empty", "notes.folders.empty", FOLDERS),
         ],
     )
 }
@@ -1165,7 +1228,114 @@ fn empty_hint(id: &str, key: &str, collection: &str) -> Component {
     )
 }
 
+fn project_row_template() -> Component {
+    let title = text_c(
+        "ws-project-name",
+        bound("__item.name"),
+        TextStyle::BodySm,
+        None,
+    );
+    let status = text_c(
+        "ws-project-archive",
+        t("notes.projects.archived"),
+        TextStyle::Caption,
+        Some(Tone::Muted),
+    );
+    let entry = row_tight(
+        TPL_PROJECT_ROW,
+        vec![
+            glyph(
+                "ws-project-icon",
+                IconName::Folder,
+                ui::IconSize::Sm,
+                Some(Tone::Muted),
+                None,
+            ),
+            clipped("ws-project-label", tested(title, "ws-project-name")),
+            with_visible_bound(status, "__item.archived"),
+        ],
+    );
+    tested(entry, TPL_PROJECT_ROW)
+}
+
+fn projects_section() -> Component {
+    let mut list = List {
+        items_path: state_path(""),
+        item_template_id: TPL_PROJECT_ROW.into(),
+        divider: false,
+        density: Density::Compact,
+        virtualize: true,
+        empty_state: None,
+        max_visible: None,
+        collection_id: Some(PROJECTS.into()),
+        query: Some(CollectionQuery {
+            conditions: Vec::new(),
+            sort: vec![
+                sort_key("archived", SortDirection::Asc),
+                sort_key("name", SortDirection::Asc),
+            ],
+            text_fields: Vec::new(),
+            text: None,
+            sort_presets: Vec::new(),
+            sort_preset_path: None,
+        }),
+        row_height_px: Some(32),
+        selected_path: Some(state_path(UI_PROJECT)),
+        orientation: None,
+    }
+    .into_component("ws-project-list")
+    .expect("List encode");
+    let mut handlers = on(EventKind::ItemClick, sequence(project_scope_steps(None)));
+    handlers.0.push((
+        EventKind::Drop,
+        client_handler(crate::ui_share::DROP_PROJECT, &[]),
+    ));
+    list.handlers = Some(handlers);
+    let list = with_a11y(tested(list, "ws-project-list"), "notes.projects.title");
+    let mut viewport = column_box(vec![list], ui::Spacing::Zero);
+    viewport.style = Some(BoxStyle {
+        min_height: Some(DimensionToken::Px { value: 32 }),
+        max_height: Some(DimensionToken::Px { value: 192 }),
+        ..BoxStyle::new()
+    });
+    let group = folded_section(
+        "ws-projects",
+        "projects",
+        section_head(
+            "ws-projects-head",
+            "ws-projects-title",
+            "notes.projects.title",
+            Vec::new(),
+        ),
+        vec![viewport
+            .into_component("ws-project-viewport")
+            .expect("Box encode")],
+    );
+    with_visible_bound(group, crate::ui_knowledge::CAN_PROJECTS)
+}
+
 fn tags_section() -> Component {
+    let add = icon_button(
+        "ws-tag-add",
+        IconName::Plus,
+        "notes.links.tags_add",
+        sequence(vec![
+            set_state(UI_CTX_OPEN, CborValue::Bool(true)),
+            set_state(UI_CTX_TAB, text(crate::ui_links::CTX_TAB_INFO)),
+            zone(PhoneZone::Context),
+            local(LocalAction::Focus {
+                component_id: "ws-ctx-tags".into(),
+            }),
+        ]),
+    );
+    let writable = match_ref(
+        note_field("trashed"),
+        vec![(
+            CborValue::Bool(false),
+            crate::ui_links::access_is_write(true),
+        )],
+        lit_bool(false),
+    );
     let menu = menu_button(
         "ws-tag-menu",
         "notes.tags.menu",
@@ -1173,7 +1343,7 @@ fn tags_section() -> Component {
             menu_item("rename", "notes.tags.rename", IconName::Edit, false),
             menu_item("delete", "notes.tags.delete", IconName::Trash, true),
         ],
-        dialog_opener(backend_handler("tag_dialog", Vec::new(), &[UI_TAG])),
+        client_handler(rpc::TAG_DIALOG, &[UI_TAG]),
     );
     let mut list = List {
         items_path: state_path(""),
@@ -1210,7 +1380,7 @@ fn tags_section() -> Component {
             "ws-tags-head",
             "ws-tags-title",
             "notes.tags.title",
-            vec![menu],
+            vec![shown_when(add, writable), menu],
         ),
         vec![
             list,
@@ -1230,7 +1400,7 @@ fn trash_bar() -> Component {
             title: tr("notes.trash.empty_confirm_title"),
             message: tr("notes.trash.empty_confirm_message"),
             destructive: true,
-            then: Box::new(backend_handler("empty_trash", Vec::new(), &[])),
+            then: Box::new(client_handler(rpc::EMPTY, &[])),
         }),
     );
     let mut bar = ui::Box::try_from_component(&column(
@@ -1274,19 +1444,26 @@ fn job_progress() -> Component {
     )
 }
 
-/// The scope of the note list: the view's flags, the folder and the tag.
+fn folder_filter() -> QueryCondition {
+    cond(
+        "folder_id",
+        QueryOp::In,
+        collection_field(FOLDERS, UI_FOLDER, "subtree"),
+    )
+}
+
+fn project_filter() -> QueryCondition {
+    cond("project_id", QueryOp::Eq, bound(UI_PROJECT))
+}
+
 fn view_conditions() -> Vec<QueryCondition> {
     vec![
         cond("trashed", QueryOp::Eq, bound(UI_Q_TRASHED)),
         cond("pinned", QueryOp::Eq, bound(UI_Q_PINNED)),
         cond("is_owner", QueryOp::Eq, bound(UI_Q_MINE)),
         cond("is_owner", QueryOp::Ne, bound(UI_Q_SHARED)),
-        // A folder lists its whole subtree, so the count matches the tree's.
-        cond(
-            "folder_id",
-            QueryOp::In,
-            collection_field(crate::folders::COLLECTION_ID, UI_FOLDER, "subtree"),
-        ),
+        folder_filter(),
+        project_filter(),
         cond("tags", QueryOp::Contains, bound(UI_TAG)),
     ]
 }
@@ -1301,10 +1478,8 @@ fn view_title() -> BindRef {
             case(VIEW_MINE, t("notes.views.mine")),
             case(VIEW_SHARED, t("notes.views.shared")),
             case(VIEW_TRASH, t("notes.views.trash")),
-            case(
-                VIEW_FOLDER,
-                collection_field(crate::folders::COLLECTION_ID, UI_FOLDER, "name"),
-            ),
+            case(VIEW_FOLDER, collection_field(FOLDERS, UI_FOLDER, "name")),
+            case(VIEW_PROJECT, collection_field(PROJECTS, UI_PROJECT, "name")),
             case(
                 VIEW_TAG,
                 t_with("notes.meta.tag", vec![("tag", bound(UI_TAG))]),
@@ -1316,7 +1491,7 @@ fn view_title() -> BindRef {
 
 /// Notes in the list's scope (the filter text aside).
 fn view_count() -> BindRef {
-    collection_count(crate::feed::COLLECTION_ID, view_conditions())
+    collection_count(COLLECTION_ID, view_conditions())
 }
 
 fn count_text(id: &str) -> Component {
@@ -1324,26 +1499,17 @@ fn count_text(id: &str) -> Component {
 }
 
 /// The list's title with its counter (N01 `Wszystkie notatki 2 431`).
-fn list_head(suffix: &str) -> Component {
-    let id = |base: &str| format!("{base}{suffix}");
+fn list_head() -> Component {
     desktop_group(
-        &id("ws-list-head"),
+        "ws-list-head",
         vec![
-            text_c(
-                &id("ws-list-title"),
-                view_title(),
-                TextStyle::BodyXsStrong,
-                None,
-            ),
-            count_text(&id("ws-list-count")),
+            text_c("ws-list-title", view_title(), TextStyle::BodyXsStrong, None),
+            count_text("ws-list-count"),
         ],
     )
 }
 
-/// The note list of the sidebar; `suffix` tells the copy shown in the
-/// beside layout apart (component ids are unique per panel).
-fn note_list(suffix: &str) -> Component {
-    let id = |base: &str| format!("{base}{suffix}");
+fn note_list() -> Component {
     let sort_preset = |id: &str, keys: Vec<QuerySortKey>| QuerySortPreset {
         id: id.into(),
         sort: keys,
@@ -1389,7 +1555,7 @@ fn note_list(suffix: &str) -> Component {
         secondary_action: None,
         variant: EmptyStateVariant::Compact,
     }
-    .into_component(id("ws-note-list-empty"))
+    .into_component("ws-note-list-empty")
     .expect("EmptyState encode");
     let mut list = List {
         items_path: state_path(""),
@@ -1399,30 +1565,30 @@ fn note_list(suffix: &str) -> Component {
         virtualize: true,
         empty_state: Some(empty),
         max_visible: None,
-        collection_id: Some(crate::feed::COLLECTION_ID.into()),
+        collection_id: Some(COLLECTION_ID.into()),
         query: Some(query),
         row_height_px: Some(NOTE_ROW_PX),
         selected_path: Some(state_path(UI_LIST_SELECTED)),
         orientation: None,
     }
-    .into_component(id("ws-note-list"))
+    .into_component("ws-note-list")
     .expect("List encode");
     // A plain click opens the note in the current tab, Ctrl/Cmd+click or
     // the middle button in a new one (NOTATKI_PLAN, workspace).
-    let mut handlers = on(
-        EventKind::ItemClick,
-        crate::ui::open_note_here_handler(bound(UI_LIST_SELECTED)),
-    );
+    let mut handlers = on(EventKind::ItemClick, crate::ui::open_note_here_handler());
+    handlers
+        .0
+        .push((EventKind::DragStart, local(LocalAction::Noop)));
     handlers.0.push((
         EventKind::ItemAuxClick,
         open_note_handler(bound(UI_LIST_SELECTED)),
     ));
     list.handlers = Some(handlers);
-    let list = with_a11y(tested(list, &id("ws-note-list")), "notes.workspace.list");
+    let list = with_a11y(tested(list, "ws-note-list"), "notes.workspace.list");
     // A virtual list needs a bounded viewport: the rest of the column's
     // height (N01: the list runs to the bottom of the panel).
     filling(column(
-        &id("ws-note-list-viewport"),
+        "ws-note-list-viewport",
         vec![list],
         ui::Spacing::Zero,
     ))
@@ -1443,11 +1609,7 @@ fn filling(c: Component) -> Component {
     out
 }
 
-/// Filter, sort and the note list: under the navigation, or beside it
-/// (`__ui.side_beside`). Both copies exist and one is shown, since a layout
-/// cannot move a component; the hidden list renders only its first rows.
-fn list_block(suffix: &str, beside: bool) -> Component {
-    let id = |base: &str| format!("{base}{suffix}");
+fn list_block() -> Component {
     let mut filter = SearchBox {
         bind_path: state_path(UI_FILTER_TEXT),
         placeholder: t("notes.workspace.filter"),
@@ -1460,12 +1622,12 @@ fn list_block(suffix: &str, beside: bool) -> Component {
         // N01: the box narrows the list, it does not search.
         icon: Some(IconName::Filter),
     }
-    .into_component(id("ws-filter"))
+    .into_component("ws-filter")
     .expect("SearchBox encode");
     filter.bind = Some(BindSpec::TwoWay {
         path: state_path(UI_FILTER_TEXT),
     });
-    let filter = with_a11y(tested(filter, &id("ws-filter")), "notes.workspace.filter");
+    let filter = with_a11y(tested(filter, "ws-filter"), "notes.workspace.filter");
 
     // N01: the sort is an icon; the browser stores the chosen preset under
     // `UI_SORT` (the list's `sort_preset_path`) and marks it in the menu.
@@ -1491,10 +1653,10 @@ fn list_block(suffix: &str, beside: bool) -> Component {
         placement: MenuPlacement::BottomEnd,
         selected_path: Some(state_path(UI_SORT)),
     }
-    .into_component(id("ws-sort"))
+    .into_component("ws-sort")
     .expect("MenuButton encode");
     sort.handlers = Some(on(EventKind::Select, local(LocalAction::Noop)));
-    let sort = with_a11y(tested(sort, &id("ws-sort")), "notes.workspace.sort");
+    let sort = with_a11y(tested(sort, "ws-sort"), "notes.workspace.sort");
 
     // N01: the filter and the sort share one row under the list's title.
     let tools = ui::Box {
@@ -1503,7 +1665,7 @@ fn list_block(suffix: &str, beside: bool) -> Component {
         align_self: None,
         padding: None,
         margin: None,
-        children: vec![sized(&id("ws-filter-box"), filter, None), sort],
+        children: vec![sized("ws-filter-box", filter, None), sort],
         style: None,
         direction: Some(ui::FlexDirection::Row),
         gap: Some(ui::Spacing::Xs),
@@ -1512,19 +1674,19 @@ fn list_block(suffix: &str, beside: bool) -> Component {
         responsive: None,
         collapse_priority: None,
     }
-    .into_component(id("ws-list-tools"))
+    .into_component("ws-list-tools")
     .expect("Box encode");
     let mut head = ui::Box::try_from_component(&column(
-        &id("ws-list-top"),
-        vec![list_head(suffix), tools],
+        "ws-list-top",
+        vec![list_head(), tools],
         ui::Spacing::Sm,
     ))
     .expect("Box decode");
     head.padding = Some(ui::Spacing::Sm);
-    let head = head.into_component(id("ws-list-top")).expect("Box encode");
+    let head = head.into_component("ws-list-top").expect("Box encode");
     let mut block = ui::Box::try_from_component(&column(
-        &id("ws-list-block"),
-        vec![head, note_list(suffix)],
+        "ws-list-block",
+        vec![head, note_list()],
         ui::Spacing::Zero,
     ))
     .expect("Box decode");
@@ -1537,16 +1699,8 @@ fn list_block(suffix: &str, beside: bool) -> Component {
         }),
         ..BoxStyle::new()
     });
-    let mut block = filling(
-        block
-            .into_component(id("ws-list-block"))
-            .expect("Box encode"),
-    );
-    block.bind = Some(BindSpec::Show {
-        path: state_path(UI_SIDE_BESIDE),
-        negate: !beside,
-    });
-    tested(block, &id("ws-list-block"))
+    let block = filling(block.into_component("ws-list-block").expect("Box encode"));
+    tested(block, "ws-list-block")
 }
 
 /// Share of the sidebar's height the views, folders and tags may take
@@ -1754,10 +1908,7 @@ fn phone_scope_bar() -> Component {
             tone: Tone::Neutral,
             label: t_with(
                 key,
-                vec![(
-                    "count",
-                    collection_count(crate::feed::COLLECTION_ID, count_conds),
-                )],
+                vec![("count", collection_count(COLLECTION_ID, count_conds))],
             ),
             icon: None,
             avatar: None,
@@ -1779,7 +1930,7 @@ fn phone_scope_bar() -> Component {
         virtualize: false,
         empty_state: None,
         max_visible: None,
-        collection_id: Some(crate::folders::COLLECTION_ID.into()),
+        collection_id: Some(FOLDERS.into()),
         query: Some(CollectionQuery {
             conditions: Vec::new(),
             sort: vec![
@@ -1858,7 +2009,7 @@ fn scope_folder_template() -> Component {
     tested(c, "ws-ph-folder")
 }
 
-fn sidebar_fragment() -> Component {
+fn sidebar_fragment(stt: bool) -> Component {
     let layout = icon_button(
         "ws-side-layout",
         IconName::GridRows,
@@ -1867,7 +2018,23 @@ fn sidebar_fragment() -> Component {
             path: state_path(UI_SIDE_BESIDE),
         }),
     );
-    // N01: the module's name, a new note and the layout switch.
+    let tools = |id| {
+        menu_button(
+            id,
+            "notes.templates.menu",
+            vec![
+                menu_item("daily", "notes.templates.daily", IconName::Clock, false),
+                menu_item(
+                    "templates",
+                    "notes.templates.title",
+                    IconName::Document,
+                    false,
+                ),
+                menu_item("vault", "notes.vault.title", IconName::Download, false),
+            ],
+            client_handler(crate::properties::TEMPLATE_MENU, &[UI_FOLDER]),
+        )
+    };
     let desk_head = spread_row(
         "ws-side-head",
         vec![text_c(
@@ -1876,7 +2043,7 @@ fn sidebar_fragment() -> Component {
             TextStyle::BodySmStrong,
             None,
         )],
-        vec![new_note_icon("ws-new-note"), layout],
+        vec![new_note_icon("ws-new-note"), tools("ws-note-tools"), layout],
         desktop_only(),
     );
     let desk_head = column_head(desk_head);
@@ -1909,6 +2076,7 @@ fn sidebar_fragment() -> Component {
                 "notes.workspace.tab_search",
                 search_tab_handler(),
             ),
+            tools("ws-phone-tools"),
             new_note_icon("ws-phone-new"),
         ],
         phone_only(),
@@ -1918,7 +2086,12 @@ fn sidebar_fragment() -> Component {
     // which keeps the rest of the column.
     let mut scopes = ui::Box::try_from_component(&column(
         "ws-scopes",
-        vec![views_section(), folders_section(), tags_section()],
+        vec![
+            views_section(),
+            folders_section(),
+            tags_section(),
+            projects_section(),
+        ],
         ui::Spacing::Xxs,
     ))
     .expect("Box decode");
@@ -1947,10 +2120,17 @@ fn sidebar_fragment() -> Component {
             go_to_box(),
             phone_head,
             phone_scope_bar(),
+            shown_when(
+                phone_group("ws-phone-start", vec![start_actions("ws-phone-start", stt)]),
+                match_ref(
+                    collection_count(COLLECTION_ID, vec![not_trashed()]),
+                    vec![(CborValue::U64(0), lit_bool(true))],
+                    lit_bool(false),
+                ),
+            ),
             scopes,
             trash_bar(),
             job_progress(),
-            list_block("", false),
         ],
         ui::Spacing::Zero,
     ))
@@ -1961,14 +2141,21 @@ fn sidebar_fragment() -> Component {
         min_height: Some(DimensionToken::Px { value: 0 }),
         ..BoxStyle::new()
     });
-    let nav = nav.into_component("ws-side-nav").expect("Box encode");
+    // Keep a single list and query subscription in both sidebar layouts.
+    let stacked = |class_name: &str| BindSpec::ClassToggle {
+        class_name: class_name.into(),
+        path: state_path(UI_SIDE_BESIDE),
+        negate: true,
+    };
+    let mut nav = nav.into_component("ws-side-nav").expect("Box encode");
+    nav.bind = Some(stacked(ui::BOX_CONTENTS_CLASS));
     let mut side = ui::Box {
         width: None,
         grow: Some(true),
         align_self: None,
         padding: None,
         margin: None,
-        children: vec![nav, list_block("-beside", true)],
+        children: vec![nav, list_block()],
         style: Some(crate::ui::panel_style()),
         direction: Some(ui::FlexDirection::Row),
         gap: Some(ui::Spacing::Zero),
@@ -1979,8 +2166,8 @@ fn sidebar_fragment() -> Component {
     }
     .into_component("ws-sidebar")
     .expect("Box encode");
-    side = tested(side, "ws-sidebar");
-    side
+    side.bind = Some(stacked(ui::BOX_STACK_CLASS));
+    tested(side, "ws-sidebar")
 }
 
 // =============================================================================
@@ -1992,7 +2179,7 @@ fn sidebar_fragment() -> Component {
 /// and its close button. A click on the row activates it through the
 /// strip's `item_click`; the close button's click is its own.
 fn tab_template() -> Component {
-    let title = collection_field(crate::feed::COLLECTION_ID, "__item.id", "title");
+    let title = collection_field(COLLECTION_ID, "__item.id", "title");
     let titled = |missing: BindRef| {
         match_ref(
             title.clone(),
@@ -2010,7 +2197,7 @@ fn tab_template() -> Component {
     // by another owner, unshared) - but only once the collection has loaded;
     // until then its count is null too and the label stays empty.
     let unavailable = match_ref(
-        collection_count(crate::feed::COLLECTION_ID, Vec::new()),
+        collection_count(COLLECTION_ID, Vec::new()),
         vec![(CborValue::Null, lit(""))],
         t("notes.workspace.tab_unavailable"),
     );
@@ -2070,8 +2257,8 @@ fn tab_template() -> Component {
                 value: bound("__item"),
                 select_path: Some(state_path(UI_ACTIVE_TAB)),
             }),
-            follow_active(),
             tab_activate_handler(),
+            follow_active(),
             backend_handler("tab_close", Vec::new(), &[UI_TAB_CLOSING]),
         ]),
     );
@@ -2140,6 +2327,20 @@ fn clamped(
     }
     .into_component(id)
     .expect("Text encode")
+}
+
+fn note_icon(id: &str, value: BindRef) -> Component {
+    shown_when(
+        tested(text_c(id, value.clone(), TextStyle::Body, None), id),
+        match_ref(
+            value,
+            vec![
+                (text(""), lit_bool(false)),
+                (CborValue::Null, lit_bool(false)),
+            ],
+            lit_bool(true),
+        ),
+    )
 }
 
 /// One row of the note list (mockup n01 `.nt-row`): the title with its pin
@@ -2242,7 +2443,13 @@ fn note_row_template() -> Component {
         align_self: None,
         padding: None,
         margin: None,
-        children: vec![title, tested(pin, "ws-row-pin"), shared, date],
+        children: vec![
+            note_icon("ws-row-icon", bound("__item.icon")),
+            title,
+            tested(pin, "ws-row-pin"),
+            shared,
+            date,
+        ],
         style: None,
         direction: Some(ui::FlexDirection::Row),
         gap: Some(ui::Spacing::Xs),
@@ -2255,7 +2462,7 @@ fn note_row_template() -> Component {
     .expect("Box encode");
     // N01 `.nt-row-meta`: the folder the note is in, as its path; a list of
     // a folder holds its whole subtree, so the row says which part.
-    let folder = collection_field(crate::folders::COLLECTION_ID, "__item.folder_id", "title");
+    let folder = collection_field(FOLDERS, "__item.folder_id", "title");
     let path = text_c(
         "ws-row-path",
         folder.clone(),
@@ -2492,11 +2699,11 @@ fn main_fragment() -> Component {
     .expect("List encode");
     strip.handlers = Some(on(
         EventKind::ItemClick,
-        sequence(vec![follow_active(), tab_activate_handler()]),
+        sequence(vec![tab_activate_handler(), follow_active()]),
     ));
     let strip = with_a11y(tested(strip, "ws-tab-strip"), "notes.workspace.tabs");
-    // A phone shows one note at a time (N10): its title and save state stand
-    // where the tabs are.
+    // On a phone the back button names its destination. The editor already
+    // shows the document title directly below this bar.
     let phone_title = shown_when(
         tested(
             column(
@@ -2504,7 +2711,7 @@ fn main_fragment() -> Component {
                 vec![
                     clamped(
                         "ws-phone-ed-name",
-                        collection_field(crate::feed::COLLECTION_ID, UI_ACTIVE_TAB, "title"),
+                        view_title(),
                         TextStyle::BodyStrong,
                         None,
                         1,
@@ -2583,6 +2790,8 @@ fn main_fragment() -> Component {
                             "notes.workspace.tab_graph",
                             graph_tab_handler(),
                         ),
+                        split_control(false),
+                        split_control(true),
                         icon_button(
                             "ws-toggle-ctx",
                             IconName::PanelRight,
@@ -2593,12 +2802,20 @@ fn main_fragment() -> Component {
                         ),
                     ],
                 ),
-                3,
+                4,
             ),
             keep_width(
                 phone_group(
                     "ws-tabbar-ctx",
                     vec![
+                        shown_when(
+                            properties_button("ws-phone-properties"),
+                            match_ref(
+                                note_field("trashed"),
+                                vec![(CborValue::Bool(false), pane_visible(TAB_NOTE))],
+                                lit_bool(false),
+                            ),
+                        ),
                         icon_button(
                             "ws-phone-ed-search",
                             IconName::Search,
@@ -2616,7 +2833,7 @@ fn main_fragment() -> Component {
                         ),
                     ],
                 ),
-                2,
+                3,
             ),
         ],
     );
@@ -2669,6 +2886,40 @@ fn main_fragment() -> Component {
     full_height_column("ws-main-col", vec![bar, work], Some("main"))
 }
 
+fn split_control(open: bool) -> Component {
+    let (id, icon, key) = if open {
+        ("ws-unsplit", IconName::Max, "notes.split.close")
+    } else {
+        ("ws-split-note", IconName::Dashboard, "notes.split.open")
+    };
+    shown_when(
+        icon_button(
+            id,
+            icon,
+            key,
+            local(LocalAction::Toggle {
+                path: state_path(split::OPEN),
+            }),
+        ),
+        match_ref(
+            bound(panes::ON),
+            vec![(
+                CborValue::Bool(open),
+                match_ref(
+                    bound(UI_ACTIVE_TAB),
+                    vec![
+                        (CborValue::Null, lit_bool(false)),
+                        (text(TAB_GRAPH), lit_bool(false)),
+                        (text(TAB_SEARCH), lit_bool(false)),
+                    ],
+                    lit_bool(true),
+                ),
+            )],
+            lit_bool(false),
+        ),
+    )
+}
+
 /// The panes of the work area, one shown per active tab: search, graph, or
 /// the note (its editor beside its context panel). The editor slot is a pane
 /// of the split itself, so nothing frames it.
@@ -2678,7 +2929,7 @@ fn stage_fragment() -> Component {
         pane_visible(TAB_SEARCH),
     );
     let graph_pane = shown_when(
-        tested(crate::ui_graph::graph_view_component(), "ws-graph-pane"),
+        tested(crate::ui_knowledge::graph_view_component(), "ws-graph-pane"),
         pane_visible(TAB_GRAPH),
     );
     let note_pane = shown_when(
@@ -2801,11 +3052,16 @@ fn mode_bar() -> Component {
     let bar = bar.into_component("ws-modebar").expect("Box encode");
     // While the editor has focus its toolbar sits over the keyboard where
     // this bar is (N10): the bar steps aside.
-    let mut bar = bar;
-    bar.bind = Some(BindSpec::Show {
-        path: state_path(UI_ED_FOCUS),
-        negate: true,
-    });
+    let bar = shown_when(
+        bar,
+        panes::active(UI_ED_FOCUS, panes::FOCUS, |focus| {
+            match_ref(
+                focus,
+                vec![(CborValue::Bool(true), lit_bool(false))],
+                lit_bool(true),
+            )
+        }),
+    );
     with_a11y(tested(bar, "ws-modebar"), "notes.phone.modes")
 }
 
@@ -2824,8 +3080,8 @@ fn search_pane() -> Component {
         debounce_ms: 250,
         variant: SearchVariant::Prominent,
         shortcut_hint: None,
-        on_search_action_id: Some("fts_search".into()),
-        lane: Some(crate::ui::action_lane("fts_search")),
+        on_search_action_id: None,
+        lane: None,
         size: None,
         icon: None,
     }
@@ -2834,26 +3090,19 @@ fn search_pane() -> Component {
     fts_box.bind = Some(BindSpec::TwoWay {
         path: state_path(UI_FTS_QUERY),
     });
-    fts_box.handlers = Some(HandlerMap(vec![
-        (
-            EventKind::Input,
-            local(LocalAction::Debounce {
-                ms: 250,
-                then: Box::new(backend_handler("fts_search", Vec::new(), &[])),
-            }),
-        ),
-        (
-            EventKind::Change,
-            backend_handler("fts_search", Vec::new(), &[]),
-        ),
-    ]));
+    // The box commits once after a pause or immediately on Enter.
+    // Losing focus while selecting a hit must not restart the search.
+    fts_box.handlers = Some(on(
+        EventKind::Commit,
+        client_handler(rpc::SEARCH_WORDS, &[UI_FTS_QUERY]),
+    ));
     let fts_box = with_a11y(
         tested(fts_box, "ws-fts-box"),
         "notes.search.words_placeholder",
     );
 
     let mut hits = List {
-        items_path: state_path(&format!("{SP_FTS}.items")),
+        items_path: state_path(UI_FTS_ITEMS),
         item_template_id: TPL_FTS_ROW.into(),
         divider: true,
         density: Density::Default,
@@ -2878,28 +3127,7 @@ fn search_pane() -> Component {
         column("ws-fts", vec![fts_box, hits], ui::Spacing::Sm),
         UI_SEARCH_FTS,
     );
-    let meaning_mode = with_visible_bound(
-        column(
-            "ws-sem",
-            vec![
-                crate::ui_search::search_hero_component(),
-                tested(
-                    Inspector {
-                        title: t("notes.search.words_results"),
-                        content_slot: crate::ui_search::SLOT_RESULTS.into(),
-                        actions: Vec::new(),
-                        tabs: None,
-                        collapsible: false,
-                    }
-                    .into_component("ws-sem-results")
-                    .expect("Inspector encode"),
-                    "ws-sem-results",
-                ),
-            ],
-            ui::Spacing::Sm,
-        ),
-        UI_SEARCH_SEM,
-    );
+    let meaning_mode = with_visible_bound(crate::ui_search::pane(), UI_SEARCH_SEM);
     let mut search = ui::Box::try_from_component(&column(
         "ws-search",
         vec![
@@ -2942,21 +3170,10 @@ fn pane_mode_chip(id: &str, key: &str, selected: &str, words: bool) -> Component
 // Dialog (folder and tag operations)
 // =============================================================================
 
-/// Menu handler opening a dialog: the fields the dialog edits live under
-/// `__ui`, which the addon cannot write, so they are reset here before the
-/// request. The name field takes its starting text on first focus.
-fn dialog_opener(open: Handler) -> Handler {
-    sequence(vec![
-        delete_state(UI_DLG_TEXT),
-        set_state(UI_DLG_TARGET, text(ROOT_TARGET)),
-        open,
-    ])
-}
-
 fn dialog_modal() -> Component {
     tested(
         Modal {
-            title: bound("dlg.title"),
+            title: bound(UI_DLG_TITLE),
             subtitle: None,
             body_slot: SLOT_DIALOG.into(),
             footer_slot: None,
@@ -2972,491 +3189,20 @@ fn dialog_modal() -> Component {
     )
 }
 
-/// What a dialog does when submitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DialogOp {
-    FolderNew,
-    FolderRename,
-    FolderMove,
-    FolderDelete,
-    TagRename,
-    TagDelete,
-    NoteMove,
-    NoteTrash,
-}
-
-impl DialogOp {
-    fn id(self) -> &'static str {
-        match self {
-            DialogOp::FolderNew => "folder_new",
-            DialogOp::FolderRename => "folder_rename",
-            DialogOp::FolderMove => "folder_move",
-            DialogOp::FolderDelete => "folder_delete",
-            DialogOp::TagRename => "tag_rename",
-            DialogOp::TagDelete => "tag_delete",
-            DialogOp::NoteMove => "note_move",
-            DialogOp::NoteTrash => "note_trash",
-        }
-    }
-
-    fn parse(s: &str) -> Option<DialogOp> {
-        [
-            DialogOp::FolderNew,
-            DialogOp::FolderRename,
-            DialogOp::FolderMove,
-            DialogOp::FolderDelete,
-            DialogOp::TagRename,
-            DialogOp::TagDelete,
-            DialogOp::NoteMove,
-            DialogOp::NoteTrash,
-        ]
-        .into_iter()
-        .find(|op| op.id() == s)
-    }
-
-    fn destructive(self) -> bool {
-        matches!(
-            self,
-            DialogOp::FolderDelete | DialogOp::TagDelete | DialogOp::NoteTrash
-        )
-    }
-
-    fn submit_key(self) -> &'static str {
-        match self {
-            DialogOp::NoteTrash => "notes.trash.move",
-            op if op.destructive() => "notes.dialog.delete",
-            _ => "notes.dialog.save",
-        }
-    }
-}
-
-struct DialogSpec {
-    op: DialogOp,
-    /// Folder id / tag the dialog acts on ("" for a root folder).
-    target: String,
-    title_key: &'static str,
-    message: Option<BindRef>,
-    text: Option<String>,
-    /// Folder choices of a move: (id, name), root first.
-    folders: Option<Vec<(String, String)>>,
-}
-
-fn dialog_fragment(spec: &DialogSpec) -> Component {
-    let mut children = Vec::new();
-    if let Some(m) = &spec.message {
-        children.push(text_c("ws-dlg-message", m.clone(), TextStyle::Body, None));
-    }
-    if spec.text.is_some() {
-        let mut input = Input {
-            r#type: InputType::Text,
-            bind_path: state_path(UI_DLG_TEXT),
-            placeholder: Some(t("notes.dialog.name")),
-            label: None,
-            hint: None,
-            leading_icon: None,
-            trailing_icon: None,
-            prefix: None,
-            suffix: None,
-            validators: Vec::new(),
-            max_length: Some(crate::folders::NAME_MAX_CHARS as u16),
-            min_length: None,
-            pattern: None,
-            autocomplete: None,
-            input_mode: None,
-            disabled: None,
-            readonly: None,
-            error: None,
-            size: InputSize::Md,
-            variant: Some(InputVariant::Outlined),
-        }
-        .into_component("ws-dlg-input")
-        .expect("Input encode");
-        // Two-way binding writes the store only on a client-owned root; on
-        // addon state it rides the action of the same event, and this field
-        // fires none, so the typed name would never reach the store. The
-        // field therefore edits `__ui`, which only the browser may write: the
-        // opening menu clears it and the first focus (the dialog focuses the
-        // field on open) copies in the starting text the addon sent.
-        input.bind = Some(BindSpec::TwoWay {
-            path: state_path(UI_DLG_TEXT),
-        });
-        input.handlers = Some(on(
-            EventKind::Focus,
-            local(LocalAction::Conditional {
-                when: StateCondition::Equals {
-                    path: state_path(UI_DLG_TEXT),
-                    value: CborValue::Null,
-                },
-                then: Box::new(set_from(UI_DLG_TEXT, bound(SP_DLG_TEXT))),
-                else_branch: None,
-            }),
-        ));
-        children.push(with_a11y(
-            tested(input, "ws-dlg-input"),
-            "notes.dialog.name",
-        ));
-    }
-    if let Some(folders) = &spec.folders {
-        let options = folders
-            .iter()
-            .map(|(id, name)| SelectOption {
-                value: SelectValue::Text(id.clone()),
-                label: if id == ROOT_TARGET {
-                    t("notes.folders.root")
-                } else {
-                    lit(name)
-                },
-                icon: None,
-                disabled: false,
-                group_id: None,
-                description: None,
-            })
-            .collect();
-        let mut select = Select {
-            bind_path: state_path(UI_DLG_TARGET),
-            options,
-            placeholder: None,
-            label: Some(t("notes.dialog.target")),
-            searchable: true,
-            clearable: false,
-            virtualize: false,
-            disabled: None,
-            size: InputSize::Md,
-            groups: None,
-        }
-        .into_component("ws-dlg-target")
-        .expect("Select encode");
-        // Same rule as the name field: the opening menu sets the root.
-        select.bind = Some(BindSpec::TwoWay {
-            path: state_path(UI_DLG_TARGET),
-        });
-        children.push(tested(select, "ws-dlg-target"));
-    }
-    let mut submit_handler = backend_handler(
-        "dialog_submit",
-        vec![("op", text(spec.op.id())), ("target", text(&spec.target))],
-        &[UI_DLG_TEXT, UI_DLG_TARGET],
-    );
-    if spec.op == DialogOp::FolderNew && !spec.target.is_empty() {
-        // The tree draws a folder's children only while it is expanded, and
-        // a folder that had none has no expanded state to keep: without this
-        // the new subfolder arrives under a collapsed parent and stays out
-        // of sight. Expanded ids live under `__ui`, so the click writes it.
-        submit_handler = sequence(vec![
-            local(LocalAction::ListAdd {
-                path: state_path(UI_TREE_EXPANDED),
-                value: lit(&spec.target),
-                max_len: tentaflow_sdk_spec::protocol::ui::handler::LIST_MAX_LEN,
-                select_path: None,
-            }),
-            submit_handler,
-        ]);
-    }
-    let submit = button(
-        "ws-dlg-submit",
-        t(spec.op.submit_key()),
-        ButtonVariant::Primary,
-        if spec.op.destructive() {
-            Tone::Critical
-        } else {
-            Tone::Primary
-        },
-        None,
-        submit_handler,
-    );
-    let cancel = button(
-        "ws-dlg-cancel",
-        t("notes.dialog.cancel"),
-        ButtonVariant::Ghost,
-        Tone::Neutral,
-        None,
-        local(LocalAction::HideModal {
-            slot_id: SLOT_DIALOG.into(),
-        }),
-    );
-    children.push(with_visible_bound(
-        tested(
-            text_c(
-                "ws-dlg-error",
-                bound("dlg.error"),
-                TextStyle::Caption,
-                Some(Tone::Critical),
-            ),
-            "ws-dlg-error",
-        ),
-        "dlg.error_shown",
-    ));
-    children.push(row("ws-dlg-actions", vec![cancel, submit]));
-    tested(column("ws-dlg", children, ui::Spacing::Md), "ws-dlg")
-}
-
-fn open_dialog(spec: DialogSpec) {
-    let overlay = vec![
-        entry("dlg.title", text(&tr(spec.title_key))),
-        entry(SP_DLG_TEXT, text(spec.text.as_deref().unwrap_or(""))),
-        entry("dlg.error", text("")),
-        entry("dlg.error_shown", CborValue::Bool(false)),
-    ];
-    send_slot(SLOT_DIALOG, dialog_fragment(&spec), Some(overlay));
-    send_command(Command::ShowModal {
-        slot_id: SLOT_DIALOG.into(),
-    });
-    if spec.text.is_some() {
-        // The field's first focus fills it with the starting text.
-        send_command(Command::Focus {
-            component_id: "ws-dlg-input".into(),
-        });
-    }
-}
-
-fn dialog_error(e: &NotesError) -> JsonValue {
-    crate::ui::log_error(e);
+pub(crate) fn start_job(job: &Job) -> Result<(), NotesError> {
+    jobs::start(job, Some(JOB_DONE))?;
     send_state_patch(vec![
-        set_op("dlg.error", text(&crate::ui::error_text_plain(e))),
-        set_op("dlg.error_shown", CborValue::Bool(true)),
+        set_op(SP_JOB_RUNNING, CborValue::Bool(true)),
+        set_op(
+            jobs::PROGRESS_PATH,
+            CborValue::Map(vec![
+                (text("job"), text(job.name())),
+                (text("done"), CborValue::U64(0)),
+                (text("total"), CborValue::U64(0)),
+            ]),
+        ),
     ]);
-    json!({"ok": false, "error": e.key()})
-}
-
-fn close_dialog() {
-    send_command(Command::HideModal {
-        slot_id: SLOT_DIALOG.into(),
-    });
-}
-
-/// Folder menu: the dialog of the chosen item for the selected folder.
-pub(crate) fn action_folder_dialog(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let item = param_str(params, "id").unwrap_or("");
-    let selected = param_str(params, "node_id");
-    let folders = match crate::folders::tree_of(&ctx.user_id) {
-        Ok(f) => f,
-        Err(e) => return fail(&e),
-    };
-    let name_of = |id: &str| folders.iter().find(|f| f.id == id).map(|f| f.name.clone());
-    if item == "new_root" {
-        open_dialog(DialogSpec {
-            op: DialogOp::FolderNew,
-            target: String::new(),
-            title_key: "notes.folders.new_root",
-            message: None,
-            text: Some(String::new()),
-            folders: None,
-        });
-        return json!({"ok": true});
-    }
-    let Some(folder) = selected.filter(|id| name_of(id).is_some()) else {
-        crate::ui::show_error_text(t("notes.folders.none_selected"));
-        return json!({"ok": false, "error": "no folder selected"});
-    };
-    let name = name_of(folder).unwrap_or_default();
-    let spec = match item {
-        "new_child" => DialogSpec {
-            op: DialogOp::FolderNew,
-            target: folder.to_string(),
-            title_key: "notes.folders.new_child",
-            message: Some(t_with(
-                "notes.folders.new_child_in",
-                vec![("name", lit(&name))],
-            )),
-            text: Some(String::new()),
-            folders: None,
-        },
-        "rename" => DialogSpec {
-            op: DialogOp::FolderRename,
-            target: folder.to_string(),
-            title_key: "notes.folders.rename",
-            message: None,
-            text: Some(name),
-            folders: None,
-        },
-        "move" => {
-            // Neither the folder nor anything under it can be its parent.
-            let parents: Vec<(String, Option<String>)> = folders
-                .iter()
-                .map(|f| (f.id.clone(), f.parent_id.clone()))
-                .collect();
-            let own = crate::folders::subtree(&parents, folder);
-            let mut choices = vec![(ROOT_TARGET.to_string(), String::new())];
-            choices.extend(
-                folders
-                    .iter()
-                    .filter(|f| !own.contains(&f.id))
-                    .map(|f| (f.id.clone(), f.name.clone())),
-            );
-            DialogSpec {
-                op: DialogOp::FolderMove,
-                target: folder.to_string(),
-                title_key: "notes.folders.move",
-                message: Some(t_with(
-                    "notes.folders.move_what",
-                    vec![("name", lit(&name))],
-                )),
-                text: None,
-                folders: Some(choices),
-            }
-        }
-        "delete" => DialogSpec {
-            op: DialogOp::FolderDelete,
-            target: folder.to_string(),
-            title_key: "notes.folders.delete",
-            message: Some(t_with(
-                "notes.folders.delete_confirm",
-                vec![("name", lit(&name))],
-            )),
-            text: None,
-            folders: None,
-        },
-        _ => return json!({"ok": false, "error": "unknown menu item"}),
-    };
-    open_dialog(spec);
-    json!({"ok": true})
-}
-
-/// Tag menu: rename (or merge into an existing tag) and delete.
-pub(crate) fn action_tag_dialog(params: &JsonValue) -> JsonValue {
-    let item = param_str(params, "id").unwrap_or("");
-    let Some(tag) = param_str(params, UI_TAG) else {
-        crate::ui::show_error_text(t("notes.tags.none_selected"));
-        return json!({"ok": false, "error": "no tag selected"});
-    };
-    let spec = match item {
-        "rename" => DialogSpec {
-            op: DialogOp::TagRename,
-            target: tag.to_string(),
-            title_key: "notes.tags.rename",
-            message: Some(t("notes.tags.rename_hint")),
-            text: Some(tag.to_string()),
-            folders: None,
-        },
-        "delete" => DialogSpec {
-            op: DialogOp::TagDelete,
-            target: tag.to_string(),
-            title_key: "notes.tags.delete",
-            message: Some(t_with("notes.tags.delete_confirm", vec![("tag", lit(tag))])),
-            text: None,
-            folders: None,
-        },
-        _ => return json!({"ok": false, "error": "unknown menu item"}),
-    };
-    open_dialog(spec);
-    json!({"ok": true})
-}
-
-/// The note's "⋯" menu: the dialog of the chosen item.
-pub(crate) fn action_note_menu(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    let spec = match param_str(params, "id") {
-        Some("move") => {
-            let folders = match crate::folders::tree_of(&ctx.user_id) {
-                Ok(f) => f,
-                Err(e) => return fail(&e),
-            };
-            let mut choices = vec![(ROOT_TARGET.to_string(), String::new())];
-            choices.extend(folders.into_iter().map(|f| (f.id, f.name)));
-            DialogSpec {
-                op: DialogOp::NoteMove,
-                target: note_id.to_string(),
-                title_key: "notes.meta.move",
-                message: None,
-                text: None,
-                folders: Some(choices),
-            }
-        }
-        Some("trash") => DialogSpec {
-            op: DialogOp::NoteTrash,
-            target: note_id.to_string(),
-            title_key: "notes.trash.move_confirm_title",
-            message: Some(t("notes.trash.move_confirm_message")),
-            text: None,
-            folders: None,
-        },
-        _ => return json!({"ok": false, "error": "unknown menu item"}),
-    };
-    open_dialog(spec);
-    json!({"ok": true})
-}
-
-/// Runs a submitted dialog.
-pub(crate) fn action_dialog_submit(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(op) = param_str(params, "op").and_then(DialogOp::parse) else {
-        return json!({"ok": false, "error": "unknown dialog"});
-    };
-    let target = param_str(params, "target").unwrap_or("").to_string();
-    let typed = params
-        .get(UI_DLG_TEXT)
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let chosen = param_str(params, UI_DLG_TARGET)
-        .filter(|v| *v != ROOT_TARGET)
-        .map(str::to_string);
-    let folder_changed = |r: Result<(), NotesError>| -> JsonValue {
-        match r {
-            Ok(()) => {
-                close_dialog();
-                send_folder_tree(ctx);
-                json!({"ok": true})
-            }
-            Err(e) => dialog_error(&e),
-        }
-    };
-    match op {
-        DialogOp::FolderNew => {
-            let parent = (!target.is_empty()).then_some(target.as_str());
-            folder_changed(crate::folders::create(ctx, parent, &typed).map(|_| ()))
-        }
-        DialogOp::FolderRename => folder_changed(crate::folders::rename(ctx, &target, &typed)),
-        DialogOp::FolderMove => {
-            folder_changed(crate::folders::move_folder(ctx, &target, chosen.as_deref()))
-        }
-        DialogOp::FolderDelete => start_job(&Job::DeleteFolder { folder_id: target }),
-        DialogOp::TagRename => match crate::tags::validate(&typed) {
-            Ok(to) => start_job(&Job::RenameTag { from: target, to }),
-            Err(e) => dialog_error(&e),
-        },
-        DialogOp::TagDelete => start_job(&Job::DeleteTag { tag: target }),
-        DialogOp::NoteMove => match move_note_to(ctx, &target, chosen.as_deref()) {
-            Ok(()) => {
-                close_dialog();
-                json!({"ok": true})
-            }
-            Err(e) => dialog_error(&e),
-        },
-        DialogOp::NoteTrash => match crate::trash::move_to_trash(ctx, &[target.clone()]) {
-            Ok(_) => {
-                close_dialog();
-                after_trash_change(ctx, &target, false)
-            }
-            Err(e) => dialog_error(&e),
-        },
-    }
-}
-
-// =============================================================================
-// Jobs
-// =============================================================================
-
-fn start_job(job: &Job) -> JsonValue {
-    match jobs::start(job, Some(JOB_DONE)) {
-        Ok(id) => {
-            close_dialog();
-            send_state_patch(vec![
-                set_op(SP_JOB_RUNNING, CborValue::Bool(true)),
-                set_op(
-                    jobs::PROGRESS_PATH,
-                    CborValue::Map(vec![
-                        (text("job"), text(job.name())),
-                        (text("done"), CborValue::U64(0)),
-                        (text("total"), CborValue::U64(0)),
-                    ]),
-                ),
-            ]);
-            json!({"ok": true, "job_id": id})
-        }
-        Err(e) => dialog_error(&e),
-    }
+    Ok(())
 }
 
 /// Core's report that a workspace job ended (host-only).
@@ -3486,37 +3232,28 @@ pub(crate) fn action_job_done(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
             None => crate::ui::show_error_text(t("notes.jobs.failed")),
         }
     }
-    send_folder_tree(ctx);
+    if !matches!(
+        result.get("job").and_then(|v| v.as_str()),
+        Some(jobs::JOB_RENAME_TAG | jobs::JOB_DELETE_TAG)
+    ) {
+        send_folder_tree(ctx);
+    }
     if let Err(e) = crate::feed::send_own(ctx, &[]) {
         tentaflow_addon_sdk::log::warn(&format!("notes: job changes not sent: {}", e.log_text()));
     }
     json!({"ok": true})
 }
 
-pub(crate) fn action_empty_trash() -> JsonValue {
-    start_job(&Job::EmptyTrash)
-}
-
 // =============================================================================
 // Folder tree
 // =============================================================================
 
-/// The fresh tree and folders collection for the panel of the running call.
-/// Every browser action and job completion is a stamped call, and Core
-/// refuses an audience send (`folders::send_tree_to`) from one
-/// (`audience_on_ui_call`): the tree would then wait for the next feed
-/// fan-out, and a parent expanded before it arrives shows no child.
+/// The acting tab needs the change before the next feed tick acknowledges
+/// it to every tab of this owner, for example when expanding a new parent.
 pub(crate) fn send_folder_tree(ctx: &UserCtx) {
-    match crate::folders::clock_and_tree(&ctx.user_id) {
-        Ok((clock, f)) => {
-            send_state_patch(vec![crate::folders::tree_patch_op(&f)]);
-            let delta = crate::folders::collection_reset(crate::ui::panel_epoch(), clock, &f);
-            crate::ui::send(UiPayload::CollectionDelta(delta));
-        }
-        Err(e) => tentaflow_addon_sdk::log::warn(&format!(
-            "notes: folder tree not sent: {}",
-            e.log_text()
-        )),
+    let sent = crate::folders::publish(&ctx.user_id);
+    if let Err(e) = sent {
+        tentaflow_addon_sdk::log::warn(&format!("notes: folder tree not sent: {}", e.log_text()));
     }
 }
 
@@ -3543,51 +3280,108 @@ pub(crate) fn editor_doc_id() -> BindRef {
 }
 
 pub(crate) fn note_field(name: &str) -> BindRef {
-    collection_field(crate::feed::COLLECTION_ID, UI_ACTIVE_TAB, name)
+    collection_field(COLLECTION_ID, UI_ACTIVE_TAB, name)
 }
 
-pub(crate) fn for_note(component: Component, id: &str) -> Component {
-    shown_when(
-        component,
-        match_ref(
-            bound(UI_ACTIVE_TAB),
-            vec![(text(id), lit_bool(true))],
-            lit_bool(false),
-        ),
+fn start_actions(prefix: &str, stt: bool) -> Component {
+    row(
+        &format!("{prefix}-actions"),
+        vec![
+            button(
+                &format!("{prefix}-write"),
+                t("notes.start.write"),
+                ButtonVariant::Primary,
+                Tone::Primary,
+                Some(IconName::FileText),
+                new_note_handler(),
+            ),
+            button(
+                &format!("{prefix}-dictate"),
+                t("notes.start.dictate"),
+                ButtonVariant::Secondary,
+                Tone::Neutral,
+                Some(IconName::Mic),
+                if stt {
+                    create_handler(NewNote::Dictate)
+                } else {
+                    note_tool("stt_missing")
+                },
+            ),
+            button(
+                &format!("{prefix}-import"),
+                t("notes.start.import"),
+                ButtonVariant::Secondary,
+                Tone::Neutral,
+                Some(IconName::Download),
+                note_tool("vault"),
+            ),
+        ],
     )
 }
 
-fn editor_fragment(stt: bool) -> Component {
+fn editor_fragment(stt: bool, right: bool) -> Component {
+    let id = |name: &str| {
+        if right {
+            format!("{name}-right")
+        } else {
+            name.to_owned()
+        }
+    };
+    let doc = if right {
+        bound(split::RIGHT)
+    } else {
+        panes::primary(editor_doc_id(), None)
+    };
+    let active = if right { split::SECOND } else { panes::FIRST };
     let empty = EmptyState {
         icon: icon(IconName::FileText),
-        heading: t("notes.workspace.no_note"),
-        message: Some(t("notes.workspace.no_note_hint")),
+        heading: t(if right {
+            "notes.split.choose"
+        } else {
+            "notes.workspace.no_note"
+        }),
+        message: Some(t(if right {
+            "notes.split.hint"
+        } else {
+            "notes.workspace.no_note_hint"
+        })),
         primary_action: None,
         secondary_action: None,
         variant: EmptyStateVariant::Default,
     }
-    .into_component("ws-ed-empty")
+    .into_component(id("ws-ed-empty"))
     .expect("EmptyState encode");
     let visible = |open: bool| {
         match_ref(
-            bound(UI_ACTIVE_TAB),
+            bound(if right { split::RIGHT } else { UI_ACTIVE_TAB }),
             vec![(CborValue::Null, lit_bool(!open))],
             lit_bool(open),
         )
     };
-    let empty = shown_when(tested(empty, "ws-ed-empty"), visible(false));
-    let editor = shown_when(rich_editor(stt), visible(true));
+    let mut actions = vec![tested(empty, &id("ws-ed-empty"))];
+    if !right {
+        actions.push(start_actions("ws-start", stt));
+    }
+    let mut welcome = column_box(actions, ui::Spacing::Md);
+    welcome.align = Some(ui::FlexAlign::Center);
+    welcome.justify = Some(ui::FlexJustify::Center);
+    welcome.grow = Some(true);
+    let empty = shown_when(
+        welcome.into_component(id("ws-start")).expect("Box encode"),
+        visible(false),
+    );
+    let editor = shown_when(rich_editor(stt, right, doc), visible(true));
     let actions = vec![
         button(
-            "ws-ed-restore",
+            &id("ws-ed-restore"),
             t("notes.trash.restore"),
             ButtonVariant::Secondary,
             Tone::Neutral,
             Some(IconName::Refresh),
-            backend_handler("restore_note", Vec::new(), &[UI_ACTIVE_TAB]),
+            client_handler(rpc::RESTORE, &[UI_ACTIVE_TAB]),
         ),
         button(
-            "ws-ed-purge",
+            &id("ws-ed-purge"),
             t("notes.trash.purge"),
             ButtonVariant::Ghost,
             Tone::Critical,
@@ -3596,7 +3390,7 @@ fn editor_fragment(stt: bool) -> Component {
                 title: tr("notes.trash.purge_confirm_title"),
                 message: tr("notes.trash.purge_confirm_message"),
                 destructive: true,
-                then: Box::new(backend_handler("purge_note", Vec::new(), &[UI_ACTIVE_TAB])),
+                then: Box::new(client_handler(rpc::PURGE, &[UI_ACTIVE_TAB])),
             }),
         ),
     ];
@@ -3605,75 +3399,114 @@ fn editor_fragment(stt: bool) -> Component {
         icon: Some(icon(IconName::Trash)),
         title: Some(t("notes.trash.in_trash")),
         content: vec![shown_when(
-            row("ws-ed-trash-actions", actions),
+            row(&id("ws-ed-trash-actions"), actions),
             note_field("is_owner"),
         )],
     }
-    .into_component("ws-ed-trashed")
+    .into_component(id("ws-ed-trashed"))
     .expect("Callout encode");
     let trashed = shown_when(
-        tested(trashed, "ws-ed-trashed"),
+        tested(trashed, &id("ws-ed-trashed")),
         match_ref(
             note_field("trashed"),
-            vec![(CborValue::Bool(true), lit_bool(true))],
+            vec![(CborValue::Bool(true), bound(active))],
             lit_bool(false),
         ),
     );
+    let mut phone = ui::ResponsiveRule::at(ui::ContainerWidth::Px(crate::ui::PHONE_MAX_PX));
+    phone.hidden_unless = Some(state_path(active));
+    let host = id("ws-doc");
+    let mut pane = ui::Box::try_from_component(&full_height_column(
+        &host,
+        vec![empty, trashed, editor],
+        None,
+    ))
+    .expect("Box decode");
+    pane.responsive = Some(vec![phone]);
     tested(
-        full_height_column("ws-ed", vec![empty, trashed, editor], Some("editor")),
-        "ws-ed",
+        pane.into_component(host.clone()).expect("Box encode"),
+        &host,
     )
 }
 
-fn rich_editor(stt: bool) -> Component {
+fn rich_editor(stt: bool, right: bool, doc: BindRef) -> Component {
+    let id = if right {
+        "note-editor-right"
+    } else {
+        "note-editor"
+    };
+    let target = if right { split::RIGHT } else { split::LEFT };
     let mut editor = ui::RichEditor {
         doc_path: state_path(SP_ED_HANDLES),
         read_only: None,
         placeholder: Some(t("notes.workspace.content_placeholder")),
         toolbar: true,
-        mode_path: Some(state_path(UI_ED_MODE)),
-        status_path: Some(state_path(UI_ED_STATUS)),
+        mode_path: Some(state_path(if right { panes::MODE } else { UI_ED_MODE })),
+        status_path: Some(state_path(if right { panes::STATUS } else { UI_ED_STATUS })),
         // Without the model the microphone stays in view, disabled, and
         // says why.
         dictation: true,
         link_action_id: Some("open_link".into()),
-        link_collection_id: Some(crate::feed::COLLECTION_ID.into()),
+        link_collection_id: Some(COLLECTION_ID.into()),
         link_title_field: Some("title".into()),
         link_target_path: Some(state_path(UI_LINK_TARGET)),
-        aside_slot: Some(SLOT_ED_ASIDE.into()),
-        meta_slot: Some(SLOT_ED_META.into()),
+        aside_slot: Some(
+            if right {
+                SLOT_ED_ASIDE_RIGHT
+            } else {
+                SLOT_ED_ASIDE
+            }
+            .into(),
+        ),
+        meta_slot: Some(
+            if right {
+                split::SLOT_META
+            } else {
+                SLOT_ED_META
+            }
+            .into(),
+        ),
         version_path: None,
         dictation_disabled_reason: (!stt).then(|| t("notes.editor.stt_missing")),
-        focus_path: Some(state_path(UI_ED_FOCUS)),
-        doc_id: Some(editor_doc_id()),
-        writable: Some(note_field("can_write")),
+        focus_path: Some(state_path(if right { panes::FOCUS } else { UI_ED_FOCUS })),
+        doc_id: Some(doc),
+        writable: Some(collection_field(
+            COLLECTION_ID,
+            if right { split::RIGHT } else { UI_ACTIVE_TAB },
+            "can_write",
+        )),
         handles_path: Some(state_path(SP_ED_HANDLES)),
         version_map_path: Some(state_path(UI_ED_VERSION)),
-        pending_title: Some(note_field("title")),
-        access_path: Some(state_path(UI_ED_ACCESS)),
+        pending_title: Some(if right {
+            collection_field(COLLECTION_ID, split::RIGHT, "title")
+        } else {
+            panes::primary(note_field("title"), Some("title"))
+        }),
+        access_path: Some(state_path(if right { panes::ACCESS } else { UI_ED_ACCESS })),
         reissue_action_id: Some("note_reissue".into()),
         creating_path: Some(state_path(UI_ED_CREATING)),
         create_action_id: Some("new_note".into()),
+        dictation_prompt_path: Some(state_path(UI_DICTATION_PROMPT)),
     }
-    .into_component("note-editor")
+    .into_component(id)
     .expect("RichEditor encode");
-    editor.handlers = Some(on(
-        EventKind::ItemClick,
-        open_note_handler(bound(UI_LINK_TARGET)),
-    ));
-    tested(editor, "note-editor")
+    editor.handlers = Some(HandlerMap(vec![
+        (
+            EventKind::ItemClick,
+            open_note_handler(bound(UI_LINK_TARGET)),
+        ),
+        (EventKind::PointerDown, panes::activate(target)),
+        (EventKind::Focus, panes::activate(target)),
+    ]));
+    tested(editor, id)
 }
 
-pub(crate) fn created_path(note_id: &str) -> String {
-    format!("{SP_ED_CREATED}.{note_id}")
-}
-
-/// Shows `c` only before (`created == false`) or after the first edit of the
-/// draft `note_id` created its note.
-fn draft_bound(mut c: Component, note_id: &str, created: bool) -> Component {
+// Keep the same controls and parents from reservation to saved note. A
+// metadata refresh must not close a menu opened after the first edit.
+fn after_creation(mut c: Component) -> Component {
     c.bind = Some(BindSpec::Show {
-        path: state_path(&created_path(note_id)),
-        negate: !created,
+        path: state_path(UI_CTX_CREATED),
+        negate: false,
     });
     c
 }
@@ -3692,15 +3525,19 @@ fn save_state(id: &str, saved_text: bool) -> Component {
         cases.push(case("saved", "notes.meta.saved"));
     }
     let is_saved = || {
-        match_ref(
-            bound(UI_ED_STATUS),
-            vec![(text("saved"), lit_value(CborValue::Bool(true)))],
-            lit_value(CborValue::Bool(false)),
-        )
+        panes::active(UI_ED_STATUS, panes::STATUS, |status| {
+            match_ref(
+                status,
+                vec![(text("saved"), lit_value(CborValue::Bool(true)))],
+                lit_value(CborValue::Bool(false)),
+            )
+        })
     };
     let label = text_c(
         &format!("{id}-text"),
-        match_ref(bound(UI_ED_STATUS), cases, lit("")),
+        panes::active(UI_ED_STATUS, panes::STATUS, |status| {
+            match_ref(status, cases.clone(), lit(""))
+        }),
         TextStyle::Caption,
         Some(Tone::Muted),
     );
@@ -3744,11 +3581,13 @@ fn save_state(id: &str, saved_text: bool) -> Component {
 /// so narrow 3-pane layouts drop the text before the author name and keep the green check.
 fn meta_save_text() -> Component {
     let is_saved = || {
-        match_ref(
-            bound(UI_ED_STATUS),
-            vec![(text("saved"), lit_value(CborValue::Bool(true)))],
-            lit_value(CborValue::Bool(false)),
-        )
+        panes::active(UI_ED_STATUS, panes::STATUS, |status| {
+            match_ref(
+                status,
+                vec![(text("saved"), lit_value(CborValue::Bool(true)))],
+                lit_value(CborValue::Bool(false)),
+            )
+        })
     };
     let word = shown_when(
         text_c(
@@ -3840,11 +3679,12 @@ fn author_name_box(name: &str) -> Component {
 
 /// The note's folder; a click makes it the list's scope. Named by the
 /// folders collection, so a rename shows without a repaint.
-fn folder_chip() -> Component {
+fn folder_chip(id: &str) -> Component {
+    let folder = context_path(id, "folder");
     let mut chip = Chip {
         variant: ChipVariant::Outline,
         tone: Tone::Neutral,
-        label: collection_field(crate::folders::COLLECTION_ID, SP_ED_FOLDER, "name"),
+        label: collection_field(FOLDERS, &folder, "name"),
         icon: Some(icon(IconName::Folder)),
         avatar: None,
         selected: None,
@@ -3856,12 +3696,15 @@ fn folder_chip() -> Component {
     .expect("Chip encode");
     chip.handlers = Some(on(
         EventKind::Click,
-        sequence(folder_scope_steps(Some(bound(SP_ED_FOLDER)))),
+        sequence(folder_scope_steps(Some(bound(&folder)))),
     ));
     chip.visibility = Some(ui::Visibility {
         visible: Some(match_ref(
-            bound(SP_ED_FOLDER),
-            vec![(CborValue::Null, lit_value(CborValue::Bool(false)))],
+            bound(&folder),
+            vec![
+                (text(ROOT_TARGET), lit_bool(false)),
+                (CborValue::Null, lit_bool(false)),
+            ],
             lit_value(CborValue::Bool(true)),
         )),
         ..ui::Visibility::default()
@@ -3869,22 +3712,12 @@ fn folder_chip() -> Component {
     tested(chip, "ws-meta-folder")
 }
 
-/// State path of the tags the meta row of `note_id` lists.
-fn tags_path(note_id: &str) -> String {
-    format!("{SP_ED_TAGS}.{note_id}")
-}
-
-/// Tags the meta row has a chip for; the index derives fewer for a note.
-const META_TAGS_MAX: u32 = 12;
-
-/// The note's tags as chips; a click filters the list by the tag. One chip
-/// per position of `ed.tags.<id>`, so a re-derived tag set stays one state
-/// patch; the chips that do not fit go under "+N" from the last (N01).
-fn tag_list(note_id: &str) -> Component {
-    let path = tags_path(note_id);
+/// The active header follows its collection row. Stable chip positions keep
+/// the overflow menu open when another writer changes the labels.
+fn tag_list() -> Component {
     let chips = (0..META_TAGS_MAX)
         .map(|i| {
-            let mut at = state_path(&path);
+            let mut at = state_path(UI_META_TAGS);
             at.segments.push(ui::PathSegment::Index(i));
             let tag = BindRef::Bound(at);
             // N02 `.nt-tagchip`: the tag's name after a "#" in the tag colour.
@@ -3934,48 +3767,63 @@ fn tag_list(note_id: &str) -> Component {
     tested(tags, "ws-meta-tags")
 }
 
-/// The meta-row tags of notes whose tags the index re-derived, for the
-/// readers' open panels: one patch, nothing repainted.
-pub(crate) fn note_tags_patch(notes: &[(&str, &[String])]) -> UiPayload {
+// An ordinary edit can change the matches of an active search, but only
+// an access loss invalidates open dialogs and requires a new context.
+pub(crate) fn search_change(seq: i64, lost: bool) -> ui::PatchOp {
+    set_op(
+        if lost {
+            SP_SEARCH_ACCESS
+        } else {
+            SP_SEARCH_TEXT
+        },
+        text(&seq.to_string()),
+    )
+}
+
+pub(crate) fn audience_patch(change: ui::PatchOp) -> UiPayload {
     UiPayload::StatePatch(StatePatch {
         addon_id: crate::ui::ADDON_ID.into(),
         panel_id: crate::ui::PANEL_ID.into(),
         panel_epoch: 0,
         base_revision: 0,
         new_revision: 0,
-        ops: notes
-            .iter()
-            .map(|(id, tags)| set_op(&tags_path(id), tags_value(tags)))
-            .collect(),
+        ops: vec![change],
     })
 }
 
-fn tags_value(tags: &[String]) -> CborValue {
-    CborValue::Array(tags.iter().map(|t| text(t)).collect())
-}
-
-/// "⋯" of the note: move to a folder, move to the trash (owner only).
+/// The owner can clear a link even after losing directory access. The
+/// menu must not reveal whether a hidden project is still attached.
 fn note_menu(folder_id: Option<&str>) -> Component {
     menu_button(
         "ws-meta-menu",
         "notes.meta.menu",
         vec![
             menu_item("move", "notes.meta.move", IconName::Folder, false),
+            menu_item("unlink", "notes.share.unlink", IconName::Folder, false),
             menu_item("trash", "notes.trash.move", IconName::Trash, true),
         ],
-        // The move dialog starts at the note's folder, the root when it has
-        // none; a move repaints the row, so the literal stays current.
-        sequence(vec![
-            delete_state(UI_DLG_TEXT),
-            set_state(UI_DLG_TARGET, text(folder_id.unwrap_or(ROOT_TARGET))),
-            backend_handler("note_menu", Vec::new(), &[UI_ACTIVE_TAB]),
-        ]),
+        rpc::NOTE_MENU.handler(
+            ui::CborMap(vec![(
+                "folder".into(),
+                text(folder_id.unwrap_or(ROOT_TARGET)),
+            )]),
+            vec![state_path(UI_ACTIVE_TAB)],
+        ),
+    )
+}
+
+fn properties_button(id: &str) -> Component {
+    icon_button(
+        id,
+        IconName::Info,
+        "notes.props.title",
+        client_handler(crate::properties::PROPERTIES_OPEN, &[UI_ACTIVE_TAB]),
     )
 }
 
 /// The meta row under the title (mockup n01 `.nt-meta`, SPEC point 32):
 /// author, save state, recipients with "Udostępnij", folder, tags and the
-/// note's menu. The project joins it with N7.
+/// project and note menu.
 fn meta_fragment(
     ctx: &UserCtx,
     id: &str,
@@ -3983,8 +3831,15 @@ fn meta_fragment(
     owner_name: &str,
     folder_id: Option<&str>,
 ) -> Component {
+    let properties = || {
+        desktop_group(
+            "ws-meta-properties",
+            vec![properties_button("ws-properties")],
+        )
+    };
     // A phone shows the save state in the editor head already.
     let mut children = vec![
+        note_icon("ws-ed-icon", note_field("icon")),
         author_avatar(owner_name),
         author_name_box(owner_name),
         desktop_group(
@@ -3997,64 +3852,56 @@ fn meta_fragment(
         meta_save_text(),
         desktop_group("ws-meta-save-sep-end", vec![meta_sep("ws-meta-sep-save")]),
     ];
-    match detail {
-        Some(n) => {
-            if n.is_owner && !n.trashed {
-                children.push(crate::ui_share::share_button(ctx, &n.id, &n.shares));
-            } else {
-                children.push(scope_badge(
-                    "ws-ed-scope",
-                    n.is_owner,
-                    &n.scope,
-                    n.group_name.as_deref(),
-                ));
-            }
-            if !n.can_write && !n.trashed {
-                children.push(tested(
-                    ui::Badge {
-                        variant: ui::BadgeVariant::Soft,
-                        tone: Tone::Neutral,
-                        label: t("notes.workspace.readonly"),
-                        icon: Some(icon(IconName::Lock)),
-                        count: None,
-                        max: 0,
-                        pulse: false,
-                    }
-                    .into_component("ws-ed-readonly")
-                    .expect("Badge encode"),
-                    "ws-ed-readonly",
-                ));
-            }
-            children.push(meta_folder());
-            children.push(tag_list(&n.id));
-            children.push(spacer("ws-meta-gap"));
-            if n.is_owner && !n.trashed {
-                children.push(note_menu(folder_id));
-            }
+    let owner = detail.is_none_or(|n| n.is_owner && !n.trashed);
+    if owner {
+        if detail.is_none() {
+            let mut badge = scope_badge("ws-ed-scope", true, "private", None);
+            badge.bind = Some(BindSpec::Show {
+                path: state_path(UI_CTX_CREATED),
+                negate: true,
+            });
+            children.push(badge);
         }
-        // A draft is private until its first edit creates the note; Core's
-        // `collab.created` then swaps the badge for the note's controls.
-        None => {
-            children.push(draft_bound(
-                scope_badge("ws-ed-scope", true, "private", None),
-                id,
-                false,
-            ));
-            children.push(meta_folder());
-            children.push(tag_list(id));
-            children.push(spacer("ws-meta-gap"));
-            children.push(draft_bound(
-                row(
-                    "ws-ed-created",
-                    vec![
-                        crate::ui_share::share_button(ctx, id, &[]),
-                        note_menu(folder_id),
-                    ],
-                ),
-                id,
-                true,
+        let shares = detail.map_or(&[][..], |n| n.shares.as_slice());
+        children.push(after_creation(crate::ui_share::share_button(
+            ctx, id, shares,
+        )));
+        children.push(crate::ui_share::project_button(id));
+    } else if let Some(n) = detail {
+        children.push(scope_badge(
+            "ws-ed-scope",
+            n.is_owner,
+            &n.scope,
+            n.group_name.as_deref(),
+        ));
+        if n.project_id.is_some() && !n.trashed {
+            children.push(crate::ui_share::project_badge(id));
+        }
+        if !n.can_write && !n.trashed {
+            children.push(tested(
+                ui::Badge {
+                    variant: ui::BadgeVariant::Soft,
+                    tone: Tone::Neutral,
+                    label: t("notes.workspace.readonly"),
+                    icon: Some(icon(IconName::Lock)),
+                    count: None,
+                    max: 0,
+                    pulse: false,
+                }
+                .into_component("ws-ed-readonly")
+                .expect("Badge encode"),
+                "ws-ed-readonly",
             ));
         }
+    }
+    children.push(meta_folder(id));
+    children.push(tag_list());
+    if detail.is_none_or(|n| !n.trashed) {
+        children.push(after_creation(properties()));
+    }
+    children.push(spacer("ws-meta-gap"));
+    if owner {
+        children.push(after_creation(note_menu(folder_id)));
     }
     // One line on wider panels (N01): what does not fit is given up by
     // priority, the menu stays at the right edge. A phone wraps it instead
@@ -4086,11 +3933,11 @@ fn meta_fragment(
 
 /// The folder chip, hidden before the save state and the sharing when the
 /// row is short.
-fn meta_folder() -> Component {
-    collapsible("ws-meta-folder-box", META_HIDE_FOLDER, folder_chip())
+fn meta_folder(id: &str) -> Component {
+    collapsible("ws-meta-folder-box", META_HIDE_FOLDER, folder_chip(id))
 }
 
-fn aside_fragment() -> Component {
+fn aside_fragment(right: bool) -> Component {
     // N02: a filled 28 px button at the height of the title.
     let pin_button = |button_id: &str, pinned: bool| {
         let mut c = IconButton {
@@ -4110,7 +3957,10 @@ fn aside_fragment() -> Component {
         .expect("IconButton encode");
         c.handlers = Some(on(
             EventKind::Click,
-            backend_handler("set_pinned", Vec::new(), &[UI_ACTIVE_TAB]),
+            rpc::PIN.handler(
+                ui::CborMap(vec![("pinned".into(), CborValue::Bool(pinned))]),
+                vec![state_path(UI_ACTIVE_TAB)],
+            ),
         ));
         shown_when(
             tested(c, button_id),
@@ -4121,20 +3971,42 @@ fn aside_fragment() -> Component {
             ),
         )
     };
+    let id = if right {
+        SLOT_ED_ASIDE_RIGHT
+    } else {
+        SLOT_ED_ASIDE
+    };
     let pin = row(
-        "ws-ed-aside",
+        id,
         vec![
-            pin_button("ws-ed-pin", false),
-            pin_button("ws-ed-unpin", true),
+            pin_button(
+                if right {
+                    "ws-ed-pin-right"
+                } else {
+                    "ws-ed-pin"
+                },
+                false,
+            ),
+            pin_button(
+                if right {
+                    "ws-ed-unpin-right"
+                } else {
+                    "ws-ed-unpin"
+                },
+                true,
+            ),
         ],
     );
     let owner = match_ref(
         note_field("is_owner"),
-        vec![(CborValue::Bool(true), lit_bool(true))],
+        vec![(
+            CborValue::Bool(true),
+            bound(if right { split::SECOND } else { panes::FIRST }),
+        )],
         lit_bool(false),
     );
     shown_when(
-        tested(pin, "ws-ed-aside"),
+        tested(pin, id),
         match_ref(
             note_field("trashed"),
             vec![(CborValue::Bool(false), owner)],
@@ -4143,38 +4015,49 @@ fn aside_fragment() -> Component {
     )
 }
 
-fn render_meta(ctx: &UserCtx, id: &str, detail: Option<&NoteDetail>, folder: Option<&str>) {
+fn render_meta(
+    ctx: &UserCtx,
+    id: &str,
+    detail: Option<&NoteDetail>,
+    folder: Option<&str>,
+) -> Component {
     let owner_name = match detail {
         Some(n) if !n.is_owner => db::user_display_name(&n.owner_user_id),
         _ => ctx.display_name.clone(),
     };
-    let tags = if detail.is_some() {
-        meta_tags(id)
-    } else {
-        Vec::new()
-    };
-    send_slot(
-        SLOT_ED_META,
-        for_note(meta_fragment(ctx, id, detail, &owner_name, folder), id),
-        Some(vec![
-            entry(SP_ED_FOLDER, folder.map_or(CborValue::Null, text)),
-            entry(&tags_path(id), tags_value(&tags)),
-        ]),
-    );
+    meta_fragment(ctx, id, detail, &owner_name, folder)
 }
 
-pub(crate) fn send_meta(ctx: &UserCtx, note_id: &str) {
-    match db::get_note(ctx, note_id) {
-        Ok(Some(n)) => render_meta(ctx, note_id, Some(&n), n.folder_id.as_deref()),
-        Ok(None) => (),
-        Err(e) => {
-            tentaflow_addon_sdk::log::warn(&format!("notes: meta row not sent: {}", e.log_text()))
-        }
+pub(crate) fn refresh_context(id: &str) {
+    send_state_patch(vec![set_op(SP_REFRESH, text(id))]);
+}
+
+/// A remote store has no UI connection to deliver its own fan-out to.
+/// Only rows in the reader's authorized delta can enable draft controls.
+pub(crate) fn resume_editor(
+    ctx: &UserCtx,
+    id: &str,
+    created: bool,
+    rows: &crate::feed::ReaderRows,
+) {
+    if !created
+        && rows.notes.iter().any(|(row, _, visible)| {
+            *visible
+                && row.id == id
+                && !row.purged
+                && row.trashed_at.is_none()
+                && row.owner_id == ctx.user_id
+        })
+    {
+        send_state_patch(vec![set_op(&created_path(id), CborValue::Bool(true))]);
     }
 }
 
-/// Indexed tags of an open note; a failed read leaves the row without tags
-/// (the next fan-out patch fills it) instead of failing the open.
+pub(crate) fn resume_search(seq: i64, lost: bool) {
+    send_state_patch(vec![search_change(seq, lost)]);
+}
+
+/// A note can be opened by a link before its row reaches this panel.
 fn meta_tags(note_id: &str) -> Vec<String> {
     db::indexed_tags(note_id).unwrap_or_else(|e| {
         tentaflow_addon_sdk::log::warn(&format!("notes: meta tags not read: {}", e.log_text()));
@@ -4189,14 +4072,7 @@ pub(crate) fn note_created(user_id: &str, note_id: &str) {
     if !crate::ui::valid_note_id(note_id) {
         return;
     }
-    let payload = UiPayload::StatePatch(StatePatch {
-        addon_id: crate::ui::ADDON_ID.into(),
-        panel_id: crate::ui::PANEL_ID.into(),
-        panel_epoch: 0,
-        base_revision: 0,
-        new_revision: 0,
-        ops: vec![set_op(&created_path(note_id), CborValue::Bool(true))],
-    });
+    let payload = audience_patch(set_op(&created_path(note_id), CborValue::Bool(true)));
     let _ = ui::render_to(&payload, &[user_id]);
 }
 
@@ -4210,7 +4086,7 @@ fn open_room(
     draft: bool,
 ) -> Result<u64, NotesError> {
     let create_row = if draft {
-        Some(db::create_row(ctx, note_id, draft_folder, &[])?)
+        Some(db::create_row(ctx, note_id, draft_folder, "{}")?)
     } else {
         None
     };
@@ -4219,38 +4095,60 @@ fn open_room(
         .map_err(|e| NotesError::internal("collab open", format!("{e:?}")))
 }
 
-/// A late response may only display metadata for the tab that requested it.
-pub(crate) fn render_context(ctx: &UserCtx, active: Option<&str>) -> JsonValue {
-    if let Some(id) = active.filter(|id| crate::ui::valid_note_id(id)) {
-        let detail = match db::get_note(ctx, id) {
-            Ok(None) => db::get_own_trashed_note(ctx, id),
-            result => result,
-        };
-        match detail {
-            Ok(Some(n)) => {
-                render_meta(ctx, id, Some(&n), n.folder_id.as_deref());
-                crate::ui_links::send_ctx_for(ctx, &n);
-                return json!({"ok": true});
-            }
-            Err(e) => return fail(&e),
-            Ok(None) => match crate::drafts::is_open(ctx, id) {
-                Ok(Some(draft)) => {
-                    render_meta(ctx, id, None, draft.folder.as_deref());
-                    crate::ui_links::send_ctx_draft(ctx, id, draft.folder.as_deref());
-                    return json!({"ok": true});
-                }
-                Ok(None) => (),
-                Err(e) => return fail(&e),
-            },
-        }
-    }
-    send_slot(
-        SLOT_ED_META,
-        column("ws-meta-empty", Vec::new(), ui::Spacing::Xs),
-        None,
-    );
-    crate::ui_links::send_ctx_placeholder();
-    json!({"ok": true})
+pub(crate) fn render_context(
+    ctx: &UserCtx,
+    id: &str,
+    missing: bool,
+) -> Result<rpc::NoteContext, NotesError> {
+    let detail = match db::get_note(ctx, id)? {
+        None => db::get_own_trashed_note(ctx, id)?,
+        note => note,
+    };
+    let (meta, body, graph, draft, private_owner, tags) = if let Some(n) = detail {
+        let (body, graph) = crate::ui_links::note_body(ctx, &n);
+        let meta = render_meta(ctx, id, Some(&n), n.folder_id.as_deref());
+        let private_owner = n.is_owner
+            && n.can_write
+            && !n.trashed
+            && n.scope == "private"
+            && n.shares.is_empty()
+            && n.project_id.is_none();
+        (Some(meta), body, graph, false, private_owner, n.tags)
+    } else if let Some(draft) = crate::drafts::is_open(ctx, id)? {
+        let folder = draft.folder.as_deref();
+        let body = crate::ui_links::draft_body(ctx, id, folder);
+        (
+            Some(render_meta(ctx, id, None, folder)),
+            body,
+            true,
+            true,
+            true,
+            Vec::new(),
+        )
+    } else {
+        (
+            None,
+            crate::ui_links::unavailable(),
+            false,
+            false,
+            false,
+            Vec::new(),
+        )
+    };
+    let labels = if missing && meta.is_some() && !draft {
+        meta_tags(id)
+    } else {
+        Vec::new()
+    };
+    Ok(rpc::NoteContext {
+        labels,
+        meta: meta.map(|component| for_note(component, id).into()),
+        body: for_note(body, id).into(),
+        graph,
+        draft,
+        private_owner,
+        tags,
+    })
 }
 
 type PanelRecord = Result<Option<TabRecord>, NotesError>;
@@ -4291,14 +4189,7 @@ pub(crate) fn draft_expired(user: &str, id: &str) {
     if !crate::ui::valid_note_id(id) {
         return;
     }
-    let payload = UiPayload::StatePatch(StatePatch {
-        addon_id: crate::ui::ADDON_ID.into(),
-        panel_id: crate::ui::PANEL_ID.into(),
-        panel_epoch: 0,
-        base_revision: 0,
-        new_revision: 0,
-        ops: vec![remove_handle(id)],
-    });
+    let payload = audience_patch(remove_handle(id));
     let _ = ui::render_to(&payload, &[user]);
 }
 
@@ -4533,7 +4424,6 @@ pub(crate) fn action_new_note(ctx: &UserCtx, params: &JsonValue, record: PanelRe
     let Some(id) = note_param(params) else {
         return fail(&NotesError::UnknownDraft);
     };
-    crate::ui_search::leave_answer();
     let reset = matches!(record, Ok(None));
     let result = (|| {
         let (mut tab, reserved) = ensure_reservation(ctx, record, Some(id))?;
@@ -4559,7 +4449,7 @@ pub(crate) fn action_new_note(ctx: &UserCtx, params: &JsonValue, record: PanelRe
                     ..db::NewNote::default()
                 },
             )?;
-            crate::analysis::enqueue(id);
+
             draft = None;
         }
         if let (None, Some(f)) = (&draft, folder) {
@@ -4604,7 +4494,8 @@ pub(crate) fn action_new_note(ctx: &UserCtx, params: &JsonValue, record: PanelRe
     if let Err(e) = result {
         return fail(&e);
     }
-    render_context(ctx, Some(id))
+    refresh_context(id);
+    json!({"ok": true})
 }
 
 fn bounded_title(value: &str) -> String {
@@ -4638,7 +4529,7 @@ pub(crate) fn action_open_link(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
         ),
         None => (
             t_with("notes.links.create", vec![("title", lit(&title))]),
-            create_handler(Some(lit(&title))),
+            create_handler(NewNote::Link(lit(&title))),
             "notes.workspace.link_missing",
         ),
     };
@@ -4661,119 +4552,19 @@ fn note_param(params: &JsonValue) -> Option<&str> {
     active_tab(params).filter(|id| crate::ui::valid_note_id(id))
 }
 
-pub(crate) fn action_save_tags(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    let tags: Vec<String> = params
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|t| t.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    if tags.len() > MAX_TAGS || tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS) {
-        crate::ui::show_error_text(t("notes.errors.tags_limit"));
-        return json!({"ok": false, "error": "tags over the limit"});
-    }
-    match db::set_explicit_tags(ctx, note_id, &tags) {
-        Ok(()) => {
-            if let Err(e) = crate::feed::send_own(ctx, &[note_id.to_string()]) {
-                tentaflow_addon_sdk::log::warn(&format!(
-                    "notes: collection not sent: {}",
-                    e.log_text()
-                ));
-            }
-            send_meta(ctx, note_id);
-            crate::analysis::enqueue(note_id);
-            json!({"ok": true})
-        }
-        Err(e) => fail(&e),
+pub(crate) fn publish_change(ctx: &UserCtx, id: &str) {
+    if let Err(e) = crate::feed::send_own(ctx, &[id.to_string()]) {
+        crate::ui::log_error(&e);
     }
 }
 
-pub(crate) fn action_set_pinned(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    match db::toggle_pinned(ctx, note_id) {
-        Ok(()) => {
-            if let Err(e) = crate::feed::send_own(ctx, &[note_id.to_string()]) {
-                tentaflow_addon_sdk::log::warn(&format!(
-                    "notes: collection not sent: {}",
-                    e.log_text()
-                ));
-            }
-            json!({"ok": true})
-        }
-        Err(e) => fail(&e),
-    }
-}
-
-/// Folder of a note from the context panel's Select (`value`).
-pub(crate) fn action_move_note(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    let folder = param_str(params, "value").filter(|v| *v != ROOT_TARGET);
-    match move_note_to(ctx, note_id, folder) {
-        Ok(()) => json!({"ok": true}),
-        Err(e) => fail(&e),
-    }
-}
-
-/// Moves the note and shows it moved: the list, the folder counts, the
-/// meta row's folder and the context panel's choice.
-fn move_note_to(ctx: &UserCtx, note_id: &str, folder: Option<&str>) -> Result<(), NotesError> {
-    crate::folders::move_note(ctx, note_id, folder)?;
-    if let Err(e) = crate::feed::send_own(ctx, &[note_id.to_string()]) {
-        tentaflow_addon_sdk::log::warn(&format!("notes: collection not sent: {}", e.log_text()));
-    }
-    send_folder_tree(ctx);
-    // The meta row carries the folder in its chip and in the move dialog's
-    // starting point.
-    send_meta(ctx, note_id);
-    send_state_patch(vec![set_op(
-        crate::ui_links::SP_CTX_FOLDER,
-        text(folder.unwrap_or(ROOT_TARGET)),
-    )]);
-    Ok(())
-}
-
-/// Trash, restore and purge share their aftermath: the collection, the
-/// folder counts and the editor of the note.
-fn after_trash_change(ctx: &UserCtx, note_id: &str, purged: bool) -> JsonValue {
-    if let Err(e) = crate::feed::send_own(ctx, &[note_id.to_string()]) {
-        tentaflow_addon_sdk::log::warn(&format!("notes: collection not sent: {}", e.log_text()));
-    }
+pub(crate) fn after_trash_change(ctx: &UserCtx, id: &str, purged: bool) {
+    publish_change(ctx, id);
     send_folder_tree(ctx);
     if purged {
-        send_state_patch(vec![remove_handle(note_id)]);
-        crate::ui_links::send_ctx_placeholder();
-        return json!({"ok": true});
-    }
-    render_context(ctx, Some(note_id))
-}
-
-pub(crate) fn action_restore_note(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    match crate::trash::restore(ctx, &[note_id.to_string()]) {
-        Ok(_) => after_trash_change(ctx, note_id, false),
-        Err(e) => fail(&e),
-    }
-}
-
-pub(crate) fn action_purge_note(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let Some(note_id) = note_param(params) else {
-        return json!({"ok": false, "error": "invalid note id"});
-    };
-    match crate::trash::purge(ctx, &[note_id.to_string()]) {
-        Ok(_) => after_trash_change(ctx, note_id, true),
-        Err(e) => fail(&e),
+        send_state_patch(vec![remove_handle(id)]);
+    } else {
+        refresh_context(id);
     }
 }
 
@@ -4806,60 +4597,18 @@ pub(crate) fn snippet_markdown(segments: &[(String, bool)]) -> String {
         .collect()
 }
 
-fn hit_value(hit: &crate::fts::Hit, with_snippet: bool) -> CborValue {
+fn hit_value(hit: &crate::fts::Hit) -> CborValue {
     let title = if hit.title.trim().is_empty() {
         tr("notes.workspace.untitled")
     } else {
         hit.title.clone()
     };
-    let mut entries = vec![
+    let snippet: String = hit.snippet.iter().map(|(s, _)| s.as_str()).collect();
+    CborValue::Map(vec![
         (text("id"), text(&hit.note_id)),
         (text("title"), text(&title)),
-    ];
-    let snippet: String = hit.snippet.iter().map(|(s, _)| s.as_str()).collect();
-    if with_snippet {
-        entries.push((text("snippet"), text(&snippet_markdown(&hit.snippet))));
-    } else {
-        entries.push((text("subtitle"), text(&snippet)));
-    }
-    CborValue::Map(entries)
-}
-
-fn query_param(params: &JsonValue) -> String {
-    params
-        .get("value")
-        .or_else(|| params.get("query"))
-        .or_else(|| params.get(UI_FTS_QUERY))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(MAX_QUERY_CHARS)
-        .collect()
-}
-
-/// Words mode of the Search tab.
-pub(crate) fn action_fts_search(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let query = query_param(params);
-    let hits = if query.is_empty() {
-        Vec::new()
-    } else {
-        match crate::fts::search(ctx, &query) {
-            Ok(h) => h,
-            Err(e) => return fail(&e),
-        }
-    };
-    send_state_patch(vec![set_op(
-        SP_FTS,
-        CborValue::Map(vec![
-            (text("query"), text(&query)),
-            (
-                text("items"),
-                CborValue::Array(hits.iter().map(|h| hit_value(h, true)).collect()),
-            ),
-        ]),
-    )]);
-    json!({"ok": true, "hits": hits.len()})
+        (text("subtitle"), text(&snippet)),
+    ])
 }
 
 /// Full-text source of the palette: `{query, items: [{id, title, subtitle}]}`.
@@ -4873,12 +4622,7 @@ fn palette_answer(echo: &str, hits: &[crate::fts::Hit]) -> CborValue {
         (text("query"), text(echo)),
         (
             text("items"),
-            CborValue::Array(
-                hits.iter()
-                    .take(PALETTE_HITS)
-                    .map(|h| hit_value(h, false))
-                    .collect(),
-            ),
+            CborValue::Array(hits.iter().take(PALETTE_HITS).map(hit_value).collect()),
         ),
     ])
 }
@@ -4900,8 +4644,9 @@ pub(crate) fn action_palette_fts(ctx: &UserCtx, params: &JsonValue) -> JsonValue
     let (hits, outcome) = if query.chars().count() < crate::fts::MIN_TERM_CHARS {
         (Vec::new(), json!({"ok": true}))
     } else {
-        match crate::fts::search(ctx, query) {
-            Ok(h) => (h, json!({"ok": true})),
+        match crate::fts::panel_search(ctx, query) {
+            Ok((hits, true)) if hits.is_empty() => (hits, fail(&NotesError::IndexBuilding)),
+            Ok((hits, _)) => (hits, json!({"ok": true})),
             // The answer still names the query, so the palette stops
             // waiting instead of running into its timeout.
             Err(e) => (Vec::new(), fail(&e)),
@@ -4918,11 +4663,12 @@ pub(crate) fn action_palette_fts(ctx: &UserCtx, params: &JsonValue) -> JsonValue
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialog::{dialog_fragment, DialogOp, DialogSpec};
     use std::collections::BTreeSet;
     use tentaflow_sdk_spec::protocol::ui::bind::PathSegment;
     use tentaflow_sdk_spec::protocol::ui::walk::{
-        validate_shell, validate_tree, walk_component, walk_handler, Site, SiteField, TreeScope,
-        TreeVisitor, WalkContext,
+        validate_shell_tree, validate_tree, walk_component, walk_handler, Site, SiteField,
+        TreeScope, TreeVisitor, WalkContext,
     };
 
     /// Discriminants of the manifest's local capabilities, resolved through
@@ -4949,7 +4695,7 @@ mod tests {
 
     #[test]
     fn shell_passes_the_spec_walk_with_declared_capabilities_and_texts() {
-        let report = validate_shell(&shell("note_1_a", false)).expect("shell is valid");
+        let report = validate_shell_tree(&shell("note_1_a", false)).expect("shell is valid");
         let declared = declared_local_kinds();
         for kind in &report.local_actions {
             assert!(
@@ -4963,33 +4709,57 @@ mod tests {
         for key in &report.i18n_keys {
             assert!(en.contains_key(key.as_str()), "missing i18n key '{key}'");
         }
-        assert!(report.collection_refs.contains(crate::feed::COLLECTION_ID));
+        assert!(report.collection_refs.contains(COLLECTION_ID));
     }
 
     #[test]
     fn persisted_words_and_action_lanes_match_the_workspace_contract() {
         let shell = shell("", false);
-        let report = validate_shell(&shell).unwrap();
-        for action in [
-            "note_ctx",
-            "note_reissue",
-            "new_note",
-            "new_id_refresh",
-            "tab_close",
-            "set_pinned",
-        ] {
+        let report = validate_shell_tree(&shell).unwrap();
+        for action in ["note_reissue", "new_note", "new_id_refresh", "tab_close"] {
             assert_eq!(
                 report.backend_actions.get(action),
                 Some(&crate::ui::action_lane(action)),
                 "{action}"
             );
         }
+        for name in [
+            "show_ctx",
+            "watch_panel",
+            "pin",
+            "folder_dialog",
+            "tag_dialog",
+            "search_words",
+            "empty",
+            "restore",
+            "purge",
+        ] {
+            assert!(report.client_handlers.contains(name), "{name}");
+        }
+        for name in [
+            "note_ctx",
+            "set_pinned",
+            "fts_search",
+            "folder_dialog",
+            "tag_dialog",
+            "note_menu",
+            "dialog_submit",
+            "save_tag",
+            "move_note",
+            "trash_note",
+            "restore_note",
+            "purge_note",
+            "empty_trash",
+            JOB_DONE,
+        ] {
+            assert!(!report.backend_actions.contains_key(name), "{name}");
+        }
         let decl = shell.ui.unwrap();
         for (path, values) in [
             (UI_SORT, &["updated", "created", "title"][..]),
             (UI_ED_MODE, &["visual", "source", "reading"][..]),
             (
-                crate::ui_links::UI_CTX_TAB,
+                UI_CTX_TAB,
                 &["links", "toc", "graph", "info", "history"][..],
             ),
         ] {
@@ -5014,7 +4784,7 @@ mod tests {
         ] {
             assert!(!decl.persist.contains(&state_path(path)));
         }
-        create_handler(Some(bound("__item.title")))
+        create_handler(NewNote::Link(bound("__item.title")))
             .validate()
             .unwrap();
     }
@@ -5040,21 +4810,13 @@ mod tests {
         let comp = find_by_id(&pane, "ws-fts-box").expect("ws-fts-box present");
         let box_spec = SearchBox::try_from_component(&comp).expect("SearchBox decode");
         assert_eq!(box_spec.debounce_ms, 250);
-        assert_eq!(box_spec.on_search_action_id.as_deref(), Some("fts_search"));
-        assert_eq!(box_spec.lane, Some(crate::ui::action_lane("fts_search")));
+        assert!(box_spec.on_search_action_id.is_none());
+        assert_eq!(box_spec.lane, None);
         let handlers = comp.handlers.as_ref().expect("handlers present");
-        assert!(handlers.0.iter().any(|(kind, h)| {
-            *kind == EventKind::Input
-                && matches!(
-                    h,
-                    Handler::Local(LocalAction::Debounce { ms: 250, then })
-                        if matches!(then.as_ref(), Handler::Backend { action_id, .. } if action_id == "fts_search")
-                )
-        }));
-        assert!(handlers.0.iter().any(|(kind, h)| {
-            *kind == EventKind::Change
-                && matches!(h, Handler::Backend { action_id, .. } if action_id == "fts_search")
-        }));
+        assert!(matches!(
+            handlers.0.as_slice(),
+            [(EventKind::Commit, Handler::Client { handler, .. })] if handler == rpc::SEARCH_WORDS.name()
+        ));
     }
 
     #[test]
@@ -5187,8 +4949,9 @@ mod tests {
         for fragment in [
             note_menu(Some("f1")),
             note_menu(None),
-            tag_list("note_1"),
-            folder_chip(),
+            tag_list(),
+            folder_chip("note_row"),
+            crate::ui_links::folder_row("note_row"),
             // A label badge carries no count and the encoded max 0.
             scope_badge("s", false, "private", None),
         ] {
@@ -5204,10 +4967,10 @@ mod tests {
             title_key: "notes.folders.new_child",
             message: None,
             text: Some(String::new()),
-            folders: None,
+            destinations: None,
         };
         let adds = |target: &str| {
-            let fragment = dialog_fragment(&spec(target));
+            let fragment = dialog_fragment(&spec(target), "token");
             validate_tree(&fragment, TreeScope::Panel).expect("dialog is valid");
             let mut v = ExpandedAdds::default();
             walk_component(&fragment, false, &mut v).expect("walk");
@@ -5219,14 +4982,34 @@ mod tests {
 
     #[test]
     fn dialog_fields_keep_what_the_user_typed() {
+        let confirm = |op| DialogSpec {
+            op,
+            target: "f1".into(),
+            title_key: "notes.dialog.delete",
+            message: Some(t("notes.folders.delete_confirm")),
+            text: None,
+            destinations: None,
+        };
         for spec in [
+            confirm(DialogOp::FolderDelete),
+            confirm(DialogOp::TagDelete),
+            confirm(DialogOp::NoteTrash),
+            confirm(DialogOp::NoteUnlink),
+            DialogSpec {
+                text: Some("old".into()),
+                ..confirm(DialogOp::TagRename)
+            },
+            DialogSpec {
+                destinations: Some(Vec::new()),
+                ..confirm(DialogOp::NoteMove)
+            },
             DialogSpec {
                 op: DialogOp::FolderRename,
                 target: "f1".into(),
                 title_key: "notes.folders.rename",
                 message: None,
                 text: Some("Old".into()),
-                folders: None,
+                destinations: None,
             },
             DialogSpec {
                 op: DialogOp::FolderMove,
@@ -5234,10 +5017,10 @@ mod tests {
                 title_key: "notes.folders.move",
                 message: None,
                 text: None,
-                folders: Some(vec![(ROOT_TARGET.into(), String::new())]),
+                destinations: Some(Vec::new()),
             },
         ] {
-            let fragment = dialog_fragment(&spec);
+            let fragment = dialog_fragment(&spec, "token");
             validate_tree(&fragment, TreeScope::Panel).expect("dialog is valid");
             let mut v = UncarriedTwoWay::default();
             walk_component(&fragment, false, &mut v).expect("walk");

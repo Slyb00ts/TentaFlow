@@ -26,6 +26,7 @@ class TfSearchbox extends HTMLElement {
     this._iconUse = null;
     this._kbd = null;
     this._debounceId = 0;
+    this._composing = false;
     this._onInput = this._onInput.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
     this._onClear = this._onClear.bind(this);
@@ -37,25 +38,33 @@ class TfSearchbox extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._composing = false;
     clearTimeout(this._debounceId);
   }
 
   attributeChangedCallback(name, oldVal, newVal) {
     if (oldVal === newVal || !this._root) return;
-    if (name === 'value' && this._input && this._input.value !== (newVal || '')) {
-      this._input.value = newVal || '';
-      this._syncHasValue();
+    if (name === 'value') {
+      this._setValue(newVal ?? '');
+      return;
     }
-    this._update();
+    if (name !== 'debounce') this._update();
   }
 
   get value() { return this._input ? this._input.value : (this.getAttribute('value') || ''); }
   set value(v) {
-    if (this._input) {
-      this._input.value = v ?? '';
-      this._syncHasValue();
-    }
-    this.setAttribute('value', v ?? '');
+    const value = String(v ?? '');
+    if (this._input) this._setValue(value);
+    if (this.getAttribute('value') !== value) this.setAttribute('value', value);
+  }
+
+  _setValue(value) {
+    // A replacement from the binding cancels the queued query. Its echo
+    // of the current edit must leave the typing timer running.
+    if (this._input.value === value) return;
+    clearTimeout(this._debounceId);
+    this._input.value = value;
+    this._syncHasValue();
   }
 
   focus() { this._input?.focus(); }
@@ -77,6 +86,14 @@ class TfSearchbox extends HTMLElement {
     input.spellcheck = false;
     input.addEventListener('input', this._onInput);
     input.addEventListener('keydown', this._onKeyDown);
+    input.addEventListener('compositionstart', () => {
+      clearTimeout(this._debounceId);
+      this._composing = true;
+    });
+    input.addEventListener('compositionend', () => {
+      this._composing = false;
+      this._onInput();
+    });
     // The browser's own `search` event (Enter on a type=search input) has no detail and would read as an empty query.
     input.addEventListener('search', (e) => e.stopPropagation());
 
@@ -106,18 +123,17 @@ class TfSearchbox extends HTMLElement {
   _update() {
     const placeholder = this.getAttribute('placeholder') || '';
     const value = this.getAttribute('value') || '';
-    this._input.placeholder = placeholder;
+    if (this._input.placeholder !== placeholder) this._input.placeholder = placeholder;
     const icon = this.getAttribute('icon');
     const href = `#i-${safeIconName(icon) || 'search'}`;
     if (this._iconUse.getAttribute('href') !== href) this._iconUse.setAttribute('href', href);
     const shortcut = this.getAttribute('shortcut') || '';
-    this._kbd.textContent = shortcut.startsWith('Mod+')
+    const hint = shortcut.startsWith('Mod+')
       ? (isMacPlatform() ? '⌘' : 'Ctrl+') + shortcut.slice(4)
       : shortcut;
+    if (this._kbd.textContent !== hint) this._kbd.textContent = hint;
     this._root.classList.toggle('has-shortcut', shortcut.length > 0);
-    if (document.activeElement !== this._input) {
-      this._input.value = value;
-    }
+    if (document.activeElement !== this._input) this._setValue(value);
     this._syncHasValue();
   }
 
@@ -127,6 +143,7 @@ class TfSearchbox extends HTMLElement {
 
   _onInput() {
     this._syncHasValue();
+    if (this._composing) return;
     const debounceMs = parseInt(this.getAttribute('debounce') || '200', 10);
     clearTimeout(this._debounceId);
     const value = this._input.value;
@@ -134,7 +151,7 @@ class TfSearchbox extends HTMLElement {
   }
 
   _emitSearch(value) {
-    this.setAttribute('value', value);
+    if (this.getAttribute('value') !== value) this.setAttribute('value', value);
     this.dispatchEvent(new CustomEvent('search', {
       bubbles: true,
       detail: { value },
@@ -142,6 +159,7 @@ class TfSearchbox extends HTMLElement {
   }
 
   _onKeyDown(e) {
+    if (this._composing || e.isComposing) return;
     // Enter asks for the answer now instead of after the typing pause.
     if (e.key === 'Enter') {
       clearTimeout(this._debounceId);
@@ -157,6 +175,8 @@ class TfSearchbox extends HTMLElement {
 
   _onClear() {
     this._input.value = '';
+    // Declarative two-way bindings also listen for the native edit.
+    this._input.dispatchEvent(new Event('input', { bubbles: true }));
     this._input.focus();
     this._syncHasValue();
     this.setAttribute('value', '');

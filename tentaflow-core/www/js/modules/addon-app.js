@@ -39,6 +39,8 @@ import { I18n } from '/js/i18n.js';
 import { wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
 import { Router } from '/js/router.js';
 import { codecReady } from '/js/protocol/codec.js';
+import { browserTransport } from '/js/lib/binary-channel.js';
+import { startKnowledgeClient } from '/js/lib/knowledge/view-client.js';
 import { startCollabClient } from '/js/lib/collab/collab-client.js';
 import { PanelDocs } from '/js/lib/collab/doc-panel.js';
 import { bootstrapSdkRuntime, SlotManager } from '/js/sdk-runtime/bootstrap.js';
@@ -58,6 +60,7 @@ import { CollectionPartitions } from '/js/sdk-runtime/collection-store.js';
 import { installFoldTable, foldTableInstalled } from '/js/sdk-runtime/collection-query.js';
 import { LocalActionExecutor, confirmWithModal, isTruthy } from '/js/sdk-runtime/local-actions.js';
 import { resolveAppLayout, applyWorkspaceLayout, setFocusMode } from '/js/lib/addon-workspace.js';
+import { setPanelItem } from '/js/lib/addon-navigation.js';
 import { mountPerfPanelIfEnabled } from '/js/modules/addon-app-perf-panel.js';
 import { bindPanelPalette } from '/js/sdk-runtime/panel-palette.js';
 import { ClientCode } from '/js/sdk-runtime/client-host.js';
@@ -251,7 +254,7 @@ const AddonAppScreen = {
       return;
     }
     if (showSeq !== _showSeq) return;
-    startSession({ addonId, panelId, wasm, client });
+    startSession({ addonId, panelId, wasm, client, itemId: params.itemId });
   },
 
   unmount() {
@@ -262,7 +265,7 @@ const AddonAppScreen = {
 
 // Opens the panel on a connected client and starts listening to the
 // connection's UI stream and its lifecycle.
-function startSession({ addonId, panelId, wasm, client }) {
+function startSession({ addonId, panelId, wasm, client, itemId }) {
   if (!foldTableInstalled() && typeof wasm.foldTable === 'function') installFoldTable(wasm.foldTable());
   const s = {
     addonId,
@@ -356,6 +359,7 @@ function startSession({ addonId, panelId, wasm, client }) {
     unsentOnLeave: false,
     perfPanel: mountPerfPanelIfEnabled(),
   };
+  setPanelItem(s.ui, itemId);
   s.freshness = new UiFreshness({ resync: () => resync(s) });
   s.collections = _partitions.acquire(collectionPartitionKey(addonId, panelId), () => resync(s));
   s.executor = new LocalActionExecutor(createHost(s));
@@ -380,6 +384,7 @@ function attachClient(s, client) {
   // Collab rooms greet a handle before the action that opened it is
   // acknowledged, so their frames are listened to from the panel's start.
   startCollabClient(s.wasm, client);
+  startKnowledgeClient(s.wasm, client, browserTransport);
   if (s.unsubFrames) s.unsubFrames();
   s.client = client;
   s.unsubFrames = client.addUnsolicitedListener(({ envelope, body }) => {
@@ -464,7 +469,7 @@ function teardown() {
     // Sent while the session still owns the panel: leaving without a blur
     // (Back, another panel, logout) must not cancel the last keystrokes.
     const before = new Set(s.acks.keys());
-    flushForLeave(s);
+    if (!s.ended) flushForLeave(s);
     const flushed = [...s.acks.values()]
       .filter((pending) => !before.has(pending.intent.toString()))
       .map((pending) => pending.intent);
@@ -487,6 +492,9 @@ function teardown() {
     s.executor.dispose();
     s.ui.dispose();
     _partitions.release(s.collections);
+    // A terminal unload can mean revoked access. The next open must
+    // not display cached rows while Core checks the new authorization.
+    if (s.ended) s.collections.declare([]);
     clearTimeout(s.shellTimer);
     clearTimeout(s.renderRetry.timer);
     dropPendingAcks(s);
@@ -495,7 +503,7 @@ function teardown() {
     destroyLayout(s);
     if (s.perfPanel) s.perfPanel.close();
 
-    if (!pendingOpen && s.panelEpoch > 0) closePanelAfter(s, flushed);
+    if (!s.ended && !pendingOpen && s.panelEpoch > 0) closePanelAfter(s, flushed);
   }
 
   if (_layoutRelease) {
@@ -528,9 +536,9 @@ function resync(s) {
   // A resync for any reason replaces one still waiting out its pause.
   clearTimeout(s.renderRetry.timer);
   s.renderRetry.timer = null;
+  s.clientCode.epochEnded();
   dropPendingAcks(s);
   s.docs.epochEnded();
-  s.clientCode.epochEnded();
   abandonOpen(s);
   s.awaitingShell = true;
   if (!s.client || !s.client.connected) return; // the next `open` resyncs
@@ -578,9 +586,9 @@ function stopRendering(s) {
   clearTimeout(retry.timer);
   retry.timer = null;
   clearTimeout(s.shellTimer);
+  s.clientCode.epochEnded();
   dropPendingAcks(s);
   s.docs.epochEnded();
-  s.clientCode.epochEnded();
   abandonOpen(s);
   s.awaitingShell = true;
   if (s.client && s.client.connected && s.panelEpoch > 0) sendPanelClose(s);
@@ -1277,7 +1285,11 @@ function handlePanelShell(decoded) {
   // At the shell's place in the commit: its initial commands, palette and
   // the documents' recovery come before what later members of its Batch do.
   const commands = (decoded.initialCommands ?? []).map((command) => [command, commandTarget(s, command)]);
-  const kept = [...keptVisibility].map(([slotId, shown]) => [slotId, shown, { el: registeredSlot(s, slotId) }]);
+  // A new instance has no previous dialog content. Its shell owns the initial visibility.
+  const clientSlots = new Set((decoded.slots ?? []).filter((slot) => slot.owner === 'client').map((slot) => slot.id));
+  const kept = [...keptVisibility].map(([slotId, shown]) => [
+    slotId, shown, { el: clientSlots.has(slotId) ? null : registeredSlot(s, slotId) },
+  ]);
   defer(() => finishPanelShell(s, decoded, shell, commands, kept));
 }
 
@@ -1357,6 +1369,7 @@ function buildPanelShell(s, decoded, stage) {
   s.slotManager = new SlotManager({
     store: s.store,
     componentRenderer: s.renderer,
+    overlaySlots: (decoded.slots ?? []).filter(isOverlaySlot),
   });
   if (decoded.layout) {
     s.layoutEl = s.renderer.render(decoded.layout);
@@ -1367,9 +1380,8 @@ function buildPanelShell(s, decoded, stage) {
     // overlay renderer that creates its own dynamic data-slot-id container
     // inside the host slot. Creating a static container here would shadow
     // that dynamic one (same id) and SlotManager would ignore the real one,
-    // dropping the overlay body/footer outside the dialog. Skip both the
-    // static container and registerSlot; observe() picks up the dynamic
-    // container and handleSlotContent buffers until it is registered.
+    // dropping the overlay body/footer outside the dialog. The manager
+    // applies the declared default inside the dynamic container instead.
     if (isOverlaySlot(slotDecl)) continue;
 
     let slotEl = s.slotManager.findWithin(stage, slotDecl.id);
@@ -1425,6 +1437,7 @@ function committedDocs(docs) {
       });
       return {
         update: () => defer(() => binding?.update()),
+        resumePending: () => defer(() => binding?.resumePending()),
         retry: () => defer(() => binding?.retry()),
         dispose: () => {
           disposed = true;
@@ -1682,11 +1695,9 @@ function createDocsHost(s) {
 // shows the error and never resyncs; its documents without unsaved changes
 // are closed, the rest stay for the session.
 function endPanelSession(s, text) {
+  if (_session !== s) return;
   s.ended = true;
-  clearTimeout(s.shellTimer);
-  s.clientCode.epochEnded();
-  dropPendingAcks(s);
-  s.docs.close();
+  teardown();
   showError(text);
 }
 
@@ -1703,7 +1714,8 @@ function createHost(s) {
     sendAction: (handler, detail, opts) => sendHandlerAction(s, handler, detail, opts),
     captureIncludeState: (handler) => s.ui.valuesFor(handler.include_state ?? []),
     clientToken: () => s.clientCode.token,
-    dispatchClient: (handler, detail, state, token) => s.clientCode.dispatch(handler, detail, state, token),
+    dispatchClient: (handler, detail, state, token, paintPending) =>
+      s.clientCode.dispatch(handler, detail, state, token, paintPending),
     showSlot: (slotId, target) => setSlotShown(s, slotId, true, target),
     hideSlot: (slotId, target) => setSlotShown(s, slotId, false, target),
     isSlotShown: (slotId) => isSlotShown(s, slotId),
@@ -1739,6 +1751,7 @@ function inFlightIntents(s) {
 // The panel as the client module host (sdk-runtime/client-host.js) sees it.
 function createClientHost(s) {
   return {
+    captureIncludeState: (handler) => s.ui.valuesFor(handler.include_state ?? []),
     store: () => s.store,
     renderStore: () => s.renderer?.renderStore ?? s.store,
     collection: (id) => s.collections.get(id),
@@ -1760,6 +1773,20 @@ function createClientHost(s) {
     runCommand: (command) => s.executor.runCommand(command, commandTarget(s, command)),
     runLocal: (handler) => s.executor.run(handler, null),
     sendServerCall: (call, callbacks) => sendServerCall(s, call, callbacks),
+    cancelRead: (intent) => {
+      // Teardown detaches the UI before ending the module. Its pending
+      // intent still belongs to this connection until abandonment.
+      if (!s.client?.connected || s.connectionLost || !s.serverCalls.has(intent.toString())) return;
+      // A late cancellation must never follow the caller onto a new
+      // connection. Only the original reply settles the read intent.
+      try {
+        const body = s.wasm.encodeUiCancelRead(s.addonId, s.panelId, BigInt(s.panelEpoch), BigInt(intent));
+        const frame = encodeRequestFrame(s, s.client.nextCorrelationId(), body);
+        s.client.sendOnce(frame).catch(() => {});
+      } catch (e) {
+        console.warn('[addon-app] read cancellation failed', errorMessage(e));
+      }
+    },
     abandonServerCall: (intent) => {
       if (intent != null) takeServerCall(s, intent.toString());
     },

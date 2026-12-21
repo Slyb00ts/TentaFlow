@@ -274,6 +274,7 @@ fn client_descriptor(name: &str, lane: u8) -> Vec<u8> {
 fn descriptor_static(section: &str, bytes: &[u8]) -> TokenStream2 {
     let len = bytes.len();
     quote! {
+        #[cfg(target_arch = "wasm32")]
         #[used]
         #[unsafe(link_section = #section)]
         static DESCRIPTOR: [u8; #len] = [#(#bytes),*];

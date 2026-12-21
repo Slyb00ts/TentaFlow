@@ -677,6 +677,7 @@ pub fn bind_llm_stream(
         None,
         Some(&stamp),
         CompletionMark::now(),
+        stamp.ticket.call(),
         patch_for(&stamp, addon_id, &paths, "", true),
         &RoutePolicy::default(),
     )
@@ -894,6 +895,7 @@ impl StreamTask {
             None,
             Some(&self.stamp),
             CompletionMark::now(),
+            self.stamp.ticket.call(),
             patch_for(&self.stamp, &self.addon_id, &self.paths, text, streaming),
             &RoutePolicy::default(),
         )

@@ -17,6 +17,8 @@ if (typeof globalThis.MutationObserver !== 'function') globalThis.MutationObserv
 globalThis.Document = window.Document;
 
 await import('../components/tf-list.js');
+await import('../components/tf-tree.js');
+const { COLLECTIONS_CONTEXT, subscribeBindRef } = await import('./bind-resolver.js');
 const { StateStore, UiState } = await import('./state-store.js');
 const { UiFreshness } = await import('./ui-freshness.js');
 const { LocalActionExecutor } = await import('./local-actions.js');
@@ -27,6 +29,7 @@ const { ComponentRenderer, _clearComponentRendererRegistry } = await import('./c
 const { bootstrapSdkRuntime } = await import('./bootstrap.js');
 const { SlotManager } = await import('./slot-manager.js');
 const { LIST_TAG } = await import('./data-list-renderer.js');
+const { TREE_TAG } = await import('./data-tree-empty-renderer.js');
 const { FLEX_TAG } = await import('./layout-containers-renderers.js');
 
 const TEXT_TAG = 0x0201;
@@ -130,11 +133,18 @@ test('collection_count: live counters, an i18n plural over a count, null until t
   assert.equal(t('all'), '2');
   assert.equal(t('folder'), '3', 'no folder chosen: the condition is off');
   assert.equal(t('trash'), 'Kosz 1 notatka');
+  let refreshed = 0;
+  const unsubscribe = subscribeBindRef(COUNT('notes', [COND('trashed', 'eq', LIT(true))]),
+    { [COLLECTIONS_CONTEXT]: collections }, () => { refreshed++; });
+  change(collections, { upserts: [{ id: 'a', trashed: false, folder_id: 'f1', tags: ['pilne'] }] });
+  assert.equal(refreshed, 0, 'a tag edit refreshed an unchanged count');
   await page.exec.run({ kind: 'local', action: { kind: 'set_state', path: P('__ui', 'folder'), value: 'f1' } });
   assert.equal(t('folder'), '2');
   change(collections, { upserts: [{ id: 'a', trashed: true, folder_id: 'f1' }, { id: 'd', trashed: true, folder_id: 'f9' }] });
   assert.equal(t('all'), '1');
   assert.equal(t('trash'), 'Kosz 3 notatki');
+  assert.equal(refreshed, 1, 'a count changed by two rows must be published once');
+  unsubscribe();
   change(collections, { removes: ['a', 'b', 'd'] });
   assert.equal(t('trash'), 'Kosz 0 notatek');
   assert.equal(page.sent.length, 0);
@@ -157,27 +167,34 @@ test('collection_field: tab titles from __ui ids in a template, following the it
   const head = () => page.slotEl.querySelector('[data-component-id="head"]').textContent;
   assert.deepEqual(titles(), ['Pierwsza', 'Druga', ''], 'an id not held reads null');
   assert.equal(head(), 'Druga');
+  const notes = collections.get('notes');
+  const read = notes.item.bind(notes);
+  const visits = new Set();
+  notes.item = id => { visits.add(id); return read(id); };
   change(collections, { upserts: [{ id: 'n2', title: 'Druga (zmieniona)' }] });
+  assert.deepEqual([...visits], ['n2'], 'one edit must not read the fields of every other tab');
   assert.equal(head(), 'Druga (zmieniona)');
   assert.deepEqual(titles(), ['Pierwsza', 'Druga (zmieniona)', '']);
   page.ui.write(P('__ui', 'active'), 'n1');
   assert.equal(head(), 'Pierwsza');
+  change(collections, { upserts: [{ id: 'n1', title: 'Nowa' }, { id: 'gone', title: 'Przywrócona' }] });
+  assert.equal(head(), 'Nowa');
+  assert.deepEqual(titles(), ['Nowa', 'Druga (zmieniona)', 'Przywrócona']);
 });
 
 // ----- S3 / S4 lists -----
 
-const notesQuery = (extra = []) => [
+const notesQuery = (filter) => [
   [0, [[[0, 'trashed'], [1, 'eq'], [2, LIT(false)]], [[0, 'tags'], [1, 'contains'], [2, BOUND('__ui', 'tag')]]]],
   [1, [[[0, 'updated_at'], [1, 'desc']]]],
   [2, ['title']],
-  [3, BOUND('__ui', 'filter')],
-  ...extra,
+  [3, filter],
 ];
 
-function notesList(extraQuery = [], selected = true) {
+function notesList(filter = BOUND('__ui', 'filter'), selected = true) {
   return comp(LIST_TAG, [
     [0, []], [1, 'row'], [2, false], [3, 'default'], [4, true],
-    [7, 'notes'], [8, notesQuery(extraQuery)], [9, 32],
+    [7, 'notes'], [8, notesQuery(filter)], [9, 32],
     ...(selected ? [[10, P('__ui', 'list_selected')]] : []),
   ], {
     id: 'notes-list',
@@ -193,6 +210,144 @@ function notesList(extraQuery = [], selected = true) {
 
 const rowTemplate = { id: 'row', root: text('r', BOUND('__item', 'title')) };
 const tagTemplate = { id: 'tag', root: flex('tr', [text('tn', BOUND('__item', 'id')), text('tc', BOUND('__item', 'count'))]) };
+
+function rowDrag(element, type, transfer) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: transfer });
+  element.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test('a virtual list drag carries no data and drops once, only inside its panel lifetime', async () => {
+  const action = action_id => ({ kind: 'backend', action_id, params: {} });
+  const tree = comp(TREE_TAG, [
+    [0, P('tree')], [1, LIT([])], [3, 'default'], [4, false],
+  ], { id: 'tree', handlers: [['drop', action('move')]] });
+  const foreign = makePage({ collections: notesRegistry() });
+  const nodes = { folder: { position: 'A', label: 'Destination' } };
+  foreign.store.applySnapshot({ entries: [{ path: P('tree'), value: nodes }], state_revision: 0 });
+  foreign.show(tree);
+  const collections = notesRegistry();
+  load(collections, Array.from({ length: 2000 }, (_, i) => ({
+    id: 'record-' + i, title: 'Private text', updated_at: 2000 - i, trashed: false,
+  })));
+  const page = makePage({ collections, templates: [rowTemplate] });
+  // Same addon_id, panel_id and epoch strings, different renderer lifetime.
+  document.body.appendChild(foreign.slotEl);
+  page.store.applySnapshot({ entries: [{ path: P('tree'), value: nodes }], state_revision: 0 });
+  const list = notesList();
+  list.handlers.push(['drag_start', action('start')], ['drag_end', action('end')]);
+  page.show(flex('main', [list, tree]));
+  const tfList = page.slotEl.querySelector('tf-list');
+  const source = tfList.querySelector('.tf-list-item');
+  const target = page.slotEl.querySelector('.tf-tree__row');
+  const other = foreign.slotEl.querySelector('.tf-tree__row');
+  const data = new window.DataTransfer();
+  data.setData('text/plain', 'Private text');
+  assert.equal(source.draggable, true);
+  rowDrag(source, 'dragstart', data);
+  assert.deepEqual([...data.types], ['application/x-tf-sdk-row']);
+  assert.match(data.getData(data.types[0]), /^\d+-\d+-\d+-\d+$/);
+  tfList.querySelector('.tf-list').scrollTop = 32000;
+  tfList.refresh();
+  assert.ok(source.isConnected && tfList.renderedRowCount <= 120);
+  assert.equal(rowDrag(other, 'dragover', data), false);
+  rowDrag(other, 'drop', data);
+  assert.equal(foreign.sent.length, 0);
+  assert.equal(rowDrag(target, 'dragover', data), true);
+  assert.ok(target.classList.contains('tf-tree__row--drop-target'));
+  const forged = new window.DataTransfer();
+  forged.setData(data.types[0], 'another drag');
+  rowDrag(target, 'drop', forged);
+  assert.equal(page.sent.length, 1);
+  assert.equal(rowDrag(target, 'drop', data), true);
+  rowDrag(target, 'drop', data);
+  rowDrag(source, 'dragend', data);
+  await frame();
+  assert.ok(!source.isConnected && !target.classList.contains('tf-tree__row--drop-target'));
+  assert.equal(page.store.read(P('__ui', 'list_selected')), undefined);
+  assert.deepEqual(page.sent.map(e => e.detail), [
+    { source_id: 'record-0', data: null },
+    { source_id: 'record-0', target_id: 'folder', position: 'inside' },
+    { source_id: 'record-0', destination_id: 'folder' },
+  ]);
+});
+
+test('row drops reject duplicate list destinations and removed sources before repaint', () => {
+  const collections = notesRegistry();
+  load(collections, [{ id: 'record', title: 'Private', trashed: false }]);
+  const page = makePage({ collections, templates: [rowTemplate] });
+  const source = notesList();
+  source.handlers.push(['drag_start', { kind: 'local', action: { kind: 'noop' } }]);
+  const target = comp(LIST_TAG, [
+    [0, P('projects')], [1, 'default'], [2, false], [3, 'default'], [4, false],
+  ], { id: 'projects', handlers: [['drop', { kind: 'backend', action_id: 'assign' }]] });
+  page.store.applySnapshot({ entries: [{ path: P('projects'), value: [
+    { id: 'p' }, { id: 'dup' }, { id: 'dup' },
+  ] }], state_revision: 0 });
+  page.show(flex('main', [source, target]));
+  const [from, to, duplicate] = page.slotEl.querySelectorAll('.tf-list-item');
+  const data = new window.DataTransfer();
+  rowDrag(from, 'dragstart', data);
+  assert.equal(rowDrag(duplicate, 'dragover', data), false);
+  assert.equal(rowDrag(to, 'dragover', data), true);
+  assert.equal(rowDrag(to, 'drop', data), true);
+  rowDrag(from, 'dragstart', data);
+  rowDrag(to, 'dragover', data);
+  change(collections, { removes: ['record'] });
+  assert.ok(from.isConnected);
+  assert.equal(rowDrag(to, 'drop', data), false);
+  assert.deepEqual(page.sent.map(e => e.detail), [
+    { source_id: 'record', target_id: 'p', position: 'inside' },
+  ]);
+});
+
+test('a filtered-out drag target cannot be highlighted again before repaint', () => {
+  const collections = notesRegistry();
+  const target = { id: 'b', title: 'Destination', trashed: false, updated_at: 1 };
+  load(collections, [{ ...target, id: 'a', title: 'Source', updated_at: 2 }, target]);
+  const page = makePage({ collections, templates: [rowTemplate] });
+  const list = notesList();
+  list.handlers.push(['drag_start', { kind: 'local', action: { kind: 'noop' } }],
+    ['drop', { kind: 'backend', action_id: 'move' }]);
+  page.show(list);
+  const [from, to] = page.slotEl.querySelectorAll('.tf-list-item');
+  const data = new window.DataTransfer();
+  rowDrag(from, 'dragstart', data);
+  assert.equal(rowDrag(to, 'dragover', data), true);
+  assert.ok(to.classList.contains('tf-list-item--drop-target'));
+  change(collections, { upserts: [{ ...target, trashed: true }] });
+  assert.ok(to.isConnected && !to.classList.contains('tf-list-item--drop-target'));
+  assert.equal(rowDrag(to, 'dragover', data), false);
+  assert.equal(rowDrag(to, 'drop', data), false);
+  assert.equal(page.sent.length, 0);
+});
+
+test('an unrelated collection update keeps the scroll position of a bound filter', async () => {
+  const collections = notesRegistry();
+  const row = { id: 'a', title: 'Żółw', trashed: false, filter: 'zolw' };
+  load(collections, [row, ...Array.from({ length: 60 }, (_, i) => ({ ...row, id: 'b' + i }))]);
+  const page = makePage({ collections, templates: [rowTemplate] });
+  page.ui.write(P('__ui', 'active'), 'a');
+  page.show(notesList(FIELD('notes', P('__ui', 'active'), 'filter'), false));
+  const viewport = page.slotEl.querySelector('.tf-list');
+  viewport.scrollTop = 32;
+  const notes = collections.get('notes');
+  const read = notes.item.bind(notes);
+  const visits = new Set();
+  notes.item = id => { visits.add(id); return read(id); };
+  change(collections, { upserts: [{ ...row, title: 'Żółw morski' }] });
+  change(collections, { upserts: [{ ...row, id: 'b0', title: 'Żółw błotny' }] });
+  await frame();
+  assert.equal(viewport.scrollTop, 32);
+  assert.equal(page.slotEl.querySelectorAll('.tf-list-item')[1].textContent, 'Żółw błotny');
+  assert.deepEqual([...visits].sort(), ['a', 'b0']);
+  assert.equal(page.slotEl.querySelector('.tf-list-item').textContent, 'Żółw morski');
+  change(collections, { upserts: [{ ...row, filter: 'kot' }] });
+  await frame();
+  assert.equal(viewport.scrollTop, 0);
+  assert.equal(page.slotEl.querySelector('.tf-list-item'), null);
+});
 
 test('a List renders a derived collection (tags with counts) and follows note changes', async () => {
   const collections = notesRegistry(true);

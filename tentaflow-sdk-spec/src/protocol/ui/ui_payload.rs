@@ -2,14 +2,14 @@
 // File: protocol/ui/ui_payload.rs - UI channel payload union + Batch (§6.1, §6.8)
 // Purpose: discriminated union over all 22 UI-channel wire messages keyed by
 // the §6.1 tag table (6 panel + 4 slot + 4 state + CollectionDelta +
-// Action/ActionAck + ServerCall/ServerReply + Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
+// Action/ActionAck + ServerCall/ServerReply/CancelRead + Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
 // recursively holds inner UiPayload variants but rejects nested Batch.
 // =============================================================================
 
 use crate::protocol::wire_union::prealloc;
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use super::action::{Action, ActionAck, ServerCall, ServerReply};
+use super::action::{Action, ActionAck, CancelRead, ServerCall, ServerReply};
 use super::collection::CollectionDelta;
 use super::command::Command;
 use super::event::Event;
@@ -43,6 +43,7 @@ pub enum UiTag {
     ActionAck = 0x0131,
     ServerCall = 0x0132,
     ServerReply = 0x0133,
+    CancelRead = 0x0134,
     Command = 0x0140,
     Event = 0x0150,
     Batch = 0x0160,
@@ -74,6 +75,7 @@ impl UiTag {
             0x0131 => Self::ActionAck,
             0x0132 => Self::ServerCall,
             0x0133 => Self::ServerReply,
+            0x0134 => Self::CancelRead,
             0x0140 => Self::Command,
             0x0150 => Self::Event,
             0x0160 => Self::Batch,
@@ -106,6 +108,7 @@ pub enum UiPayload {
     ActionAck(ActionAck),
     ServerCall(ServerCall),
     ServerReply(ServerReply),
+    CancelRead(CancelRead),
     Command(Command),
     Event(Event),
     Batch(Batch),
@@ -133,6 +136,7 @@ impl UiPayload {
             Self::ActionAck(_) => UiTag::ActionAck,
             Self::ServerCall(_) => UiTag::ServerCall,
             Self::ServerReply(_) => UiTag::ServerReply,
+            Self::CancelRead(_) => UiTag::CancelRead,
             Self::Command(_) => UiTag::Command,
             Self::Event(_) => UiTag::Event,
             Self::Batch(_) => UiTag::Batch,
@@ -168,6 +172,7 @@ impl<C> Encode<C> for UiPayload {
             Self::ActionAck(v) => v.encode(e, ctx)?,
             Self::ServerCall(v) => v.encode(e, ctx)?,
             Self::ServerReply(v) => v.encode(e, ctx)?,
+            Self::CancelRead(v) => v.encode(e, ctx)?,
             Self::Command(v) => v.encode(e, ctx)?,
             Self::Event(v) => v.encode(e, ctx)?,
             Self::Batch(v) => v.encode(e, ctx)?,
@@ -189,30 +194,11 @@ impl<'b, C> Decode<'b, C> for UiPayload {
         let tag_raw = d.u16()?;
         let tag = UiTag::from_u16(tag_raw)
             .ok_or_else(|| minicbor::decode::Error::message("unknown UI-channel tag"))?;
-        Ok(match tag {
-            UiTag::PanelOpen => Self::PanelOpen(PanelOpen::decode(d, ctx)?),
-            UiTag::PanelShell => Self::PanelShell(PanelShell::decode(d, ctx)?),
-            UiTag::PanelReady => Self::PanelReady(PanelReady::decode(d, ctx)?),
-            UiTag::PanelError => Self::PanelError(PanelError::decode(d, ctx)?),
-            UiTag::PanelClose => Self::PanelClose(PanelClose::decode(d, ctx)?),
-            UiTag::PanelReset => Self::PanelReset(PanelReset::decode(d, ctx)?),
-            UiTag::SlotContent => Self::SlotContent(SlotContent::decode(d, ctx)?),
-            UiTag::SlotClear => Self::SlotClear(SlotClear::decode(d, ctx)?),
-            UiTag::SlotShow => Self::SlotShow(SlotShow::decode(d, ctx)?),
-            UiTag::SlotHide => Self::SlotHide(SlotHide::decode(d, ctx)?),
-            UiTag::StateSnapshot => Self::StateSnapshot(StateSnapshot::decode(d, ctx)?),
-            UiTag::StatePatch => Self::StatePatch(StatePatch::decode(d, ctx)?),
-            UiTag::StateReset => Self::StateReset(StateReset::decode(d, ctx)?),
-            UiTag::PatchRejected => Self::PatchRejected(PatchRejected::decode(d, ctx)?),
-            UiTag::CollectionDelta => Self::CollectionDelta(CollectionDelta::decode(d, ctx)?),
-            UiTag::Action => Self::Action(Action::decode(d, ctx)?),
-            UiTag::ActionAck => Self::ActionAck(ActionAck::decode(d, ctx)?),
-            UiTag::ServerCall => Self::ServerCall(ServerCall::decode(d, ctx)?),
-            UiTag::ServerReply => Self::ServerReply(ServerReply::decode(d, ctx)?),
-            UiTag::Command => Self::Command(Command::decode(d, ctx)?),
-            UiTag::Event => Self::Event(Event::decode(d, ctx)?),
-            UiTag::Batch => Self::Batch(Batch::decode(d, ctx)?),
-        })
+        if tag == UiTag::Batch {
+            Ok(Self::Batch(Batch::decode(d, ctx)?))
+        } else {
+            decode_payload_body(tag, d, ctx)
+        }
     }
 }
 
@@ -262,46 +248,9 @@ impl<C> Encode<C> for Batch {
         e.u8(1)?;
         e.array(self.members.len() as u64)?;
         for m in &self.members {
-            // Each member encoded inline as [tag, body] - same shape as UiPayload.
-            e.array(2)?;
-            e.u16(m.tag.as_u16())?;
-            // Encode just the body (NOT wrapped in [tag, body] again).
-            encode_payload_body(&m.body, e, ctx)?;
+            m.body.encode(e, ctx)?;
         }
         Ok(())
-    }
-}
-
-fn encode_payload_body<W: minicbor::encode::Write, C>(
-    body: &UiPayload,
-    e: &mut Encoder<W>,
-    ctx: &mut C,
-) -> Result<(), minicbor::encode::Error<W::Error>> {
-    match body {
-        UiPayload::PanelOpen(v) => v.encode(e, ctx),
-        UiPayload::PanelShell(v) => v.encode(e, ctx),
-        UiPayload::PanelReady(v) => v.encode(e, ctx),
-        UiPayload::PanelError(v) => v.encode(e, ctx),
-        UiPayload::PanelClose(v) => v.encode(e, ctx),
-        UiPayload::PanelReset(v) => v.encode(e, ctx),
-        UiPayload::SlotContent(v) => v.encode(e, ctx),
-        UiPayload::SlotClear(v) => v.encode(e, ctx),
-        UiPayload::SlotShow(v) => v.encode(e, ctx),
-        UiPayload::SlotHide(v) => v.encode(e, ctx),
-        UiPayload::StateSnapshot(v) => v.encode(e, ctx),
-        UiPayload::StatePatch(v) => v.encode(e, ctx),
-        UiPayload::StateReset(v) => v.encode(e, ctx),
-        UiPayload::PatchRejected(v) => v.encode(e, ctx),
-        UiPayload::CollectionDelta(v) => v.encode(e, ctx),
-        UiPayload::Action(v) => v.encode(e, ctx),
-        UiPayload::ActionAck(v) => v.encode(e, ctx),
-        UiPayload::ServerCall(v) => v.encode(e, ctx),
-        UiPayload::ServerReply(v) => v.encode(e, ctx),
-        UiPayload::Command(v) => v.encode(e, ctx),
-        UiPayload::Event(v) => v.encode(e, ctx),
-        UiPayload::Batch(_) => Err(minicbor::encode::Error::message(
-            "Batch may not contain another Batch as a member (§6.8)",
-        )),
     }
 }
 
@@ -341,11 +290,6 @@ impl<'b, C> Decode<'b, C> for Batch {
             let tag = UiTag::from_u16(tag_raw).ok_or_else(|| {
                 minicbor::decode::Error::message("BatchMember.tag is not a known UI tag")
             })?;
-            if tag == UiTag::Batch {
-                return Err(minicbor::decode::Error::message(
-                    "Batch may not contain another Batch as a member (§6.8)",
-                ));
-            }
             let body = decode_payload_body(tag, d, ctx)?;
             members.push(BatchMember { tag, body });
         }
@@ -378,6 +322,7 @@ fn decode_payload_body<'b, C>(
         UiTag::ActionAck => UiPayload::ActionAck(ActionAck::decode(d, ctx)?),
         UiTag::ServerCall => UiPayload::ServerCall(ServerCall::decode(d, ctx)?),
         UiTag::ServerReply => UiPayload::ServerReply(ServerReply::decode(d, ctx)?),
+        UiTag::CancelRead => UiPayload::CancelRead(CancelRead::decode(d, ctx)?),
         UiTag::Command => UiPayload::Command(Command::decode(d, ctx)?),
         UiTag::Event => UiPayload::Event(Event::decode(d, ctx)?),
         UiTag::Batch => {
@@ -737,6 +682,7 @@ mod tests {
         }));
         rt_envelope_variant(UiPayload::CollectionDelta(
             crate::protocol::ui::collection::CollectionDelta {
+                origin: None,
                 addon_id: "a".into(),
                 panel_id: "p".into(),
                 panel_epoch: 1,
@@ -808,6 +754,7 @@ mod collection_delta_tests {
     #[test]
     fn collection_delta_uses_tag_0x0124_and_batches() {
         let delta = CollectionDelta {
+            origin: None,
             addon_id: "a".into(),
             panel_id: "p".into(),
             panel_epoch: 2,

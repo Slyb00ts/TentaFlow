@@ -14,6 +14,7 @@ use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
+use crate::services::vector::NamespaceLocation;
 use tentaflow_sdk_spec::{FieldType, FieldValue};
 
 const NODE_TYPE: &str = "store";
@@ -219,7 +220,17 @@ impl NodeAdapter for StoreNodeAdapter {
         let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let metric = Self::pick_metric(node)?;
-        let doc_id = Self::pick_doc_id(node, envelope)?;
+        let bound = target.knowledge.and_then(|scope| scope.addon_ingest());
+        let doc_id = match bound {
+            Some(doc) => {
+                anyhow::ensure!(
+                    namespace == crate::project_studio::ingest::VECTOR_NAMESPACE,
+                    "invalid document namespace"
+                );
+                doc.doc_id.clone()
+            }
+            None => Self::pick_doc_id(node, envelope)?,
+        };
         let collection_id = Self::pick_doc_field(node, envelope, "collection_id");
         // Metadane zrodla (Projekty): bez nich cytaty w czacie projektowym trafiaja
         // na puste nazwe zrodla i pusta sciezke - `knowledge::search` czyta
@@ -282,6 +293,13 @@ impl NodeAdapter for StoreNodeAdapter {
                 indexed: false,
             },
         ];
+        if bound.is_some() {
+            field_specs.push(FieldSpec {
+                name: "acl_class".into(),
+                field_type: FieldType::Int,
+                indexed: true,
+            });
+        }
         if collection_id.is_some() {
             field_specs.push(FieldSpec {
                 name: "collection_id".to_string(),
@@ -358,7 +376,7 @@ impl NodeAdapter for StoreNodeAdapter {
                     .map_err(|e| anyhow!("store: {e}"))?;
                 if empty {
                     ctx.vectors
-                        .delete_namespace(&org, addon, &namespace)
+                        .delete_namespace(&org, addon, &namespace, NamespaceLocation::Registered)
                         .map_err(|e| anyhow!("store: recreating the namespace: {e}"))?;
                     lexical
                 } else {
@@ -374,11 +392,8 @@ impl NodeAdapter for StoreNodeAdapter {
             Vec::new()
         };
 
-        // Faza 2: zapis. Cały dokument idzie JEDNYM batched upsertem - zvec buduje
-        // graf HNSW znacznie taniej z N doków naraz niż z N pojedynczych insertów
-        // (pojedyncze insert+flush per chunk to anty-wzorzec: ~100-150 s na
-        // dokument). Metadane chunków budujemy z wyprzedzeniem (muszą przeżyć
-        // pożyczające je `UpsertItem`), wektory pożyczamy wprost z `prepared`.
+        // One logical batch avoids a graph rebuild and flush per chunk.
+        // The metadata must outlive the borrowed UpsertItems.
         let mut fields_per_chunk: Vec<Vec<Field>> = Vec::with_capacity(prepared.len());
         for chunk in &prepared {
             let mut field_values = vec![
@@ -395,6 +410,12 @@ impl NodeAdapter for StoreNodeAdapter {
                     value: FieldValue::Str(chunk.text.clone()),
                 },
             ];
+            if let Some(doc) = bound {
+                field_values.push(Field {
+                    name: "acl_class".into(),
+                    value: FieldValue::Int(doc.class),
+                });
+            }
             if let Some(cid) = &collection_id {
                 field_values.push(Field {
                     name: "collection_id".to_string(),

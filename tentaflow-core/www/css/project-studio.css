@@ -755,6 +755,29 @@
   margin-top: 20px;
 }
 
+.ps-chat-layout [data-checking-access] .chat-msg.ai,
+.ps-chat-layout [data-checking-access] .conv-item__meta {
+  visibility: hidden;
+}
+
+.ps-chat-layout tf-button.conv-item {
+  display: block;
+  padding: 0;
+}
+
+.ps-chat-layout tf-button.conv-item > .tf-btn {
+  display: block;
+  height: auto;
+  padding: 8px 10px;
+  text-align: left;
+  line-height: 1.5;
+}
+
+.ps-chat-layout .conv-item .tf-btn > span,
+.ps-chat-layout .conv-item__meta {
+  display: block;
+}
+
 .ps-chat-title {
   min-width: 0;
   flex: 1;

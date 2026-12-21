@@ -30,17 +30,19 @@
 
 import { commitScope, defer, inCommit, inTransaction, journal } from './apply-transaction.js';
 import { guarded, isPlanned, plannedSubscriber } from './display-guard.js';
+import { stateValuesEqual } from './state-store.js';
 import {
-  compileQuery, compileConditions, queryKey, sortIds, filterIds, foldText, foldField, matchesAll,
+  compileQuery, compileConditions, queryKey, sortIds, updateQueryIds, filterIds, foldText, foldField, matchesAll,
 } from './collection-query.js';
 
 // What a commit's undo log records for a key the map did not hold.
 const ABSENT = Symbol('absent');
 // §6.9: CollectionDecl.max_items is 1..=10000.
 const MAX_ITEMS_LIMIT = 10000;
-// Query results kept per collection version (several lists may show one
-// collection with different queries).
+// A few filters and sort orders can be active on the same collection.
+// Limit both cached lists and deferred index updates per list.
 const QUERY_CACHE_SIZE = 8;
+const QUERY_PENDING_LIMIT = 64;
 // Counts kept per collection, each updated by every delta. A folder tree
 // binds one count per folder, so this is larger than the query cache; the
 // least recently read go first.
@@ -51,7 +53,7 @@ const DERIVED_COUNT_FIELD = 'count';
 
 /// What a receiver does with a delta (`CollectionDelta::continuity`, §6.9):
 /// 'apply', 'held' (skipped, cursor kept) or 'gap' (changes are missing).
-/// `cursor` mirrors the spec's `DeltaCursor` - `{ seq, resetting, reported }`
+/// `cursor` mirrors the spec's `DeltaCursor` - `{ seq, origin, resetting, reported }`
 /// - or is null when the browser holds nothing, so only a reset can start.
 /// A chunked reset is one transaction: while it is in progress only its next
 /// chunk (`base_seq == cursor`) continues, any other newer window is a gap
@@ -61,6 +63,7 @@ const DERIVED_COUNT_FIELD = 'count';
 export function deltaContinuity(delta, cursor) {
   const { reset, baseSeq, seq } = delta;
   if (cursor === null) return reset ? 'apply' : 'gap';
+  if ((delta.origin ?? null) !== (cursor.origin ?? null)) return reset ? 'apply' : 'gap';
   if (reset && cursor.reported) return 'apply';
   if (seq <= cursor.seq) return 'held';
   if (reset) return 'apply';
@@ -72,11 +75,13 @@ export function deltaContinuity(delta, cursor) {
 /// (`CollectionDelta::cursor_after`): only a reset opens the transaction and
 /// its `final_chunk` closes it.
 export function deltaCursorAfter(delta, before) {
-  return {
+  const cursor = {
     seq: delta.seq,
     resetting: !delta.finalChunk && (delta.reset || (before !== null && before.resetting)),
     reported: false,
   };
+  if (delta.origin !== undefined) cursor.origin = delta.origin;
+  return cursor;
 }
 
 function utf8Length(text) {
@@ -97,15 +102,6 @@ function itemId(item) {
   return item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string' && item.id
     ? item.id
     : null;
-}
-
-// Whether a condition over a field sees the same value: equal scalars, or
-// arrays with equal elements (tags). Anything else counts as changed.
-function sameFieldValue(a, b) {
-  if (Object.is(a, b)) return true;
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
-  return true;
 }
 
 // Kept counts grouped for `_moveCounts`: `byEq` field -> folded text ->
@@ -143,6 +139,22 @@ function forCountCandidates(index, item, folded, fn) {
     if (typeof item[name] !== 'string') continue;
     const list = byValue.get(folded(item, name));
     if (list) for (const entry of list) fn(entry);
+  }
+}
+
+// Each filter can be read on a different frame. Keep just the ids whose
+// membership or position may differ since that particular reader last ran.
+function invalidateQueries(cache, changes) {
+  if (!changes) return cache.clear();
+  for (const [key, entry] of cache) {
+    for (const { prev, next } of changes) {
+      if (prev && next && entry.fields.every((name) => prev[name] === next[name])) continue;
+      entry.pending.add((next ?? prev).id);
+      if (entry.pending.size > QUERY_PENDING_LIMIT) {
+        cache.delete(key);
+        break;
+      }
+    }
   }
 }
 
@@ -200,6 +212,7 @@ class Collection {
     this._items = new Map();
     // Last applied seq; null = never received (the next delta must reset).
     this.seq = null;
+    this._origin = undefined;
     // A chunked reset (a reset delta without `final_chunk`) is built here
     // and replaces the rows only with its final chunk, so the rows on screen
     // never shrink to the first chunk: { items, folded, seq } or null.
@@ -214,17 +227,14 @@ class Collection {
     // until the resync answers with a continuation or a reset.
     this.stalled = false;
     this._listeners = new Set();
+    this._itemListeners = new Map();
     // item id -> { field: folded text }, for the current element of each id:
     // rewritten on every upsert, dropped on remove / reset.
     this._folded = new Map();
     // Fields some query compared as text. They are folded when an item
     // arrives, so a keystroke never folds 10 000 titles on its own.
     this._foldFields = new Set();
-    // sort key text -> { version, ids }: every id in that order. Sorting is
-    // per data version; a filter change only walks the cached order.
     this._orders = new Map();
-    // Bumped when an id is added or removed (the id order changes).
-    this._structural = 0;
     this._queryCache = new Map();
     // condition key -> { conditions, count }, current for the committed rows.
     this._counts = new Map();
@@ -259,11 +269,44 @@ class Collection {
     return this._items.get(id);
   }
 
-  /// `fn(collection)` after every applied delta; returns the unsubscribe.
+  /// `fn(collection, { reset, changes })` for each committed delta.
+  /// A reset replaces the entire set and has no individual changes.
   subscribe(fn) {
     const cb = guarded(fn);
     this._listeners.add(cb);
     return () => this._listeners.delete(cb);
+  }
+
+  // Notifications run after the whole batch. Compare committed values so
+  // a reset or several changes to a row cannot cause a spurious wake.
+  subscribeItem(id, fields, fn) {
+    let previous = this.item(id);
+    const listeners = this._itemListeners.get(id) ?? new Set();
+    this._itemListeners.set(id, listeners);
+    const cb = guarded(() => {
+      const current = this.item(id);
+      if (current === previous) return;
+      const before = previous;
+      previous = current;
+      if (!current || !before || fields.some((key) => !stateValuesEqual(
+        Object.hasOwn(before, key) ? before[key] : undefined,
+        Object.hasOwn(current, key) ? current[key] : undefined,
+      ))) fn();
+    });
+    listeners.add(cb);
+    return () => {
+      if (listeners.delete(cb) && !listeners.size && this._itemListeners.get(id) === listeners) {
+        this._itemListeners.delete(id);
+      }
+    };
+  }
+
+  // A drag needs the current eligibility of one row even before the list
+  // has rendered its pending deltas. Leave the sorted query for that frame.
+  matches(id, descriptor, uiValues) {
+    if (!this._items.has(id)) return false;
+    const plan = compileQuery(descriptor ?? {}, toResolver(uiValues));
+    return filterIds(plan, [id], this._items, (item, name) => this._foldedField(item, name)).length === 1;
   }
 
   /// `{ ids, total }`: ids matching the List query in its order, and the
@@ -272,18 +315,46 @@ class Collection {
   /// with `read(path)`).
   query(descriptor, uiValues) {
     const plan = compileQuery(descriptor ?? {}, toResolver(uiValues));
-    const key = queryKey(plan);
-    const cached = this._queryCache.get(key);
-    if (cached && cached.version === this._version) return { ids: cached.ids, total: this._items.size };
-    for (const name of plan.fields) this._foldFields.add(name);
-    const folded = (item, name) => this._foldedField(item, name);
-    const ids = filterIds(plan, this._order(plan.sort, folded), this._items, folded);
-    this._queryCache.delete(key);
-    this._queryCache.set(key, { version: this._version, ids });
-    if (this._queryCache.size > QUERY_CACHE_SIZE) {
-      this._queryCache.delete(this._queryCache.keys().next().value);
-    }
+    const { terms, ...base } = plan;
+    const group = queryKey(base);
+    const ids = this._query(this._queryCache, group + JSON.stringify(terms), plan, (folded) => {
+      // Appending text can only remove matches, including when a new word
+      // starts. Pick the smallest containing result with the same filters,
+      // fields and sort order. A shorter or edited query may need all rows.
+      let narrow;
+      if (terms.length) {
+        for (const entry of this._queryCache.values()) {
+          if (entry.group !== group || entry.terms.length > terms.length) continue;
+          if (narrow && narrow.ids.length <= entry.ids.length) continue;
+          if (entry.terms.every((term, i) => terms[i].startsWith(term))) narrow = entry;
+        }
+      }
+      if (!narrow) return filterIds(plan, this._order(plan.sort), this._items, folded);
+      const subset = filterIds({ ...plan, conditions: [] }, narrow.ids, this._items, folded);
+      // A delta since the prefix was read can also add a match or move a
+      // row. Re-evaluate those ids with the complete predicate and order.
+      return narrow.pending.size
+        ? updateQueryIds(plan, subset, [...narrow.pending], this._items, folded)
+        : subset;
+    }, group);
     return { ids, total: this._items.size };
+  }
+
+  _query(cache, key, plan, build, group) {
+    let entry = cache.get(key);
+    if (entry && entry.pending.size === 0) return entry.ids;
+    const folded = (item, name) => this._foldedField(item, name);
+    if (entry) {
+      entry.ids = updateQueryIds(plan, entry.ids, [...entry.pending], this._items, folded);
+      entry.pending.clear();
+      cache.delete(key);
+    } else {
+      for (const name of plan.fields) this._foldFields.add(name);
+      entry = { fields: plan.fields, group, terms: plan.terms, ids: build(folded), pending: new Set() };
+      if (cache.size === QUERY_CACHE_SIZE) cache.delete(cache.keys().next().value);
+    }
+    cache.set(key, entry);
+    return entry.ids;
   }
 
   /// Items matching every condition (`[{ field, op, value }]`, a null value
@@ -333,7 +404,7 @@ class Collection {
       if (prev !== undefined && next !== undefined) {
         changed = new Set();
         for (const name of index.watched) {
-          if (!sameFieldValue(prev[name], next[name])) changed.add(name);
+          if (!stateValuesEqual(prev[name], next[name])) changed.add(name);
         }
         if (changed.size === 0) continue;
       }
@@ -384,29 +455,22 @@ class Collection {
   }
 
   // The folds of the fields queries use, computed when the item arrives.
-  _foldItem(item) {
+  _foldItem(item, prev, previousFolds) {
     const entry = Object.create(null);
     for (const name of this._foldFields) {
       const v = item[name];
-      if (typeof v === 'string') entry[name] = foldText(v);
+      if (typeof v !== 'string') continue;
+      const cached = prev?.[name] === v ? previousFolds?.[name] : undefined;
+      entry[name] = cached ?? foldText(v);
     }
     return entry;
   }
 
-  // Every id in the order of `sort`; cached per data version and sort key.
-  _order(sort, folded) {
+  // Unfiltered orders are shared by all searches with the same sort keys.
+  _order(sort) {
     const key = sort.length === 0 ? '' : JSON.stringify(sort);
-    const hit = this._orders.get(key);
-    if (hit && hit.version === this._version) return hit.ids;
-    let ids;
-    if (sort.length === 0 && hit && hit.structural === this._structural) {
-      // Id order changes only when an id comes or goes.
-      ids = hit.ids;
-    } else {
-      ids = sortIds(sort, this._items, folded);
-    }
-    this._orders.set(key, { version: this._version, structural: this._structural, ids });
-    return ids;
+    const plan = { sort, fields: sort.map((k) => k.field), conditions: [], terms: [] };
+    return this._query(this._orders, key, plan, (folded) => sortIds(sort, this._items, folded));
   }
 
   /// The seq the next delta must continue: the staged reset's while one is
@@ -434,18 +498,18 @@ class Collection {
   get deltaCursor() {
     const seq = this.cursor;
     if (seq === null) return null;
-    return { seq, resetting: this._staged !== null, reported: this._reported };
+    const origin = this._staged ? this._staged.origin : this._origin;
+    return { seq, origin, resetting: this._staged !== null, reported: this._reported };
   }
 
   _apply(delta, seq) {
     this._journal();
     if (delta.reset) {
-      this._staged = delta.finalChunk ? null : { items: new Map(), folded: new Map(), seq: null };
+      this._staged = delta.finalChunk ? null : { items: new Map(), folded: new Map(), seq: null, origin: delta.origin };
     }
     const staged = this._staged;
     let items = staged ? staged.items : this._items;
     let folded = staged ? staged.folded : this._folded;
-    let structural = false;
     // Every committed row replaced: counts and observers start over.
     let replaced = !!(delta.reset && !staged);
     if (replaced) {
@@ -454,25 +518,20 @@ class Collection {
       this._folded = new Map();
       items = this._items;
       folded = this._folded;
-      structural = true;
     }
     // [{ prev, next }] of the committed rows this delta changed.
     const changes = staged || replaced ? null : [];
     for (const id of delta.removes) {
       const prev = items.get(id);
-      if (this._drop(items, id)) {
-        structural = true;
-        if (changes) changes.push({ prev, next: undefined });
-      }
+      if (this._drop(items, id) && changes) changes.push({ prev, next: undefined });
       this._drop(folded, id);
     }
     for (const item of delta.upserts) {
       const id = itemId(item);
       if (id === null) continue;
       const prev = items.get(id);
-      if (prev === undefined) structural = true;
       this._put(items, id, item);
-      this._put(folded, id, this._foldItem(item));
+      this._put(folded, id, this._foldItem(item, prev, prev && folded.get(id)));
       if (changes) changes.push({ prev, next: item });
     }
     this.stalled = false;
@@ -485,11 +544,10 @@ class Collection {
       this._items = staged.items;
       this._folded = staged.folded;
       this._staged = null;
-      structural = true;
       replaced = true;
     }
-    if (structural) this._structural += 1;
     this.seq = seq;
+    this._origin = delta.origin;
     this._committed(replaced, changes);
   }
 
@@ -511,6 +569,7 @@ class Collection {
       staged: this._staged,
       stagedSeq: this._staged && this._staged.seq,
       seq: this.seq,
+      origin: this._origin,
       maxItems: this.maxItems,
       reported: this._reported,
       loading: this._loading,
@@ -530,13 +589,12 @@ class Collection {
       this._staged = saved.staged;
       if (saved.staged) saved.staged.seq = saved.stagedSeq;
       this.seq = saved.seq;
+      this._origin = saved.origin;
       this.maxItems = saved.maxItems;
       this._reported = saved.reported;
       this._loading = saved.loading;
       this.stalled = saved.stalled;
       if (!changed) return;
-      this._structural += 1;
-      this._orders.clear();
       this._committed(true, null);
     };
   }
@@ -570,7 +628,8 @@ class Collection {
 
   _committed(replaced, changes) {
     this._version += 1;
-    this._queryCache.clear();
+    invalidateQueries(this._queryCache, changes);
+    invalidateQueries(this._orders, changes);
     if (replaced) {
       this._counts.clear();
       this._countIndex = null;
@@ -585,7 +644,25 @@ class Collection {
       this._tell(this._observers, fn, () => fn(change), 'observer');
     }
     for (const fn of [...this._listeners]) {
-      this._tell(this._listeners, fn, () => fn(this), 'listener');
+      this._tell(this._listeners, fn, () => fn(this, change), 'listener');
+    }
+    if (this._itemListeners.size) {
+      // A replacement may remove an id never mentioned by the new rows.
+      // For a delta visit only ids with subscribers, including removals.
+      let ids;
+      if (replaced) ids = [...this._itemListeners.keys()];
+      else {
+        ids = new Set();
+        for (const { prev, next } of changes) {
+          const id = (next ?? prev).id;
+          if (this._itemListeners.has(id)) ids.add(id);
+        }
+      }
+      for (const id of ids) {
+        const listeners = this._itemListeners.get(id);
+        if (!listeners) continue;
+        for (const fn of [...listeners]) this._tell(listeners, fn, fn, 'item listener');
+      }
     }
   }
 
@@ -958,7 +1035,11 @@ export class CollectionRegistry {
   /// rows and cursors stay for the next session of the panel.
   detachListeners() {
     this.bindValues(null);
-    for (const c of this._collections.values()) c._listeners.clear();
+    for (const c of this._collections.values()) {
+      c._listeners.clear();
+      for (const listeners of c._itemListeners.values()) listeners.clear();
+      c._itemListeners.clear();
+    }
   }
 
   /// Number of items held over all collections (the partition cache bound).
@@ -1000,7 +1081,8 @@ export class CollectionRegistry {
     const id = delta && typeof delta.collectionId === 'string' ? delta.collectionId : null;
     const seq = toSeqNumber(delta?.seq);
     const baseSeq = toSeqNumber(delta?.baseSeq);
-    if (!id || seq === null || baseSeq === null || seq <= baseSeq) return 'ignored';
+    const origin = delta?.origin == null ? undefined : toSeqNumber(delta.origin);
+    if (!id || origin === null || seq === null || baseSeq === null || seq <= baseSeq) return 'ignored';
     const upserts = Array.isArray(delta.upserts) ? delta.upserts : [];
     const removes = Array.isArray(delta.removes) ? delta.removes.filter((r) => typeof r === 'string') : [];
     const c = this.get(id);
@@ -1008,7 +1090,7 @@ export class CollectionRegistry {
     c._journal();
     const reset = delta.reset === true;
     const finalChunk = delta.finalChunk === true;
-    const continuity = deltaContinuity({ reset, baseSeq, seq }, c.deltaCursor);
+    const continuity = deltaContinuity({ reset, baseSeq, seq, origin }, c.deltaCursor);
     if (continuity === 'held') return 'held';
     if (continuity === 'gap') {
       if (c.stalled) return 'ignored';
@@ -1024,6 +1106,7 @@ export class CollectionRegistry {
       // The addon broke its own declaration; start the collection over.
       console.warn('[collection-store] delta exceeds max_items of', id);
       c.seq = null;
+      c._origin = undefined;
       c.dropStaged();
       if (!c.stalled) {
         c.stalled = true;
@@ -1031,7 +1114,7 @@ export class CollectionRegistry {
       }
       return 'gap';
     }
-    c._apply({ reset, upserts, removes, finalChunk }, seq);
+    c._apply({ reset, upserts, removes, finalChunk, origin }, seq);
     return 'applied';
   }
 
@@ -1048,7 +1131,8 @@ export class CollectionRegistry {
       const id = delta && typeof delta.collectionId === 'string' ? delta.collectionId : null;
       const seq = toSeqNumber(delta?.seq);
       const baseSeq = toSeqNumber(delta?.baseSeq);
-      if (!id || seq === null || baseSeq === null || seq <= baseSeq) return false;
+      const origin = delta?.origin == null ? undefined : toSeqNumber(delta.origin);
+      if (!id || origin === null || seq === null || baseSeq === null || seq <= baseSeq) return false;
       let held = this._collections.get(id);
       let maxItems = held ? held.maxItems : MAX_ITEMS_LIMIT;
       if (plan) {
@@ -1070,7 +1154,7 @@ export class CollectionRegistry {
         sim.set(id, state);
       }
       const reset = delta.reset === true;
-      const continuity = deltaContinuity({ reset, baseSeq, seq }, state.cursor);
+      const continuity = deltaContinuity({ reset, baseSeq, seq, origin }, state.cursor);
       if (continuity === 'gap') return false;
       if (continuity === 'held') continue;
       if (reset) state.ids = idOverlay(null);
@@ -1081,7 +1165,7 @@ export class CollectionRegistry {
         if (itemKey !== null) state.ids.add(itemKey);
       }
       if (state.ids.size > state.maxItems) return false;
-      state.cursor = deltaCursorAfter({ reset, seq, finalChunk: delta.finalChunk === true }, state.cursor);
+      state.cursor = deltaCursorAfter({ reset, seq, origin, finalChunk: delta.finalChunk === true }, state.cursor);
     }
     return true;
   }
@@ -1105,7 +1189,10 @@ export class CollectionRegistry {
   cursors() {
     const out = [];
     for (const c of this._collections.values()) {
-      if (!c.derived && c.seq !== null) out.push({ collectionId: c.id, seq: c.seq });
+      if (c.derived || c.seq === null) continue;
+      const cursor = { collectionId: c.id, seq: c.seq };
+      if (c._origin !== undefined) cursor.origin = c._origin;
+      out.push(cursor);
     }
     return out;
   }

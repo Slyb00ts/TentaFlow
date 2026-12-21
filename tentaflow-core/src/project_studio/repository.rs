@@ -26,6 +26,16 @@ use tentaflow_protocol::project_studio::access::{
 };
 use tentaflow_protocol::project_studio::{ProjectTreeScope, TaskAggregateSummary};
 
+static PROJECT_ACCESS: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+/// Invalidate directory caches after commit, without revealing the project
+/// to subscribers who may just have lost access to it. Consumers compare
+/// their own authorized projection and recheck time-limited memberships.
+pub(crate) fn project_access_changes() -> tokio::sync::watch::Receiver<()> {
+    PROJECT_ACCESS.subscribe()
+}
+
 fn read_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("project_studio db read: {e}")
 }
@@ -197,6 +207,7 @@ pub fn create_project(
         insert_member(&tx, project_id, member, owner_user_id)?;
     }
     tx.commit()?;
+    PROJECT_ACCESS.send_replace(());
     Ok(())
 }
 
@@ -240,6 +251,14 @@ pub(crate) fn all_project_records() -> Result<Vec<ProjectRecord>> {
 pub fn list_projects(org_id: &str, include_archived: bool) -> Result<Vec<ProjectRecord>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(read_err)?;
+    list_projects_on(&conn, org_id, include_archived)
+}
+
+fn list_projects_on(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    include_archived: bool,
+) -> Result<Vec<ProjectRecord>> {
     let sql = if include_archived {
         format!("SELECT {PROJECT_COLS} FROM projects WHERE org_id = ?1 ORDER BY updated_at DESC")
     } else {
@@ -514,6 +533,9 @@ pub fn update_project_name_desc(
     }
     tx.commit()?;
     content_tx.commit()?;
+    if n > 0 {
+        PROJECT_ACCESS.send_replace(());
+    }
     Ok(n > 0)
 }
 
@@ -1125,6 +1147,7 @@ pub fn delete_function(project_id: &str, function_id: &str) -> Result<bool> {
 /// Reconcile after releasing the central writer so Code and ML mirrors both
 /// read the committed policy and can open their own storage without inversion.
 fn reconcile_project_mirrors(project_id: &str) {
+    PROJECT_ACCESS.send_replace(());
     let ids = match super::db::pool().and_then(|pool| {
         let conn = pool.read().map_err(read_err)?;
         let org_id: Option<String> = conn
@@ -2563,6 +2586,66 @@ pub fn read_source_counts(dir_path: &str) -> (u32, u32) {
 // =============================================================================
 // Access evaluation shared by all request and background consumers
 // =============================================================================
+
+/// Evaluate all memberships against one registry snapshot and one expiry
+/// instant. Archived projects retain their read permissions.
+pub(super) fn knowledge_projects(org_id: &str, user_id: &str) -> Result<Vec<ProjectRecord>> {
+    use tentaflow_protocol::project_studio::access::{ProjectArea, ProjectPermissionLevel};
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(read_err)?;
+    let snapshot = conn.unchecked_transaction()?;
+    let now = chrono::Utc::now();
+    let mut readable = Vec::new();
+    {
+        // A non-admin reader needs membership somewhere in the ancestry
+        // or ownership of the root. This is only a candidate set. Expiry,
+        // private boundaries, module overrides and roles are still checked
+        // against the same snapshot by the canonical access evaluator.
+        // Drive each lookup from a membership or the current branch.
+        // Otherwise SQLite can scan the organization at every recursion.
+        let mut stmt = snapshot.prepare_cached(&format!(
+            "WITH RECURSIVE candidates(candidate_id) AS (
+                SELECT project_id FROM projects
+                 WHERE org_id=?1 AND parent_id IS NULL AND owner_user_id=?2
+                UNION
+                SELECT p.project_id FROM project_members m
+                 CROSS JOIN projects p
+                 WHERE m.user_id=?2 AND p.project_id=m.project_id AND p.org_id=?1
+                UNION
+                SELECT p.project_id FROM candidates c
+                 CROSS JOIN projects p INDEXED BY idx_projects_parent
+                 WHERE p.parent_id=c.candidate_id AND p.org_id=?1
+            )
+            SELECT {PROJECT_COLS} FROM candidates CROSS JOIN projects
+             WHERE project_id=candidate_id AND org_id=?1 ORDER BY updated_at DESC"
+        ))?;
+        for row in stmt.query_map(params![org_id, user_id], read_project)? {
+            let mut record = row?;
+            let access = project_access_on(
+                &snapshot,
+                org_id,
+                &record.project_id,
+                user_id,
+                false,
+                now,
+                None,
+            )?;
+            if access.allows(ProjectArea::Knowledge, ProjectPermissionLevel::Read) {
+                // The picker must respect a read-only ancestor as well as
+                // the status stored on this particular project.
+                if access.archived {
+                    record.status = "archived".into();
+                }
+                if access.ended {
+                    record.lifecycle = "ended".into();
+                }
+                readable.push(record);
+            }
+        }
+    }
+    snapshot.commit()?;
+    Ok(readable)
+}
 
 pub fn project_access(
     project: &ProjectRecord,
@@ -5457,6 +5540,42 @@ mod code_studio_mirror_tests {
             Some("2099-01-01T00:00:00Z"),
         )
         .expect("temporary member");
+        let branch = format!("branch-{}", uuid::Uuid::new_v4());
+        let private = format!("private-{}", uuid::Uuid::new_v4());
+        for (id, parent, hidden) in [(&branch, &project_id, false), (&private, &branch, true)] {
+            create_project(
+                id,
+                ORG,
+                id,
+                "",
+                "custom",
+                "[]",
+                &owner,
+                "unused",
+                "",
+                Some(parent),
+                hidden,
+                true,
+                true,
+                &[],
+            )
+            .expect("child");
+        }
+        let directory = |reader: &str| {
+            knowledge_projects(ORG, reader)
+                .expect("knowledge projects")
+                .into_iter()
+                .map(|record| record.project_id)
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(
+            directory(&user),
+            HashSet::from([project_id.clone(), branch.clone()])
+        );
+        assert_eq!(
+            directory(&owner),
+            HashSet::from([project_id.clone(), branch, private])
+        );
         {
             let pool = super::super::db::pool().expect("registry");
             let conn = pool.write().expect("write");
@@ -5470,6 +5589,7 @@ mod code_studio_mirror_tests {
         assert!(!member_accesses_for_user(&user)
             .expect("memberships")
             .contains_key(&project_id));
+        assert!(directory(&user).is_empty());
         assert!(transfer_ownership(&project_id, &owner, &user).is_err());
         set_member_access(&project_id, &user, &["tester".to_string()], false, None)
             .expect("reactivate");

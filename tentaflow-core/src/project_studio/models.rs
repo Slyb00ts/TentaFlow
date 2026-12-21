@@ -830,8 +830,27 @@ mod tests {
         assert!(!access.has_access);
         assert!(!access.project_admin);
         assert!(!access.can_create_tasks);
+        let inspection = evaluate_project_access(
+            &project(),
+            Some(&temporary),
+            &default_project_functions(),
+            true,
+            now(),
+        );
+        assert!(inspection.has_access);
+        assert!(!inspection.can_read_linked_notes);
         temporary.expires_at = Some("2026-09-30T12:00:01Z".to_string());
         assert!(temporary.is_active_at(now()));
+        let mut archived = project();
+        archived.status = "archived".into();
+        let member = evaluate_project_access(
+            &archived,
+            Some(&temporary),
+            &default_project_functions(),
+            false,
+            now(),
+        );
+        assert!(member.can_read_linked_notes);
         temporary.expires_at = Some("invalid".to_string());
         assert!(!temporary.is_active_at(now()));
     }

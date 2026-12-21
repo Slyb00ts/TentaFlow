@@ -38,6 +38,7 @@ import { defer, inTransaction } from './apply-transaction.js';
 import { I18n } from '../i18n.js';
 import { DisplayError } from './ui-limits.js';
 import { guarded, withGuard } from './display-guard.js';
+import { setAttr, setClass, setText } from '../lib/dom-patch.js';
 
 // =============================================================================
 // Public registry - per-tag rendererzy
@@ -770,18 +771,27 @@ function styleProperties(el) {
 
 function instrument(el, attrs) {
   const saved = [];
+  let writing = false;
   for (const name of ATTR_WRITERS) {
     const had = Object.prototype.hasOwnProperty.call(el, name);
     saved.push([name, had, el[name]]);
     const proto = Object.getPrototypeOf(el);
     const original = el[name];
     el[name] = function (...args) {
+      // Attributes set by attributeChangedCallback belong to the custom
+      // element, not to the renderer that triggered the callback.
+      if (writing) return (had ? original : proto[name]).apply(this, args);
       const attr = name === 'setAttributeNS' ? args[1] : args[0];
       if (typeof attr === 'string') {
         const lower = attr.toLowerCase();
         if (lower !== 'class' && lower !== 'style') attrs.add(lower);
+        // A renderer must claim unchanged attributes as well, but repeating
+        // the DOM write would wake observers and custom element callbacks.
+        if (name === 'setAttribute' && typeof args[1] === 'string' && this.getAttribute(attr) === args[1]) return;
       }
-      return (had ? original : proto[name]).apply(this, args);
+      writing = true;
+      try { return (had ? original : proto[name]).apply(this, args); }
+      finally { writing = false; }
     };
   }
   return () => {
@@ -807,6 +817,9 @@ function instrument(el, attrs) {
 /// children are reconciled by `ctx.reconcileChildren`, so focused descendants
 /// keep their nodes. Options describe where the children are:
 ///   parent(el)          the element holding the child elements (default el)
+///   children(parent)    the logical children, including any moved to an
+///                       overflow panel and excluding row controls
+///   beforePlace(parent) restores the direct children before a reorder
 ///   component(entry)    the child component of a list entry (default the
 ///                       entry itself; Grid wraps each child in a GridChild)
 ///   place(child, entry) applies what the entry says about its child's place
@@ -818,6 +831,8 @@ export function containerUpdater(childKey, opts = {}) {
   const container = {
     childKey,
     parentOf: opts.parent ?? ((el) => el),
+    childrenOf: opts.children ?? ((parent) => Array.from(parent.children)),
+    beforePlace: opts.beforePlace,
     componentOf: opts.component ?? ((entry) => entry),
     place: opts.place ?? null,
   };
@@ -826,9 +841,10 @@ export function containerUpdater(childKey, opts = {}) {
     const prevEntries = readField(prev.fields, childKey) ?? [];
     const nextEntries = readField(next.fields, childKey) ?? [];
     if (!Array.isArray(prevEntries) || !Array.isArray(nextEntries)) return false;
-    if (opts.rehost === false) {
-      if (!fieldMapEqualExcept(prev.fields, next.fields, childKey)) return false;
-    } else {
+    // Visibility and handler changes are already bound by update(). A new
+    // path for either must not reset layout, subscriptions or inline styles.
+    if (!fieldMapEqualExcept(prev.fields, next.fields, childKey)) {
+      if (opts.rehost === false) return false;
       ctx.rehost({ ...next, fields: next.fields.filter(([k]) => k !== childKey) });
     }
     const parent = container.parentOf(el);
@@ -898,7 +914,7 @@ export function componentDeepEqual(a, b) {
   return deepEqual(a, b);
 }
 
-function fieldMapEqualExcept(aFields, bFields, exceptKey) {
+export function fieldMapEqualExcept(aFields, bFields, exceptKey) {
   const a = fieldsToMap(aFields, exceptKey);
   const b = fieldsToMap(bFields, exceptKey);
   if (a.size !== b.size) return false;
@@ -1100,8 +1116,10 @@ function bindAriaAttr(element, attrName, bindRef, ctx, convert) {
   const apply = () => {
     const raw = resolveBindRef(bindRef, ctx.store);
     const str = convert(raw);
-    if (str == null) element.removeAttribute(attrName);
-    else element.setAttribute(attrName, str);
+    if (element.getAttribute(attrName) !== str) {
+      if (str == null) element.removeAttribute(attrName);
+      else element.setAttribute(attrName, str);
+    }
   };
   apply();
   const off = subscribeBindRef(bindRef, ctx.store, apply);
@@ -1137,22 +1155,18 @@ function applyVisibility(element, visibility, ctx) {
   bindVisible(element, visibility, ctx.store, ctx.visibleScope);
 }
 
+function setVisibility(element, visible) {
+  setAttr(element, 'hidden', !visible);
+  setAttr(element, 'aria-hidden', !visible || element.dataset.hiddenForAssistive === 'true' ? 'true' : null);
+}
+
 /// Binds `visibility.visible` to the element's `hidden`; the subscription
 /// goes into `scope`, so an in-place update can rebind it to another path.
 function bindVisible(element, visibility, store, scope) {
   if (visibility.visible == null) return;
-  const hiddenForAssistive = visibility.hidden_for_assistive === true;
   const apply = () => {
     const v = resolveBindRef(visibility.visible, store);
-    if (v === false) {
-      element.setAttribute('hidden', '');
-      // aria-hidden is set for visible=false too, but a forced
-      // hidden_for_assistive one is kept when it turns visible again.
-      element.setAttribute('aria-hidden', 'true');
-    } else {
-      element.removeAttribute('hidden');
-      if (!hiddenForAssistive) element.removeAttribute('aria-hidden');
-    }
+    setVisibility(element, v !== false);
   };
   apply();
   scope.add(subscribeBindRef(visibility.visible, store, apply));
@@ -1300,6 +1314,16 @@ const NATIVE_EVENT_MAP = new Map([
   ['loaded', 'loadeddata'],
 ]);
 
+// Host-owned content can use all of the dashboard primitives. Neither a
+// future control event nor a native input must reach an addon handler on
+// the enclosing SDK tree. Public events originate outside this boundary.
+export function isolateComponentEvents(content) {
+  const stop = event => event.stopPropagation();
+  for (const kind of EVENT_KIND_WIRE) {
+    content.addEventListener(NATIVE_EVENT_MAP.get(kind) || kind, stop);
+  }
+}
+
 // =============================================================================
 // BindSpec - Text / Attr / ClassToggle / Show / List / TwoWay
 // =============================================================================
@@ -1428,11 +1452,8 @@ function applyBindSpec(element, bindSpec, ctx) {
     case 'text': {
       const apply = () => {
         const v = readBindSpec(bindSpec, ctx.store);
-        if (bindSpec.format) {
-          element.textContent = ctx.formatValue(v, bindSpec.format);
-        } else {
-          element.textContent = valueToString(v) ?? '';
-        }
+        const text = bindSpec.format ? ctx.formatValue(v, bindSpec.format) : valueToString(v) ?? '';
+        setText(element, text);
       };
       apply();
       const off = subscribeBindSpec(bindSpec, ctx.store, apply);
@@ -1462,7 +1483,7 @@ function applyBindSpec(element, bindSpec, ctx) {
             return;
           }
         }
-        element.setAttribute(safeName, str);
+        if (element.getAttribute(safeName) !== str) element.setAttribute(safeName, str);
       };
       apply();
       const off = subscribeBindSpec(bindSpec, ctx.store, apply);
@@ -1473,8 +1494,7 @@ function applyBindSpec(element, bindSpec, ctx) {
       const apply = () => {
         const v = readBindSpec(bindSpec, ctx.store);
         const on = bindSpec.negate ? !v : !!v;
-        if (on) element.classList.add(bindSpec.class_name);
-        else element.classList.remove(bindSpec.class_name);
+        setClass(element, bindSpec.class_name, on);
       };
       apply();
       const off = subscribeBindSpec(bindSpec, ctx.store, apply);
@@ -1482,22 +1502,9 @@ function applyBindSpec(element, bindSpec, ctx) {
       return;
     }
     case 'show': {
-      // `hidden_for_assistive` z visibility wymaga zachowania
-      // `aria-hidden=true` nawet kiedy element jest visually widoczny.
-      // Engine ustawia data-hidden-for-assistive attr przy `applyVisibility`
-      // (poniżej) - `show` go uszanuje przy czyszczeniu aria-hidden.
       const apply = () => {
         const v = readBindSpec(bindSpec, ctx.store);
-        const visible = bindSpec.negate ? !v : !!v;
-        if (visible) {
-          element.removeAttribute('hidden');
-          if (element.dataset.hiddenForAssistive !== 'true') {
-            element.removeAttribute('aria-hidden');
-          }
-        } else {
-          element.setAttribute('hidden', '');
-          element.setAttribute('aria-hidden', 'true');
-        }
+        setVisibility(element, bindSpec.negate ? !v : !!v);
       };
       apply();
       const off = subscribeBindSpec(bindSpec, ctx.store, apply);

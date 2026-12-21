@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { CollabClient } from './collab-client.js';
 import { DocStore } from './doc-store.js';
-import { attachmentImage, externalImage, saveExternalImage } from './note-media.js';
+import { attachmentImage, downloadAttachment, externalImage, saveExternalImage } from './note-media.js';
 import { readSource, applySource, insertMarkdown } from './doc-tasks.js';
 import { buildSchema } from '/js/lib/editor/schema.js';
 import { nodeViews } from '/js/lib/editor/node-views.js';
@@ -145,6 +145,34 @@ test('a web image is never requested by the page; load, save and attachment read
     host.remove();
     store.drop(entry);
     globalThis.fetch = hostFetch;
+    ApiBinary.one = one;
+  }
+});
+
+test('a download needs a fresh grant from the active document even if the transfer has already begun', { skip }, async () => {
+  const { t, store, entry } = setup();
+  const one = ApiBinary.one;
+  let canceled = false;
+  const calls = [];
+  ApiBinary.one = async (kind, payload) => {
+    calls.push([kind, payload.grant]);
+    canceled = true;
+    return { availability: 'Local', bytes: PNG, size: PNG.length * 2, mime: 'application/octet-stream' };
+  };
+  try {
+    const other = downloadAttachment(entry, 'other', () => canceled);
+    assert.deepEqual(t.take(), [{ kind: 'read_attachment', handle: 7, fileId: 'other' }]);
+    t.deliver({ kind: 'attachment', handle: 7, fileId: 'other' });
+    await assert.rejects(other, { code: 'not_found' });
+    assert.deepEqual(calls, []);
+
+    const mine = downloadAttachment(entry, 'mine', () => canceled);
+    assert.deepEqual(t.take(), [{ kind: 'read_attachment', handle: 7, fileId: 'mine' }]);
+    t.deliver({ kind: 'attachment', handle: 7, fileId: 'mine', grant: 'g2', name: 'Report.pdf' });
+    await assert.rejects(mine, { code: 'offline' });
+    assert.deepEqual(calls, [['addonDocumentFileReadRequest', 'g2']]);
+  } finally {
+    store.drop(entry);
     ApiBinary.one = one;
   }
 });

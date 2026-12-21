@@ -189,6 +189,9 @@ fn now_ms() -> i64 {
 fn priority_for_kind(kind: Kind) -> Priority {
     // Heartbeat / topology gossip are low-impact background traffic.
     // Pairing / trust / sync interactive. Logs / deploy progress are bulk.
+    if kind == super::discriminators::kinds::COLLAB {
+        return Priority::Interactive;
+    }
     match kind.0 {
         0x0010 | 0x001A | 0x001B => Priority::Bulk, // heartbeat, topology, known peers
         0x0020..=0x0027 => Priority::Interactive,   // pairing/trust

@@ -664,6 +664,56 @@ fn spawn_epoch_reconcile_adopts(qm_events: &Arc<IrohMeshManager>) {
     }
 }
 
+pub(crate) async fn receive_sync_push(
+    manager: &Arc<IrohMeshManager>,
+    peer: &str,
+    data: &[u8],
+    room_connection: Option<u64>,
+) {
+    let payload =
+        match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPushPayload>(data) {
+            Ok(payload) => payload,
+            Err(e) => {
+                warn!(peer, "SyncPush decode error: {}", e);
+                return;
+            }
+        };
+    let node = manager.clone();
+    let source = peer.to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        if !node.is_trusted(&source) {
+            return Ok(None);
+        }
+        if let Some(connection) = room_connection {
+            if node.collab_connection(&source) != Some(connection)
+                || payload.from_node_id != source
+                || !crate::sync::runtime::live_room_push(&source, connection, &payload)
+            {
+                return Ok(None);
+            }
+        }
+        crate::sync::runtime::handle_push_payload(&source, payload)
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(ack))) => match crate::mesh::cbor::encode(&ack) {
+            Ok(bytes) => {
+                if let Err(e) = manager
+                    .send_ufp2_to_peer(peer, tentaflow_protocol::mesh::MESH_MSG_SYNC_ACK, &bytes)
+                    .await
+                {
+                    warn!(peer, "SyncAck send failed: {}", e);
+                }
+            }
+            Err(e) => warn!(peer, "SyncAck encode error: {}", e),
+        },
+        Ok(Ok(None)) => {}
+        Ok(Err(e)) => warn!(peer, "SyncPush handle failed: {}", e),
+        Err(e) => warn!(peer, "SyncPush worker failed: {}", e),
+    }
+    spawn_epoch_reconcile_adopts(manager);
+}
+
 /// [SCALE] Handler PeerConnected wywolywany w tokio::spawn z per-peer lockiem
 /// w event loopie mesh. Debounce 150ms + send Hello/KnownPeers/NodeInfo +
 /// TrustedKeysSync. 100 peerow na raz daje ~150ms total zamiast 100*150ms
@@ -725,6 +775,7 @@ async fn handle_peer_connected(
             platform: node_info_collector::detect_platform(),
             os_info: local_node_info.os_info.clone(),
             incarnation: qm_events.incarnation(),
+            document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
         };
         if let Ok(hello_bytes) = crate::mesh::cbor::encode(&hello) {
             if let Err(e) = qm_events.send_hello(&node_id, &hello_bytes).await {
@@ -1095,6 +1146,17 @@ fn spawn_quic_event_handler(
 ) {
     let qm_events = quic_mesh.clone();
     let mut event_rx = quic_mesh.subscribe();
+    // Ledger application can block the main event loop for an entire batch.
+    if let Some(incoming) = quic_mesh.take_collab_receiver() {
+        let manager = quic_mesh.clone();
+        let shutdown = manager.shutdown_token();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = shutdown.cancelled() => {}
+                _ = crate::collab::live::run(manager, incoming) => {}
+            }
+        });
+    }
     // Ends with the loop below: dropped with it, it cancels what is running.
     let command_tasks = Arc::new(crate::mesh::command_tasks::CommandTasks::new());
 
@@ -2992,38 +3054,7 @@ fn spawn_quic_event_handler(
                         debug!(peer = %from_node_id, "SyncPush od niezaufanego - ignoruje");
                         continue;
                     }
-                    match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPushPayload>(
-                        &data,
-                    ) {
-                        Ok(payload) => {
-                            match crate::sync::runtime::handle_push_payload(&from_node_id, payload)
-                            {
-                                Ok(Some(ack)) => match crate::mesh::cbor::encode(&ack) {
-                                    Ok(bytes) => {
-                                        if let Err(e) = qm_events
-                                            .send_ufp2_to_peer(
-                                                &from_node_id,
-                                                tentaflow_protocol::mesh::MESH_MSG_SYNC_ACK,
-                                                &bytes,
-                                            )
-                                            .await
-                                        {
-                                            warn!(peer = %from_node_id, "SyncAck send failed: {}", e);
-                                        }
-                                    }
-                                    Err(e) => {
-                                        warn!(peer = %from_node_id, "SyncAck encode error: {}", e)
-                                    }
-                                },
-                                Ok(None) => {}
-                                Err(e) => {
-                                    warn!(peer = %from_node_id, "SyncPush handle failed: {}", e)
-                                }
-                            }
-                            spawn_epoch_reconcile_adopts(&qm_events);
-                        }
-                        Err(e) => warn!(peer = %from_node_id, "SyncPush decode error: {}", e),
-                    }
+                    receive_sync_push(&qm_events, &from_node_id, &data, None).await;
                 }
                 Ok(IrohMeshEvent::SyncAckReceived { from_node_id, data }) => {
                     let is_trusted = match &mesh_security {
@@ -3540,6 +3571,7 @@ impl LocalMetricsSampler {
             profiling_collectors_available,
             // Stamped by the sender that broadcasts it.
             incarnation: 0,
+            document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
         })
     }
 }
@@ -4425,14 +4457,17 @@ pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>
         match build_push(&peer_id) {
             Ok(Some(payload)) => match crate::mesh::cbor::encode(&payload) {
                 Ok(bytes) => {
-                    if let Err(e) = qm
-                        .send_ufp2_to_peer(
-                            &peer_id,
-                            tentaflow_protocol::mesh::MESH_MSG_SYNC_PUSH,
-                            &bytes,
-                        )
-                        .await
-                    {
+                    let live = bytes.len() + 5 <= tentaflow_protocol::mesh::COLLAB_MAX_BYTES
+                        && qm.collab_connection(&peer_id).is_some_and(|connection| {
+                            crate::sync::runtime::live_room_push(&peer_id, connection, &payload)
+                        });
+                    let sent = if live {
+                        qm.send_collab(&peer_id, &crate::collab::live::encode_push(&bytes))
+                            .await
+                    } else {
+                        qm.send_sync_push(&peer_id, &bytes).await
+                    };
+                    if let Err(e) = sent {
                         debug!(peer = %peer_id, "SyncPush retry send failed: {}", e);
                     }
                 }

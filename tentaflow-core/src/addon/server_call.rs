@@ -11,10 +11,12 @@ use tentaflow_sdk_spec::protocol::ui::client_module::{
     decode_server_fns, ServerFnDescriptor, AUTH_REPLAY_ALLOW, AUTH_REPLAY_EXPORT_PREFIX,
     FN_RC_BAD_INPUT, FN_RC_OK, FN_RC_OUTPUT_TOO_SMALL, SERVER_FN_EXPORT_PREFIX,
 };
+use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
 use tentaflow_sdk_spec::{validate_canonical, ErrorCode};
 
 use super::ui_session::{
-    session_sees_addon, LaneTicket, SessionRegistry, SupersedeKey, UiCallKind, UiCallStamp,
+    session_sees_addon, LaneTicket, ReadIntent, SessionRegistry, SupersedeKey, UiCallKind,
+    UiCallStamp,
 };
 use super::{
     bundled, runtime, AddonCallProvenance, AddonInstance, AddonManager, AddonUnloaded,
@@ -170,6 +172,13 @@ impl Rpc {
             let panel = session
                 .panel_at_epoch(addon, &call.panel_id, call.panel_epoch)
                 .map_err(|_| refused(ErrorCode::StalePanelEpoch))?;
+            if stamp.lane == ActionLane::Latest && !self.function.mutates {
+                stamp.ticket.read.get_or_init(|| ReadIntent {
+                    epoch: stamp.panel_epoch,
+                    intent: stamp.intent,
+                    cancelled: panel.reads.child_token(),
+                });
+            }
             if !self.package.addon.client_wasm_bytes.is_empty()
                 && !matches!(&panel.client, Some(Ok(module)) if module.generation == pin && module.server_fns.iter().any(|f| f.name == call.name))
             {
@@ -364,6 +373,7 @@ impl Rpc {
                 Some(self.user.clone()),
                 false,
                 AddonCallProvenance::ui(stamp),
+                super::POOL_WAIT,
             )
             .map_err(|e| {
                 if e.is::<AddonUnloaded>() {

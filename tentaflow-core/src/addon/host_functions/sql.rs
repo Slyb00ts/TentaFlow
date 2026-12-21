@@ -28,13 +28,14 @@ use super::{
 };
 use crate::addon::errors::AbiError;
 use crate::addon::storage_sql_exec::{
-    exec_for_addon, is_ddl, parse_write_action_and_table, query_for_addon, query_hash_short,
-    query_one_for_addon, resource_type_for_query, sql_value_to_json, transaction_for_addon,
-    StorageSqlError,
+    exec_for_addon, is_ddl, parse_write_action_and_table, proxy_tables, query_for_addon,
+    query_hash_short, query_one_for_addon, sql_value_to_json, transaction_for_addon,
+    SqlWriteContext, StorageSqlError,
 };
 use crate::audit::RiskClass;
 use crate::services::storage_proxy::{
-    remote_sql_exec, remote_sql_query, sql_to_wire, RemoteSqlReply, DEFAULT_STORAGE_PROXY_TIMEOUT,
+    remote_sql_exec, remote_sql_query, remote_sql_transaction, sql_to_wire, RemoteSqlReply,
+    DEFAULT_STORAGE_PROXY_TIMEOUT,
 };
 use tentaflow_protocol::mesh::{StorageProxyRequestKind, StorageProxyRequestPayload};
 
@@ -106,13 +107,15 @@ pub fn sql_exec_v1(
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
 
-    let (_, table_name) = match parse_write_action_and_table(&query) {
-        Ok(parsed) => parsed,
-        Err(e) => return e.as_abi().as_i32(),
-    };
-    if let Some((authority_node_id, iroh)) =
-        central_storage_target(caller.data(), &org_id, &addon_id, &table_name, "")
-    {
+    if let Err(e) = parse_write_action_and_table(&query) {
+        return e.as_abi().as_i32();
+    }
+    let (table_name, target, epoch) =
+        match sql_destination(caller.data(), &org_id, [query.as_str()]) {
+            Ok(route) => route,
+            Err(error) => return error.as_i32(),
+        };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -176,7 +179,10 @@ pub fn sql_exec_v1(
         &addon_id,
         &query,
         &params,
-        caller.data().user_id.clone(),
+        Some(SqlWriteContext {
+            user_id: caller.data().user_id.clone(),
+            policy: Some((&caller.data().db, epoch)),
+        }),
     );
     drop(exec_timer);
     match result {
@@ -337,10 +343,12 @@ fn sql_query_inner(
         .org_id
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
-    let resource_type = resource_type_for_query(&query).unwrap_or_default();
-    if let Some((authority_node_id, iroh)) =
-        central_storage_target(caller.data(), &org_id, &addon_id, &resource_type, "")
+    let (resource_type, target, _) = match sql_destination(caller.data(), &org_id, [query.as_str()])
     {
+        Ok(route) => route,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -517,6 +525,89 @@ pub fn sql_transaction_v1(
         return AbiError::Permission.as_i32();
     }
 
+    let addon_id = caller.data().addon_id.clone();
+    let org_id = caller
+        .data()
+        .org_id
+        .clone()
+        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
+    for statement in &payload.statements {
+        if !params_are_finite(&statement.params) {
+            return AbiError::Operation.as_i32();
+        }
+        if let Err(error) = parse_write_action_and_table(&statement.query) {
+            return error.as_abi().as_i32();
+        }
+    }
+    let (resource_type, destination, epoch) = match sql_destination(
+        caller.data(),
+        &org_id,
+        payload
+            .statements
+            .iter()
+            .map(|statement| statement.query.as_str()),
+    ) {
+        Ok(route) => route,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority, mesh)) = destination {
+        let statements = payload
+            .statements
+            .into_iter()
+            .map(|statement| {
+                (
+                    statement.query,
+                    statement.params.into_iter().map(sql_to_wire).collect(),
+                )
+            })
+            .collect();
+        let request = StorageProxyRequestPayload {
+            request_id: String::new(),
+            from_node_id: mesh.node_id(),
+            org_id,
+            addon_id,
+            resource_type,
+            resource_id: String::new(),
+            actor_user_id: caller.data().user_id.clone(),
+            kind: StorageProxyRequestKind::SqlTransaction { statements },
+        };
+        return match run_async(remote_sql_transaction(
+            &mesh,
+            &authority,
+            request,
+            DEFAULT_STORAGE_PROXY_TIMEOUT,
+        )) {
+            Ok(rows_affected_total) => {
+                audit_sql(
+                    caller.data(),
+                    "sql.transaction",
+                    &statements_hash,
+                    "ok",
+                    Some("central_authority"),
+                );
+                write_cbor(
+                    &memory,
+                    &mut caller,
+                    &SqlTransactionOutput {
+                        rows_affected_total,
+                    },
+                    out_ptr,
+                    out_cap,
+                    out_len_ptr,
+                )
+            }
+            Err(error) => {
+                audit_sql(
+                    caller.data(),
+                    "sql.transaction",
+                    &statements_hash,
+                    "error",
+                    Some("central_authority"),
+                );
+                proxy_error_to_abi(&error).as_i32()
+            }
+        };
+    }
     let mut prepared: Vec<(String, Vec<JsonValue>)> = Vec::with_capacity(payload.statements.len());
     for statement in payload.statements {
         let params = match params_to_json(statement.params) {
@@ -526,13 +617,15 @@ pub fn sql_transaction_v1(
         prepared.push((statement.query, params));
     }
 
-    let addon_id = caller.data().addon_id.clone();
-    let org_id = caller
-        .data()
-        .org_id
-        .clone()
-        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
-    match transaction_for_addon(&org_id, &addon_id, &prepared, caller.data().user_id.clone()) {
+    match transaction_for_addon(
+        &org_id,
+        &addon_id,
+        &prepared,
+        Some(SqlWriteContext {
+            user_id: caller.data().user_id.clone(),
+            policy: Some((&caller.data().db, epoch)),
+        }),
+    ) {
         Ok(total) => {
             audit_sql(
                 caller.data(),
@@ -658,18 +751,101 @@ fn write_cbor<T: minicbor::Encode<()>>(
     write_output_with_retry_semantics(memory, caller, &bytes, out_ptr, out_cap, out_len_ptr)
 }
 
+pub(crate) type StorageTarget = Option<(
+    String,
+    std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
+)>;
+
+fn sql_destination<'a>(
+    state: &AddonState,
+    org: &str,
+    queries: impl IntoIterator<Item = &'a str>,
+) -> Result<(String, StorageTarget, u64), AbiError> {
+    let addon = &state.addon_id;
+    let (epoch, configured) =
+        crate::db::repository::sql_policy_snapshot(&state.db, org, addon, false)
+            .map_err(|_| AbiError::NoAvailableTarget)?;
+    if !configured {
+        if state.manifest.collab_store.is_some() {
+            bind_collection_store(state, None)?;
+        }
+        return Ok((String::new(), None, epoch));
+    }
+    let tables = proxy_tables(org, addon, queries).map_err(|error| error.as_abi())?;
+    let mut primary = String::new();
+    let mut destination: StorageTarget = None;
+    let mut previous = None;
+    for (table, write) in &tables {
+        if *write || primary.is_empty() {
+            primary = table.clone();
+        }
+        if previous == Some(table) {
+            continue;
+        }
+        let target = central_storage_target(state, org, addon, table, "")?;
+        if previous.is_none() {
+            destination = target;
+        } else if destination.as_ref().map(|(node, _)| node)
+            != target.as_ref().map(|(node, _)| node)
+        {
+            return Err(AbiError::NoAvailableTarget);
+        }
+        previous = Some(table);
+    }
+    if crate::db::repository::get_sync_permission_epoch(&state.db, org).ok() != Some(epoch) {
+        return Err(AbiError::NoAvailableTarget);
+    }
+    // The authority does not admit userless SQL. In particular a background
+    // indexer must never request remote bodies to populate a local index.
+    if destination.is_some() && state.user_id.as_deref().is_none_or(str::is_empty) {
+        return Err(AbiError::Permission);
+    }
+    // A window can read the clock, removals and rows with separate queries.
+    // Every one of them must come from the same store as the cursor.
+    if state.manifest.collab_store.is_some() && !tables.is_empty() {
+        bind_collection_store(state, destination.as_ref().map(|(peer, _)| peer.as_str()))?;
+    }
+    Ok((primary, destination, epoch))
+}
+
+/// An opaque, JS-safe discriminator, never an authorization token.
+pub(crate) fn collection_origin(peer: Option<&str>) -> u64 {
+    use sha2::{Digest, Sha256};
+    let local;
+    let node = match peer {
+        Some(id) => id,
+        None => {
+            local = crate::sync::runtime::local_node_id();
+            local.as_deref().unwrap_or("")
+        }
+    };
+    let digest = Sha256::digest(node.as_bytes());
+    u64::from_be_bytes(digest[..8].try_into().unwrap()) >> 11
+}
+
+pub(super) fn bind_collection_store(
+    state: &AddonState,
+    peer: Option<&str>,
+) -> Result<u64, AbiError> {
+    let origin = collection_origin(peer);
+    let call = &state.call_provenance;
+    let bound = match &call.ui {
+        Some(stamp) => &stamp.ticket.store_origin,
+        None => &call.background_store,
+    };
+    if *bound.get_or_init(|| origin) != origin {
+        return Err(AbiError::NoAvailableTarget);
+    }
+    Ok(origin)
+}
+
 pub(crate) fn central_storage_target(
     state: &AddonState,
     org_id: &str,
     addon_id: &str,
     resource_type: &str,
     resource_id: &str,
-) -> Option<(
-    String,
-    std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-)> {
-    // SQL host functions keep their rule: an unreadable policy or a node
-    // without mesh is served locally.
+) -> Result<StorageTarget, AbiError> {
     match storage_authority(
         &state.db,
         state.router.as_ref(),
@@ -678,8 +854,9 @@ pub(crate) fn central_storage_target(
         resource_type,
         resource_id,
     ) {
-        StorageAuthority::Remote(node, iroh) => Some((node, iroh)),
-        StorageAuthority::Local | StorageAuthority::Unknown => None,
+        StorageAuthority::Remote(node, iroh) => Ok(Some((node, iroh))),
+        StorageAuthority::Unknown => Err(AbiError::NoAvailableTarget),
+        StorageAuthority::Local => Ok(None),
     }
 }
 
@@ -720,7 +897,12 @@ pub(crate) fn storage_authority(
         return StorageAuthority::Local;
     }
     let Some(authority_node_id) = policy.authority_node_id else {
-        return StorageAuthority::Local;
+        // A permission-replicated store can be entirely peer-to-peer.
+        return if policy.mode == crate::db::models::SyncPolicyMode::ReplicatedByPermission {
+            StorageAuthority::Local
+        } else {
+            StorageAuthority::Unknown
+        };
     };
     let Some(iroh) = router.and_then(|r| r.mesh_manager()) else {
         return StorageAuthority::Unknown;
@@ -738,9 +920,14 @@ pub(crate) fn storage_authority(
             resource_id,
         ) {
             Ok(decision) if decision.allowed => return StorageAuthority::Local,
-            // Not received here (or not known to be): the authority holds it.
-            _ => {}
+            Ok(_) => {}
+            Err(_) => return StorageAuthority::Unknown,
         }
+    }
+    if !iroh.is_trusted(&authority_node_id)
+        || !crate::collab::authority::same_environment(db, &authority_node_id).unwrap_or(false)
+    {
+        return StorageAuthority::Unknown;
     }
     StorageAuthority::Remote(authority_node_id, iroh)
 }
@@ -756,6 +943,10 @@ pub(crate) fn proxy_error_to_abi(
     error: &crate::services::storage_proxy::StorageProxyError,
 ) -> AbiError {
     match error {
+        crate::services::storage_proxy::StorageProxyError::Unsupported => {
+            AbiError::NoAvailableTarget
+        }
+        crate::services::storage_proxy::StorageProxyError::Shutdown => AbiError::NoAvailableTarget,
         crate::services::storage_proxy::StorageProxyError::Timeout(_) => AbiError::Timeout,
         crate::services::storage_proxy::StorageProxyError::Remote { code, .. }
             if code == "not_declared"

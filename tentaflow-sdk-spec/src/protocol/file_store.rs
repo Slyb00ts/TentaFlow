@@ -59,6 +59,101 @@ wire_enum! {
 // Host functions
 // -----------------------------------------------------------------------------
 
+wire_enum! {
+    /// File archive operations run only for an authenticated live UI call.
+    pub enum FileArchiveAction {
+        Open = 0 => "open",
+        Read = 1 => "read",
+        Stage = 2 => "stage",
+        Create = 3 => "create",
+        Append = 4 => "append",
+        Finish = 5 => "finish",
+        Close = 6 => "close",
+        Resolve = 7 => "resolve",
+        Copy = 8 => "copy",
+        Commit = 9 => "commit",
+    }
+}
+
+/// A file to copy into the export. Core checks its live scope independently.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct FileArchiveAsset {
+    #[n(0)]
+    pub path: String,
+    #[n(1)]
+    pub file_id: String,
+}
+
+/// Arguments of `file_archive_v1`. Open takes the private staged upload in
+/// `handle`, with an empty `path` for a ZIP or the name of a single file.
+/// Read and Stage take an entry index, Stage also a destination scope and
+/// MIME type. Resolve looks up a relative `path` from the entry at `index`.
+/// Append writes `content` at `path` together with assets of `scope_id`.
+/// Copy prepares transfers from one readable source scope to a new scope.
+/// Commit publishes the prepared files to that scope after it becomes writable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct FileArchiveArgs {
+    #[n(0)]
+    pub handle: String,
+    #[n(1)]
+    pub index: u32,
+    #[n(2)]
+    pub path: String,
+    #[n(3)]
+    pub scope_id: String,
+    #[n(4)]
+    pub mime: String,
+    #[cbor(n(5), with = "minicbor::bytes")]
+    pub content: Vec<u8>,
+    #[n(6)]
+    pub assets: Vec<FileArchiveAsset>,
+    #[n(7)]
+    pub source_scope_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct FileArchiveInput {
+    #[n(0)]
+    pub store: String,
+    #[n(1)]
+    pub action: FileArchiveAction,
+    #[n(2)]
+    pub args: FileArchiveArgs,
+}
+
+/// Open, Create and Copy issue a session handle. Stage and Copy return
+/// prospective destination ids, never an unscoped staged reference.
+/// Finish issues a download grant. A pending Append or Copy wrote nothing
+/// because an asset is being fetched from another node.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct FileArchiveOutput {
+    #[n(0)]
+    pub handle: String,
+    #[n(1)]
+    pub paths: Vec<String>,
+    #[cbor(n(2), with = "minicbor::bytes")]
+    pub content: Vec<u8>,
+    #[n(3)]
+    pub file_id: String,
+    #[n(4)]
+    pub pending: bool,
+    /// Resolve returns None on a missing or ambiguous path.
+    #[n(5)]
+    pub index: Option<u32>,
+    /// Read reports remaining and total commit capacity in the current window.
+    #[n(6)]
+    pub available_commits: u32,
+    #[n(7)]
+    pub max_commits: u32,
+    /// Destination ids in the order of the assets supplied to Copy.
+    #[n(8)]
+    pub target_ids: Vec<String>,
+}
+
 /// Metadata of one `file_put_v1` chunk; the chunk bytes cross a separate
 /// ptr/len. Chunks `0..total` of one `upload_id` are appended in order.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]

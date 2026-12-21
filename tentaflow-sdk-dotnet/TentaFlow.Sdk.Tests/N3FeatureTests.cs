@@ -42,6 +42,12 @@ public class N3FeatureTests
         Assert.Equal(DeltaContinuity.AlreadyHeld, reset.Continuity(At(5)));
         Assert.Equal(DeltaContinuity.AlreadyHeld, reset.Continuity(At(99)));
         Assert.Equal(DeltaContinuity.Apply, reset.Continuity(DeltaCursor.FromReport(99)));
+        var foreign = DeltaCursor.At(99, 1);
+        d.Origin = 2;
+        reset.Origin = 2;
+        Assert.Equal(DeltaContinuity.Gap, d.Continuity(foreign));
+        Assert.Equal(DeltaContinuity.Apply, reset.Continuity(foreign));
+        Assert.Equal(DeltaCursor.At(5, 2), reset.CursorAfter(foreign));
     }
 
     [Fact]
@@ -103,7 +109,7 @@ public class N3FeatureTests
     public void ResetInProgressAdmitsOnlyItsNextChunk()
     {
         var mid = Window(348, 349, reset: true, finalChunk: false).CursorAfter(At(300));
-        Assert.Equal(new DeltaCursor(349, true, false), mid);
+        Assert.Equal(new DeltaCursor(349, true, false, null), mid);
         Assert.Equal(DeltaContinuity.Apply, Window(349, 350, finalChunk: false).Continuity(mid));
         Assert.Equal(DeltaContinuity.Gap, Window(300, 360).Continuity(mid));
         Assert.Equal(DeltaContinuity.Gap, Window(350, 360).Continuity(mid));

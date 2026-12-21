@@ -280,7 +280,7 @@ test('Fab renders <tf-button> with icon attr + position class; icon-only require
   assert(el.classList.contains('tf-fab--position-bottom_right'));
   // Named icon maps to tf-button icon attribute (no child icon element).
   assertEq(el.getAttribute('icon'), 'plus');
-  assertEq(el.getAttribute('aria-label'), 'Add new');
+  assertEq(el.querySelector('button').getAttribute('aria-label'), 'Add new');
 });
 
 test('Fab with label renders extended variant', () => {
@@ -310,12 +310,23 @@ test('Fab label reactive from BindRef', () => {
       [4, { kind: 'bound', path: PATH('fl') }],
     ])
   );
+  document.body.appendChild(el);
+  const control = el.querySelector('button');
+  const icon = control.querySelector('use');
+  assert(icon);
+  control.focus();
+  el.setAttribute('aria-label', 'Add item');
   assertEq(el.getAttribute('label'), 'Create');
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('fl'), op: { kind: 'set', value: 'Add' } }],
   });
   assertEq(el.getAttribute('label'), 'Add');
+  assert(control === el.querySelector('button'));
+  assert(icon === control.querySelector('use'));
+  assert(document.activeElement === control);
+  assertEq(control.textContent.trim(), 'Add');
+  assertEq(control.getAttribute('aria-label'), 'Add item');
 });
 
 test('Fab rejects missing required icon', () => {

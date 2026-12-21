@@ -33,6 +33,7 @@ export function projectTabs(access) {
   const tabs = ['overview'];
   for (const area of ['knowledge', 'tests', 'tasks', 'chat']) {
     if (allowsArea(access, area) || (area === 'tasks' && allowsArea(access, 'board'))) tabs.push(area);
+    if (area === 'knowledge' && access.canReadLinkedNotes && allowsArea(access, area)) tabs.push('notes');
   }
   if (allowsArea(access, 'knowledge')) tabs.push('connections');
   tabs.push('members');

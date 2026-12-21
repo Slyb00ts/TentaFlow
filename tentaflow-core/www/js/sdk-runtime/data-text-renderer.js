@@ -20,8 +20,11 @@ import {
   lookupComponentRenderer,
   registerComponentUpdater,
   lookupComponentUpdater,
-  rehostUpdate,
+  componentDeepEqual,
+  createCleanupScope,
+  fieldMapEqualExcept,
 } from './component-renderer.js';
+import { setText } from '../lib/dom-patch.js';
 import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat } from './bind-resolver.js';
 import { I18n } from '../i18n.js';
 import { TONES } from './data-chart-shared.js';
@@ -121,19 +124,40 @@ function highlightRanges(raw, length) {
 function writeHighlighted(element, text, raw) {
   const chars = Array.from(text);
   const ranges = highlightRanges(raw, chars.length);
-  if (ranges.length === 0) { element.textContent = text; return; }
-  const parts = [];
+  if (ranges.length === 0) { setText(element, text); return; }
+  // A suffix edit must not detach a highlight under the pointer. The
+  // merged ranges alternate <mark> and plain text, so a cursor suffices.
+  let cursor = element.firstChild;
+  const write = (value, highlighted) => {
+    if (highlighted) {
+      if (cursor?.localName === 'mark') {
+        setText(cursor, value);
+        cursor = cursor.nextSibling;
+      } else {
+        const mark = document.createElement('mark');
+        mark.className = 'tf-text__mark';
+        mark.textContent = value;
+        element.insertBefore(mark, cursor);
+      }
+    } else if (cursor?.nodeType === 3) {
+      if (cursor.data !== value) cursor.data = value;
+      cursor = cursor.nextSibling;
+    } else {
+      element.insertBefore(document.createTextNode(value), cursor);
+    }
+  };
   let at = 0;
   for (const [start, end] of ranges) {
-    if (start > at) parts.push(document.createTextNode(chars.slice(at, start).join('')));
-    const mark = document.createElement('mark');
-    mark.className = 'tf-text__mark';
-    mark.textContent = chars.slice(start, end).join('');
-    parts.push(mark);
+    if (start > at) write(chars.slice(at, start).join(''), false);
+    write(chars.slice(start, end).join(''), true);
     at = end;
   }
-  if (at < chars.length) parts.push(document.createTextNode(chars.slice(at).join('')));
-  element.replaceChildren(...parts);
+  if (at < chars.length) write(chars.slice(at).join(''), false);
+  while (cursor) {
+    const stale = cursor;
+    cursor = cursor.nextSibling;
+    stale.remove();
+  }
 }
 
 /// Reactive textContent. Gdy ValueFormat set, formatuje wartość przez Intl.
@@ -152,7 +176,7 @@ function applyReactiveText(element, bindRef, ctx, valueFormat, highlightsBind = 
     } else if (raw != null) {
       text = String(raw);
     }
-    if (highlightsBind == null) element.textContent = text;
+    if (highlightsBind == null) setText(element, text);
     else writeHighlighted(element, text, resolveBindRef(highlightsBind, ctx.store));
   };
   apply();
@@ -365,6 +389,17 @@ function renderRichTextBlocks(source, allowedBlocks, allowedMarks) {
 export const TEXT_TAG = 0x0201;
 const TEXT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 
+const textBindings = new WeakMap();
+
+function updateText(prev, next, el, ctx) {
+  // A document switch often changes only the path behind a label.
+  if (!fieldMapEqualExcept(prev.fields, next.fields, 0)) return ctx.rehost(next);
+  const content = ctx.readField(next.fields, 0);
+  if (content == null) throw new TypeError('Text.content is required (BindRef)');
+  if (!componentDeepEqual(content, ctx.readField(prev.fields, 0))) textBindings.get(el)(content);
+  return true;
+}
+
 function renderText(component, ctx) {
   assertOnlyKnownFields(component.fields, TEXT_FIELD_KEYS, 'Text');
 
@@ -398,7 +433,15 @@ function renderText(component, ctx) {
     el.classList.add('tf-text--clamp');
     el.style.setProperty('--tf-text-max-lines', String(maxLines));
   }
-  applyReactiveText(el, content, ctx, format, highlights);
+  const scope = createCleanupScope();
+  const own = { store: ctx.store, locale: ctx.locale, registerCleanup: (fn) => scope.add(fn) };
+  const bind = (ref) => {
+    scope.dispose();
+    applyReactiveText(el, ref, own, format, highlights);
+  };
+  ctx.registerCleanup(() => scope.dispose());
+  textBindings.set(el, bind);
+  bind(content);
 
   if (streaming != null) {
     const applyStreaming = () => {
@@ -407,6 +450,9 @@ function renderText(component, ctx) {
     };
     applyStreaming();
     ctx.registerCleanup(subscribeBindRef(streaming, ctx.store, applyStreaming));
+  } else if (ctx.host) {
+    // A caret enabled by a later state change isn't part of the initial classes.
+    el.classList.toggle('sdk-text--streaming', false);
   }
   return el;
 }
@@ -710,7 +756,7 @@ function renderCodeBlock(component, ctx) {
 
 export function registerDataTextRenderers() {
   if (!lookupComponentRenderer(TEXT_TAG)) registerComponentRenderer(TEXT_TAG, renderText);
-  if (!lookupComponentUpdater(TEXT_TAG)) registerComponentUpdater(TEXT_TAG, rehostUpdate);
+  if (!lookupComponentUpdater(TEXT_TAG)) registerComponentUpdater(TEXT_TAG, updateText);
   if (!lookupComponentRenderer(HEADING_TAG)) registerComponentRenderer(HEADING_TAG, renderHeading);
   if (!lookupComponentRenderer(PARAGRAPH_TAG)) registerComponentRenderer(PARAGRAPH_TAG, renderParagraph);
   if (!lookupComponentRenderer(RICH_TEXT_TAG)) registerComponentRenderer(RICH_TEXT_TAG, renderRichText);

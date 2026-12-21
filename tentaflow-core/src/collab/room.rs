@@ -7,7 +7,7 @@
 //       the lock is released, so no database call or socket write ever
 //       happens inside it. A keystroke is applied and fanned out here
 //       without touching the addon or the database; it is written by the
-//       room's next batch (300 ms after the first unsaved change, or at
+//       room's next batch (100 ms with a live peer, otherwise 300 ms, or at
 //       64 KiB), which keeps the order updates were applied in, whoever
 //       wrote them: an edit is never stored before one it builds on. A
 //       write without a client commits only on the document revision it
@@ -92,7 +92,7 @@ pub struct Effects {
     pub batches: Vec<(u64, Vec<CollabFrame>)>,
     /// The room's batch is written now...
     pub flush_now: bool,
-    /// ...or after [`BATCH_DELAY`].
+    /// ...or after [`Room::batch_delay`].
     pub flush_later: bool,
     /// Handles the room closed; the service drops them from its registry.
     pub closed: Vec<u64>,
@@ -106,9 +106,6 @@ pub struct Effects {
     /// A dictation transcript was written by this speaker
     /// ([`tentaflow_sdk_spec::COLLAB_DICTATED_EVENT`]).
     pub dictated: Option<String>,
-    /// The document as a stored write left it, before the client updates
-    /// that waited for the write: the version the write asked for.
-    pub version: Option<yrs::Snapshot>,
     /// Browser handles closed before their publication, as (connection,
     /// request id, handle): no `Closed` goes out, the service answers their
     /// `Open` with `OpenRefused` instead.
@@ -166,9 +163,6 @@ impl Effects {
         if other.dictated.is_some() {
             self.dictated = other.dictated;
         }
-        if other.version.is_some() {
-            self.version = other.version;
-        }
         self.unpublished.extend(other.unpublished);
         self.greetings.extend(other.greetings);
     }
@@ -187,15 +181,7 @@ impl Effects {
 struct Queued {
     author: String,
     handle: u64,
-    seq: u64,
-    data: Vec<u8>,
-}
-
-/// An update applied to the document but waiting for predecessors; it is
-/// written only once it integrates.
-struct Held {
-    author: String,
-    handle: u64,
+    authority: Option<Arc<super::authority::Grant>>,
     seq: u64,
     data: Vec<u8>,
 }
@@ -223,6 +209,34 @@ pub struct Batch {
     items: Vec<Queued>,
     /// A retried batch taken without the updates queued behind it.
     pub left_queued: bool,
+}
+
+impl Batch {
+    /// Validate each authorizing session once per batch, outside the room lock.
+    pub(super) fn authorization_epoch(
+        &self,
+        key: &RoomKey,
+        decl: &CollabStoreDecl,
+    ) -> Result<Option<u64>, CollabError> {
+        let mut checked = HashSet::new();
+        let mut epoch = None;
+        for item in &self.items {
+            if !checked.insert(item.handle) {
+                continue;
+            }
+            if let Some(current) =
+                super::store::write_epoch(key, decl, &item.author, item.authority.as_deref())?
+            {
+                if epoch
+                    .replace(current)
+                    .is_some_and(|earlier| earlier != current)
+                {
+                    return Err(CollabError::Busy);
+                }
+            }
+        }
+        Ok(epoch)
+    }
 }
 
 /// Size of the document as the note limit counts it and as a sync carries
@@ -387,17 +401,20 @@ struct RoomInner {
     /// Failed writes of the queue's head that are retried only
     /// [`MAX_BATCH_FAILURE_RETRIES`] times.
     batch_failures: u32,
+    /// Separate from failures that can make a batch permanently invalid.
+    unavailable_retries: u8,
     /// Updates at the head of `queue` that a failed write put back. The next
     /// batch is exactly them: an update queued meanwhile gets attempts of its
     /// own and is never dropped with a batch it was not part of.
     retrying: usize,
-    held: Vec<Held>,
+    held: Vec<Queued>,
     held_bytes: usize,
     /// A write without a client is being stored: the document stays as the
     /// write was computed on until it is applied.
     committing: bool,
     deferred: Vec<Deferred>,
     presence: Presence,
+    live_peers: HashMap<String, u64>,
     create_row: Option<CreateRow>,
     /// The user whose open brought `create_row`, while it is pending.
     draft_owner: Option<String>,
@@ -494,12 +511,14 @@ impl Room {
                 recheck: Vec::new(),
                 flushing: false,
                 batch_failures: 0,
+                unavailable_retries: 0,
                 retrying: 0,
                 held: Vec::new(),
                 held_bytes: 0,
                 committing: false,
                 deferred: Vec::new(),
                 presence: Presence::default(),
+                live_peers: HashMap::new(),
                 create_row: None,
                 draft_owner: None,
                 own_rows: HashSet::new(),
@@ -665,7 +684,7 @@ impl Room {
             if !handle.has_stored() && sv.contains_client(&yrs::ClientID::new(handle.client_id())) {
                 fx.close(handle, CollabCloseReason::Invalid);
             } else {
-                let mut frames = vec![hello(doc, epoch, handle)];
+                let mut frames = vec![hello(doc, &inner.gauge, epoch, handle)];
                 frames.extend(doc_state(&inner.gauge, handle));
                 fx.greet(handle, frames);
             }
@@ -723,7 +742,7 @@ impl Room {
             return None;
         }
         if let Some(doc) = inner.doc.as_ref() {
-            let mut frames = vec![hello(doc, inner.wire_epoch(), &handle)];
+            let mut frames = vec![hello(doc, &inner.gauge, inner.wire_epoch(), &handle)];
             frames.extend(doc_state(&inner.gauge, &handle));
             fx.greet(&handle, frames);
         }
@@ -782,7 +801,7 @@ impl Room {
             access: granted,
         }];
         if let Some(doc) = inner.doc.as_ref() {
-            frames.push(hello(doc, inner.wire_epoch(), handle));
+            frames.push(hello(doc, &inner.gauge, inner.wire_epoch(), handle));
             frames.extend(doc_state(&inner.gauge, handle));
         }
         inner.participants.push(Participant::Local(handle.clone()));
@@ -807,7 +826,7 @@ impl Room {
         let Some(doc) = inner.doc.as_ref() else {
             return;
         };
-        let hello = hello(doc, inner.wire_epoch(), handle);
+        let hello = hello(doc, &inner.gauge, inner.wire_epoch(), handle);
         let state = doc_state(&inner.gauge, handle);
         handle.while_open(|| queue(hello, state));
     }
@@ -923,7 +942,7 @@ impl Room {
                 handle.renew_client(id);
             }
             if renewed || epoch != inner.wire_epoch() {
-                fx.send(handle, hello(doc, inner.wire_epoch(), handle));
+                fx.send(handle, hello(doc, &inner.gauge, inner.wire_epoch(), handle));
                 if let Some(state) = doc_state(&inner.gauge, handle) {
                     fx.send(handle, state);
                 }
@@ -1143,28 +1162,23 @@ impl Room {
                 );
             }
         }
+        let item = Queued {
+            author: handle.user_id.clone(),
+            handle: handle.id,
+            authority: handle.authority.get().cloned(),
+            seq,
+            data,
+        };
         if missing {
-            inner.held_bytes += data.len();
-            inner.held.push(Held {
-                author: handle.user_id.clone(),
-                handle: handle.id,
-                seq,
-                data,
-            });
+            inner.held_bytes += item.data.len();
+            inner.held.push(item);
             if inner.held_bytes > MAX_HELD_BYTES {
                 fx.reload = true;
             }
             return fx;
         }
         release_held(&mut inner, &mut fx);
-        enqueue(
-            &mut inner,
-            &mut fx,
-            handle.user_id.clone(),
-            handle.id,
-            seq,
-            data,
-        );
+        enqueue(&mut inner, &mut fx, item);
         fx
     }
 
@@ -1306,6 +1320,29 @@ impl Room {
         let mut fx = Effects::default();
         let mut inner = self.inner.lock();
         inner.flushing = false;
+        if matches!(
+            &outcome,
+            Err(CollabError::Write(StorageSqlError::RemoteStorage))
+        ) {
+            // No local generation or snapshot may be committed after a move.
+            // A fresh open must resolve the policy again before loading any data.
+            inner.sealed = true;
+            inner.retired = true;
+            inner.epoch_unsaved = false;
+            inner.edited = false;
+            inner.queue.clear();
+            inner.queue_bytes = 0;
+            inner.recheck.clear();
+            inner.retrying = 0;
+            for p in inner.participants.drain(..) {
+                fx.close(p.handle(), CollabCloseReason::RemoteStorage);
+            }
+            for h in inner.pending.drain(..) {
+                fx.close(&h, CollabCloseReason::RemoteStorage);
+            }
+            invalidate(&mut inner, &mut fx);
+            return fx;
+        }
         if outcome.is_ok() {
             let mut seqs: HashMap<u64, u64> = HashMap::new();
             for item in &batch.items {
@@ -1345,6 +1382,16 @@ impl Room {
         if bounded {
             inner.batch_failures += 1;
         }
+        // A missing policy decision cannot prove the edit is invalid. With
+        // no client left to replay it, retain the batch at bounded frequency.
+        inner.unavailable_retries = if inner.participants.is_empty()
+            && inner.pending.is_empty()
+            && matches!(&outcome, Err(CollabError::Write(e)) if e.is_store_outage())
+        {
+            inner.unavailable_retries.saturating_add(1).min(6)
+        } else {
+            0
+        };
         let over_budget = bounded && inner.batch_failures > MAX_BATCH_FAILURE_RETRIES;
         let retry = matches!(&outcome, Err(e) if e.is_retryable()) && !over_budget;
         if !retry {
@@ -1495,6 +1542,65 @@ impl Room {
         inner.doc.as_ref().map(|doc| doc.transact().state_vector())
     }
 
+    pub(super) fn set_live_peers(&self, peers: HashMap<String, u64>) {
+        self.inner.lock().live_peers = peers;
+    }
+
+    pub(crate) fn shares_session(&self, peer: &str, connection: u64) -> bool {
+        let inner = self.inner.lock();
+        !inner.retired
+            && !inner.participants.is_empty()
+            && inner.doc.is_some()
+            && inner.live_peers.get(peer) == Some(&connection)
+    }
+
+    pub(super) fn retry_delay(&self) -> Duration {
+        super::RETRY_DELAY * (1 << self.inner.lock().unavailable_retries.saturating_sub(1))
+    }
+
+    pub(super) fn batch_delay(&self) -> Duration {
+        if self.inner.lock().live_peers.is_empty() {
+            BATCH_DELAY
+        } else {
+            Duration::from_millis(100)
+        }
+    }
+
+    // Only compare stored states. A state vector alone misses delete-only edits.
+    pub(super) fn live_snapshot(&self, previous: Option<u64>) -> Option<(u64, yrs::Snapshot)> {
+        let inner = self.inner.lock();
+        if previous == Some(inner.revision)
+            || !inner.held.is_empty()
+            || !inner.queue.is_empty()
+            || !inner.recheck.is_empty()
+            || inner.flushing
+            || inner.committing
+        {
+            return None;
+        }
+        let snapshot = inner.doc.as_ref()?.transact().snapshot();
+        Some((inner.revision, snapshot))
+    }
+
+    // Remote cursors never enter the local presence map or get relayed.
+    pub(super) fn local_cursors(&self) -> Option<Vec<super::live::Cursor>> {
+        let inner = self.inner.lock();
+        if inner.retired
+            || inner.participants.is_empty()
+            || inner.doc.is_none()
+            || inner.create_row.is_some()
+        {
+            return None;
+        }
+        Some(
+            inner
+                .presence
+                .others(0)
+                .map(super::live::Cursor::from)
+                .collect(),
+        )
+    }
+
     /// The participants: handles confirmed and greeted.
     pub fn participants(&self) -> Vec<Arc<Handle>> {
         let inner = self.inner.lock();
@@ -1627,9 +1733,6 @@ impl Room {
                 if let Ok(update) = Update::decode_v1(own.data) {
                     let _ = doc.transact_mut().apply_update(update);
                 }
-                // Taken before the waiting client updates are applied:
-                // the document is then exactly what the store holds.
-                fx.version = own.version.then(|| doc.transact().snapshot());
                 inner.revision += 1;
                 inner.own_rows.extend(own.row_ids);
                 inner.state_dirty = true;
@@ -2098,7 +2201,7 @@ fn recheck_queue(inner: &mut RoomInner, fx: &mut Effects) {
     }
     for item in items {
         inner.gauge.grow(item.data.len());
-        enqueue(inner, fx, item.author, item.handle, item.seq, item.data);
+        enqueue(inner, fx, item);
     }
 }
 
@@ -2161,26 +2264,14 @@ fn release_held(inner: &mut RoomInner, fx: &mut Effects) {
     let held = std::mem::take(&mut inner.held);
     inner.held_bytes = 0;
     for h in held {
-        enqueue(inner, fx, h.author, h.handle, h.seq, h.data);
+        enqueue(inner, fx, h);
     }
 }
 
-fn enqueue(
-    inner: &mut RoomInner,
-    fx: &mut Effects,
-    author: String,
-    handle: u64,
-    seq: u64,
-    data: Vec<u8>,
-) {
+fn enqueue(inner: &mut RoomInner, fx: &mut Effects, item: Queued) {
     let first = inner.queue.is_empty();
-    inner.queue_bytes += data.len();
-    inner.queue.push(Queued {
-        author,
-        handle,
-        seq,
-        data,
-    });
+    inner.queue_bytes += item.data.len();
+    inner.queue.push(item);
     if inner.queue_bytes >= BATCH_MAX_BYTES {
         fx.flush_now = true;
     } else if first {
@@ -2190,21 +2281,25 @@ fn enqueue(
 
 /// `Hello` for a participant: the state vector, and the whole state when it
 /// fits one frame.
-fn hello(doc: &Doc, epoch: u64, handle: &Handle) -> CollabFrame {
+fn hello(doc: &Doc, gauge: &Gauge, epoch: u64, handle: &Handle) -> CollabFrame {
     use tentaflow_sdk_spec::protocol::collab::COLLAB_FRAME_MAX_BYTES;
     let txn = doc.transact();
     let state_vector = yrs::updates::encoder::Encode::encode_v1(&txn.state_vector());
-    let state = txn.encode_state_as_update_v1(&StateVector::default());
-    // Field keys, the doc id and the vector take well under 1 KiB.
-    let fits = state.len() + state_vector.len() + handle.room.doc_id.len() + 1024
-        <= COLLAB_FRAME_MAX_BYTES;
+    // A Join will encode a large document against the browser's vector.
+    // Avoid encoding it once just to discard it while holding the room lock.
+    // After any unmeasured change the previous size is no longer exact.
+    let available =
+        COLLAB_FRAME_MAX_BYTES.saturating_sub(state_vector.len() + handle.room.doc_id.len() + 1024);
+    let state = (gauge.updates != 0 || gauge.state <= available)
+        .then(|| txn.encode_state_as_update_v1(&StateVector::default()))
+        .filter(|bytes| bytes.len() <= available);
     CollabFrame::Hello {
         handle: handle.id,
         doc_id: handle.room.doc_id.clone(),
         access: handle.access().unwrap_or(CollabAccess::Read),
         client_id: handle.client_id(),
         state_vector,
-        state: fits.then_some(state),
+        state,
         epoch,
     }
 }

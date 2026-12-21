@@ -25,6 +25,9 @@ use super::subscription::{
 };
 use super::{HandlerContext, SessionAuthKind};
 
+mod project_chat_access;
+mod project_notes;
+
 // =============================================================================
 // ChatStreamRequest - real SSE streaming z Router. Bierze ChatStreamRequest
 // (model_id + messages[] + temperature + max_tokens), konstruuje OpenAI-shape
@@ -2035,34 +2038,32 @@ fn project_studio_chat_stream_handler(
         end_error(&sub, &chat_id, "chat not found".into());
         return;
     };
-    let Some(_project) = project_studio_stream_guard(
-        &ctx,
-        &project_id,
-        ProjectArea::Chat,
-        ProjectPermissionLevel::Write,
-    ) else {
+    fn authorized_chat(
+        ctx: &HandlerContext,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<crate::project_studio::models::ChatRecord> {
+        let org = super::project_studio::require_read(ctx).ok()?;
+        let (_, access) = super::project_studio::require_project(
+            ctx,
+            org,
+            project_id,
+            ProjectArea::Chat,
+            ProjectPermissionLevel::Write,
+        )
+        .ok()?;
+        if !access.can_read_linked_notes {
+            return None;
+        }
+        crate::project_studio::repository::get_chat(project_id, chat_id, &org.user_id)
+            .ok()
+            .flatten()
+    }
+
+    let Some(chat) = authorized_chat(&ctx, &project_id, &chat_id) else {
         end_error(&sub, &chat_id, "chat not found".into());
         return;
     };
-    if project_studio_stream_guard(
-        &ctx,
-        &project_id,
-        ProjectArea::Knowledge,
-        ProjectPermissionLevel::Read,
-    )
-    .is_none()
-    {
-        end_error(&sub, &chat_id, "project knowledge access denied".into());
-        return;
-    }
-    let chat =
-        match crate::project_studio::repository::get_chat(&project_id, &chat_id, &org.user_id) {
-            Ok(Some(c)) => c,
-            _ => {
-                end_error(&sub, &chat_id, "chat not found".into());
-                return;
-            }
-        };
 
     let message = message.trim().to_string();
     if message.is_empty() {
@@ -2093,21 +2094,13 @@ fn project_studio_chat_stream_handler(
 
     let ctx = Arc::new(ctx);
     tokio::spawn(async move {
-        let allowed = |ctx: &HandlerContext, project_id: &str| {
-            project_studio_stream_guard(
-                ctx,
-                project_id,
-                ProjectArea::Chat,
-                ProjectPermissionLevel::Write,
-            )
-            .is_some()
-                && project_studio_stream_guard(
-                    ctx,
-                    project_id,
-                    ProjectArea::Knowledge,
-                    ProjectPermissionLevel::Read,
-                )
-                .is_some()
+        let allowed = {
+            let id = chat_id.clone();
+            let session = chat.session_id.clone();
+            move |ctx: &HandlerContext, project_id: &str| {
+                authorized_chat(ctx, project_id, &id)
+                    .is_some_and(|active| active.session_id == session)
+            }
         };
         let Some(fd) = router.flow_dispatcher().cloned() else {
             end_error(&sub, &chat_id, "flow dispatcher unavailable".into());
@@ -2129,6 +2122,7 @@ fn project_studio_chat_stream_handler(
                 "user",
                 &user_text,
                 None,
+                "[]",
             )
         })
         .await;
@@ -2146,7 +2140,7 @@ fn project_studio_chat_stream_handler(
         // after the membership check and the `get_chat` filtered by user_id,
         // never from the model's message. The `ps_generation` pattern: what the
         // flow works on is a server binding, not a parameter it could redirect.
-        let knowledge = match crate::services::knowledge::KnowledgeScope::for_project(
+        let knowledge = match crate::services::knowledge::KnowledgeScope::for_project_chat(
             &org_id,
             &project_id,
             &caller_id,
@@ -2157,6 +2151,15 @@ fn project_studio_chat_stream_handler(
                 return;
             }
         };
+
+        let documents = knowledge.documents().clone();
+        if documents
+            .bind(&org_id, &caller_id, &project_id, &chat.session_id)
+            .is_err()
+        {
+            end_error(&sub, &chat_id, "project chat access denied".into());
+            return;
+        }
 
         // Cancel bound to the subscription: a dropped/unsubscribed client
         // aborts the flow (push failure below fires this token).
@@ -2228,6 +2231,7 @@ fn project_studio_chat_stream_handler(
         };
         let _status_guard = AbortOnDrop(status_task);
 
+        let settle = meta.settle.clone();
         let dispatch = fd
             .dispatch_by_flow_id_streaming(
                 search_flow_id,
@@ -2238,53 +2242,60 @@ fn project_studio_chat_stream_handler(
         let exec = match dispatch {
             Ok(e) => e,
             Err(e) => {
-                end_error(&sub, &chat_id, dispatch_failure_text(&e));
+                let error = if documents.current(&settle).await && allowed(&ctx, &project_id) {
+                    dispatch_failure_text(&e)
+                } else {
+                    "project chat access denied".into()
+                };
+                end_error(&sub, &chat_id, error);
                 return;
             }
         };
 
-        let mut stream = exec.stream;
+        // A slow reader can leave many tokens ready. Check grants once for
+        // the whole available batch without delaying the first token.
+        let mut stream = exec.stream.ready_chunks(32);
         let mut full_text = String::new();
         loop {
             let received = tokio::time::timeout(CS_REVALIDATE_EVERY, stream.next()).await;
-            if !allowed(&ctx, &project_id) {
+            if !documents.current(&settle).await || !allowed(&ctx, &project_id) {
                 cancel.cancel();
                 end_error(&sub, &chat_id, "project chat access denied".into());
                 return;
             }
-            let item = match received {
-                Ok(Some(item)) => item,
+            let items = match received {
+                Ok(Some(items)) => items,
                 Ok(None) => break,
                 Err(_) => continue,
             };
-            match item {
-                Ok(EnvelopeDelta::Llm(c)) => {
-                    if c.text_delta.is_empty() {
-                        continue;
-                    }
-                    full_text.push_str(&c.text_delta);
-                    let chunk = ProjectStudioPayload::ChatStreamChunk {
-                        chat_id: chat_id.clone(),
-                        kind: "token".into(),
-                        text: c.text_delta,
-                        citations_json: String::new(),
-                    };
-                    if push_chunk_async(&sub, MessageBody::ProjectStudioBody(chunk))
-                        .await
-                        .is_err()
-                    {
+            let mut text = String::new();
+            for item in items {
+                match item {
+                    Ok(EnvelopeDelta::Llm(c)) => text.push_str(&c.text_delta),
+                    Ok(_) => {}
+                    Err(e) => {
                         cancel.cancel();
+                        end_error(&sub, &chat_id, format!("stream error: {e}"));
                         return;
                     }
                 }
-                // The project chat turn is text-only; other delta kinds
-                // carry no tokens.
-                Ok(_) => {}
-                Err(e) => {
-                    cancel.cancel();
-                    end_error(&sub, &chat_id, format!("stream error: {e}"));
-                    return;
-                }
+            }
+            if text.is_empty() {
+                continue;
+            }
+            full_text.push_str(&text);
+            let chunk = ProjectStudioPayload::ChatStreamChunk {
+                chat_id: chat_id.clone(),
+                kind: "token".into(),
+                text,
+                citations_json: String::new(),
+            };
+            if push_chunk_async(&sub, MessageBody::ProjectStudioBody(chunk))
+                .await
+                .is_err()
+            {
+                cancel.cancel();
+                return;
             }
         }
 
@@ -2294,7 +2305,7 @@ fn project_studio_chat_stream_handler(
         let mut outcome = exec.outcome;
         let outcome = loop {
             let received = tokio::time::timeout(CS_REVALIDATE_EVERY, &mut outcome).await;
-            if !allowed(&ctx, &project_id) {
+            if !documents.current(&settle).await || !allowed(&ctx, &project_id) {
                 cancel.cancel();
                 end_error(&sub, &chat_id, "project chat access denied".into());
                 return;
@@ -2313,7 +2324,12 @@ fn project_studio_chat_stream_handler(
                 return;
             }
         };
-        if !allowed(&ctx, &project_id) {
+        if documents
+            .include_citations(final_meta.get("rag_citations"))
+            .is_err()
+            || !documents.current(&settle).await
+            || !allowed(&ctx, &project_id)
+        {
             cancel.cancel();
             end_error(&sub, &chat_id, "project chat access denied".into());
             return;
@@ -2338,10 +2354,15 @@ fn project_studio_chat_stream_handler(
         let citations_json = settled.citations.map(|v| v.to_string());
         let assistant_text = settled.text;
         let cites_for_persist = citations_json.clone();
+        let Ok(document_refs) = documents.encode() else {
+            end_error(&sub, &chat_id, "failed to persist reply".into());
+            return;
+        };
         let persist_ctx = ctx.clone();
         let persist_project = project_id.clone();
+        let can_persist = allowed.clone();
         let message_id = tokio::task::spawn_blocking(move || {
-            if !allowed(&persist_ctx, &persist_project) {
+            if !can_persist(&persist_ctx, &persist_project) {
                 return Err(anyhow::anyhow!("project chat access denied"));
             }
             crate::db::repository::append_project_chat_message(
@@ -2350,6 +2371,7 @@ fn project_studio_chat_stream_handler(
                 "assistant",
                 &assistant_text,
                 cites_for_persist.as_deref(),
+                &document_refs,
             )
         })
         .await;
@@ -2362,7 +2384,7 @@ fn project_studio_chat_stream_handler(
         };
         let _ = crate::project_studio::repository::touch_chat(&project_id, &chat_id, &caller_id);
 
-        if !allowed(&ctx, &project_id) {
+        if !documents.current(&settle).await || !allowed(&ctx, &project_id) {
             end_error(&sub, &chat_id, "project chat access denied".into());
             return;
         }

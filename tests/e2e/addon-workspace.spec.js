@@ -140,7 +140,9 @@ test.describe('Addon apps on the full screen (N2, C.3)', () => {
         const nav = page.locator(`.addon-app-nav-item[data-addon-id="${notesId}"]`);
         await nav.click();
       }
-      await expect(page.locator(`${SHELL}[data-addon="${notesId}"] [data-testid="ws-new-note"]`)).toBeVisible({ timeout: 15_000 });
+      // The phone layout has its own list head with its own button.
+      const newNote = vp.width < 768 ? 'ws-phone-new' : 'ws-new-note';
+      await expect(page.locator(`${SHELL}[data-addon="${notesId}"] [data-testid="${newNote}"]`)).toBeVisible({ timeout: 15_000 });
       g = await geometry(page);
       report.notes = g;
       expectFullScreen(g, `${label} notes`, vp);

@@ -7,7 +7,6 @@
 // =============================================================================
 
 import './_dom-test-harness.js';
-import '../components/tf-tabs.js';
 import { StateStore } from './state-store.js';
 import {
   ComponentRenderer,
@@ -19,12 +18,7 @@ import {
   TABS_TAG,
 } from './layout-sidebar-tabs-renderer.js';
 import { SlotManager } from './slot-manager.js';
-
-// tf-tabs references bare ResizeObserver; the harness only exposes it on the
-// happy-dom window object.
-if (window.ResizeObserver && !globalThis.ResizeObserver) {
-  globalThis.ResizeObserver = window.ResizeObserver;
-}
+import { runCommit } from './apply-transaction.js';
 
 const results = [];
 function test(name, fn) {
@@ -97,8 +91,8 @@ function sideItem({ id, icon, label, badge, activePath, actionId, localAction, c
   if (children !== undefined) f.push([7, children]);
   return f;
 }
-// TabItem FieldMap: 0=id, 1=label, 2=icon, 3=badge, 4=locked, 5=template.
-function tabItem({ id, label, icon, badge, locked, template }) {
+// TabItem FieldMap: 0=id, 1=label, 2=icon, 3=badge, 4=locked, 5=template, 6=visible_when.
+function tabItem({ id, label, icon, badge, locked, template, visible }) {
   const f = [];
   if (id !== undefined) f.push([0, id]);
   if (label !== undefined) f.push([1, label]);
@@ -106,6 +100,7 @@ function tabItem({ id, label, icon, badge, locked, template }) {
   if (badge !== undefined) f.push([3, badge]);
   if (locked !== undefined) f.push([4, locked]);
   if (template !== undefined) f.push([5, template]);
+  if (visible !== undefined) f.push([6, visible]);
   return f;
 }
 
@@ -154,6 +149,32 @@ test('Sidebar header slot accepts SlotManager content', () => {
   sm.handleSlotContent({ slot_id: 'hdr', fragment: comp(SIDEBAR_TAG, [[1, []]]), state_overlay: null });
   assert(slotEl.firstChild, 'fragment mounted into header slot');
   sm.destroy();
+});
+
+test('Reordering a sidebar preserves keyboard focus and retires only replaced actions', () => {
+  setup();
+  const engine = makeEngine();
+  const sidebar = (ids, edit) => comp(SIDEBAR_TAG, [[1, ids.map((id) =>
+    sideItem({ id, label: LIT(id), children: id === 'menu' ? [
+      sideItem({ id: 'keep', label: LIT('Keep'), actionId: 'open' }),
+      sideItem({ id: 'edit', label: LIT('Edit'), actionId: edit }),
+    ] : [] }))]]);
+  const first = sidebar(['menu', 'other'], 'old');
+  const el = mount(engine.render(first));
+  const select = [];
+  el.addEventListener('select', (e) => select.push(e.detail.action_id));
+  const link = (id) => el.querySelector('[data-item-id="' + id + '"]');
+  const old = link('edit');
+  const focused = link('keep');
+  focused.focus();
+  assert(engine.update(first, sidebar(['other', 'menu'], 'new'), el));
+  assert(document.activeElement === focused, 'the focused child was detached by a sibling change');
+  assertEq(el.querySelector('.tf-sidebar__link').dataset.itemId, 'other');
+  old.click();
+  focused.click();
+  link('edit').click();
+  assertEq(select.join(','), 'open,new');
+  engine.destroy(el);
 });
 
 test('Sidebar renders one level of nested children', () => {
@@ -287,12 +308,15 @@ test('Sidebar badge count BindRef updates reactively', () => {
   const el = mount(engine.render(comp(SIDEBAR_TAG, [
     [1, [sideItem({ id: 'x', label: LIT('X'), badge: countBadge(BOUND('cnt')) })]],
   ])));
-  assertEq(el.querySelector('.tf-sidebar__badge').textContent, '3');
+  const badge = el.querySelector('.tf-sidebar__badge');
+  assertEq(badge.textContent, '3');
+  const label = badge.firstChild;
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('cnt'), op: { kind: 'set', value: 12 } }],
   });
-  assertEq(el.querySelector('.tf-sidebar__badge').textContent, '12');
+  assertEq(badge.textContent, '12');
+  assert(badge.firstChild === label, 'updating a count replaced the text node under the pointer');
 });
 
 test('Sidebar collapsed BindRef toggles modifier reactively', () => {
@@ -365,6 +389,72 @@ test('Sidebar rejects action_id + local_action together', () => {
 // ============================================================================
 // Tabs
 // ============================================================================
+
+test('A tab change preserves the focused sibling inside the connected tablist', () => {
+  setup();
+  const store = makeStore();
+  const engine = makeEngine(store);
+  store.applyLocal(PATH('__ui', 'selected'), { kind: 'set', value: 'a' });
+  const visibility = (value) => store.applyLocal(PATH('__ui', 'write'), { kind: 'set', value });
+  visibility(true);
+  const strip = (ids) => comp(TABS_TAG, [
+    [0, 'underlined'], [1, ids.map((id) => tabItem({
+      id, label: LIT(id), visible: id === 'd' ? BOUND('__ui', 'write') : undefined,
+    }))],
+    [2, BOUND('__ui', 'selected')], [3, 'tab-content'], [4, 'default'],
+  ]);
+  const first = strip(['a', 'b', 'c']);
+  const el = mount(engine.render(first));
+  const focused = el.querySelector('#a [role="tab"]');
+  focused.focus();
+  assert(engine.update(first, strip(['c', 'd', 'a']), el));
+  assert(document.activeElement === focused, 'updating tabs detached the focused tab');
+  const list = el.querySelector('[role="tablist"]');
+  assertEq([...list.querySelectorAll('tf-tab')].map((t) => t.id).join(','), 'c,d,a');
+  assertEq(focused.getAttribute('aria-selected'), 'true');
+  visibility(false);
+  assert(!list.querySelector('#d'));
+  assert(document.activeElement === focused);
+  visibility(true);
+  assert(document.activeElement === focused);
+  assertEq([...list.querySelectorAll('tf-tab')].map((t) => t.id).join(','), 'c,d,a');
+  store.applyLocal(PATH('__ui', 'selected'), { kind: 'set', value: 'd' });
+  visibility(false);
+  assertEq(el.querySelector('tf-tabs').value, 'c');
+  visibility(true);
+  assertEq(el.querySelector('tf-tabs').value, 'd');
+  const chosen = list.querySelector('#d [role="tab"]');
+  chosen.focus();
+  const tx = runCommit(() => {
+    visibility(false);
+    visibility(true);
+  });
+  assert(!tx.error);
+  assert(!tx.flush());
+  assert(document.activeElement === chosen, 'a transient value during a commit detached the focused tab');
+  const selected = [];
+  engine.runLocal = ({ action }) => {
+    selected.push(action.value);
+    store.applyLocal(action.path, { kind: 'set', value: action.value });
+  };
+  visibility(false);
+  const replacement = list.querySelector('#c [role="tab"]');
+  assert(document.activeElement === replacement, 'hiding the focused tab lost keyboard focus');
+  replacement.click();
+  replacement.click();
+  visibility(true);
+  assertEq(selected.join(','), 'c', 'explicitly selecting the displayed tab must replace the hidden choice once');
+  assertEq(el.querySelector('tf-tabs').value, 'c');
+
+  // A slot can acquire a different set of tabs while a batch moves it.
+  el.remove();
+  visibility(false);
+  store.applyLocal(PATH('__ui', 'selected'), { kind: 'set', value: 'd' });
+  visibility(true);
+  mount(el);
+  assertEq(list.querySelector('#d [role="tab"]').getAttribute('aria-selected'), 'true');
+  engine.destroy(el);
+});
 
 test('Tabs renders tf-tabs strip + content slot region', () => {
   setup();

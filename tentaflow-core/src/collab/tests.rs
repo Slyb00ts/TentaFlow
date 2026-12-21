@@ -1,5 +1,6 @@
 // ===== File: collab/tests.rs - room and service tests: access, revoke, convergence, durability =====
 
+use crate::addon::storage_sql_exec::StorageSqlError;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ use super::{
 };
 use crate::addon::storage_sql::AddonDbPool;
 
-fn with_tmp_home<F: FnOnce()>(f: F) {
+pub(super) fn with_tmp_home<F: FnOnce()>(f: F) {
     let _guard = crate::addon::fs_sandbox::test_home_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -37,7 +38,7 @@ fn with_tmp_home<F: FnOnce()>(f: F) {
     }
 }
 
-fn decl() -> Arc<CollabStoreDecl> {
+pub(crate) fn decl() -> Arc<CollabStoreDecl> {
     Arc::new(CollabStoreDecl {
         name: "docs".into(),
         parent_table: "docs".into(),
@@ -50,7 +51,7 @@ fn decl() -> Arc<CollabStoreDecl> {
 }
 
 /// An addon database with a collab store, and the key of one document.
-fn addon(prefix: &str) -> (AddonDbPool, RoomKey) {
+pub(crate) fn addon(prefix: &str) -> (AddonDbPool, RoomKey) {
     let addon_id = crate::addon::fs_sandbox::unique_test_addon_id(prefix);
     let pool = addon_db("org-default", &addon_id);
     let key = RoomKey {
@@ -109,13 +110,13 @@ fn register(connection: u64, user: &str, key: &RoomKey) {
     global().attach_browser(
         connection,
         opens,
-        Arc::new(|_: &str| None),
+        Arc::new(|_, _| Err(CollabCloseReason::Revoked)),
         Arc::new(move || Some(org.clone())),
     );
 }
 
 /// Opens a handle for `user` on a fresh connection of that user.
-fn open(key: &RoomKey, user: &str, access: CollabAccess) -> (u64, u64, u64) {
+pub(super) fn open(key: &RoomKey, user: &str, access: CollabAccess) -> (u64, u64, u64) {
     let connection = connection_id();
     register(connection, user, key);
     let (handle, client_id) = global()
@@ -146,7 +147,7 @@ fn confirm(handle: u64, grant: Option<CollabAccess>) {
     super::hooks::confirm_handle(&exports, &handle);
 }
 
-fn frames(connection: u64) -> Vec<CollabFrame> {
+pub(super) fn frames(connection: u64) -> Vec<CollabFrame> {
     global()
         .connection(connection)
         .expect("connection")
@@ -155,14 +156,14 @@ fn frames(connection: u64) -> Vec<CollabFrame> {
 }
 
 /// The canonical markdown a fresh load of the store gives.
-fn stored_markdown(key: &RoomKey) -> String {
+pub(crate) fn stored_markdown(key: &RoomKey) -> String {
     let loaded = super::store::load(key, &decl()).expect("load");
     let txn = loaded.doc.transact();
     super::room::markdown_of(&txn).expect("markdown").0
 }
 
 /// A client document of `client_id` that applied `base`.
-fn client(client_id: u64, base: &[Vec<u8>]) -> yrs::Doc {
+pub(super) fn client(client_id: u64, base: &[Vec<u8>]) -> yrs::Doc {
     let doc = tentaflow_richdoc::new_ydoc(Some(client_id));
     let mut txn = doc.transact_mut();
     for data in base {
@@ -180,7 +181,7 @@ fn append(doc: &yrs::Doc, text: &str) -> Vec<u8> {
     txn.encode_update_v1()
 }
 
-fn create(doc: &yrs::Doc, text: &str) -> Vec<u8> {
+pub(crate) fn create(doc: &yrs::Doc, text: &str) -> Vec<u8> {
     let mut txn = doc.transact_mut();
     tentaflow_richdoc::to_ydoc(
         &mut txn,
@@ -253,7 +254,7 @@ fn a_handle_gets_the_document_only_after_its_access_is_confirmed() {
         let (writer, _, _) = open(&key, "u1", CollabAccess::Write);
         assert!(frames(writer)
             .iter()
-            .any(|f| matches!(f, CollabFrame::Hello { .. })));
+            .any(|f| matches!(f, CollabFrame::Hello { state: Some(_), .. })));
         let open_raw = |user: &str| {
             let connection = connection_id();
             register(connection, user, &key);
@@ -343,6 +344,7 @@ fn a_bulk_write_does_not_stop_at_the_room_cap() {
                 title: None,
                 insert_at: None,
                 selection: None,
+                receipt: None,
                 via: None,
                 dictated: false,
                 version: None,
@@ -402,8 +404,8 @@ fn a_materialization_goes_to_its_documents_org_and_a_refusal_keeps_the_mark() {
             kind: UpdateKind::Edit,
             data: create(&client(77, &[]), "Notatka"),
         }];
-        persist(&a, &decl(), &[("u1", &rows)], None).expect("org A row");
-        persist(&b, &decl(), &[("u1", &rows)], None).expect("org B row");
+        persist(&a, &decl(), &[("u1", &rows)], None, None, None).expect("org A row");
+        persist(&b, &decl(), &[("u1", &rows)], None, None, None).expect("org B row");
         assert!(pending_mark(&a).expect("mark").is_some());
         assert!(pending_mark(&b).expect("mark").is_some());
         super::hooks::set_exports(Arc::new(TaskExports {
@@ -571,8 +573,8 @@ fn identical_updates_of_two_documents_are_both_stored() {
             kind: UpdateKind::Edit,
             data: data.clone(),
         }];
-        persist(&a, &decl(), &[("u1", &rows)], None).expect("first document");
-        persist(&b, &decl(), &[("u1", &rows)], None).expect("second document");
+        persist(&a, &decl(), &[("u1", &rows)], None, None, None).expect("first document");
+        persist(&b, &decl(), &[("u1", &rows)], None, None, None).expect("second document");
         let count = |doc: &str| -> i64 {
             pool.get()
                 .expect("conn")
@@ -595,7 +597,7 @@ fn identical_updates_of_two_documents_are_both_stored() {
                 [row_id("d3", &data)],
             )
             .expect("forged row");
-        assert!(persist(&c, &decl(), &[("u1", &rows)], None).is_err());
+        assert!(persist(&c, &decl(), &[("u1", &rows)], None, None, None).is_err());
     });
 }
 
@@ -616,10 +618,10 @@ fn rows_stored_during_a_load_reach_the_installed_document() {
                 data: data.clone(),
             }]
         };
-        persist(&key, &decl(), &[("u1", &row(&second))], None).expect("second");
+        persist(&key, &decl(), &[("u1", &row(&second))], None, None, None).expect("second");
         let room = global().room(&key, &decl()).expect("room");
         let (loaded, token) = global().load(&room).expect("load");
-        persist(&key, &decl(), &[("u1", &row(&first))], None).expect("first");
+        persist(&key, &decl(), &[("u1", &row(&first))], None, None, None).expect("first");
         global().feed(&room);
         assert!(!global().install(&room, loaded, token));
         let rebuilt = client(1, &[room.snapshot().expect("snapshot").state]);
@@ -680,6 +682,56 @@ fn listed(frames: Vec<CollabFrame>) -> (u32, Vec<tentaflow_sdk_spec::VersionEntr
         .expect("versions")
 }
 
+#[test]
+fn merged_version_credits_the_concurrent_older_edit_but_not_a_later_unrelated_row() {
+    use super::versions::{self, NewVersion};
+    use yrs::ReadTxn;
+    with_tmp_home(|| {
+        let (pool, key) = addon("version-authors");
+        let a = create(&client(11, &[]), "A");
+        let b = create(&client(22, &[]), "B");
+        let c = create(&client(33, &[]), "C");
+        let record = |updates: &[Vec<u8>]| {
+            let doc = client(44, updates);
+            let snapshot = doc.transact().snapshot();
+            assert!(versions::record(
+                &key,
+                &decl(),
+                &snapshot,
+                NewVersion {
+                    kind: tentaflow_sdk_spec::VersionKind::Session,
+                    restored_from: None,
+                    name: None,
+                    actor: None,
+                },
+                None,
+            )
+            .unwrap());
+        };
+        let insert = |author: &str, data: &[u8], ms: i64| {
+            pool.get().unwrap().execute(
+                "INSERT INTO doc_updates (id, doc_id, kind, data, author_user_id, node_id, created_at) VALUES (?1, ?2, 1, ?3, ?1, ?1, ?4)",
+                rusqlite::params![author, key.doc_id, data, ms],
+            ).unwrap();
+        };
+        insert("bob", &b, 9);
+        record(std::slice::from_ref(&b));
+        insert("alice", &a, 1);
+        insert("carol", &c, i64::MAX);
+        record(&[a, b]);
+        let bytes: Vec<u8> = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT authors FROM doc_versions ORDER BY created_at DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(minicbor::decode::<Vec<String>>(&bytes).unwrap(), ["alice"]);
+    });
+}
+
 /// A named version keeps its moment: a restore writes back its structure
 /// (empty paragraphs and hard breaks a markdown round trip would drop) and
 /// title over the live document as a new `Restore` version, the text it
@@ -690,7 +742,7 @@ fn listed(frames: Vec<CollabFrame>) -> (u32, Vec<tentaflow_sdk_spec::VersionEntr
 fn a_version_restores_past_text() {
     use tentaflow_richdoc::model::{Block, Inline};
     with_tmp_home(|| {
-        let (_pool, key) = addon("collab-restore");
+        let (pool, key) = addon("collab-restore");
         let (connection, handle, client_id) = open(&key, "u1", CollabAccess::Write);
         frames(connection);
         let send = |frame| global().on_frame(connection, frame).expect("frame");
@@ -801,6 +853,24 @@ fn a_version_restores_past_text() {
                 ..
             }
         )));
+        // A failure writing the history must leave the same base valid
+        // for retry, with no restore update in the durable log.
+        let count = || {
+            pool.get()
+                .unwrap()
+                .query_row("SELECT count(*) FROM doc_updates", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        let updates = count();
+        pool.get()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_restore BEFORE INSERT ON doc_versions
+             WHEN NEW.restored_from IS NOT NULL BEGIN SELECT RAISE(ABORT, 'restore'); END;",
+            )
+            .unwrap();
         send(CollabFrame::RestoreVersion {
             handle,
             seq: 9,
@@ -811,6 +881,25 @@ fn a_version_restores_past_text() {
             f,
             CollabFrame::Written {
                 seq: 9,
+                error: Some(_),
+                ..
+            }
+        )));
+        assert_eq!(count(), updates);
+        pool.get()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_restore")
+            .unwrap();
+        send(CollabFrame::RestoreVersion {
+            handle,
+            seq: 10,
+            version_id: draft.clone(),
+            base: base_of(&tab),
+        });
+        assert!(frames(connection).iter().any(|f| matches!(
+            f,
+            CollabFrame::Written {
+                seq: 10,
                 error: None,
                 ..
             }
@@ -820,23 +909,25 @@ fn a_version_restores_past_text() {
         let (title, restored) = tentaflow_richdoc::from_ydoc(&live.transact()).expect("read");
         assert_eq!(title, "Tytuł");
         assert_eq!(restored, body);
-        send(CollabFrame::ListVersions { handle, seq: 10 });
+        send(CollabFrame::ListVersions { handle, seq: 11 });
         let (head, entries) = listed(frames(connection));
         assert_eq!(head, 3);
         let restore = &entries[0];
         assert_eq!(restore.kind, tentaflow_sdk_spec::VersionKind::Restore);
         assert_eq!(restore.restored_from, Some(1));
+        assert_eq!(restore.authors.len(), 1);
+        assert_eq!(restore.authors[0].user_id, "u1");
         // The text the restore replaced is a version, rebuilt from the
         // stored updates although the live document dropped it.
         send(CollabFrame::GetVersion {
             handle,
-            seq: 11,
+            seq: 12,
             version_id: entries[1].id.clone(),
         });
         let replaced = frames(connection)
             .into_iter()
             .find_map(|f| match f {
-                CollabFrame::VersionState { seq: 11, state, .. } => state,
+                CollabFrame::VersionState { seq: 12, state, .. } => state,
                 _ => None,
             })
             .expect("state");
@@ -851,7 +942,7 @@ fn a_version_restores_past_text() {
 #[test]
 fn history_needs_a_write_handle() {
     with_tmp_home(|| {
-        let (_pool, key) = addon("collab-history");
+        let (pool, key) = addon("collab-history");
         let (writer, w, client_id) = open(&key, "u1", CollabAccess::Write);
         let (reader, r, _) = open(&key, "u2", CollabAccess::Read);
         frames(writer);
@@ -925,6 +1016,19 @@ fn history_needs_a_write_handle() {
             f,
             CollabFrame::Closed { handle, reason: CollabCloseReason::Invalid } if *handle == r
         )));
+        let queued = global().handle_of(writer, w).unwrap();
+        let room = global().room_of(&queued).unwrap();
+        global().revoke(&key, Some("u1"));
+        assert_eq!(
+            global().mark_version(&room, &queued, "Late"),
+            Err(CollabTaskError::Denied)
+        );
+        let name: String = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT name FROM doc_versions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(name, "Plan");
         global().release(&key);
     });
 }
@@ -1074,6 +1178,96 @@ fn disabling_the_addon_closes_its_handles() {
         global().open(request()).expect("open after the same value");
         global().release(&key);
         global().release(&other_doc);
+    });
+}
+
+#[test]
+fn storage_epoch_change_revokes_only_moved_documents_and_blocks_queued_writes() {
+    with_tmp_home(|| {
+        let (pool, key) = addon("collab-move");
+        let mut other = key.clone();
+        other.doc_id.push('2');
+        let owner = connection_id();
+        register(owner, "u1", &key);
+        let (handle, client_id) = global()
+            .open(OpenRequest {
+                key: key.clone(),
+                decl: decl(),
+                user_id: "u1".into(),
+                name: "u1".into(),
+                connection_id: owner,
+                panel: panel(&key),
+                accept_opening: false,
+                access: CollabAccess::Write,
+                create_row: Some(super::store::CreateRow {
+                    query: "INSERT INTO docs (id) VALUES (?)".into(),
+                    params: vec![key.doc_id.clone().into()],
+                }),
+            })
+            .unwrap();
+        confirm(handle, None);
+        frames(owner);
+        let room = global().room_of_key(&key).unwrap();
+        let writer = global().handle_of(owner, handle).unwrap();
+        let queued = room.client_update(
+            &writer,
+            1,
+            create(&client(client_id, &[]), "Moved"),
+            0,
+            std::time::Instant::now(),
+        );
+        assert!(queued.flush_later || queued.flush_now);
+        let (reader, read, _) = open(&other, "u2", CollabAccess::Read);
+        let rooms = global().rooms_of(&key.org_id, &key.addon_id);
+        let mut checks = super::hooks::StorageChecks::default();
+        let now = std::time::Instant::now();
+        checks.check(&TaskExports::with(&["collab"]), &rooms, now);
+        let moved = Arc::new(TaskExports {
+            remote_doc: Some(key.doc_id.clone()),
+            ..TaskExports::with(&["collab"])
+        });
+        super::hooks::set_exports(moved.clone());
+        let effects = super::write_batch(&room);
+        super::hooks::clear_exports();
+        assert!(!effects.reload && !effects.materialize && !effects.retry);
+        global().apply(&room, effects);
+        assert_eq!(
+            frames(owner),
+            [CollabFrame::Closed {
+                handle,
+                reason: CollabCloseReason::RemoteStorage
+            }]
+        );
+        assert!(global().handle_of(owner, handle).is_none());
+        assert!(global().room_of_key(&key).is_none());
+        let epochs: i64 = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM __tentaflow_collab_epochs", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(epochs, 0);
+        let count: i64 = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM doc_updates", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        assert!(!super::store::parent_exists(&key, &decl()).unwrap());
+        let (other_owner, idle, _) = open(&key, "u1", CollabAccess::Write);
+        let rooms = global().rooms_of(&key.org_id, &key.addon_id);
+        checks.check(&*moved, &rooms, now);
+        assert!(global().handle_of(other_owner, idle).is_none());
+        assert!(frames(other_owner)
+            .into_iter()
+            .any(|frame| matches!(frame, CollabFrame::Closed {
+            handle, reason: CollabCloseReason::RemoteStorage
+        } if handle == idle)));
+        assert!(global().handle_of(reader, read).is_some());
+        global().revoke(&other, None);
+        global().release(&key);
+        global().release(&other);
     });
 }
 
@@ -1300,6 +1494,7 @@ fn a_write_stores_the_held_batch_before_its_own_row() {
                         title: None,
                         insert_at: None,
                         selection: None,
+                        receipt: None,
                         via: None,
                         dictated: false,
                         version: None,
@@ -1510,7 +1705,6 @@ fn a_refused_batch_confirms_nothing_built_on_it() {
 fn a_batch_past_the_execution_budget_is_not_retried_forever() {
     use super::handles::Handle;
     use super::room::{NoteSize, Room, MAX_BATCH_FAILURE_RETRIES};
-    use crate::addon::storage_sql_exec::StorageSqlError;
     use std::time::Instant;
 
     let key = RoomKey {
@@ -1665,10 +1859,99 @@ fn a_parent_row_statement_that_cannot_run_is_not_retried() {
                 query: query.into(),
                 params,
             };
-            let error = persist(&key, &decl(), &[("u1", &rows)], Some(&create_row))
-                .expect_err("the statement cannot run");
+            let error = persist(
+                &key,
+                &decl(),
+                &[("u1", &rows)],
+                Some(&create_row),
+                None,
+                None,
+            )
+            .expect_err("the statement cannot run");
             assert!(!error.is_retryable(), "{query} retried: {}", error.kind());
         }
+    });
+}
+
+#[test]
+fn a_lost_authority_response_never_repeats_an_append() {
+    use tentaflow_sdk_spec::{CollabApplyInput, CollabContent, TraceId};
+    with_tmp_home(|| {
+        let (pool, key) = addon("collab-receipt");
+        pool.get()
+            .unwrap()
+            .execute("INSERT INTO docs(id) VALUES (?1)", [&key.doc_id])
+            .unwrap();
+        let apply = |id, text: &str| {
+            let input = CollabApplyInput {
+                doc_id: key.doc_id.clone(),
+                content: CollabContent::Markdown {
+                    text: text.to_owned(),
+                },
+                mode: CollabApplyMode::Append,
+                base_sha256: None,
+                create_row: None,
+                title: None,
+            };
+            let receipt =
+                super::store::Receipt::new("peer", "u1", TraceId([id; 16]), &input, 0).unwrap();
+            crate::addon::host_functions::collab::apply_input(
+                key.clone(),
+                decl(),
+                "u1".into(),
+                input,
+                Some(receipt),
+            )
+        };
+        let first = apply(1, "Saved once").unwrap();
+        assert_eq!(first.0, CollabApplyStatus::Applied);
+        assert!(global().release(&key));
+        let later = apply(2, "Later edit").unwrap();
+        assert_ne!(later.1, first.1);
+        assert_eq!(apply(1, "Saved once").unwrap(), first);
+        assert!(matches!(
+            apply(1, "Different operation"),
+            Err(CollabError::Invalid)
+        ));
+        assert_eq!(stored_markdown(&key).matches("Saved once").count(), 1);
+        assert!(stored_markdown(&key).contains("Later edit"));
+        let clients: i64 = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM __tentaflow_collab_clients WHERE doc_id = ?1",
+                [&key.doc_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(clients, 2, "a replay never reserves another client id");
+        global().release(&key);
+        let now = chrono::Utc::now().timestamp_millis();
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE __tentaflow_collab_receipts SET created_at_ms = 0",
+                [],
+            )
+            .unwrap();
+        super::store::prune_clients(
+            &key.org_id,
+            &key.addon_id,
+            &decl(),
+            &std::collections::HashSet::new(),
+            now,
+        )
+        .unwrap();
+        let count: i64 = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM __tentaflow_collab_receipts",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
     });
 }
 
@@ -1691,6 +1974,7 @@ fn replace_on_a_stale_base_writes_nothing() {
                 title: None,
                 insert_at: None,
                 selection: None,
+                receipt: None,
                 via: None,
                 dictated: false,
                 version: None,
@@ -1743,6 +2027,7 @@ fn insert_into_an_empty_draft_lands() {
                 title: None,
                 insert_at: Some(position),
                 selection: None,
+                receipt: None,
                 via: None,
                 dictated: false,
                 version: None,
@@ -1784,6 +2069,7 @@ fn a_legacy_note_edited_before_the_backfill_keeps_its_text() {
                 title: None,
                 insert_at: None,
                 selection: None,
+                receipt: None,
                 via: None,
                 dictated: false,
                 version: None,
@@ -1794,6 +2080,85 @@ fn a_legacy_note_edited_before_the_backfill_keeps_its_text() {
             super::store::backfill_initial(&key.org_id, &key.addon_id, &decl()).expect("backfill");
         assert_eq!(written, 0);
         assert_eq!(stored_markdown(&key), "Stary tekst\n\nNowy akapit\n");
+    });
+}
+
+#[test]
+fn legacy_batches_commit_each_authors_capture_and_pending_mark_or_neither() {
+    with_tmp_home(|| {
+        let (pool, key) = addon("collab-legacy-group");
+        let conn = pool.get().expect("conn");
+        conn.execute_batch(
+            "ALTER TABLE docs ADD COLUMN title TEXT;
+             ALTER TABLE docs ADD COLUMN content TEXT;
+             ALTER TABLE docs ADD COLUMN owner_user_id TEXT;
+             INSERT INTO docs VALUES ('d1','One','First','a'), ('d2','Two','Second','b');
+             CREATE UNIQUE INDEX conflict ON doc_updates(kind);",
+        )
+        .expect("legacy rows");
+        let migrate = |remote_doc| {
+            // Without a runtime, rows_arrived materializes synchronously.
+            // Keep this org's executor offline to inspect the durable marks.
+            super::hooks::set_exports(Arc::new(TaskExports {
+                serves_org: Some("org-b"),
+                remote_doc,
+                ..TaskExports::with(&[])
+            }));
+            let result = super::store::backfill_initial(&key.org_id, &key.addon_id, &decl());
+            super::hooks::clear_exports();
+            result
+        };
+        let counts = || {
+            conn.query_row(
+                "SELECT (SELECT count(*) FROM doc_updates),
+                    (SELECT count(*) FROM __tentaflow_collab_pending),
+                    (SELECT count(*) FROM __tentaflow_sync_captures)",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .expect("stored rows")
+        };
+        assert!(migrate(None).is_err());
+        assert_eq!(counts(), (0, 0, 0));
+        conn.execute_batch("DROP INDEX conflict").unwrap();
+        assert_eq!(migrate(None).unwrap(), 2);
+        assert_eq!(counts(), (2, 2, 2));
+        let attributed: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM __tentaflow_sync_captures c
+             JOIN doc_updates u ON u.rowid = c.last_insert_id
+             JOIN docs d ON d.id = u.doc_id
+             JOIN __tentaflow_collab_pending p ON p.doc_id = d.id
+             WHERE u.author_user_id = d.owner_user_id AND c.actor_user_id = d.owner_user_id",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(attributed, 2);
+
+        conn.execute_batch(
+            "INSERT INTO docs VALUES ('d3','Local','Here','c'), ('d4','Remote','Elsewhere','d')",
+        )
+        .unwrap();
+        assert_eq!(migrate(Some("d4".into())).unwrap(), 1);
+        assert_eq!(counts(), (3, 3, 3));
+        assert_eq!(
+            super::store::initial_rows(
+                &RoomKey {
+                    doc_id: "d4".into(),
+                    ..key
+                },
+                &decl()
+            )
+            .unwrap(),
+            0
+        );
     });
 }
 
@@ -1897,6 +2262,7 @@ fn paste_over(
             title: None,
             insert_at,
             selection,
+            receipt: None,
             via: None,
             dictated: false,
             version: None,
@@ -2077,6 +2443,7 @@ fn an_update_arriving_during_a_paste_merges_with_it() {
             title: None,
             insert_at,
             selection,
+            receipt: None,
             via: None,
             dictated: false,
             version: None,
@@ -2124,7 +2491,7 @@ fn an_update_arriving_during_a_paste_merges_with_it() {
             text_edit(&[1, 0], |txn, t| t.insert(txn, 4, "REMOTE"))(&mut txn);
             txn.encode_update_v1()
         };
-        let stale = match super::prepare_write(&room, 77, &paste).expect("paste") {
+        let stale = match super::prepare_write(&room, 77, &paste, false).expect("paste") {
             super::Prepared::Ready(ready) => ready,
             super::Prepared::Unchanged(..) => panic!("the paste changes the note"),
         };
@@ -2132,7 +2499,7 @@ fn an_update_arriving_during_a_paste_merges_with_it() {
         assert!(!room.begin_commit(Some(stale.revision)));
         let first = room.first_write_lock();
         let mut fx = super::room::Effects::default();
-        let written = super::write_locked(&room, 77, &paste, false, &mut fx);
+        let written = super::write_locked(&room, 77, &paste, None, &mut fx);
         drop(first);
         assert!(matches!(written, Ok((CollabApplyStatus::Applied, _))));
         assert_eq!(room.text(), "aa\n\n- pasted\n\nREMOTE\n\ncc\n");
@@ -2155,7 +2522,7 @@ fn an_update_arriving_during_a_paste_merges_with_it() {
         };
         let snapshot = room.snapshot().expect("loaded");
         assert!(matches!(
-            super::compute_write(&snapshot, 78, &forged),
+            super::compute_write(&snapshot, 78, &forged, false),
             Err(CollabError::Invalid)
         ));
         global().release(&key);
@@ -2190,6 +2557,7 @@ fn a_document_over_the_part_budget_syncs_in_pieces() {
                     title: None,
                     insert_at: None,
                     selection: None,
+                    receipt: None,
                     via: None,
                     dictated: false,
                     version: None,
@@ -2205,7 +2573,9 @@ fn a_document_over_the_part_budget_syncs_in_pieces() {
             .iter()
             .all(|(_, d)| d.len() <= super::room::ROW_MAX_BYTES));
         let (connection, handle, _) = open(&key, "u1", CollabAccess::Write);
-        frames(connection);
+        assert!(frames(connection)
+            .iter()
+            .any(|frame| matches!(frame, CollabFrame::Hello { state: None, .. })));
         global()
             .on_frame(
                 connection,
@@ -2287,6 +2657,7 @@ fn a_note_cannot_grow_past_its_limit() {
                 title: None,
                 insert_at: None,
                 selection: None,
+                receipt: None,
                 via: None,
                 dictated: false,
                 version: None,
@@ -2375,7 +2746,8 @@ fn a_note_cannot_grow_past_its_limit() {
 
 /// Exports of a room task: grants exactly `perms`, counts transcriptions;
 /// the STT alias is bound unless `unbound`.
-struct TaskExports {
+pub(super) struct TaskExports {
+    remote_doc: Option<String>,
     perms: Vec<&'static str>,
     transcribed: std::sync::Mutex<u32>,
     unbound: bool,
@@ -2387,8 +2759,9 @@ struct TaskExports {
 }
 
 impl TaskExports {
-    fn with(perms: &[&'static str]) -> Self {
+    pub(super) fn with(perms: &[&'static str]) -> Self {
         Self {
+            remote_doc: None,
             perms: perms.to_vec(),
             transcribed: std::sync::Mutex::new(0),
             unbound: false,
@@ -2399,6 +2772,42 @@ impl TaskExports {
 }
 
 impl super::hooks::AddonExports for TaskExports {
+    fn prepare_storage(&self, org_id: &str, addon_id: &str) -> anyhow::Result<()> {
+        let pool = crate::addon::storage_sql::open_addon_db(org_id, addon_id)
+            .map_err(|error| anyhow::anyhow!("open authority store: {error:?}"))?;
+        anyhow::ensure!(!pool.collab_tables().is_empty(), "missing room store");
+        Ok(())
+    }
+
+    fn storage_epoch(&self, _org_id: &str) -> Option<u64> {
+        Some(u64::from(self.remote_doc.is_some()))
+    }
+
+    fn backfill_epoch(&self, _org_id: &str, _addon_id: &str) -> Option<u64> {
+        self.remote_doc.is_none().then_some(0)
+    }
+
+    fn local_store(
+        &self,
+        key: &RoomKey,
+        decl: &CollabStoreDecl,
+        transaction: Option<rusqlite::Transaction<'_>>,
+        _authorization_epoch: Option<u64>,
+    ) -> std::result::Result<(), StorageSqlError> {
+        if self.remote_doc.as_deref() == Some(key.doc_id.as_str()) {
+            if let Some(tx) = transaction {
+                assert!(super::store::parent_rowid(&tx, decl, &key.doc_id)
+                    .unwrap()
+                    .is_some());
+            }
+            return Err(StorageSqlError::RemoteStorage);
+        }
+        if let Some(tx) = transaction {
+            tx.commit().unwrap();
+        }
+        Ok(())
+    }
+
     fn collab_store(&self, _addon_id: &str) -> Option<CollabStoreDecl> {
         None
     }
@@ -2442,8 +2851,14 @@ impl super::hooks::AddonExports for TaskExports {
     ) -> anyhow::Result<tentaflow_sdk_spec::FileAccessOutput> {
         anyhow::bail!("not used")
     }
-    fn permitted(&self, _addon_id: &str, _user_id: &str, permission: &str) -> bool {
-        self.perms.contains(&permission)
+    fn permitted(
+        &self,
+        _addon_id: &str,
+        _org_id: &str,
+        _user_id: &str,
+        permissions: &[&str],
+    ) -> anyhow::Result<bool> {
+        Ok(!permissions.is_empty() && permissions.iter().all(|p| self.perms.contains(p)))
     }
     fn file_quota(&self, _addon_id: &str) -> Option<u64> {
         None
@@ -2501,7 +2916,10 @@ fn task_decl() -> CollabStoreDecl {
 
 fn granted(frame: CollabFrame) -> bool {
     match frame {
-        CollabFrame::Attachment { grant, .. } => grant.is_some(),
+        CollabFrame::Attachment { grant, name, .. } => {
+            assert_eq!(name.is_some(), grant.is_some());
+            grant.is_some()
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -2535,11 +2953,14 @@ fn attachment_read_needs_a_handle_on_its_note() {
 
         let frame = super::tasks::read_attachment(&reader, &h, &decl, own.clone());
         let CollabFrame::Attachment {
-            grant: Some(grant), ..
+            grant: Some(grant),
+            name: Some(name),
+            ..
         } = frame
         else {
             panic!("own note's attachment refused: {frame:?}");
         };
+        assert_eq!(name, "a.png");
         assert!(crate::addon::files::access::resolve(&grant, 7, "u2").is_some());
         assert!(crate::addon::files::access::resolve(&grant, 8, "u2").is_none());
         // A handle that closed (Leave, revoke, disconnect) takes its grants
@@ -2743,7 +3164,11 @@ fn register_browser(connection: u64, user: &str, key: &RoomKey, allowed: bool) -
     global().attach_browser(
         connection,
         opens.clone(),
-        Arc::new(move |_: &str| allowed.then(|| (decl(), org.clone()))),
+        Arc::new(move |_, _| {
+            allowed
+                .then(|| (decl(), org.clone(), None))
+                .ok_or(CollabCloseReason::Revoked)
+        }),
         Arc::new(move || Some(session_org.clone())),
     );
     opens
@@ -2926,7 +3351,7 @@ fn an_addon_open_needs_its_panel_epoch() {
         global().attach_browser(
             connection,
             opens.clone(),
-            Arc::new(|_: &str| None),
+            Arc::new(|_, _| Err(CollabCloseReason::Revoked)),
             Arc::new(move || Some(org.clone())),
         );
         let request = |accept_opening: bool| OpenRequest {
@@ -2965,7 +3390,7 @@ fn an_addon_open_needs_a_session_of_the_rooms_org() {
         global().attach_browser(
             connection,
             opens,
-            Arc::new(|_: &str| None),
+            Arc::new(|_, _| Err(CollabCloseReason::Revoked)),
             Arc::new(|| Some("org-b".to_string())),
         );
         let refused = global().open(OpenRequest {
@@ -3485,10 +3910,9 @@ fn a_racing_open_is_answered_once_in_order() {
                 _ => false,
             };
             match &sent[answers[0]] {
-                CollabFrame::Opened { .. } => assert!(
-                    !sent[..answers[0]].iter().any(of_handle),
-                    "{sent:?}"
-                ),
+                CollabFrame::Opened { .. } => {
+                    assert!(!sent[..answers[0]].iter().any(of_handle), "{sent:?}")
+                }
                 _ => assert!(!sent.iter().any(of_handle), "{sent:?}"),
             }
             global().drop_connection(connection);
@@ -3768,7 +4192,7 @@ fn a_disable_closes_panel_documents_expired_and_pending_opens_cancelled() {
         global().attach_browser(
             connection,
             opens,
-            Arc::new(|_: &str| Some((decl(), "org-default".to_string()))),
+            Arc::new(|_, _| Ok((decl(), "org-default".to_string(), None))),
             Arc::new(|| Some("org-default".to_string())),
         );
         let key = |doc: &str| RoomKey {

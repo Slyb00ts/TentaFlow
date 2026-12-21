@@ -9,6 +9,7 @@
 // elements with data-slot-id as they enter/leave the DOM.
 // =============================================================================
 
+import { placeChildren, setAttr } from '../lib/dom-patch.js';
 import {
   containerOf,
   readContainerChildren,
@@ -93,40 +94,6 @@ function siblingKeys(children) {
   return children.map((c, i) => (c.id && counts.get(c.id) === 1 ? `id:${c.id}` : `pos:${i}`));
 }
 
-/// Puts `nodes` in order as the only children of `parent` (stale children
-/// are already removed). The node containing focus is the anchor and never
-/// moves: nodes before it are chained in front of it right to left, nodes
-/// after it are chained behind it left to right. A node already next to the
-/// right neighbour is not touched, so an unchanged order costs no DOM write.
-function placeChildren(parent, nodes) {
-  const active = globalThis.document ? document.activeElement : null;
-  let anchor = -1;
-  if (active) {
-    anchor = nodes.findIndex((n) => n === active || n.contains(active));
-  }
-  if (anchor < 0) {
-    let ref = null;
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const node = nodes[i];
-      if (node.parentNode !== parent || node.nextSibling !== ref) parent.insertBefore(node, ref);
-      ref = node;
-    }
-    return;
-  }
-  for (let i = anchor - 1; i >= 0; i--) {
-    const node = nodes[i];
-    const ref = nodes[i + 1];
-    if (node.parentNode !== parent || node.nextSibling !== ref) parent.insertBefore(node, ref);
-  }
-  for (let i = anchor + 1; i < nodes.length; i++) {
-    const node = nodes[i];
-    const prev = nodes[i - 1];
-    if (node.parentNode !== parent || node.previousSibling !== prev) {
-      parent.insertBefore(node, prev.nextSibling);
-    }
-  }
-}
-
 // The detached root of a tree built inside a commit and attached only when
 // the commit holds -> the element it joins then: a template instance a
 // component adopted (its pane), a planned node rendered fresh (its planned
@@ -153,7 +120,7 @@ function kidsOf(vn) {
   const children = container ? readContainerChildren(vn.comp) : null;
   if (!children) return null;
   const parent = container.parentOf(vn.el);
-  const doms = parent ? Array.from(parent.children) : [];
+  const doms = parent ? container.childrenOf(parent) : [];
   if (doms.length !== children.length) return null;
   return children.map((comp, i) => ({ comp, el: doms[i], kids: null }));
 }
@@ -170,7 +137,7 @@ export class SlotManager {
   /// @param {object} opts
   /// @param {StateStore} opts.store - reactive state store for conditional visibility
   /// @param {ComponentRenderer} opts.componentRenderer - renders fragment Components to DOM
-  constructor({ store, componentRenderer } = {}) {
+  constructor({ store, componentRenderer, overlaySlots = [] } = {}) {
     if (!store || typeof store.subscribe !== 'function') {
       throw new TypeError('SlotManager: store must be a StateStore');
     }
@@ -179,6 +146,11 @@ export class SlotManager {
     }
     this._store = store;
     this._renderer = componentRenderer;
+    // A modal or drawer owns visibility. Its dynamic body and footer still
+    // need their declared defaults on first mount, remount and SlotClear.
+    this._overlayDefaults = new Map(overlaySlots.map(decl => [
+      decl.id, { default_state: decl.default_state },
+    ]));
     // Map<string, { element, decl, currentFragment, cleanups: Array<fn> }>
     this._slots = new Map();
     // Buffer for SlotContent that arrived before its container was registered.
@@ -224,7 +196,7 @@ export class SlotManager {
   // Registration
   // ---------------------------------------------------------------------------
 
-  registerSlot(slotId, element, slotDeclRaw) {
+  registerSlot(slotId, element, slotDeclRaw = this._overlayDefaults.get(slotId)) {
     this._assertAlive();
     if (typeof slotId !== 'string' || slotId.length === 0) {
       throw new TypeError('SlotManager.registerSlot: slotId must be non-empty string');
@@ -474,6 +446,8 @@ export class SlotManager {
       const parent = container.parentOf(el);
       // A planned child that degraded since is shown by its placeholder.
       const place = () => {
+        if (oldKids.length === kids.length && kids.every((k, i) => k.el === oldKids[i].el)) return true;
+        container.beforePlace?.(parent);
         const keep = new Set(kids.map((k) => k.el));
         for (const old of oldKids) {
           if (keep.has(old.el)) continue;
@@ -799,10 +773,7 @@ export class SlotManager {
       console.warn(`[slot-manager] ${what}: unknown slot '${slotId}'`);
       return;
     }
-    defer(() => {
-      if (hidden) entry.element.setAttribute('hidden', '');
-      else entry.element.removeAttribute('hidden');
-    });
+    defer(() => setAttr(entry.element, 'hidden', hidden));
   }
 
   // ---------------------------------------------------------------------------
@@ -922,6 +893,7 @@ export class SlotManager {
     }
     this._slots.clear();
     this._pendingContent.clear();
+    this._overlayDefaults.clear();
   }
 
   // ---------------------------------------------------------------------------
@@ -976,20 +948,12 @@ export class SlotManager {
     const vis = entry.decl.visibility;
 
     if (vis.kind === 'hidden') {
-      entry.element.setAttribute('hidden', '');
+      setAttr(entry.element, 'hidden', true);
     } else if (vis.kind === 'conditional') {
       if (!Array.isArray(vis.path) || vis.path.length === 0) {
         throw new TypeError('SlotDecl.visibility.conditional requires non-empty path');
       }
-      // Initial check
-      const applyVis = () => {
-        const v = this._store.read(vis.path);
-        if (v) {
-          entry.element.removeAttribute('hidden');
-        } else {
-          entry.element.setAttribute('hidden', '');
-        }
-      };
+      const applyVis = () => setAttr(entry.element, 'hidden', !this._store.read(vis.path));
       applyVis();
       const unsub = this._store.subscribe(vis.path, applyVis);
       entry.cleanups.push(unsub);

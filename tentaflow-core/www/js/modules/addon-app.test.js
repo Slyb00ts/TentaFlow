@@ -1534,7 +1534,7 @@ test('an atomic Batch checks the SlotContent overlay and the snapshot paths befo
 
 // A Modal in the layout renders open; the panel declares it closed with an
 // initial HideModal, like sdk-showcase n2.
-async function openModalPanel(initialCommands) {
+async function openModalPanel(initialCommands, owner) {
   const { bootstrapSdkRuntime } = await import('../sdk-runtime/bootstrap.js');
   await import('../components/tf-modal.js');
   bootstrapSdkRuntime();
@@ -1544,7 +1544,7 @@ async function openModalPanel(initialCommands) {
     fields: [[0, lit('Dialog')], [2, 'dialog-body'], [4, 'md'], [5, true], [6, false], [7, true]],
   };
   const w = await openLivePanel({
-    slots: [{ id: 'dialog-body', semantics: 'modal' }],
+    slots: [{ id: 'dialog-body', semantics: 'modal', owner }],
     shellExtra: { layout: modal, initialCommands },
   });
   const modalEl = () => document.querySelector('.addon-app-shell tf-modal');
@@ -1625,6 +1625,21 @@ test('a reconnect keeps a dialog the user opened open, and one they closed with 
     assert.equal(isOpen(), false);
     await reconnect(9);
     assert.equal(isOpen(), false);
+  } finally {
+    w.close();
+  }
+});
+
+test('a new shell hides the client dialog whose content died with the previous instance', async () => {
+  const { w, isOpen, reconnect } = await openModalPanel([{ kind: 'hide_modal', slot_id: 'dialog-body' }], 'client');
+  try {
+    const host = w.s.clientCode.host;
+    host.recordLocalTouch({ slots: ['dialog-body'] });
+    host.showSlot('dialog-body');
+    assert.equal(isOpen(), true);
+    await reconnect(8);
+    assert.equal(isOpen(), false);
+    assert.equal(w.s.localSlots.has('dialog-body'), false);
   } finally {
     w.close();
   }
@@ -2077,7 +2092,7 @@ test('a rolled-back move of the editor from A to B asks Core for nothing, leaves
     assert.deepEqual(t.frames(), [], 'nothing on the collab transport');
     assert.equal(a.sourceDraft.state, 'editing', 'A is not saved as if it were left');
     assert.equal(w.s.docs.editor, bound);
-    assert.equal(w.s.docs.shown, 'A');
+    assert.equal(w.s.docs.shown.get('A'), bound);
 
     // The shell of the resync fails too: the editor on A stays bound.
     const failed = panelOf(9, 'B');
@@ -2088,7 +2103,7 @@ test('a rolled-back move of the editor from A to B asks Core for nothing, leaves
     await tick();
     assert.equal(w.s.awaitingShell, true);
     assert.equal(w.s.docs.editor, bound, 'the restored editor keeps its binding');
-    assert.equal(w.s.docs.shown, 'A');
+    assert.equal(w.s.docs.shown.get('A'), bound);
     assert.equal(a.sourceDraft.state, 'editing');
   } finally {
     console.warn = realWarn;
@@ -2150,18 +2165,28 @@ test('an open without a shell in 30 s is closed by its intent and its late shell
 });
 
 test('a correlated PanelError of another open is ignored; an uncorrelated AddonUnloaded ends the session for good', async () => {
-  const w = await openLivePanel();
+  const shellExtra = { collections: [{ id: 'docs', maxItems: 10 }] };
+  let w = await openLivePanel({ shellExtra });
   try {
+    w.deliver({
+      tag: TAG_COLLECTION_DELTA, panelEpoch: 7, collectionId: 'docs', baseSeq: 0, seq: 4,
+      upserts: [{ id: 'private' }], removes: [], reset: true, finalChunk: true,
+    });
     w.deliver({ tag: TAG.PANEL_RESET, panelEpoch: 7 });
     const corr = w.client.sent.at(-1).corr;
     w.deliver({ tag: TAG_PANEL_ERROR, code: 0x1202, message: 'stale' }, { correlationId: corr - 3n });
     assert.equal(document.querySelector('.addon-app-shell p.error'), null);
+    assert.equal(w.s.collections.itemCount(), 1);
     w.deliver({ tag: TAG_PANEL_ERROR, code: 0x1F04, message: 'addon unloaded' });
     assert.equal(w.s.ended, true);
     assert.match(document.querySelector('.addon-app-shell p.error').textContent, /addon unloaded/);
     const sent = w.client.sent.length;
     await reconnect(w);
     assert.equal(w.client.sent.length, sent, 'no resync after the addon was unloaded');
+    w.close();
+    w = await openLivePanel({ shellExtra, keepCollections: true });
+    assert.equal(w.s.collections.itemCount(), 0, 'a revoked row must never flash before the next delta');
+    assert.equal(w.client.sent[0].body.cursorsJson, undefined, 'the revoked cursor cannot resume');
   } finally {
     w.close();
   }
@@ -2359,6 +2384,43 @@ test('switching A to B with a version picked for B never fetches it through A (r
     assert.deepEqual(frames.filter((f) => f.kind === 'get_version'), [], 'no version through the handle of A');
   } finally {
     console.warn = realWarn;
+    w.close();
+    c.close();
+  }
+});
+
+test('a pinned document observes its own write grant while another tab owns focus', async () => {
+  const c = await collabWorld();
+  const w = await openLivePanel({ slots: [{ id: 'main', semantics: 'main_content' }] });
+  try {
+    c.useIn(w);
+    const active = [{ kind: 'key', value: '__ui' }, { kind: 'key', value: 'active' }];
+    const permission = { kind: 'collection_field', collection_id: 'docs', id_path: active, field: 'write' };
+    const editor = { ...c.editor, fields: c.editor.fields.map(([k, v]) => [k, k === 17 ? permission : v]) };
+    w.deliver({
+      tag: TAG.PANEL_SHELL, panelEpoch: 8, layout: null, slots: [{ id: 'main', semantics: 'main_content' }],
+      ui: { defaults: [{ path: active, value: 'B' }], persist: [] }, collections: [{ id: 'docs', maxItems: 10 }],
+      initialState: [{ path: c.DOC, value: 'A' }, { path: c.HANDLES, value: {} }],
+    }, { correlationId: 0 });
+    const delta = (seq, upserts) => w.deliver({
+      tag: TAG_COLLECTION_DELTA, panelEpoch: 8, collectionId: 'docs', baseSeq: seq - 1, seq,
+      upserts, removes: [], reset: seq === 1, finalChunk: true,
+    });
+    delta(1, [{ id: 'A', write: true }, { id: 'B', write: true }]);
+    w.deliver({ ...slotContent('main', flexOf('box', [editor])), panelEpoch: 8 });
+    await tick();
+    await c.openA();
+    const el = document.querySelector('tf-rich-editor');
+    assert.ok(el.isEditable());
+    delta(2, [{ id: 'A', write: false }]);
+    assert.equal(el.isEditable(), false, 'a downgrade locks A even before its live handle is closed');
+    delta(3, [{ id: 'B', write: false }]);
+    assert.equal(w.s.awaitingShell, false, 'a grant delta for a hidden document must not resync the panel');
+    assert.equal(c.store.resolve('a', 'A').handle, 11);
+    delta(4, [{ id: 'A', write: true }]);
+    assert.ok(el.isEditable(), 'B remaining read-only must not block A');
+    assert.equal(c.t.frames().filter((f) => f.kind === 'open').length, 1);
+  } finally {
     w.close();
     c.close();
   }

@@ -292,6 +292,7 @@ pub async fn execute_blocking(
     adapters: Arc<AdapterRegistry>,
 ) -> Result<FlowExecutionOutcome> {
     let span = flow_run_span(&compiled.flow_id, &ctx);
+    ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result = execute_blocking_inner(db, compiled, initial, ctx, adapters)
         .instrument(span)
@@ -549,7 +550,7 @@ async fn execute_blocking_inner(
         error: error.clone(),
     };
 
-    persist_execution(&db, execution_id, &outcome).await;
+    persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
     Ok(outcome)
 }
 
@@ -567,6 +568,7 @@ pub async fn execute_direct_blocking(
     ctx: ExecutionContext,
     adapters: Arc<AdapterRegistry>,
 ) -> Result<FlowExecutionOutcome> {
+    ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result = execute_direct_blocking_inner(node, initial, ctx, adapters).await;
     match &result {
@@ -661,6 +663,7 @@ pub async fn execute_direct_streaming(
     ctx: ExecutionContext,
     adapters: Arc<AdapterRegistry>,
 ) -> Result<StreamingExecution> {
+    ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result =
         execute_direct_streaming_inner(db, node, initial, ctx, adapters, run_end.clone()).await;
@@ -726,6 +729,7 @@ async fn execute_direct_streaming_inner(
         cancel,
         FinalizerInputs {
             started,
+            settle: ctx.settle.clone(),
             usage_sink: ctx.usage_sink.clone(),
             producer_step_started,
             producer_node_id: node.id.clone(),
@@ -2041,6 +2045,7 @@ pub async fn execute_streaming(
     adapters: Arc<AdapterRegistry>,
 ) -> Result<StreamingExecution> {
     let span = flow_run_span(&compiled.flow_id, &ctx);
+    ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result = execute_streaming_inner(db, compiled, initial, ctx, adapters, run_end.clone())
         .instrument(span)
@@ -2288,6 +2293,7 @@ async fn execute_streaming_inner(
         cancel,
         FinalizerInputs {
             started,
+            settle: ctx.settle.clone(),
             usage_sink: ctx.usage_sink.clone(),
             producer_step_started,
             producer_node_id,
@@ -2624,7 +2630,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
                 error: Some(msg),
             };
             run_end.finish_with(&outcome);
-            persist_execution(&db, execution_id, &outcome).await;
+            persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
             let _ = outcome_tx.send(outcome);
             return;
         }
@@ -2693,7 +2699,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
         total_latency_ms: started.elapsed().as_millis() as i64,
         error: post_error,
     };
-    persist_execution(&db, execution_id, &outcome).await;
+    persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
     let _ = outcome_tx.send(outcome);
 }
 
@@ -2790,6 +2796,7 @@ async fn run_post_producer_nodes(
 
 struct FinalizerInputs {
     started: Instant,
+    settle: Arc<crate::flow_engine::node_adapter::RunSettle>,
     /// Shared with the executing flow: the finalizer settles the outcome, so it
     /// is the place that has to name the model the tokens were spent on.
     usage_sink: Arc<UsageSink>,
@@ -3134,7 +3141,13 @@ async fn finalize_streaming_flow(
         }),
     };
 
-    persist_execution(&inputs.db, execution_id, &outcome).await;
+    persist_execution(
+        &inputs.db,
+        execution_id,
+        &outcome,
+        inputs.settle.has_private_documents(),
+    )
+    .await;
     let _ = outcome_tx.send(outcome);
 }
 
@@ -3356,7 +3369,12 @@ async fn create_execution_record(
 /// column is opaque JSON, not a schema.
 pub const RESULT_METADATA_VARIABLE: &str = "result_metadata";
 
-async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecutionOutcome) {
+async fn persist_execution(
+    db: &DbPool,
+    execution_id: i64,
+    outcome: &FlowExecutionOutcome,
+    private_documents: bool,
+) {
     // execution_id == 0 = no audit row was created (synthetic or light run -
     // see create_execution_record). Nothing to update.
     if execution_id == 0 {
@@ -3375,7 +3393,21 @@ async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecuti
     } else {
         "completed"
     };
-    let log_json = serde_json::to_string(&outcome.trace).unwrap_or_else(|_| "[]".into());
+    // A provider error may quote a prompt. Preserve the step, timing and
+    // accounting, but keep the message out of the execution log.
+    let mut trace = std::borrow::Cow::Borrowed(outcome.trace.as_slice());
+    if private_documents
+        && trace
+            .iter()
+            .any(|s| matches!(s.status, TraceStatus::Error { .. }))
+    {
+        for step in trace.to_mut() {
+            if let TraceStatus::Error { message } = &mut step.status {
+                *message = "private document processing failed".to_owned();
+            }
+        }
+    }
+    let log_json = serde_json::to_string(&trace).unwrap_or_else(|_| "[]".into());
     let total_ms = outcome.total_latency_ms;
     let total_tokens = outcome.usage.total_tokens as i64;
     // The model is only known once the run is over - `UsageSink` records it at
@@ -3389,6 +3421,7 @@ async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecuti
         .final_envelope
         .variables
         .get(RESULT_METADATA_VARIABLE)
+        .filter(|_| !private_documents)
         .map(io_mapping::variable_to_json)
         .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "null".into()));
     let _ = tokio::task::spawn_blocking(move || {

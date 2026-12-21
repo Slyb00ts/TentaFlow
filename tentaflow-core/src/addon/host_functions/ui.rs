@@ -25,13 +25,13 @@ use crate::addon::permissions::{
     approved_local_capabilities, approved_local_kinds, LocalActionKind,
 };
 use crate::addon::ui_session::{
-    session_sees_addon, BackgroundBasis, ClosedPanel, CollectionRefusal, CollectionStep,
-    CompletionMark, EnqueueOutcome, OutboxItem, SessionRegistry, SessionState, UiCallKind,
-    UiCallStamp, UiConnection,
+    session_sees_addon, BackgroundBasis, CallId, ClosedPanel, CollectionRefusal, CollectionStep,
+    CompletionMark, DeltaSource, EnqueueOutcome, OutboxItem, SessionRegistry, SessionState,
+    UiCallKind, UiCallStamp, UiConnection, COLLECTION_GAP,
 };
 use tentaflow_sdk_spec::protocol::ui::bind::{PathSegment, StatePath};
 use tentaflow_sdk_spec::protocol::ui::collection::{
-    CollectionDeltaError, COLLECTION_CHUNK_TARGET_BYTES,
+    CollectionDelta, CollectionDeltaError, COLLECTION_CHUNK_TARGET_BYTES,
 };
 use tentaflow_sdk_spec::protocol::ui::command::Command;
 use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, Handler};
@@ -70,10 +70,6 @@ const MAX_COMMANDS_PER_MESSAGE: usize = 32;
 /// fit one binary WebSocket frame (1 MiB); 16 KiB is left for both wrappers.
 /// A shell is measured after Core put the addon's i18n table into it.
 pub(crate) const UI_MESSAGE_MAX_BYTES: usize = 1024 * 1024 - 16 * 1024;
-
-/// Refusal of a collection delta that does not continue what a connection
-/// holds; that connection's panel is reset so the browser reopens it.
-const COLLECTION_GAP: &str = "collection_gap";
 
 /// Refusal of a shell (or a batch carrying one) that, with the addon's i18n
 /// table Core put into it, no longer fits [`UI_MESSAGE_MAX_BYTES`].
@@ -164,6 +160,69 @@ pub fn ui_render_cbor_to_v1(
     render(caller, cbor_ptr, cbor_len, Some(audience))
 }
 
+fn read_call_panel<T>(
+    state: &AddonState,
+    read: impl FnOnce(&crate::addon::ui_session::PanelOwnership) -> Option<T>,
+) -> Option<T> {
+    let stamp = state.call_provenance.ui.as_ref()?;
+    let user = state.user_id.as_ref()?;
+    let connection = crate::addon::ui_session::global_registry()?
+        .get(stamp.connection_id)
+        .filter(|c| c.belongs_to(user, &stamp.org_id))?;
+    let session = connection.lock();
+    read(
+        session
+            .panel_at_epoch(&state.addon_id, &stamp.panel_id, stamp.panel_epoch)
+            .ok()?,
+    )
+}
+
+fn collection_origin(state: &AddonState) -> Result<Option<u64>, AbiError> {
+    let Some(decl) = &state.manifest.collab_store else {
+        return Ok(None);
+    };
+    let org = crate::addon::worker_org(state.org_id.as_deref());
+    let route =
+        super::sql::central_storage_target(state, org, &state.addon_id, &decl.parent_table, "")?;
+    let peer = route.as_ref().map(|(id, _)| id.as_str());
+    super::sql::bind_collection_store(state, peer).map(Some)
+}
+
+pub fn ui_collection_cursor(
+    mut caller: WasmCaller<'_, AddonState>,
+    id_ptr: i32,
+    id_len: i32,
+    out_ptr: i32,
+) -> i32 {
+    use tentaflow_sdk_spec::protocol::ui::collection::{is_valid_collection_id, COLLECTION_ID_MAX_LEN};
+    if !check_permission(caller.data(), "ui", None) {
+        return AbiError::Permission.as_i32();
+    }
+    let Some(memory) = get_memory(&mut caller) else {
+        return AbiError::Operation.as_i32();
+    };
+    if id_len as usize > COLLECTION_ID_MAX_LEN {
+        return AbiError::Operation.as_i32();
+    }
+    let Some(id) =
+        read_guest_string(&memory, &caller, id_ptr, id_len).filter(|id| is_valid_collection_id(id))
+    else {
+        return AbiError::Operation.as_i32();
+    };
+    let origin = match collection_origin(caller.data()) {
+        Ok(origin) => origin,
+        Err(error) => return error.as_i32(),
+    };
+    let Some((seq, _)) = read_call_panel(caller.data(), |panel| panel.resume_cursor(id, origin))
+    else {
+        return AbiError::NotFound.as_i32();
+    };
+    if super::write_guest_bytes(&memory, &mut caller, out_ptr, 8, &seq.to_le_bytes()) != 8 {
+        return AbiError::Operation.as_i32();
+    }
+    AbiError::Ok.as_i32()
+}
+
 pub fn call_context_v1(
     mut caller: WasmCaller<'_, AddonState>,
     out_ptr: i32,
@@ -178,16 +237,7 @@ pub fn call_context_v1(
     let (Some(stamp), Some(user_id)) = (&state.call_provenance.ui, &state.user_id) else {
         return ABI_ERR_OPERATION;
     };
-    let locale = crate::addon::ui_session::global_registry()
-        .and_then(|r| r.get(stamp.connection_id))
-        .filter(|c| c.belongs_to(user_id, &stamp.org_id))
-        .and_then(|c| {
-            c.lock()
-                .panel_at_epoch(&state.addon_id, &stamp.panel_id, stamp.panel_epoch)
-                .ok()?
-                .locale
-                .clone()
-        });
+    let locale = read_call_panel(state, |panel| panel.locale.clone());
     let context = CallContext {
         user_id: user_id.clone(),
         panel_id: stamp.panel_id.clone(),
@@ -297,7 +347,7 @@ fn render(
         return ABI_ERR_OPERATION;
     }
 
-    let payload: UiPayload = match minicbor::decode(&cbor_bytes) {
+    let mut payload: UiPayload = match minicbor::decode(&cbor_bytes) {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(
@@ -317,16 +367,48 @@ fn render(
             return ABI_ERR_OPERATION;
         }
     };
+    if collection_deltas(&payload).next().is_some() {
+        let origin = match collection_origin(caller.data()) {
+            Ok(origin) => origin,
+            Err(AbiError::Permission) => return ABI_ERR_PERMISSION,
+            Err(_) => return ABI_ERR_OPERATION,
+        };
+        // A guest cannot select a different source to bypass continuity.
+        let stamp = |payload: &mut UiPayload| {
+            if let UiPayload::CollectionDelta(delta) = payload {
+                delta.origin = origin;
+            }
+        };
+        if let UiPayload::Batch(batch) = &mut payload {
+            for member in &mut batch.members {
+                stamp(&mut member.body);
+            }
+        } else {
+            stamp(&mut payload);
+        }
+    }
     let tag = payload.tag();
 
     let addon_id = caller.data().addon_id.clone();
     let source_user = caller.data().user_id.clone();
     let stamp = caller.data().call_provenance.ui.clone();
     let started_at = caller.data().call_provenance.started_at;
+    let call = caller.data().call_provenance.call;
+    let observe_projects = stamp
+        .as_ref()
+        .is_some_and(|s| s.kind == UiCallKind::PanelOpen)
+        && crate::addon::knowledge::directory::requested(&payload);
 
-    // Without a registry this process serves no dashboard, so nobody can be
-    // watching the panel.
     let Some(registry) = crate::addon::ui_session::global_registry() else {
+        // A headless storage authority can still have remote panels.
+        if let (None, Some(users)) = (&stamp, &audience) {
+            crate::collab::authority::panel::rendered(
+                crate::addon::worker_org(caller.data().org_id.as_deref()),
+                &addon_id,
+                users,
+                &payload,
+            );
+        }
         return ABI_OK;
     };
     let db = caller.data().db.clone();
@@ -358,6 +440,7 @@ fn render(
         source_user.as_deref(),
         stamp.as_ref(),
         started_at,
+        call,
         payload,
         &policy,
     ) {
@@ -398,6 +481,10 @@ fn render(
             return ABI_ERR_OPERATION;
         }
     };
+
+    if observe_projects && delivered != 0 {
+        crate::addon::knowledge::directory::observe(caller.data());
+    }
 
     debug!(
         addon = %addon_id,
@@ -675,13 +762,17 @@ enum EpochMode {
 /// current`, `new = current + 1`) whatever revision values the addon sent,
 /// collection deltas held to what the connection already has, and a shell
 /// given the addon's texts in the panel's locale. Returns the number of
-/// connections the message was queued for.
+/// connections the message was queued for. `call` is the sender: a collection
+/// reset in chunks is continued by that call alone, and the deltas of every
+/// other one follow it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn route_ui_payload(
     registry: &SessionRegistry,
     addon_id: &str,
     user_id: Option<&str>,
     stamp: Option<&UiCallStamp>,
     started_at: CompletionMark,
+    call: CallId,
     payload: UiPayload,
     policy: &RoutePolicy<'_>,
 ) -> Result<usize, RouteError> {
@@ -695,7 +786,14 @@ pub(crate) fn route_ui_payload(
         return Err(RouteError::Rejected("audience_on_ui_call"));
     }
     let members = inspect(&payload, policy).map_err(RouteError::Rejected)?;
+    if let Some(users) = policy.audience {
+        crate::collab::authority::panel::rendered(policy.org_id, addon_id, users, &payload);
+    }
     let mut released = Vec::new();
+    let source = DeltaSource::live(call);
+    if collection_deltas(&payload).any(|d| d.reset && !d.final_chunk) {
+        registry.note_chunked_reset(call);
+    }
 
     if let Some(stamp) = stamp {
         let connection = registry
@@ -727,6 +825,7 @@ pub(crate) fn route_ui_payload(
                 EpochMode::Strict,
                 correlation,
                 basis,
+                source,
                 &mut released,
             )
         };
@@ -789,6 +888,7 @@ pub(crate) fn route_ui_payload(
             EpochMode::Current,
             None,
             basis,
+            source,
             &mut released,
         ) {
             Ok(Some(EnqueueOutcome::Queued)) => delivered += 1,
@@ -807,6 +907,20 @@ pub(crate) fn route_ui_payload(
     }
     registry.release_closed(released);
     Ok(delivered)
+}
+
+/// The collection deltas of a message, batch members included.
+fn collection_deltas(payload: &UiPayload) -> impl Iterator<Item = &CollectionDelta> {
+    let members = match payload {
+        UiPayload::Batch(batch) => batch.members.as_slice(),
+        _ => &[],
+    };
+    std::iter::once(payload)
+        .chain(members.iter().map(|m| &m.body))
+        .filter_map(|p| match p {
+            UiPayload::CollectionDelta(delta) => Some(delta),
+            _ => None,
+        })
 }
 
 /// Panels a message sends a shell for (a batch may carry several).
@@ -898,12 +1012,79 @@ fn audience_connections(
         .collect()
 }
 
+/// [`deliver_one`], then every collection delta that waited for the reset this
+/// message completed. A reset that ended without the last of them (one was
+/// dropped) resets the panel.
+#[allow(clippy::too_many_arguments)]
+fn deliver(
+    state: &mut SessionState,
+    addon_id: &str,
+    payload: UiPayload,
+    members: &[MemberDecl],
+    policy: &RoutePolicy<'_>,
+    mode: EpochMode,
+    correlation_id: Option<u64>,
+    basis_seq: Option<u64>,
+    source: DeltaSource,
+    released: &mut Vec<ClosedPanel>,
+) -> Result<Option<EnqueueOutcome>, Reject> {
+    let collections: Vec<(String, String)> = collection_deltas(&payload)
+        .map(|d| (d.panel_id.clone(), d.collection_id.clone()))
+        .collect();
+    let outcome = deliver_one(
+        state,
+        addon_id,
+        payload,
+        members,
+        policy,
+        mode,
+        correlation_id,
+        basis_seq,
+        source,
+        released,
+    )?;
+    if !collections.is_empty() && matches!(outcome, Some(EnqueueOutcome::Queued)) {
+        while let Some((waiting, source)) = state.next_waiting_delta(addon_id) {
+            let delivered = deliver_one(
+                state,
+                addon_id,
+                waiting.payload,
+                &[],
+                policy,
+                EpochMode::Strict,
+                waiting.correlation_id,
+                waiting.basis_seq,
+                source,
+                released,
+            );
+            match delivered {
+                Ok(Some(EnqueueOutcome::Overflowed(closed))) => released.extend(closed),
+                Ok(_) => {}
+                // A window the reset does not reach reset the panel, as it
+                // would have outside a reset; this message was delivered.
+                Err(reason) => debug!(
+                    addon = %addon_id,
+                    reason,
+                    "collection delta refused after the reset it waited for"
+                ),
+            }
+        }
+        for (panel_id, collection_id) in collections {
+            if state.collection_torn(addon_id, &panel_id, &collection_id) {
+                released.extend(state.reset_panel(addon_id, &panel_id, COLLECTION_GAP));
+            }
+        }
+    }
+    Ok(outcome)
+}
+
 /// Validates and adapts one message for one session and queues it. `None`
-/// when the connection already holds everything the message carries.
+/// when the connection already holds everything the message carries, or keeps
+/// it until a collection reset is complete.
 /// Panels the call had to close (a collection gap, an overflow) are added
 /// to `released`.
 #[allow(clippy::too_many_arguments)]
-fn deliver(
+fn deliver_one(
     state: &mut SessionState,
     addon_id: &str,
     mut payload: UiPayload,
@@ -912,6 +1093,7 @@ fn deliver(
     mode: EpochMode,
     correlation_id: Option<u64>,
     basis_seq: Option<u64>,
+    source: DeltaSource,
     released: &mut Vec<ClosedPanel>,
 ) -> Result<Option<EnqueueOutcome>, Reject> {
     state.try_consume_credit().map_err(|e| e.kind())?;
@@ -924,12 +1106,17 @@ fn deliver(
     let saved = carries_shell(&payload).then(|| state.checkpoint());
     let prepared = match &mut payload {
         UiPayload::Batch(batch) => {
-            prepare_batch(batch, state, addon_id, members, policy, mode, &mut gap)
+            let answers = (correlation_id, basis_seq);
+            prepare_batch(
+                batch, state, addon_id, members, policy, mode, answers, source, &mut gap,
+            )
         }
         single => {
             let empty = MemberDecl::default();
             let decl = members.first().unwrap_or(&empty);
-            prepare(single, state, addon_id, decl, policy, mode, &mut gap)
+            prepare(
+                single, state, addon_id, decl, policy, mode, source, &mut gap,
+            )
         }
     };
     match prepared {
@@ -942,6 +1129,10 @@ fn deliver(
             }
         }
         Ok(Prepared::Skip) => return Ok(None),
+        Ok(Prepared::Hold(source)) => {
+            hold(state, payload, (correlation_id, basis_seq), source);
+            return Ok(None);
+        }
         Err(reason) => {
             if let Some(saved) = saved {
                 state.restore(saved);
@@ -974,6 +1165,22 @@ fn deliver(
         EnqueueOutcome::Overflowed(_) => state.discard_shells(),
     }
     Ok(Some(outcome))
+}
+
+/// Keeps a collection delta until the reset it follows is complete.
+fn hold(
+    state: &mut SessionState,
+    payload: UiPayload,
+    (correlation_id, basis_seq): (Option<u64>, Option<u64>),
+    source: DeltaSource,
+) {
+    let bytes = encoded_len(&payload);
+    let item = OutboxItem {
+        payload,
+        correlation_id,
+        basis_seq,
+    };
+    state.hold_collection_delta(item, source, bytes);
 }
 
 /// Whether a message is or holds a panel shell.
@@ -1302,15 +1509,18 @@ fn check_writable(path: &StatePath) -> Result<(), Reject> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Prepared {
     Send,
-    /// A collection delta the connection already holds, or cannot take
-    /// before the reset its panel's open sends.
+    /// A collection delta the connection already holds.
     Skip,
+    /// A collection delta the connection takes only after a reset it waits
+    /// for or is taking from another call.
+    Hold(DeltaSource),
 }
 
 /// Validates one (non-batch) message against a session and rewrites what the
 /// host owns: the sender's addon id, the panel epoch, state revisions and the
 /// shell's i18n table. A collection delta that would leave a gap names its
 /// panel in `gap`.
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     payload: &mut UiPayload,
     state: &mut SessionState,
@@ -1318,6 +1528,7 @@ fn prepare(
     decl: &MemberDecl,
     policy: &RoutePolicy<'_>,
     mode: EpochMode,
+    source: DeltaSource,
     gap: &mut Option<String>,
 ) -> Result<Prepared, Reject> {
     // The addon binary stamps its compile-time package id into every payload,
@@ -1377,10 +1588,25 @@ fn prepare(
                     Vec::new(),
                 )
                 .map_err(|e| e.kind())?;
-            state
+            let ownership = state
                 .get_panel_mut(addon_id, &shell.panel_id)
-                .ok_or("panel_not_open")?
-                .client = policy.client.cloned();
+                .ok_or("panel_not_open")?;
+            ownership.client = policy.client.cloned();
+            let observes = |name: &str, initial: &tentaflow_sdk_spec::protocol::value::Value| {
+                shell.initial_state.iter().any(|entry| {
+                    matches!(entry.path.segments.as_slice(),
+                        [PathSegment::Key(key)] if key == name)
+                        && &entry.value == initial
+                })
+            };
+            ownership.observes_collab_store = observes(
+                tentaflow_sdk_spec::COLLAB_STORE_REVISION,
+                &tentaflow_sdk_spec::protocol::value::Value::Text(String::new()),
+            );
+            ownership.observes_collab_notices = observes(
+                tentaflow_sdk_spec::COLLAB_NOTICE_REVISION,
+                &tentaflow_sdk_spec::protocol::value::Value::Null,
+            );
             let templates = shell.templates.iter().map(|t| t.id.clone()).collect();
             state
                 .register_shell_catalog(
@@ -1534,11 +1760,10 @@ fn prepare(
                 mode,
             )?;
             require_shell(state, addon_id, &delta.panel_id)?;
-            match state.apply_collection_delta(addon_id, &delta.panel_id, delta) {
+            match state.apply_collection_delta(addon_id, &delta.panel_id, delta, source) {
                 Ok(CollectionStep::Deliver) => Ok(Prepared::Send),
-                Ok(CollectionStep::AlreadyHeld | CollectionStep::AwaitingReset) => {
-                    Ok(Prepared::Skip)
-                }
+                Ok(CollectionStep::AlreadyHeld) => Ok(Prepared::Skip),
+                Ok(CollectionStep::Hold(source)) => Ok(Prepared::Hold(source)),
                 Err(CollectionRefusal::NotDeclared) => Err("collection_not_declared"),
                 Err(CollectionRefusal::Derived) => Err("collection_derived"),
                 Err(CollectionRefusal::Gap) => {
@@ -1569,7 +1794,11 @@ const BATCH_MAX_MEMBERS: usize = tentaflow_sdk_spec::BATCH_MAX_MEMBERS;
 /// Prepares every member with the same rules as a standalone message. A batch
 /// is applied whole or not at all: a refused member undoes the declarations,
 /// revisions and collection progress the members before it took. A delta the
-/// connection already holds leaves the batch; a batch left empty is not sent.
+/// connection already holds leaves the batch, and one that has to follow a
+/// reset leaves it to wait like a delta sent alone: the batch is atomic for
+/// what it shows now, and its collection change comes with the reset. A batch
+/// left empty is not sent.
+#[allow(clippy::too_many_arguments)]
 fn prepare_batch(
     batch: &mut tentaflow_sdk_spec::Batch,
     state: &mut SessionState,
@@ -1577,16 +1806,31 @@ fn prepare_batch(
     members: &[MemberDecl],
     policy: &RoutePolicy<'_>,
     mode: EpochMode,
+    answers: (Option<u64>, Option<u64>),
+    source: DeltaSource,
     gap: &mut Option<String>,
 ) -> Result<Prepared, Reject> {
     let checkpoint = state.checkpoint();
     let empty = MemberDecl::default();
-    let mut held = Vec::new();
+    let mut left_out = Vec::new();
     for (i, member) in batch.members.iter_mut().enumerate() {
         let decl = members.get(i).unwrap_or(&empty);
-        match prepare(&mut member.body, state, addon_id, decl, policy, mode, gap) {
+        match prepare(
+            &mut member.body,
+            state,
+            addon_id,
+            decl,
+            policy,
+            mode,
+            source,
+            gap,
+        ) {
             Ok(Prepared::Send) => {}
-            Ok(Prepared::Skip) => held.push(i),
+            Ok(Prepared::Skip) => left_out.push(i),
+            Ok(Prepared::Hold(source)) => {
+                hold(state, member.body.clone(), answers, source);
+                left_out.push(i);
+            }
             Err(e) => {
                 state.restore(checkpoint);
                 return Err(e);
@@ -1602,12 +1846,12 @@ fn prepare_batch(
         state.restore(checkpoint);
         return Err(SHELL_TOO_LARGE);
     }
-    if held.is_empty() {
+    if left_out.is_empty() {
         return Ok(Prepared::Send);
     }
     let mut index = 0;
     batch.members.retain(|_| {
-        let keep = !held.contains(&index);
+        let keep = !left_out.contains(&index);
         index += 1;
         keep
     });
@@ -1971,6 +2215,7 @@ mod tests {
 
     fn delta(base: u64, seq: u64, reset: bool, ids: &[&str]) -> UiPayload {
         UiPayload::CollectionDelta(CollectionDelta {
+            origin: None,
             addon_id: ADDON.into(),
             panel_id: "main".into(),
             panel_epoch: 0,
@@ -2007,6 +2252,7 @@ mod tests {
             user,
             stamp,
             CompletionMark::now(),
+            stamp.map_or_else(CallId::next, |s| s.ticket.call()),
             payload,
             policy,
         )
@@ -2026,6 +2272,7 @@ mod tests {
             user,
             stamp,
             started_at,
+            stamp.map_or_else(CallId::next, |s| s.ticket.call()),
             payload,
             &RoutePolicy::default(),
         )
@@ -2276,7 +2523,7 @@ mod tests {
             crate::collab::global().attach_browser(
                 conn,
                 reg.opens(conn).expect("opens"),
-                Arc::new(move |_: &str| Some((decl.clone(), org.to_string()))),
+                Arc::new(move |_, _| Ok((decl.clone(), org.to_string(), None))),
                 Arc::new(move || Some(org.to_string())),
             );
             crate::collab::global()
@@ -3224,6 +3471,7 @@ mod tests {
             &decl,
             &policy,
             EpochMode::Strict,
+            DeltaSource::live(CallId::next()),
             &mut None,
         )
         .unwrap();
@@ -3235,6 +3483,7 @@ mod tests {
             &decl,
             &policy,
             EpochMode::Strict,
+            DeltaSource::live(CallId::next()),
             &mut None,
         );
         assert_eq!(err, Err("event_topic_not_declared"));
@@ -3424,6 +3673,237 @@ mod tests {
         assert_eq!(revision(&reg, 1), 0);
         assert_eq!(revision(&reg, 2), 0);
         let _ = epoch_b;
+    }
+
+    /// One chunk `(base, seq]` of a delta.
+    fn chunk(base: u64, seq: u64, reset: bool, last: bool, ids: &[&str]) -> UiPayload {
+        let mut payload = delta(base, seq, reset, ids);
+        if let UiPayload::CollectionDelta(d) = &mut payload {
+            d.final_chunk = last;
+        }
+        payload
+    }
+
+    /// What `call`, started by no browser request, sends.
+    fn route_call(
+        reg: &SessionRegistry,
+        call: CallId,
+        payload: UiPayload,
+    ) -> Result<usize, RouteError> {
+        route_ui_payload(
+            reg,
+            ADDON,
+            Some("u"),
+            None,
+            CompletionMark::now(),
+            call,
+            payload,
+            &RoutePolicy::default(),
+        )
+    }
+
+    /// Reasons of the panel resets queued, whatever else is.
+    fn resets(outbox: &UiOutbox) -> Vec<String> {
+        drain(outbox)
+            .into_iter()
+            .filter_map(|env| match env.payload {
+                UiPayload::PanelReset(r) => Some(r.reason),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Regression: with a fan-out working through a backlog, each of its
+    /// windows landed before or between the chunks of the open's reset and
+    /// reset the panel, whose next open met the next window - a list of 10 000
+    /// notes reopened dozens of times. The windows follow the reset instead,
+    /// also one whose base is the reset's last chunk so far: taken as the next
+    /// chunk it ended the reset, and the real last chunk was lost.
+    #[test]
+    fn windows_of_another_sender_follow_the_reset_in_progress() {
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with(&reg, 1, "u", catalog_shell);
+        let (reset, tick) = (CallId::next(), CallId::next());
+        assert_eq!(
+            route_call(&reg, tick, chunk(40, 50, false, true, &["held"])),
+            Ok(0)
+        );
+        route_call(&reg, reset, chunk(97, 98, true, false, &["x"])).unwrap();
+        assert_eq!(
+            route_call(&reg, tick, chunk(50, 110, false, true, &["y"])),
+            Ok(0)
+        );
+        route_call(&reg, reset, chunk(98, 99, false, false, &["y"])).unwrap();
+        assert_eq!(
+            route_call(&reg, tick, chunk(99, 120, false, true, &["z"])),
+            Ok(0)
+        );
+        assert_eq!(seqs(&a), vec![(97, 98, true), (98, 99, false)]);
+        route_call(&reg, reset, chunk(99, 100, false, true, &["z"])).unwrap();
+        assert_eq!(
+            seqs(&a),
+            vec![(99, 100, false), (50, 110, false), (99, 120, false)]
+        );
+    }
+
+    /// A chunked reset of another sender waits as a whole and is taken as one.
+    #[test]
+    fn a_second_chunked_reset_follows_the_first() {
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with(&reg, 1, "u", catalog_shell);
+        let (open, tick) = (CallId::next(), CallId::next());
+        route_call(&reg, open, chunk(8, 9, true, false, &["x"])).unwrap();
+        route_call(&reg, tick, chunk(18, 19, true, false, &["x"])).unwrap();
+        route_call(&reg, tick, chunk(19, 20, false, true, &["y"])).unwrap();
+        route_call(&reg, open, chunk(9, 10, false, true, &["y"])).unwrap();
+        assert_eq!(
+            seqs(&a),
+            vec![
+                (8, 9, true),
+                (9, 10, false),
+                (18, 19, true),
+                (19, 20, false)
+            ]
+        );
+    }
+
+    /// Regression: past the byte budget the oldest window went without a
+    /// trace. Here that was the only one reaching 110; the windows the reset
+    /// covers go first instead, and what cannot be kept resets the panel.
+    #[test]
+    fn windows_over_the_budget_are_dropped_lowest_first_and_never_silently() {
+        let big = |base, seq| {
+            let ids: Vec<String> = (0..4000).map(|i| format!("{i:0120}")).collect();
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            chunk(base, seq, false, true, &ids)
+        };
+        assert!(encoded_len(&big(1, 2)) > 480 * 1024);
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with(&reg, 1, "u", catalog_shell);
+        let (open, tick) = (CallId::next(), CallId::next());
+        route_call(&reg, open, chunk(98, 99, true, false, &["x"])).unwrap();
+        route_call(&reg, tick, chunk(100, 110, false, true, &["y"])).unwrap();
+        for _ in 0..10 {
+            route_call(&reg, tick, big(90, 100)).unwrap();
+        }
+        route_call(&reg, open, chunk(99, 100, false, true, &[])).unwrap();
+        assert_eq!(
+            seqs(&a),
+            vec![(98, 99, true), (99, 100, false), (100, 110, false)]
+        );
+
+        let next = CallId::next();
+        route_call(&reg, next, chunk(110, 111, true, false, &["x"])).unwrap();
+        for i in 0..10 {
+            route_call(&reg, tick, big(112 + i, 113 + i)).unwrap();
+        }
+        route_call(&reg, next, chunk(111, 112, false, true, &[])).unwrap();
+        assert_eq!(resets(&a), vec![COLLECTION_GAP]);
+    }
+
+    /// Regression: a reset whose sender died left the panel stale until some
+    /// later window came. The end of the call resets the panel - once, so an
+    /// addon failing the same way on every open is not reopened forever.
+    #[test]
+    fn a_call_that_ends_inside_its_reset_resets_the_panel_once() {
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with(&reg, 1, "u", catalog_shell);
+        let tear = |outbox: &UiOutbox| {
+            let call = CallId::next();
+            route_call(&reg, call, chunk(8, 9, true, false, &["x"])).unwrap();
+            reg.end_call(ADDON, call, None);
+            resets(outbox)
+        };
+        let reopen = || {
+            let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+            let open = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+            route(&reg, Some("u"), Some(&open), catalog_shell(epoch)).unwrap();
+        };
+        assert_eq!(tear(&a), vec![COLLECTION_GAP]);
+        reopen();
+        assert!(tear(&a).is_empty());
+        // The half reset never continues: the next window is a gap.
+        let late = route_call(&reg, CallId::next(), chunk(9, 10, false, true, &["y"]));
+        assert_eq!(late, Ok(0));
+        assert_eq!(resets(&a), vec![COLLECTION_GAP]);
+        reopen();
+        // A complete reset makes the next failure a new one.
+        route_call(&reg, CallId::next(), chunk(9, 10, true, true, &["y"])).unwrap();
+        assert!(tear(&a).is_empty());
+        route_call(&reg, CallId::next(), chunk(10, 11, true, true, &["y"])).unwrap();
+        let call = CallId::next();
+        route_call(&reg, call, chunk(18, 19, true, false, &["x"])).unwrap();
+        reg.end_call(ADDON, call, None);
+        assert_eq!(resets(&a), vec![COLLECTION_GAP]);
+    }
+
+    /// An open that left windows waiting for a reset it did not send asks for
+    /// one reopen; an addon that sends the reset later, from a job, keeps its
+    /// panel and gets the windows behind that reset.
+    #[test]
+    fn an_open_without_its_first_reset_reopens_once_and_then_waits_for_it() {
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false, SessionRegistry::test_org());
+        let open = || {
+            let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+            let open = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+            route(&reg, Some("u"), Some(&open), catalog_shell(epoch)).unwrap();
+            route_call(&reg, CallId::next(), chunk(10, 11, false, true, &["y"])).unwrap();
+            reg.end_panel_open(ADDON, &open);
+        };
+        open();
+        assert_eq!(resets(&outbox), vec![COLLECTION_GAP]);
+        open();
+        assert!(resets(&outbox).is_empty());
+        route_call(&reg, CallId::next(), chunk(9, 10, true, true, &["x"])).unwrap();
+        assert_eq!(seqs(&outbox), vec![(9, 10, true), (10, 11, false)]);
+    }
+
+    /// Regression: a batch lost its collection delta for good when the panel
+    /// still waited for a reset. The rest of the batch shows now, the delta
+    /// follows the reset.
+    #[test]
+    fn a_batched_delta_follows_the_reset_it_waits_for() {
+        let reg = SessionRegistry::new();
+        let (a, epoch) = open_with(&reg, 1, "u", catalog_shell);
+        let batch = |base, seq| {
+            UiPayload::Batch(Batch {
+                atomic: true,
+                members: [patch(epoch, 0, 1), chunk(base, seq, false, true, &["y"])]
+                    .into_iter()
+                    .map(|body| BatchMember {
+                        tag: body.tag(),
+                        body,
+                    })
+                    .collect(),
+            })
+        };
+        let patches = |outbox: &UiOutbox| {
+            drain(outbox)
+                .iter()
+                .map(|env| match &env.payload {
+                    UiPayload::Batch(b) => format!("batch of {}", b.members.len()),
+                    UiPayload::CollectionDelta(d) => format!("{}..{}", d.base_seq, d.seq),
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let open = CallId::next();
+        assert_eq!(route_call(&reg, CallId::next(), batch(100, 101)), Ok(1));
+        route_call(&reg, open, chunk(98, 99, true, false, &["x"])).unwrap();
+        assert_eq!(route_call(&reg, CallId::next(), batch(101, 102)), Ok(1));
+        route_call(&reg, open, chunk(99, 100, false, true, &["x"])).unwrap();
+        assert_eq!(
+            patches(&a),
+            [
+                "batch of 1",
+                "98..99",
+                "batch of 1",
+                "99..100",
+                "100..101",
+                "101..102"
+            ]
+        );
     }
 
     #[test]
@@ -4159,6 +4639,8 @@ mod bundled_panel_sweep {
         /// values, here the active tab, rendered in the open reply.
         Reopen(&'static str, &'static str),
         Action(&'static str, &'static str, serde_json::Value),
+        /// A scalar or a record, listed in the order of its numbered fields.
+        Server(&'static str, &'static str, serde_json::Value),
         /// What a browser handler bound to a state path does: takes the
         /// text the addon last wrote there (a server-issued id) for the
         /// following steps' [`ISSUED`].
@@ -4327,17 +4809,19 @@ mod bundled_panel_sweep {
                         "new_note",
                         json!({ "__ui.active_tab": ISSUED, "__ui.link_title": "Plan" }),
                     ),
-                    Step::Action("main", "note_ctx", json!({ "__ui.active_tab": ISSUED })),
+                    Step::Server("main", "note_ctx", json!(ISSUED)),
+                    Step::Server("main", "set_pinned", json!([ISSUED, false])),
                     Step::Action("main", "links_refresh", json!({ "note_id": ISSUED })),
-                    Step::Action("main", "fts_search", json!({ "value": "plan" })),
+                    Step::Server("main", "fts_search", json!("plan")),
                     Step::Action("main", "graph_refresh", json!({ "__ui.g_org": true })),
                     Step::Action("main", "graph_select", json!({ "node_id": "n:$issued" })),
-                    Step::Action(
+                    Step::Server(
                         "main",
                         "dialog_submit",
-                        json!({ "op": "note_trash", "target": ISSUED }),
+                        json!(["folder_new", "", "Work", ""]),
                     ),
-                    Step::Action("main", "restore_note", json!({ "__ui.active_tab": ISSUED })),
+                    Step::Server("main", "trash_note", json!(ISSUED)),
+                    Step::Server("main", "restore_note", json!(ISSUED)),
                     Step::Reopen("main", ISSUED),
                     Step::Reopen("main", "graph"),
                 ],
@@ -4572,6 +5056,94 @@ mod bundled_panel_sweep {
         .map_err(|e| e.to_string())
     }
 
+    fn server(
+        guest: &mut Guest,
+        name: &str,
+        params: &serde_json::Value,
+        issued: &str,
+        panel: &tentaflow_ui_validate_wasm::ClientPanel,
+    ) {
+        use tentaflow_sdk_spec::protocol::ui::client_module::ServerFnResult;
+        use tentaflow_sdk_spec::protocol::value::Value;
+        let scalar = |v: &serde_json::Value| match v {
+            serde_json::Value::Bool(b) => Value::Bool(*b),
+            serde_json::Value::String(s) => Value::Text(s.replace(ISSUED, issued)),
+            _ => panic!("unexpected server argument {v}"),
+        };
+        let value = match params {
+            serde_json::Value::Array(fields) => Value::Map(
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (Value::U64(i as u64), scalar(v)))
+                    .collect(),
+            ),
+            v => scalar(v),
+        };
+        let args = minicbor::to_vec(value).unwrap();
+        let ptr = put(guest, &args);
+        let out = put(guest, &[0; 65536]);
+        let len = put(guest, &[0; 4]);
+        let f = guest
+            .instance
+            .get_typed_func::<(i32, i32, i32, i32, i32), i32>(
+                &mut guest.store,
+                &format!("tf_srv__{name}"),
+            )
+            .unwrap();
+        let rc = f
+            .call(&mut guest.store, (ptr, args.len() as i32, out, 65536, len))
+            .unwrap();
+        assert_eq!(rc, 0, "{name}");
+        let memory = guest
+            .instance
+            .get_memory(&mut guest.store, "memory")
+            .unwrap();
+        let data = memory.data(&guest.store);
+        let len = u32::from_le_bytes(data[len as usize..][..4].try_into().unwrap());
+        let reply = &data[out as usize..][..len as usize];
+        tentaflow_sdk_spec::validate_canonical(reply).expect("Core accepts this server reply");
+        if name == "note_ctx" {
+            let result: ServerFnResult<tentaflow_sdk_spec::Component> =
+                minicbor::decode(reply).unwrap();
+            let ServerFnResult::Ok(fragment) = result else {
+                panic!("note_ctx failed: {result:?}");
+            };
+            panel.check_fragment("ws-ed-meta-ctx", &fragment).unwrap();
+            return;
+        }
+        let result: ServerFnResult = minicbor::decode(reply).unwrap();
+        if let ServerFnResult::Err(e) = result {
+            panic!("{name} failed: {e:?}");
+        }
+        if name == "set_pinned" {
+            use tentaflow_sdk_spec::protocol::ui::client_module::{AUTH_REPLAY_ALLOW, AUTH_REPLAY_DENY};
+            // Reuse the same pooled instance. Replay must consult this call's
+            // identity even though the previous call was by the owner.
+            let auth = guest
+                .instance
+                .get_typed_func::<(i32, i32), i32>(&mut guest.store, "tf_auth__set_pinned")
+                .unwrap();
+            guest
+                .store
+                .data_mut()
+                .call_provenance
+                .ui
+                .as_mut()
+                .unwrap()
+                .kind = UiCallKind::AuthReplay;
+            for (user, expected) in [(USER, AUTH_REPLAY_ALLOW), ("other", AUTH_REPLAY_DENY)] {
+                guest.store.data_mut().user_id = Some(user.into());
+                assert_eq!(
+                    auth.call(&mut guest.store, (ptr, args.len() as i32))
+                        .unwrap(),
+                    expected
+                );
+            }
+            guest.store.data_mut().user_id = Some(USER.into());
+        }
+    }
+
     fn stamp(
         panel: &str,
         epoch: u64,
@@ -4638,23 +5210,55 @@ mod bundled_panel_sweep {
                 crate::collab::global().attach_browser(
                     CONNECTION,
                     registry.opens(CONNECTION).expect("panel mirror"),
-                    Arc::new(move |_: &str| Some((decl.clone(), DEFAULT_ORG_ID.into()))),
+                    Arc::new(move |_, _| Ok((decl.clone(), DEFAULT_ORG_ID.into(), None))),
                     Arc::new(|| Some(DEFAULT_ORG_ID.into())),
                 );
             }
+            let client = notes.then(|| {
+                let packages = crate::addon::bundled::local_packages();
+                let package = packages.iter().find(|p| p.addon.id == addon.dir).unwrap();
+                let db = &guest.store.data().db;
+                db.write()
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO addons (addon_id, name, version, package_id, package_version,
+                     is_enabled, installed_bundle_hash, manifest_json)
+                     VALUES (?1, ?2, ?3, ?2, ?3, 1, ?4, ?5)",
+                        rusqlite::params![
+                            addon_id,
+                            addon.dir,
+                            guest.store.data().manifest.version,
+                            package.hash,
+                            manifest_text
+                        ],
+                    )
+                    .unwrap();
+                let reference = crate::addon::bundled::panel_client(db, &addon_id, 1, packages)
+                    .expect("Notes client declared")
+                    .expect("Notes client admitted");
+                Ok(reference)
+            });
             let allowed = || allowed_kinds.clone();
-            let policy = RoutePolicy {
-                allowed_local_actions: &allowed,
-                ..RoutePolicy::default()
-            };
+            let unavailable =
+                Err(tentaflow_sdk_spec::protocol::ui::panel::ClientUnavailable::NotAdmitted);
 
             let mut epochs: HashMap<&str, u64> = HashMap::new();
             let (mut messages, mut delivered) = (0usize, 0usize);
             // Text writes of the latest step, and the issued id in use.
             let mut written: Vec<(String, String)> = Vec::new();
             let mut issued = String::new();
+            let mut client_panel = None;
             for (intent, step) in addon.steps.iter().enumerate() {
                 let intent = intent as u64 + 1;
+                let policy = RoutePolicy {
+                    allowed_local_actions: &allowed,
+                    client: if notes && matches!(step, Step::Reopen(_, ISSUED)) {
+                        Some(&unavailable)
+                    } else {
+                        client.as_ref()
+                    },
+                    ..RoutePolicy::default()
+                };
                 let (label, call_stamp, outcome) = match step {
                     Step::TakeIssued(path) => {
                         issued = written
@@ -4688,6 +5292,25 @@ mod bundled_panel_sweep {
                         let outcome = open(&mut guest, panel, epoch, Some(&tab));
                         (format!("reopen {panel} on {tab}"), s, outcome)
                     }
+                    Step::Server(panel, name, params) => {
+                        let mut s =
+                            stamp(panel, epochs[panel], intent, UiCallKind::ServerCall, None);
+                        s.supersede_key = Some(crate::addon::ui_session::SupersedeKey::ServerFn(
+                            (*name).into(),
+                        ));
+                        if matches!(*name, "note_ctx" | "fts_search") {
+                            s.lane = ActionLane::Latest;
+                        }
+                        guest.store.data_mut().call_provenance = AddonCallProvenance::ui(s.clone());
+                        server(
+                            &mut guest,
+                            name,
+                            params,
+                            &issued,
+                            client_panel.as_ref().expect("admitted client shell"),
+                        );
+                        (format!("{panel}.{name}"), s, Ok(()))
+                    }
                     Step::Action(panel, id, params) => {
                         let epoch = epochs[panel];
                         let s = stamp(panel, epoch, intent, UiCallKind::Action, Some(*id));
@@ -4719,10 +5342,28 @@ mod bundled_panel_sweep {
                     let tag = payload.tag().as_u16();
                     let is_shell = matches!(payload, UiPayload::PanelShell(_));
                     written.extend(written_texts(&payload));
+                    // The meta row must pass using the shell alone, even when
+                    // the server could not supply a context fragment.
+                    if let UiPayload::PanelShell(shell) = &payload {
+                        client_panel = policy.client.and_then(|m| m.as_ref().ok()).map(|m| {
+                            let mut panel = tentaflow_ui_validate_wasm::ClientPanel::new(
+                                addon_id.clone(),
+                                shell.panel_id.clone(),
+                                shell.panel_epoch,
+                                m.client_fns.clone(),
+                                m.local_caps
+                                    .iter()
+                                    .map(|&v| u16::try_from(v).unwrap())
+                                    .collect(),
+                            );
+                            panel.absorb_shell(shell);
+                            panel
+                        });
+                    }
                     // The walker's own error names the component; routing
                     // reports only the stable kind.
                     let detail = match &payload {
-                        UiPayload::PanelShell(shell) => tentaflow_sdk_spec::protocol::ui::walk::validate_shell(shell).err(),
+                        UiPayload::PanelShell(shell) => validate_shell_tree(shell).err(),
                         UiPayload::SlotContent(slot) => {
                             validate_tree(&slot.fragment, TreeScope::Panel).err()
                         }
@@ -4736,6 +5377,7 @@ mod bundled_panel_sweep {
                         Some(USER),
                         Some(&call_stamp),
                         CompletionMark::now(),
+                        call_stamp.ticket.call(),
                         payload,
                         &policy,
                     ) {

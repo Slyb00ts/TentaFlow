@@ -664,6 +664,7 @@ pub struct NewAgentRun<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct AgentRunStatusUpdate<'a> {
     pub status: &'a str,
+    pub document_access: Option<&'a str>,
     pub result: Option<&'a str>,
     pub exit_reason: Option<&'a str>,
     pub iterations: Option<i64>,
@@ -703,6 +704,9 @@ pub struct DbAgentMailbox {
     pub target_agent_id: Option<String>,
     /// The child's final answer text.
     pub payload: String,
+    /// Fetch protected results only after checking the recipient's current grants.
+    #[serde(skip)]
+    pub(crate) document_protected: bool,
     pub created_at: String,
     /// NULL until `agent_context` injects the entry into a run's context.
     pub delivered_at: Option<String>,
@@ -1553,6 +1557,8 @@ pub struct DbConversationMessage {
     /// The fragments a project-chat answer cites (JSON array, each with its
     /// footnote number under `n`); NULL for every other row.
     pub citations_json: Option<String>,
+    #[serde(skip)]
+    pub(crate) document_access: Option<String>,
 }
 
 /// Insert shape for `conversation_messages`. `seq` is assigned per session by
@@ -1568,4 +1574,5 @@ pub struct NewConversationMessage<'a> {
     pub payload_ref: Option<&'a str>,
     pub payload_kind: Option<&'a str>,
     pub node_id: Option<&'a str>,
+    pub(crate) document_access: Option<&'a str>,
 }

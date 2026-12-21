@@ -183,28 +183,31 @@ async function world({ collection = new Map(), storeGate = null } = {}) {
       w.binding.update();
     },
     /// Core answers the last `Open` of `d` with a handle and greets it.
-    openAndGreet(d, handle, { access = 'write', core = coreDoc() } = {}) {
+    openAndGreet(d, handle, { access = 'write', core = coreDoc(), epoch = 0 } = {}) {
       const open = t.sent.filter((f) => f.kind === 'open' && f.docId === d).at(-1);
       assert.ok(open, `an Open for ${d}`);
       t.deliver({ kind: 'opened', requestId: open.requestId, handle, access });
-      w.greet(d, handle, { access, core });
+      w.greet(d, handle, { access, core, epoch });
       return open;
     },
-    greet(d, handle, { access = 'write', core = coreDoc() } = {}) {
+    greet(d, handle, { access = 'write', core = coreDoc(), epoch = 0 } = {}) {
       t.deliver({
-        kind: 'hello', handle, docId: d, access, clientId: 100 + handle, epoch: 0,
+        kind: 'hello', handle, docId: d, access, clientId: 100 + handle, epoch,
         stateVector: Y.encodeStateVector(core), state: Y.encodeStateAsUpdate(core),
       });
     },
     edit(d, text = 'x') {
       store.resolve('notes', d).ydoc.getText('title').insert(0, text);
     },
-    /// The connection drops and comes back; the panel gets a new shell.
-    reconnect() {
+    disconnect() {
       t.open = false;
       t.lifeCb('closed');
       w.host.conn = false;
       w.docs.epochEnded();
+    },
+    /// The connection drops and comes back; the panel gets a new shell.
+    reconnect() {
+      w.disconnect();
       t.open = true;
       t.lifeCb('open');
       w.host.conn = true;
@@ -246,6 +249,60 @@ test('a tab switch leaves the clean document, keeps an unsaved one until Saved, 
   assert.equal(w.store.resolve('notes', 'a'), null);
 });
 
+test('two visible documents keep separate grants, survive a pane move and leave just the dismissed handle', async () => {
+  const w = await world({ collection: new Map([['a', { writable: true }], ['b', { writable: false }]]) });
+  w.show('a');
+  w.openAndGreet('a', 11);
+  const first = w.store.resolve('notes', 'a');
+  let right = 'b';
+  let view;
+  let access;
+  const binding = w.docs.bindEditor({
+    ...w.docs.editor,
+    docId: () => right,
+    setAccess: (value) => { access = value; },
+    onView: (next) => { view = next; },
+  });
+  w.openAndGreet('b', 12, { access: 'read' });
+  assert.equal(access, 'read');
+  assert.equal(w.ed.access.at(-1), 'write');
+  assert.equal(w.ed.views.at(-1).entry, first);
+  assert.equal(view.entry.docId, 'b');
+  assert.deepEqual(w.t.take('leave'), []);
+  w.t.take();
+
+  w.t.deliver({ kind: 'closed', handle: 12, reason: 'revoked' });
+  const [retry] = w.t.take('open');
+  assert.equal(retry.docId, 'b');
+  w.t.deliver({ kind: 'open_refused', requestId: retry.requestId, reason: 'unavailable' });
+  assert.equal(view.phase, 'unavailable');
+  assert.equal(view.entry.title(), '');
+  assert.equal(access, null);
+  assert.equal(w.ed.access.at(-1), 'write');
+  assert.equal(first.handle, 11);
+  binding.retry();
+  w.openAndGreet('b', 13, { access: 'read' });
+  w.t.take();
+
+  // Both state bindings changed within the same commit.
+  right = 'a';
+  w.show('b');
+  assert.equal(view.entry, first);
+  assert.equal(access, 'write');
+  assert.equal(w.ed.access.at(-1), 'read');
+  assert.deepEqual(w.t.take('open'), []);
+  assert.deepEqual(w.t.take('leave'), []);
+  w.edit('a', 'pending');
+  const [update] = w.t.take('update');
+  assert.equal(update.handle, 11);
+  binding.dispose();
+  assert.deepEqual(w.t.take('leave'), []);
+  w.t.deliver({ kind: 'saved', handle: 11, uptoSeq: update.seq });
+  assert.deepEqual(w.t.take('leave').map((frame) => frame.handle), [11]);
+  assert.equal(w.ed.views.at(-1).entry.handle, 13);
+  assert.equal(w.phase(), 'live');
+});
+
 test('edit A, switch to B, lose the connection before Saved(A): the next shell recovers and saves A, and nothing is stored locally', async () => {
   const touched = [];
   const realLocal = globalThis.localStorage;
@@ -268,6 +325,8 @@ test('edit A, switch to B, lose the connection before Saved(A): the next shell r
     w.openAndGreet('b', 22);
     w.t.take();
 
+    w.disconnect();
+    assert.equal(w.phase(), 'updating', 'the read-only note says it waits for the connection');
     w.reconnect();
     // A is wanted though no editor shows it: recovered with Write.
     const reopen = w.t.take('open');
@@ -603,6 +662,113 @@ test('a hidden document recovered with a Read handle sets its changes aside and 
   assert.equal(w.store.resolve('notes', 'a'), null);
 });
 
+test('a lost room route reopens without a new panel and replays edits only on the fresh handle', async (ctx) => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  w.show('a');
+  const epoch = w.host.epochV;
+  const core = coreDoc();
+  w.openAndGreet('a', 11, { core });
+  w.edit('a', 'kept');
+  const entry = w.store.resolve('notes', 'a');
+  w.t.take();
+  w.t.deliver({ kind: 'closed', handle: 11, reason: 'unavailable' });
+  assert.equal(entry.handle, null);
+  assert.deepEqual(w.t.take('open'), []);
+  ctx.mock.timers.tick(500);
+  const [failed] = w.t.take('open');
+  w.t.deliver({ kind: 'open_refused', requestId: failed.requestId, reason: 'unavailable' });
+  assert.equal(entry.holdsPending(), true);
+  ctx.mock.timers.tick(1000);
+  const reopened = w.openAndGreet('a', 22, { core, epoch: 2 ** 32 });
+  assert.equal(reopened.panelEpoch, epoch);
+  assert.equal(entry.handle, 22);
+  assert.equal(w.t.take('join')[0].priorClientId, 111);
+  const updates = w.t.take('update');
+  assert.deepEqual(updates.map((frame) => [frame.handle, frame.epoch]), [[22, 2 ** 32]]);
+  Y.applyUpdate(core, updates[0].data);
+  assert.equal(core.getText('title').toString(), 'keptNote');
+  assert.equal(entry.ydoc.getText('title').toString(), 'keptNote');
+  w.t.deliver({ kind: 'saved', handle: 11, uptoSeq: 99 });
+  assert.equal(entry.holdsPending(), true);
+  w.t.deliver({ kind: 'saved', handle: 22, uptoSeq: 99 });
+  assert.equal(entry.holdsPending(), false);
+});
+
+test('a crash never restores an uncommitted deletion seen from another participant', async () => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  w.show('a');
+  const core = coreDoc();
+  w.openAndGreet('a', 11, { core });
+  const other = new Y.Doc();
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(core));
+  other.getText('title').delete(1, 3);
+  const deletion = Y.encodeStateAsUpdate(other, Y.encodeStateVector(core));
+  w.t.deliver({ kind: 'remote_update', handle: 11, epoch: 0, data: deletion });
+  w.edit('a', 'kept');
+  w.t.take();
+  w.reconnect();
+  w.openAndGreet('a', 22, { core, epoch: 2 ** 32 });
+  const entry = w.store.resolve('notes', 'a');
+  assert.equal(entry.shelvedTitle(), 'keptN');
+  assert.equal(entry.ydoc.getText('title').toString(), 'Note');
+  assert.deepEqual(w.t.take('update'), []);
+});
+
+test('a moved store never strands pending edits when the new authority refuses to open', async (ctx) => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  w.show('a');
+  w.openAndGreet('a', 11);
+  w.edit('a', 'kept');
+  const entry = w.store.resolve('notes', 'a');
+  w.t.take();
+  w.t.deliver({ kind: 'closed', handle: 11, reason: 'remote_storage' });
+  assert.equal(entry.handle, null);
+  for (const delay of [500, 1000, 2000, 4000, 8000, 15_000, 30_000]) {
+    assert.equal(entry.holdsPending(), true);
+    ctx.mock.timers.tick(delay);
+    const [opening] = w.t.take('open');
+    w.t.deliver({ kind: 'open_refused', requestId: opening.requestId, reason: 'unavailable' });
+  }
+  assert.equal(w.phase(), 'unavailable');
+  assert.equal(entry.holdsPending(), false);
+  assert.equal(entry.hasShelved(), true);
+  assert.equal(entry.shelvedTitle(), 'keptNote');
+  assert.equal(entry.ydoc.getText('title').toString(), '');
+  assert.deepEqual(w.t.take('update'), []);
+});
+
+test('a hidden draft keeps retrying after its authority moves and shelves the edit when retries run out', async (ctx) => {
+  const w = await world();
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  w.show('draft');
+  const first = w.host.actions.at(-1);
+  w.setMap('draft', { note_id: 'draft', handle: 11, nonce: first.params.nonce });
+  w.host.ack(first, { status: 'ok' });
+  w.greet('draft', 11);
+  w.edit('draft', 'pending');
+  w.show(null);
+  const entry = w.store.resolve('notes', 'draft');
+  w.t.take();
+  w.t.deliver({ kind: 'closed', handle: 11, reason: 'remote_storage' });
+  for (const delay of [500, 1000, 2000, 4000, 8000, 15_000, 30_000]) {
+    const before = w.host.actions.length;
+    ctx.mock.timers.tick(delay - 1);
+    assert.equal(w.host.actions.length, before);
+    assert.equal(entry.holdsPending(), true);
+    ctx.mock.timers.tick(1);
+    assert.equal(w.host.actions.length, before + 1);
+    const call = w.host.actions.at(-1);
+    assert.deepEqual(call.params.doc_ids, ['draft']);
+    w.setMap('draft', { note_id: 'draft', retry: true, nonce: call.params.nonce });
+    w.host.ack(call, { status: 'ok' });
+  }
+  assert.equal(entry.holdsPending(), false);
+  assert.equal(entry.shelvedTitle(), 'pendingNote');
+  assert.deepEqual(w.t.take('update'), []);
+});
+
 test('recovery after a resync: a late Closed{Expired} or OpenRefused{Cancelled} of the old epoch asks again, a Busy entry is retried after a reconnect', async () => {
   const w = await world({ collection: new Map([['a', { writable: true }], ['b', { writable: true }], ['c', { writable: true }]]) });
   w.show('a');
@@ -794,7 +960,12 @@ test('a reissue handle that fails before its Hello never holds a document the co
   assert.equal(w.phase(), 'retry');
   w.t.take();
   w.setWritable('e', true);
-  assert.equal(w.t.take('open').length, 1, 'no Hello: opened by the collection');
+  const [next] = w.t.take('open');
+  assert.ok(next, 'no Hello: opened by the collection');
+  w.t.deliver({ kind: 'opened', requestId: next.requestId, handle: 82, access: 'write' });
+  ctx.mock.timers.tick(20_000);
+  assert.equal(w.phase(), 'retry');
+  assert.equal(w.ed.access.at(-1), null, 'the expired handle left the write controls enabled');
 });
 
 test('a refused reissue never holds a document that comes back to the collection; a removed map entry asks again (round 13 #3)', async () => {
@@ -1001,12 +1172,26 @@ test('a hidden source draft saves as soon as a Write handle returns: switched aw
   w.host.conn = false;
   w.docs.epochEnded();
   w.show('b');
+  w.collection.delete('a');
   w.t.open = true;
   w.t.lifeCb('open');
   w.host.conn = true;
   w.host.epochV += 1;
   w.docs.shellApplied();
-  const openA = w.t.take('open').find((f) => f.docId === 'a');
+  const call = w.host.actions.at(-1);
+  assert.deepEqual(call.params.doc_ids, ['a']);
+  w.setMap('a', { note_id: 'a', retry: true, nonce: call.params.nonce });
+  w.host.ack(call, { status: 'ok' });
+  assert.deepEqual(w.t.take('open').map(f => f.docId), ['b']);
+  // Only the hidden draft comes back. No click, timer or change to the
+  // visible editor can be relied on to restart its pending save.
+  const views = w.ed.views.length;
+  w.binding.resumePending();
+  assert.equal(w.ed.views.length, views, 'an unrelated delta does not wake the panel');
+  w.collection.set('a', { writable: true });
+  w.binding.resumePending();
+  const [openA] = w.t.take('open');
+  assert.equal(openA?.docId, 'a');
   w.t.deliver({ kind: 'opened', requestId: openA.requestId, handle: 21, access: 'write' });
   w.greet('a', 21);
   const [apply] = w.t.take('apply_markdown');

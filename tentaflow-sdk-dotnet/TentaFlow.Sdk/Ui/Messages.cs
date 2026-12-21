@@ -38,6 +38,7 @@ public enum UiTag : ushort
     ActionAck = 0x0131,
     ServerCall = 0x0132,
     ServerReply = 0x0133,
+    CancelRead = 0x0134,
     Command = 0x0140,
     Event = 0x0150,
     Batch = 0x0160,

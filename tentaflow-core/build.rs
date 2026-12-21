@@ -1387,8 +1387,14 @@ fn generate_bundled_rs(out_dir: &Path, addons: &[BundledAddonInfo]) {
             let wasm = check::stamp(&std::fs::read(&path).unwrap()).unwrap();
             let descriptor = check::descriptor(&wasm, abi::CLIENT_FNS_SECTION).unwrap();
             // Both the approved input and the bytes served to the browser must fit.
-            check::instrument_fuel(&wasm, &descriptor, limit)
+            let instrumented = check::instrument_fuel(&wasm, &descriptor, limit)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // The browser size gate measures the served bytes outside the signed bundle.
+            write_if_changed(
+                &shared_wasm_target("target-addon-client-wasm")
+                    .join(format!("{}.instrumented.wasm", addon.id)),
+                instrumented,
+            );
             write_if_changed(&path, wasm);
             write_if_changed(&addon.bundle_path.join(abi::CLIENT_FNS_FILE), descriptor);
         }
@@ -3495,6 +3501,8 @@ fn write_js_module(path: &Path, json_pretty: &str) {
 /// wasm-bindgen glue lands under www/js/ and is then embedded into the binary
 /// by generate_wwwroot_embed.
 struct BrowserWasmBinding {
+    /// Keep compute kernels independent of the UI size budgets.
+    profile: &'static str,
     /// Crate directory, relative to tentaflow-core.
     crate_dir: &'static str,
     /// Extra crates whose sources feed this glue: an edit there must regenerate
@@ -3520,6 +3528,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
     // schema-driven (component/inline wire metadata comes from
     // tentaflow-sdk-spec), so both that spec and the protocol crate are sources.
     BrowserWasmBinding {
+        profile: build_client_wasm::UI_PROFILE,
         crate_dir: "../tentaflow-protocol-wasm",
         extra_sources: &["../tentaflow-protocol", "../tentaflow-sdk-spec"],
         features: &[],
@@ -3530,6 +3539,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
     },
     // WebGPU/WebGL voxel point-cloud renderer of the robot LiDAR tab.
     BrowserWasmBinding {
+        profile: "release-wasm",
         crate_dir: "../tentaflow-voxel-wasm",
         extra_sources: &[],
         features: &[],
@@ -3541,6 +3551,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
     // TentaQuant tier T0: the OQ3 parser, the IR and the state-vector simulator
     // in the browser.
     BrowserWasmBinding {
+        profile: "release-wasm",
         crate_dir: "../tentaflow-quantum",
         extra_sources: &[],
         features: &["wasm"],
@@ -3554,6 +3565,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
     // the host hands the module. Loaded only for a panel with a client module,
     // which needs WebAssembly anyway, so no wasm2js twin.
     BrowserWasmBinding {
+        profile: build_client_wasm::UI_PROFILE,
         crate_dir: "../tentaflow-ui-validate-wasm",
         extra_sources: &["../tentaflow-sdk-spec"],
         features: &[],
@@ -3644,7 +3656,7 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
         "--target",
         "wasm32-unknown-unknown",
         "--profile",
-        "release-wasm",
+        binding.profile,
     ]);
     if !binding.features.is_empty() {
         build.arg("--features").arg(binding.features.join(","));
@@ -3673,7 +3685,8 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
     }
 
     let wasm_file = isolated_target
-        .join("wasm32-unknown-unknown/release-wasm")
+        .join("wasm32-unknown-unknown")
+        .join(binding.profile)
         .join(format!("{}.wasm", binding.artifact));
     if !wasm_file.exists() {
         println!(

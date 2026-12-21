@@ -79,6 +79,32 @@ fn map_store_err(reason: &'static str, err: AbiError) -> ProtocolError {
     }
 }
 
+pub(crate) fn validate_upload_id(id: &str) -> Result<(), ProtocolError> {
+    if id.trim().is_empty() || id.len() > MAX_UPLOAD_ID_LEN {
+        return Err(ProtocolError::bad_request("invalid upload_id"));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_chunk(
+    payload: &tentaflow_protocol::AddonDocumentUploadChunkRequest,
+) -> Result<(), ProtocolError> {
+    if payload.addon_id.trim().is_empty() {
+        return Err(ProtocolError::bad_request("addon_id required"));
+    }
+    validate_upload_id(&payload.upload_id)?;
+    if payload.total_chunks == 0 || payload.total_chunks > MAX_TOTAL_CHUNKS {
+        return Err(ProtocolError::bad_request("invalid total_chunks"));
+    }
+    if payload.seq >= payload.total_chunks {
+        return Err(ProtocolError::bad_request("seq out of range"));
+    }
+    if payload.mime.len() > MAX_MIME_LEN {
+        return Err(ProtocolError::bad_request("mime too long"));
+    }
+    Ok(())
+}
+
 #[handler(variant = "AddonDocumentUploadChunkRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -99,22 +125,7 @@ pub fn addon_document_upload_chunk(
     let org = org_from_session(ctx)?;
     let org_id = org.org_id.clone();
 
-    // Sanity pól requestu (tanie odrzucenie przed dotknięciem store).
-    if payload.addon_id.trim().is_empty() {
-        return Err(ProtocolError::bad_request("addon_id required"));
-    }
-    if payload.upload_id.trim().is_empty() || payload.upload_id.len() > MAX_UPLOAD_ID_LEN {
-        return Err(ProtocolError::bad_request("invalid upload_id"));
-    }
-    if payload.total_chunks == 0 || payload.total_chunks > MAX_TOTAL_CHUNKS {
-        return Err(ProtocolError::bad_request("invalid total_chunks"));
-    }
-    if payload.seq >= payload.total_chunks {
-        return Err(ProtocolError::bad_request("seq out of range"));
-    }
-    if payload.mime.len() > MAX_MIME_LEN {
-        return Err(ProtocolError::bad_request("mime too long"));
-    }
+    validate_chunk(payload)?;
 
     // Only a user session (not an API key or a mesh peer): panels exist for
     // users only.
@@ -207,6 +218,8 @@ pub fn addon_document_upload_chunk(
     if let Some(handle) = collab_handle {
         return if payload.source == tentaflow_protocol::UPLOAD_SOURCE_AUDIO_CAPTURE {
             recording_chunk(payload, &handle, &org_id)
+        } else if let Some(result) = crate::collab::authority::upload_attachment(&handle, payload) {
+            result
         } else {
             stage_attachment_chunk(payload, &handle, &org_id)
         };
@@ -223,7 +236,7 @@ pub fn addon_document_upload_chunk(
                 "addon lacks 'file.write' permission",
             ));
         }
-        return stage_file_chunk(payload, store, &org_id, user_id, ctx.connection_id);
+        return stage_file_chunk(payload, store, &org_id, user_id, ctx);
     }
 
     // Limit `document_storage_mb` z globalnej DB (jeden punkt prawdy z host-fn).
@@ -295,9 +308,7 @@ pub fn addon_document_upload_abort(
             "expected AddonDocumentUploadAbortRequest",
         ));
     };
-    if payload.upload_id.trim().is_empty() || payload.upload_id.len() > MAX_UPLOAD_ID_LEN {
-        return Err(ProtocolError::bad_request("invalid upload_id"));
-    }
+    validate_upload_id(&payload.upload_id)?;
     let org_id = org_from_session(ctx)?.org_id.clone();
     let SessionAuth::UserSession { user_id, .. } = &ctx.session else {
         return Err(ProtocolError::new(
@@ -305,8 +316,19 @@ pub fn addon_document_upload_abort(
             "user session required",
         ));
     };
+    let user_id = uuid::Uuid::from_bytes(*user_id).to_string();
+    if let Some(result) =
+        crate::collab::authority::abort_attachment(ctx.connection_id, &user_id, &org_id, payload)
+    {
+        return result;
+    }
+    if let Some(result) =
+        crate::collab::authority::archive::abort(ctx.connection_id, &user_id, &org_id, payload)
+    {
+        return result;
+    }
     let stager = crate::addon::files::store::Stager::Browser {
-        user_id: uuid::Uuid::from_bytes(*user_id).to_string(),
+        user_id,
         connection_id: ctx.connection_id,
     };
     let released = crate::addon::files::store::abort_upload(
@@ -370,7 +392,7 @@ fn recording_chunk(
 
 /// One chunk of an attachment of a collab document: staged like any file
 /// store upload, the last chunk committed into the document's scope at once.
-fn stage_attachment_chunk(
+pub(crate) fn stage_attachment_chunk(
     payload: &tentaflow_protocol::AddonDocumentUploadChunkRequest,
     handle: &crate::collab::handles::Handle,
     org_id: &str,
@@ -389,12 +411,7 @@ fn stage_attachment_chunk(
         user_id: handle.user_id.clone(),
         connection_id: handle.connection_id,
     };
-    let mut response = stage_into(payload, &store, org_id, stager)?;
-    let MessageBody::AddonDocumentBody(AddonDocumentPayload::UploadChunkResponse(chunk)) =
-        &mut response
-    else {
-        return Ok(response);
-    };
+    let mut chunk = stage_into(payload, &store, org_id, stager).map_err(file_error)?;
     if let Some(staged_ref) = chunk.doc_ref.take() {
         let file_id = run_blocking(|| {
             crate::collab::tasks::commit_attachment(
@@ -408,7 +425,9 @@ fn stage_attachment_chunk(
         .map_err(file_error)?;
         chunk.doc_ref = Some(file_id);
     }
-    Ok(response)
+    Ok(MessageBody::AddonDocumentBody(
+        AddonDocumentPayload::UploadChunkResponse(chunk),
+    ))
 }
 
 /// One chunk of a browser upload into a `[[file_store]]` of the addon.
@@ -417,21 +436,52 @@ fn stage_file_chunk(
     store: &str,
     org_id: &str,
     user_id: String,
-    connection_id: u64,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
     use crate::addon::files::store::Stager;
+    use crate::addon::host_functions::sql::{storage_authority, StorageAuthority};
+    let connection_id = ctx.connection_id;
     let decl = crate::addon::storage_sql::open_addon_db(org_id, &payload.addon_id)
         .ok()
         .and_then(|pool| pool.file_store(store))
         .ok_or_else(|| ProtocolError::bad_request(format!("unknown file store '{store}'")))?;
+    let db = &ctx.state.db;
+    let unavailable =
+        || ProtocolError::new(ProtocolErrorCode::NotFound, "file storage unavailable");
+    match storage_authority(
+        db,
+        Some(&ctx.state.router),
+        org_id,
+        &payload.addon_id,
+        &decl.table,
+        "",
+    ) {
+        StorageAuthority::Unknown => return Err(unavailable()),
+        StorageAuthority::Remote(node, mesh) => {
+            let route = crate::collab::authority::Remote::new(db.clone(), node, mesh)
+                .map_err(|_| unavailable())?;
+            return crate::collab::authority::archive::upload(
+                connection_id,
+                &user_id,
+                org_id,
+                store,
+                route,
+                payload,
+            );
+        }
+        StorageAuthority::Local => {}
+    }
     let stager = Stager::Browser {
         user_id,
         connection_id,
     };
-    stage_into(payload, &decl, org_id, stager)
+    let chunk = stage_into(payload, &decl, org_id, stager).map_err(file_error)?;
+    Ok(MessageBody::AddonDocumentBody(
+        AddonDocumentPayload::UploadChunkResponse(chunk),
+    ))
 }
 
-fn file_error(e: crate::addon::files::FileError) -> ProtocolError {
+pub(crate) fn file_error(e: crate::addon::files::FileError) -> ProtocolError {
     use crate::addon::files::FileError;
     match e {
         FileError::TooLargeOnPhone => {
@@ -452,12 +502,12 @@ fn file_error(e: crate::addon::files::FileError) -> ProtocolError {
 }
 
 /// Stages one chunk into a file store; the last answers the staged reference.
-fn stage_into(
+pub(crate) fn stage_into(
     payload: &tentaflow_protocol::AddonDocumentUploadChunkRequest,
     decl: &crate::addon::files::FileStoreDecl,
     org_id: &str,
     stager: crate::addon::files::store::Stager,
-) -> Result<MessageBody, ProtocolError> {
+) -> Result<AddonDocumentUploadChunkResponse, crate::addon::files::FileError> {
     use crate::addon::files::on_phone;
     use crate::addon::files::store::{stage_chunk, StageOutcome};
     let outcome = run_blocking(|| {
@@ -473,18 +523,17 @@ fn stage_into(
             &payload.bytes,
             on_phone(),
         )
-    })
-    .map_err(file_error)?;
+    })?;
     let (received_bytes, doc_ref) = match outcome {
         StageOutcome::Buffered => (0, None),
-        StageOutcome::Staged { staged_ref, size } => (size, Some(staged_ref)),
+        StageOutcome::Staged {
+            staged_ref, size, ..
+        } => (size, Some(staged_ref)),
     };
-    Ok(MessageBody::AddonDocumentBody(
-        AddonDocumentPayload::UploadChunkResponse(AddonDocumentUploadChunkResponse {
-            upload_id: payload.upload_id.clone(),
-            received_chunks: payload.seq + 1,
-            received_bytes,
-            doc_ref,
-        }),
-    ))
+    Ok(AddonDocumentUploadChunkResponse {
+        upload_id: payload.upload_id.clone(),
+        received_chunks: payload.seq + 1,
+        received_bytes,
+        doc_ref,
+    })
 }

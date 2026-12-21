@@ -1,7 +1,7 @@
 // =============================================================================
 // File: dispatch/ui_channel.rs
 // Browser side of the addon UI channel. A `UiChannelCbor` frame (PanelOpen,
-// PanelClose, PanelReady, Action, ServerCall) bypasses the generic dispatcher.
+// PanelClose, PanelReady, Action, ServerCall, CancelRead) bypasses the generic dispatcher.
 // It is checked against the connection's UI session and handed to the panel's
 // execution lane. Every answer - shell, slots, state, ActionAck, ServerReply,
 // PanelError - goes back only through the connection's ordered UI outbox.
@@ -118,6 +118,19 @@ pub(crate) fn handle_ui_frame(
             Ok(())
         }
         UiPayload::Action(action) => submit_action(state, lanes, caller, intent, action),
+        UiPayload::CancelRead(read) => {
+            lanes.cancel_read(
+                &LaneKey {
+                    addon_id: read.addon_id,
+                    user_id: caller.user_id.clone(),
+                    panel_id: read.panel_id,
+                },
+                caller.connection_id,
+                read.panel_epoch,
+                read.intent,
+            );
+            Ok(())
+        }
         UiPayload::ServerCall(call) => {
             run_blocking(|| submit_server_call(state, lanes, caller, intent, call))
         }
@@ -328,10 +341,7 @@ fn open_admitted_panel(
         );
         return Ok(());
     }
-    // Recorded before the addon runs, so the shell it renders gets the texts
-    // of the page's language and its collections start from what the page
-    // holds. The i18n loader validates the tag and falls
-    // back to English for anything it does not know.
+    // A close by intent must be able to cancel even a queued open.
     state.ui_sessions.set_panel_context(
         caller.connection_id,
         &open.addon_id,
@@ -383,7 +393,7 @@ fn open_admitted_panel(
             lane: ActionLane::Serial,
             host_only: false,
             ticket,
-            run: Box::new(move || run_panel_open(&run_state, &run_caller, &open, stamp)),
+            run: Box::new(move || run_panel_open(&run_state, &run_caller, open, stamp)),
             reject: Box::new(move |why| {
                 let (code, message) = match why {
                     Rejection::RateLimited => (ErrorCode::RateLimited, "panel lane is full"),
@@ -452,7 +462,7 @@ fn fail_panel_open(
 
 /// Lane job of a PanelOpen: start the addon if needed and let it render the
 /// panel for this connection.
-fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: UiCallStamp) {
+fn run_panel_open(state: &AppState, caller: &UiCaller, mut open: PanelOpen, stamp: UiCallStamp) {
     let (epoch, intent) = (stamp.panel_epoch, stamp.intent);
     let fail = |code: ErrorCode, message: &str| {
         fail_panel_open(
@@ -504,7 +514,26 @@ fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: 
         }
     }
     let started = Instant::now();
-    let outcome = open_in_addon(state, caller, open, stamp.clone());
+    let reported = open.ctx.collection_cursors.len();
+    crate::collab::authority::panel::scope_open(
+        state,
+        &open.addon_id,
+        &stamp,
+        &mut open.ctx.collection_cursors,
+    );
+    if open.ctx.collection_cursors.len() != reported {
+        // The shell and the addon must start with the same set of cursors.
+        state.ui_sessions.set_panel_context(
+            caller.connection_id,
+            &open.addon_id,
+            &open.panel_id,
+            epoch,
+            intent,
+            &open.ctx.locale,
+            &open.ctx.collection_cursors,
+        );
+    }
+    let outcome = open_in_addon(state, caller, &open, stamp.clone());
     ui_lanes::record_handler_duration(
         "ui_panel_open",
         &open.addon_id,
@@ -513,6 +542,7 @@ fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: 
     );
     if stamp.ticket.is_superseded() {
         // The connection went away while the addon rendered.
+        state.ui_sessions.end_panel_open(&open.addon_id, &stamp);
         return;
     }
     let failure = match outcome {
@@ -557,9 +587,17 @@ fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: 
         None => {
             if let Some(connection) = state.ui_sessions.get(caller.connection_id) {
                 connection.lock().complete_intent(intent);
+                crate::collab::authority::panel::observe(
+                    state,
+                    &open.addon_id,
+                    &connection,
+                    &caller.user_id,
+                    &stamp,
+                );
             }
         }
     }
+    state.ui_sessions.end_panel_open(&open.addon_id, &stamp);
 }
 
 /// Why an open failed, for the page's `PanelError`.
@@ -1771,6 +1809,7 @@ mod tests {
                 Some("user-1"),
                 Some(&stamp),
                 crate::addon::ui_session::CompletionMark::now(),
+                stamp.ticket.call(),
                 patch,
                 &crate::addon::host_functions::ui::RoutePolicy::default(),
             )
@@ -1920,7 +1959,7 @@ mod tests {
                 .unwrap();
             let _runtime = rt.enter();
             let mut state = AppState::for_test();
-            crate::addon::deadline_fixture::install(&state.db, "contacts");
+            crate::addon::deadline_fixture::install_ui(&state.db, "contacts");
             let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
             let manager = Arc::new(
                 crate::addon::AddonManager::new(state.db.clone(), cipher).expect("addon manager"),
@@ -1939,6 +1978,18 @@ mod tests {
                 is_admin: false,
             };
             let lanes = Arc::new(UiLanes::default());
+            // The same guest entry point, even named like an action, is
+            // unavailable to a model for a user with only UI permission.
+            let denied = manager
+                .call_tool(
+                    "contacts",
+                    "ui.main.quick",
+                    serde_json::json!({}),
+                    "user-1",
+                    crate::services::org::DEFAULT_ORG_ID,
+                )
+                .unwrap_err();
+            assert!(denied.to_string().contains("Brak uprawnień"));
             let epoch = open_with_actions(
                 &state,
                 &[("spinZ", ActionLane::Serial), ("quick", ActionLane::Serial)],
@@ -2443,6 +2494,10 @@ mod tests {
                 .unwrap();
             assert_eq!(denied, ErrorCode::PermissionDenied.as_u16().to_string());
             let queued = rpc.admit(first, 5, 0).unwrap();
+            assert!(
+                queued.stamp.ticket.read.get().is_none(),
+                "a save must not accept read cancellation"
+            );
             db.write()
                 .unwrap()
                 .execute(
@@ -2927,7 +2982,12 @@ mod tests {
                 ActionStatus::Rejected { error_code, .. }
                     if *error_code == ErrorCode::AddonUnloaded.as_u16()
             ));
-            run_panel_open(&state, &caller, &decoded_open("contacts", "side"), open_stamp);
+            run_panel_open(
+                &state,
+                &caller,
+                decoded_open("contacts", "side"),
+                open_stamp,
+            );
             let env = drain(&outbox).pop().unwrap();
             assert_eq!(env.correlation_id, Some(2));
             assert_eq!(panel_error(&env).code, ErrorCode::AddonUnloaded);
@@ -2983,7 +3043,7 @@ mod tests {
                 assert!(Instant::now() < deadline, "the update never began");
                 std::thread::sleep(Duration::from_millis(5));
             }
-            run_panel_open(&state, &caller, &decoded_open("contacts", "side"), stamp);
+            run_panel_open(&state, &caller, decoded_open("contacts", "side"), stamp);
             assert_eq!(manager.code_generation("contacts"), pin, "ran inside the window");
             drop(writer);
             update.join().unwrap().expect("update");

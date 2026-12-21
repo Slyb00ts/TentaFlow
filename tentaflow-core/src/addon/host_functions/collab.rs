@@ -24,9 +24,10 @@ use super::abi_helpers::PayloadKind;
 use super::cbor_io::{read_input_cbor, write_cbor_capped};
 use super::{audit_via_outbox, check_permission, get_memory, AddonState, WasmCaller};
 use crate::addon::errors::AbiError;
+use crate::addon::storage_sql_exec::StorageSqlError;
 use crate::addon::ui_session::UiCallKind;
-use crate::collab::store::{CreateRow, UpdateKind};
 use crate::collab::handles::PanelRef;
+use crate::collab::store::{CreateRow, UpdateKind};
 use crate::collab::{self, CollabError, CollabStoreDecl, OpenRequest, RoomKey, WriteRequest};
 
 const PERM_COLLAB: &str = "collab";
@@ -39,7 +40,7 @@ const PERM_COLLAB: &str = "collab";
 /// or without a `[[collab_store]]`; `Operation` outside a live UI call (tick,
 /// event, job, background work, superseded call), for a malformed input or a
 /// `create_row` that is not SQL parameters; `NoAvailableTarget` when the
-/// instance keeps its SQL on another node; `QuotaExceeded` at the room or
+/// store cannot be reached; `QuotaExceeded` at the room or
 /// handle limits; `OutputBufferTooSmall` per the retry contract.
 pub fn collab_open_v1(
     mut caller: WasmCaller<'_, AddonState>,
@@ -58,7 +59,7 @@ pub fn collab_open_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    let decl = match collab_decl(state, "collab.open", &input.doc_id) {
+    let (decl, remote) = match collab_decl(state, "collab.open", &input.doc_id) {
         Ok(decl) => decl,
         Err(code) => return code,
     };
@@ -75,7 +76,7 @@ pub fn collab_open_v1(
             return refuse(state, "collab.open", &input.doc_id, &CollabError::NotUiCall);
         }
     };
-    let create_row = match input.create_row.map(create_row_of).transpose() {
+    let create_row = match input.create_row.clone().map(create_row_of).transpose() {
         Ok(v) => v,
         Err(e) => return refuse(state, "collab.open", &input.doc_id, &e),
     };
@@ -94,7 +95,11 @@ pub fn collab_open_v1(
         access: input.access,
         create_row,
     };
-    let (handle, client_id) = match collab::global().open(request) {
+    let opened = match remote {
+        Some(remote) => super::sql::run_async(remote.open_addon(request, input.clone())),
+        None => collab::global().open(request),
+    };
+    let (handle, client_id) = match opened {
         Ok(v) => v,
         Err(e) => return refuse(state, "collab.open", &input.doc_id, &e),
     };
@@ -128,7 +133,7 @@ pub fn collab_open_v1(
 /// `PayloadTooLarge` for markdown over 1 MiB or an update over 4 MiB;
 /// `Operation` for `Replace` without a base, an update inserting under a
 /// client id the document knows, or content the store refuses;
-/// `NoAvailableTarget` for remote SQL storage.
+/// `NoAvailableTarget` when the store cannot be reached.
 pub fn collab_apply_v1(
     mut caller: WasmCaller<'_, AddonState>,
     in_ptr: i32,
@@ -146,42 +151,58 @@ pub fn collab_apply_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    let decl = match collab_decl(state, "collab.apply", &input.doc_id) {
+    let (decl, remote) = match collab_decl(state, "collab.apply", &input.doc_id) {
         Ok(decl) => decl,
         Err(code) => return code,
     };
-    let create_row = match input.create_row.map(create_row_of).transpose() {
-        Ok(v) => v,
-        Err(e) => return refuse(state, "collab.apply", &input.doc_id, &e),
+    let key = room_key(state, &input.doc_id);
+    let doc_id = input.doc_id.clone();
+    let written = match remote {
+        Some(remote) => match state.user_id.clone().filter(|_| !state.is_system_call) {
+            Some(user) => {
+                // A process service task has its own persistent dispatch id.
+                // Separate invocations of identical manual appends must not
+                // collapse, so only a process can reuse a previously issued id.
+                let process = (state.call_provenance.origin
+                    == crate::flow_engine::dispatcher::FlowOrigin::Process)
+                    .then(|| state.call_provenance.actor.as_ref()?.id())
+                    .flatten();
+                let renew = || {
+                    store_location(
+                        &state.db,
+                        state.router.as_ref(),
+                        &org_of(state),
+                        &state.addon_id,
+                        &doc_id,
+                        &decl,
+                        None,
+                    )
+                    .map(|(route, _)| route)
+                };
+                super::sql::run_async(remote.apply(key, user, input, process, renew))
+            }
+            None => Err(CollabError::Refused("unassigned_author")),
+        },
+        None => apply_input(
+            key,
+            decl,
+            state
+                .user_id
+                .clone()
+                .unwrap_or_else(|| "system".to_string()),
+            input,
+            None,
+        ),
     };
-    let request = WriteRequest {
-        key: room_key(state, &input.doc_id),
-        decl,
-        author: state
-            .user_id
-            .clone()
-            .unwrap_or_else(|| "system".to_string()),
-        kind: UpdateKind::Write,
-        content: input.content.into(),
-        mode: input.mode,
-        base_sha256: input.base_sha256,
-        create_row,
-        title: input.title,
-        insert_at: None,
-        selection: None,
-        via: None,
-        dictated: false,
-        version: None,
-    };
-    let (status, content_sha256) = match collab::global().write(request) {
+    let (status, content_sha256) = match written {
         Ok(v) => v,
-        Err(e) => return refuse(state, "collab.apply", &input.doc_id, &e),
+        Err(e) => return refuse(state, "collab.apply", &doc_id, &e),
     };
     audit_via_outbox(
         state,
         "collab.apply",
         Some("collab_doc"),
-        Some(&input.doc_id),
+        Some(&doc_id),
         crate::audit::RiskClass::Unclassified,
         "ok",
         None,
@@ -198,6 +219,38 @@ pub fn collab_apply_v1(
         out_len_ptr,
         PayloadKind::ServiceCall,
     )
+}
+
+pub(crate) fn apply_input(
+    key: RoomKey,
+    decl: Arc<CollabStoreDecl>,
+    author: String,
+    input: CollabApplyInput,
+    receipt: Option<collab::store::Receipt>,
+) -> Result<
+    (
+        tentaflow_sdk_spec::CollabApplyStatus,
+        tentaflow_sdk_spec::Hash32,
+    ),
+    CollabError,
+> {
+    collab::global().write(WriteRequest {
+        key,
+        decl,
+        author,
+        receipt,
+        kind: UpdateKind::Write,
+        content: input.content.into(),
+        mode: input.mode,
+        base_sha256: input.base_sha256,
+        create_row: input.create_row.map(create_row_of).transpose()?,
+        title: input.title,
+        insert_at: None,
+        selection: None,
+        via: None,
+        dictated: false,
+        version: None,
+    })
 }
 
 /// Closes the handles of a document at once (of one user, or all), each
@@ -221,7 +274,8 @@ pub fn collab_revoke_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    let decl = match collab_decl(state, "collab.revoke", &input.doc_id) {
+    // Even after a policy change, local handles and file grants must die.
+    let decl = match declared_store(state, "collab.revoke", &input.doc_id) {
         Ok(decl) => decl,
         Err(code) => return code,
     };
@@ -236,6 +290,43 @@ pub fn collab_revoke_v1(
             &input.doc_id,
             input.user_id.as_deref(),
         );
+    }
+    // Never let a peer name another user to disconnect. The authority
+    // derives the affected handles from its own addon access decisions.
+    let mut closed = closed;
+    let key = room_key(state, &input.doc_id);
+    match store_location(
+        &state.db,
+        state.router.as_ref(),
+        &key.org_id,
+        &key.addon_id,
+        &key.doc_id,
+        &decl,
+        None,
+    ) {
+        Ok((Some(remote), _)) => {
+            let Some(user) = state.user_id.clone().filter(|_| !state.is_system_call) else {
+                return refuse(
+                    state,
+                    "collab.revoke",
+                    &input.doc_id,
+                    &CollabError::NotUiCall,
+                );
+            };
+            match super::sql::run_async(remote.recheck(key, user)) {
+                Ok(count) => closed = closed.saturating_add(count),
+                Err(error) => return refuse(state, "collab.revoke", &input.doc_id, &error),
+            }
+        }
+        Ok((None, _)) => {}
+        Err(error) => {
+            return refuse(
+                state,
+                "collab.revoke",
+                &input.doc_id,
+                &CollabError::Write(error),
+            )
+        }
     }
     audit_via_outbox(
         state,
@@ -257,9 +348,7 @@ pub fn collab_revoke_v1(
     )
 }
 
-/// The permission, the declaration and local SQL storage every collab call
-/// needs. `Err` carries the ABI code, after the audit row.
-fn collab_decl(
+fn declared_store(
     state: &AddonState,
     action: &str,
     doc_id: &str,
@@ -270,46 +359,179 @@ fn collab_decl(
     let Some(decl) = state.manifest.collab_store.clone() else {
         return Err(refuse(state, action, doc_id, &CollabError::NotDeclared));
     };
-    let org_id = org_of(state);
-    if super::sql::central_storage_target(state, &org_id, &state.addon_id, &decl.updates_table, "")
-        .is_some()
-    {
-        return Err(refuse(state, action, doc_id, &CollabError::RemoteStorage));
-    }
     Ok(Arc::new(decl))
+}
+
+fn collab_decl(
+    state: &AddonState,
+    action: &str,
+    doc_id: &str,
+) -> Result<(Arc<CollabStoreDecl>, Option<collab::authority::Remote>), i32> {
+    let decl = declared_store(state, action, doc_id)?;
+    let (remote, _) = store_location(
+        &state.db,
+        state.router.as_ref(),
+        &org_of(state),
+        &state.addon_id,
+        doc_id,
+        &decl,
+        None,
+    )
+    .map_err(|error| refuse(state, action, doc_id, &CollabError::Write(error)))?;
+    Ok((decl, remote))
+}
+
+pub(crate) fn local_store(
+    db: &crate::db::DbPool,
+    router: Option<&Arc<crate::routing::router::Router>>,
+    org_id: &str,
+    addon_id: &str,
+    doc_id: &str,
+    decl: &CollabStoreDecl,
+    transaction: Option<rusqlite::Transaction<'_>>,
+    authorization_epoch: Option<u64>,
+) -> Result<(), StorageSqlError> {
+    let locate = || {
+        store_location(
+            db,
+            router,
+            org_id,
+            addon_id,
+            doc_id,
+            decl,
+            transaction.as_deref(),
+        )
+    };
+    let (location, epoch) = match locate() {
+        // Retry once on an epoch change. A persistent failure still denies access.
+        Err(StorageSqlError::UnknownAuthority) => locate()?,
+        result => result?,
+    };
+    if location.is_some() {
+        return Err(StorageSqlError::RemoteStorage);
+    }
+    if authorization_epoch.is_some_and(|expected| expected != epoch) {
+        return Err(StorageSqlError::UnknownAuthority);
+    }
+    if let Some(tx) = transaction {
+        crate::addon::storage_sql_exec::commit_at_epoch(db, org_id, epoch, tx)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn store_location(
+    db: &crate::db::DbPool,
+    router: Option<&Arc<crate::routing::router::Router>>,
+    org_id: &str,
+    addon_id: &str,
+    doc_id: &str,
+    decl: &CollabStoreDecl,
+    transaction: Option<&rusqlite::Connection>,
+) -> Result<(Option<collab::authority::Remote>, u64), StorageSqlError> {
+    use super::sql::StorageAuthority;
+    let _timer = crate::services::pipeline_rate::timer("collab.storage", addon_id);
+    let (before, configured) =
+        crate::db::repository::sql_policy_snapshot(db, org_id, addon_id, true)
+            .map_err(|_| StorageSqlError::UnknownAuthority)?;
+    let files = if decl.file_store.is_some() {
+        Some(
+            collab::tasks::attachment_store(org_id, addon_id, decl)
+                .ok_or(StorageSqlError::UnknownAuthority)?,
+        )
+    } else {
+        None
+    };
+    if !configured {
+        // With no rules for this instance there is no physical row policy
+        // to discover. Do not queue behind a migration just to read rowid.
+        if transaction.is_none()
+            && files.is_none()
+            && crate::addon::storage_sql::get_addon_pool(org_id, addon_id).is_none()
+        {
+            return Err(StorageSqlError::UnknownAuthority);
+        }
+        return Ok((None, before));
+    }
+    let locate = |table: &str, id: &str| {
+        super::sql::storage_authority(db, router, org_id, addon_id, table, id)
+    };
+    let remote = match locate(&decl.parent_table, "") {
+        StorageAuthority::Local => None,
+        StorageAuthority::Remote(node, mesh) => {
+            Some(collab::authority::Remote::new(db.clone(), node, mesh)?)
+        }
+        StorageAuthority::Unknown => return Err(StorageSqlError::UnknownAuthority),
+    };
+    let agree = |table: &str, id: &str| match (&remote, locate(table, id)) {
+        (None, StorageAuthority::Local) => Ok(()),
+        (Some(remote), StorageAuthority::Remote(peer, _)) if remote.peer == peer => Ok(()),
+        (_, StorageAuthority::Unknown) => Err(StorageSqlError::UnknownAuthority),
+        _ => Err(StorageSqlError::RemoteStorage),
+    };
+    if !doc_id.is_empty() {
+        agree(&decl.parent_table, doc_id)?;
+    }
+    for table in decl.core_tables() {
+        agree(table, "")?;
+    }
+    if let Some(files) = files {
+        agree(&files.table, "")?;
+    }
+    // A session node must never read a local replica just to discover
+    // the authority's rowid. The authority checks its own physical row.
+    if remote.is_none() {
+        let pooled;
+        let conn = match transaction {
+            Some(conn) => conn,
+            None => {
+                let pool = crate::addon::storage_sql::get_addon_pool(org_id, addon_id)
+                    .ok_or(StorageSqlError::UnknownAuthority)?;
+                pooled = pool.get().map_err(|_| StorageSqlError::UnknownAuthority)?;
+                &pooled
+            }
+        };
+        if let Some(id) = collab::store::parent_rowid(conn, decl, doc_id)
+            .map_err(|_| StorageSqlError::UnknownAuthority)?
+        {
+            agree(&decl.parent_table, &id.to_string())?;
+        }
+    }
+    if crate::db::repository::get_sync_permission_epoch(db, org_id).ok() != Some(before) {
+        return Err(StorageSqlError::UnknownAuthority);
+    }
+    Ok((remote, before))
 }
 
 /// The gate of a browser `Open` on `addon_id` (§2.2 step 2): the addon is
 /// enabled and visible to the session, its user holds the declared
-/// permission "collab", the addon declares a `[[collab_store]]` and keeps
-/// its SQL on this node, in the session's org (`org_id`). Gives the store
-/// and that org. Every refusal is the same `None`.
+/// permission "collab" and the entire store resolves to one location
+/// within this session's org. Initial opens mask all reasons, but an
+/// existing session must distinguish revocation from a route change.
 pub(crate) fn browser_open_gate(
     db: &crate::db::DbPool,
     router: Option<&Arc<crate::routing::router::Router>>,
     user_id: &str,
-    is_admin: bool,
     org_id: &str,
     addon_id: &str,
-) -> Option<(Arc<CollabStoreDecl>, String)> {
-    let enabled = crate::db::repository::get_addon(db, addon_id)
-        .ok()
-        .flatten()
-        .is_some_and(|a| a.is_enabled);
-    if !enabled || !crate::addon::ui_session::session_sees_addon(db, addon_id, user_id, is_admin) {
-        return None;
+    doc_id: &str,
+) -> Result<collab::handles::OpenTarget, tentaflow_sdk_spec::CollabCloseReason> {
+    use tentaflow_sdk_spec::CollabCloseReason::{RemoteStorage, Revoked, Unavailable};
+    let exports = collab::hooks::exports().ok_or(Unavailable)?;
+    if !exports
+        .permitted(addon_id, org_id, user_id, &[PERM_COLLAB])
+        .map_err(|_| Unavailable)?
+    {
+        return Err(Revoked);
     }
-    let exports = collab::hooks::exports()?;
-    if !exports.permitted(addon_id, user_id, PERM_COLLAB) {
-        return None;
-    }
-    let decl = exports.collab_store(addon_id)?;
-    // Only SQL known to be on this node: a policy that cannot be read is no
-    // proof of that.
-    match super::sql::storage_authority(db, router, org_id, addon_id, &decl.updates_table, "") {
-        super::sql::StorageAuthority::Local => Some((Arc::new(decl), org_id.to_owned())),
-        super::sql::StorageAuthority::Remote(..) | super::sql::StorageAuthority::Unknown => None,
-    }
+    let decl = collab::hooks::decl_of(org_id, addon_id).ok_or(Unavailable)?;
+    let (remote, _) =
+        store_location(db, router, org_id, addon_id, doc_id, &decl, None).map_err(|error| {
+            match error {
+                StorageSqlError::RemoteStorage => RemoteStorage,
+                _ => Unavailable,
+            }
+        })?;
+    Ok((decl, org_id.to_owned(), remote))
 }
 
 fn refuse(state: &AddonState, action: &str, doc_id: &str, error: &CollabError) -> i32 {
@@ -340,7 +562,7 @@ fn room_key(state: &AddonState, doc_id: &str) -> RoomKey {
     }
 }
 
-fn create_row_of(statement: SqlStatement) -> Result<CreateRow, CollabError> {
+pub(crate) fn create_row_of(statement: SqlStatement) -> Result<CreateRow, CollabError> {
     let params = statement
         .params
         .into_iter()
@@ -366,4 +588,77 @@ fn display_name(state: &AddonState, user_id: &str) -> String {
         |row| row.get::<_, String>(0),
     )
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collab_rejects_split_storage_when_authority_cannot_be_resolved() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+            let decl = collab::tests::decl();
+            let (pool, key) = collab::tests::addon("collab-policy");
+            let local = |doc| {
+                local_store(
+                    &db,
+                    None,
+                    &key.org_id,
+                    &key.addon_id,
+                    doc,
+                    &decl,
+                    None,
+                    None,
+                )
+                .is_ok()
+            };
+            assert!(local("draft"));
+            pool.get()
+                .unwrap()
+                .execute_batch("INSERT INTO docs(rowid,id) VALUES (7,'a'),(8,'b')")
+                .unwrap();
+            let conn = db.write().unwrap();
+            conn.execute(
+                "INSERT INTO sync_nodes(node_id, public_key) VALUES('remote', 'remote')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sync_policies(policy_id, org_id, addon_id, resource_type, mode, authority_node_id)
+                 VALUES('docs-parent', ?1, ?2, ?3, 'authority_write', 'remote')",
+                rusqlite::params![key.org_id, key.addon_id, decl.parent_table],
+            )
+            .unwrap();
+            drop(conn);
+            assert!(!local("a"));
+            for resource in ["a", "7"] {
+                db.write()
+                    .unwrap()
+                    .execute(
+                        "UPDATE sync_policies SET resource_id=?1 WHERE policy_id='docs-parent'",
+                        [resource],
+                    )
+                    .unwrap();
+                assert!(!local("a"));
+                assert!(local("b"));
+            }
+            crate::addon::storage_sql::close_addon_db(&key.org_id, &key.addon_id);
+            let unavailable = local_store(
+                &db,
+                None,
+                &key.org_id,
+                &key.addon_id,
+                "b",
+                &decl,
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(CollabError::Write(unavailable).is_retryable());
+            assert!(
+                crate::addon::storage_sql::get_addon_pool(&key.org_id, &key.addon_id).is_none()
+            );
+        });
+    }
 }

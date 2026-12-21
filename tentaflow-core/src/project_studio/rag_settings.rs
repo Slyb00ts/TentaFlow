@@ -174,8 +174,11 @@ pub fn set_flow(
 /// Published name of the project's ingest flow - the name an ingest request is
 /// dispatched by.
 pub fn ingest_flow_model(core_db: &DbPool, project_pool: &DbPool) -> Result<String, String> {
-    let id = flow_id(project_pool, RagFlowKind::Ingest);
-    let flow = crate::db::repository::get_flow(core_db, &id)
+    published_ingest_model(core_db, &flow_id(project_pool, RagFlowKind::Ingest))
+}
+
+pub(crate) fn published_ingest_model(core_db: &DbPool, id: &str) -> Result<String, String> {
+    let flow = crate::db::repository::get_flow(core_db, id)
         .map_err(|e| format!("ingest flow lookup failed: {e}"))?
         .ok_or_else(|| "the project's ingest flow no longer exists".to_string())?;
     if !RagFlowKind::Ingest.accepts(&flow) {

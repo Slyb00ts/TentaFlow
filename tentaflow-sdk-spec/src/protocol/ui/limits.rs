@@ -100,79 +100,79 @@ impl FieldLimit {
 
 pub const FIELD_LIMITS: &[FieldLimit] = &[
     // `1: level u8 // 1-6`
-    FieldLimit::of("Heading", "", "level", 1547)
+    FieldLimit::of("Heading", "", "level", 1581)
         .at_least(1.0)
         .at_most(6.0),
     // `9: opacity f64 // 0.0..=1.0 fill opacity`
-    FieldLimit::of("AreaChart", "", "opacity", 1965)
+    FieldLimit::of("AreaChart", "", "opacity", 2001)
         .at_least(0.0)
         .at_most(1.0),
     // `9: row_height_px u32 or null // ... (> 0)`
-    FieldLimit::of("List", "", "row_height_px", 1811).above(0.0),
+    FieldLimit::of("List", "", "row_height_px", 1845).above(0.0),
     // `2: columns u8 // 1-4`
-    FieldLimit::of("RadioCardGroup", "", "columns", 2459)
+    FieldLimit::of("RadioCardGroup", "", "columns", 2501)
         .at_least(1.0)
         .at_most(4.0),
     // `{ kind: "percent", value: f64 } // 0.0..=100.0`
-    FieldLimit::of("SplitSize", "Percent", "value", 1287)
+    FieldLimit::of("SplitSize", "Percent", "value", 1314)
         .at_least(0.0)
         .at_most(100.0),
     // `{ kind: "initials", initials: tstr } // 1-3 chars`
-    FieldLimit::of("AvatarRef", "Initials", "initials", 268)
+    FieldLimit::of("AvatarRef", "Initials", "initials", 275)
         .length()
         .at_least(1.0)
         .at_most(3.0),
     // `4: meta_chips array<InlineChip> // max 6`
-    FieldLimit::of("Header", "", "meta_chips", 1007)
+    FieldLimit::of("Header", "", "meta_chips", 1034)
         .length()
         .at_most(6.0),
     // `5: actions array<ComponentRef<Button>> // max 4 button refs`
-    FieldLimit::of("Header", "", "actions", 1008)
+    FieldLimit::of("Header", "", "actions", 1035)
         .length()
         .at_most(4.0),
     // `3: actions array<ComponentRef<Button>> // max 4`
-    FieldLimit::of("PageHeader", "", "actions", 1022)
+    FieldLimit::of("PageHeader", "", "actions", 1049)
         .length()
         .at_most(4.0),
     // `2: actions array<ComponentRef<Button>> // max 3`
-    FieldLimit::of("SectionHeader", "", "actions", 1050)
+    FieldLimit::of("SectionHeader", "", "actions", 1077)
         .length()
         .at_most(3.0),
     // `1: filters array<FilterChipDef> // max 12`
-    FieldLimit::of("Toolbar", "", "filters", 1062)
+    FieldLimit::of("Toolbar", "", "filters", 1089)
         .length()
         .at_most(12.0),
     // `4: trailing_actions array<ComponentRef<Button>> // max 4`
-    FieldLimit::of("Toolbar", "", "trailing_actions", 1065)
+    FieldLimit::of("Toolbar", "", "trailing_actions", 1092)
         .length()
         .at_most(4.0),
     // `3: features array<FeatureItem> // max 5`
-    FieldLimit::of("WelcomeHero", "", "features", 1121)
+    FieldLimit::of("WelcomeHero", "", "features", 1148)
         .length()
         .at_most(5.0),
     // `0: stats array<StatCard> // min 2, max 6`
-    FieldLimit::of("StatGroup", "", "stats", 1132)
+    FieldLimit::of("StatGroup", "", "stats", 1159)
         .length()
         .at_least(2.0)
         .at_most(6.0),
     // `2: header_actions array<ComponentRef<Button>> // max 3`
-    FieldLimit::of("SectionCard", "", "header_actions", 1320)
+    FieldLimit::of("SectionCard", "", "header_actions", 1347)
         .length()
         .at_most(3.0),
     // `ChipPrefix: 0: text tstr // 1..=8 bajtów`
-    FieldLimit::of("ChipPrefix", "", "text", 1681)
+    FieldLimit::of("ChipPrefix", "", "text", 1715)
         .bytes()
         .at_least(1.0)
         .at_most(8.0),
     // `0: items array<BindRef<tstr>> // max 100`
-    FieldLimit::of("BulletList", "", "items", 1730)
+    FieldLimit::of("BulletList", "", "items", 1764)
         .length()
         .at_most(100.0),
     // `1: columns u8 // 2 | 3 | 4 | 5 | 6; default = stats.len()` - an absent
     // field takes its default, which this rule does not bound.
-    FieldLimit::of("StatGroup", "", "columns", 1133).one_of(&[2.0, 3.0, 4.0, 5.0, 6.0]),
+    FieldLimit::of("StatGroup", "", "columns", 1160).one_of(&[2.0, 3.0, 4.0, 5.0, 6.0]),
     // `1: columns u8 // 1-6`
-    FieldLimit::of("ImageGallery", "", "columns", 3406)
+    FieldLimit::of("ImageGallery", "", "columns", 3462)
         .at_least(1.0)
         .at_most(6.0),
 ];

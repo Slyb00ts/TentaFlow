@@ -53,6 +53,7 @@ const CATALOG_TAGS = new Map([
   [0x0110, 'Breadcrumb'],
   [0x0111, 'Pagination'],
   [0x0112, 'ScrollContainer'],
+  [0x0115, 'Box'],
   // §4 Data display (0x0200–0x02FF)
   [0x0201, 'Text'],
   [0x0202, 'Heading'],
@@ -184,6 +185,8 @@ const CATALOG_TAGS = new Map([
   [0x0708, 'DecisionRow'],
   [0x0709, 'Inbox'],
   [0x070A, 'RuntimeStatusGrid'],
+  [0x070B, 'KnowledgeView'],
+  [0x070C, 'ShareDialog'],
 ]);
 
 // Catalog tags with NO JS renderer yet. This list must ONLY shrink (remove a

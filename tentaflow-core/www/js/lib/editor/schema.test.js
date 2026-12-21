@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { RICHDOC_NODES, RICHDOC_MARKS, RICHDOC_SCHEMA_VERSION } from '/js/generated/richdoc-schema.js';
-import { buildSchema, documentFitsSchema } from './schema.js';
+import { buildSchema, initialDocument } from './schema.js';
 import { editorCommands } from './commands.js';
 
 const vendor = await import('/js/vendor/editor/editor-vendor.js');
@@ -53,6 +53,8 @@ function sampleDoc() {
       txt('code', mk('code')),
       txt(' '),
       txt('link', mk('link', { href: 'https://example.com/a', title: 'Ex' })),
+      txt(' '),
+      txt('download', mk('link', { href: 'att:0123abcd', title: 'Report' })),
       txt(' '),
       txt('big', mk('size', { value: 'xl' }), mk('color', { value: 'danger' })),
       n('hard_break'),
@@ -120,6 +122,7 @@ test('every node and mark survives the DOM mapping and the Yjs binding', () => {
   const dom = model.DOMSerializer.fromSchema(schema).serializeFragment(doc.content);
   const host = document.createElement('div');
   host.append(dom);
+  assert.equal(host.querySelector('a[data-attachment]').hasAttribute('href'), false);
   const parsed = model.DOMParser.fromSchema(schema).parse(host, { preserveWhitespace: 'full' });
   assert.deepEqual(parsed.toJSON(), doc.toJSON());
 
@@ -127,9 +130,24 @@ test('every node and mark survives the DOM mapping and the Yjs binding', () => {
   // before binding accepts the document.
   const ydoc = yPm.prosemirrorToYDoc(doc, 'body');
   ydoc.getMap('meta').set('schema', RICHDOC_SCHEMA_VERSION);
-  assert.deepEqual(documentFitsSchema(Y, ydoc), { ok: true, problem: null });
+  const initial = initialDocument(Y, ydoc, schema);
+  assert.deepEqual(initial.doc.toJSON(), doc.toJSON());
+  assert.equal(initial.mapping.get(initial.body.get(0)), initial.doc.firstChild);
   const back = yPm.yXmlFragmentToProseMirrorRootNode(ydoc.getXmlFragment('body'), schema);
   assert.deepEqual(back.toJSON(), doc.toJSON());
+});
+
+test('a late unknown mark never reaches a writable binding or changes the shared document', () => {
+  const ydoc = yPm.prosemirrorToYDoc(sampleDoc(), 'body');
+  const body = ydoc.getXmlFragment('body');
+  const paragraph = new Y.XmlElement('paragraph');
+  const text = new Y.XmlText('keep this');
+  paragraph.insert(0, [text]);
+  body.insert(body.length, [paragraph]);
+  text.format(0, 4, { strong: { newer: true } });
+  const before = Y.encodeStateAsUpdate(ydoc);
+  assert.deepEqual(initialDocument(Y, ydoc, schema), { problem: 'mark attribute strong.newer' });
+  assert.deepEqual(Y.encodeStateAsUpdate(ydoc), before);
 });
 
 test('a link the URL parser would read as script never gets an href (paste, remote change, typed)', () => {

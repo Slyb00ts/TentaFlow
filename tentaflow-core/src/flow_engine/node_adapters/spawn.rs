@@ -315,6 +315,7 @@ mod tests {
             _deadline: Option<Instant>,
             _cancel: CancellationToken,
             _progress: Arc<dyn crate::flow_engine::dispatchers::ProgressSink>,
+            _settle: Arc<crate::flow_engine::node_adapter::RunSettle>,
             scope: String,
         ) -> Result<crate::agents::run_manager::AgentFlowOutcome> {
             Ok(crate::agents::run_manager::AgentFlowOutcome {

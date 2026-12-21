@@ -133,7 +133,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
   <div style="display:grid;grid-template-columns:240px minmax(180px, 1fr) 180px 180px;gap:16px;align-items:start">
     <div class="box">
       <div class="label">tf-select</div>
-      <tf-select>
+      <tf-select aria-label="Camera">
         <option value="">All cameras</option>
         <option value="c01">C-01 brama</option>
         <option value="c04">C-04 wjazd</option>
@@ -974,6 +974,8 @@ if (picker) picker.items = [
   { id: 'u4', name: 'Paweł Szymański', role: 'Developer', load: 80, suggestion: 'module deputy' },
   { id: 'u5', name: 'Ewa Wiśniewska', role: 'Tester', load: 85, absence: 'away until 24.10' },
   { id: 'a1', name: 'Coding agent', role: 'local model', kind: 'agent' },
+  { id: 'g1', name: 'Research team', kind: 'group' },
+  { id: 'p1', name: 'Customer portal', kind: 'project' },
 ];
 
 // Multiselect

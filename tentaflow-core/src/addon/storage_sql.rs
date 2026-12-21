@@ -46,6 +46,7 @@ const SQLITE_BUSY_TIMEOUT_MS: i64 = 5000;
 /// init pragmas.
 #[derive(Clone)]
 pub struct AddonDbPool {
+    writers: Arc<parking_lot::FairMutex<()>>,
     inner: r2d2::Pool<SqliteConnectionManager>,
     /// Lowercased names of the addon's node-local tables (`[[local_table]]`),
     /// mirrored from `__tentaflow_local_tables` so the write paths classify a
@@ -60,6 +61,9 @@ pub struct AddonDbPool {
     /// their tables, and replicated file bytes, the sweep and the browser
     /// read the declaration without the manifest.
     file_stores: Arc<parking_lot::RwLock<Arc<Vec<crate::addon::files::FileStoreDecl>>>>,
+    /// A ZIP may outlive every document handle that contributed to it.
+    /// Subscribers recheck source ACLs and tombstones on the next read.
+    pub(super) file_access_changes: tokio::sync::watch::Sender<()>,
     /// Shadow tables and triggers of the schema, keyed by `PRAGMA schema_version`.
     /// Classifying a write needs them; reading them per write cost two extra
     /// queries on every statement.
@@ -72,11 +76,46 @@ pub(crate) struct SchemaNames {
     pub(crate) version: i64,
     /// Lowercased shadow tables of virtual tables (e.g. FTS5 `_data`).
     pub(crate) shadow: HashSet<String>,
+    /// Persistent tables and views, excluding functions such as json_each.
+    pub(crate) relations: HashSet<String>,
     /// Lowercased trigger names.
     pub(crate) triggers: HashSet<String>,
 }
 
+/// SQLite already serializes writes. Queue them before checkout so that
+/// backfill cannot repeatedly win the lock while a live edit sleeps in
+/// SQLite's busy handler. Readers can use the remaining WAL connections.
+pub(crate) struct AddonWriter<'a> {
+    connection: r2d2::PooledConnection<SqliteConnectionManager>,
+    _turn: parking_lot::FairMutexGuard<'a, ()>,
+}
+
+impl std::ops::Deref for AddonWriter<'_> {
+    type Target = rusqlite::Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.connection
+    }
+}
+
+impl std::ops::DerefMut for AddonWriter<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.connection
+    }
+}
+
 impl AddonDbPool {
+    pub(crate) fn writer(&self) -> Result<AddonWriter<'_>, AbiError> {
+        let turn = self
+            .writers
+            .try_lock_for(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS as u64))
+            .ok_or(AbiError::Timeout)?;
+        Ok(AddonWriter {
+            connection: self.get()?,
+            _turn: turn,
+        })
+    }
+
     /// A connection of the pool, returned to it on drop. A pool that hands
     /// out none in time answers [`AbiError::Timeout`]: the node is busy, the
     /// addon's call did nothing wrong.
@@ -139,6 +178,9 @@ impl AddonDbPool {
         let names = Arc::new(SchemaNames {
             version,
             shadow: read_names("SELECT lower(name) FROM pragma_table_list WHERE type = 'shadow'")?,
+            relations: read_names(
+                "SELECT lower(name) FROM sqlite_schema WHERE type IN ('table', 'view')",
+            )?,
             triggers: read_names("SELECT lower(name) FROM sqlite_schema WHERE type = 'trigger'")?,
         });
         *self.schema_names.write() = Some(Arc::clone(&names));
@@ -150,7 +192,7 @@ impl AddonDbPool {
     /// runtime starts (or after a restart) is classified the same way.
     pub fn set_local_tables(&self, names: &[String]) -> Result<(), AbiError> {
         let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
-        let mut conn = self.get()?;
+        let mut conn = self.writer()?;
         let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_local_tables", [])
             .map_err(|e| sqlite_abi_error(&e))?;
@@ -171,7 +213,7 @@ impl AddonDbPool {
     /// the addon runtime starts.
     pub fn set_collab_tables(&self, names: &[String]) -> Result<(), AbiError> {
         let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
-        let mut conn = self.get()?;
+        let mut conn = self.writer()?;
         let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_collab_tables", [])
             .map_err(|e| sqlite_abi_error(&e))?;
@@ -193,7 +235,7 @@ impl AddonDbPool {
         &self,
         decls: &[crate::addon::files::FileStoreDecl],
     ) -> Result<(), AbiError> {
-        let mut conn = self.get()?;
+        let mut conn = self.writer()?;
         let tx = conn.transaction().map_err(|e| sqlite_abi_error(&e))?;
         tx.execute("DELETE FROM __tentaflow_file_stores", [])
             .map_err(|e| sqlite_abi_error(&e))?;
@@ -352,10 +394,12 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
         .map_err(|_| AbiError::Timeout)?;
 
     let pool = AddonDbPool {
+        writers: Arc::default(),
         inner,
         local_tables: Arc::new(parking_lot::RwLock::new(Arc::new(local_tables))),
         collab_tables: Arc::new(parking_lot::RwLock::new(Arc::new(collab_tables))),
         file_stores: Arc::new(parking_lot::RwLock::new(Arc::new(file_stores))),
+        file_access_changes: tokio::sync::watch::Sender::new(()),
         schema_names: Arc::new(parking_lot::RwLock::new(None)),
     };
     registry().insert(key, pool.clone());
@@ -478,6 +522,14 @@ fn bootstrap_addon_db(
             issued_ms INTEGER NOT NULL,
             PRIMARY KEY (doc_id, client_id)
         );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_receipts (
+            operation BLOB PRIMARY KEY,
+            request BLOB NOT NULL,
+            response BLOB NOT NULL,
+            created_at_ms INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS __tentaflow_collab_receipts_age
+            ON __tentaflow_collab_receipts(created_at_ms);
         CREATE TABLE IF NOT EXISTS __tentaflow_collab_epochs (
             doc_id TEXT PRIMARY KEY,
             epoch INTEGER NOT NULL
@@ -591,14 +643,16 @@ pub fn get_addon_pool(org_id: &str, addon_id: &str) -> Option<AddonDbPool> {
 /// sa zrzucane z rejestru - polaczenia zamykaja sie gdy ostatnie uchwyty
 /// opadna, a nowe otwarcia sa odrzucane do odmrozenia.
 pub fn set_addon_storage_frozen(frozen: bool) {
+    let _knowledge = super::knowledge::STORAGE.write();
     let _opens: Vec<_> = open_locks().iter().map(|lock| lock.lock()).collect();
     ADDON_STORAGE_FROZEN.store(frozen, std::sync::atomic::Ordering::SeqCst);
     if frozen {
+        super::knowledge::invalidate(None);
         registry().clear();
     }
 }
 
-fn addon_storage_frozen() -> bool {
+pub(super) fn addon_storage_frozen() -> bool {
     ADDON_STORAGE_FROZEN.load(std::sync::atomic::Ordering::SeqCst)
 }
 

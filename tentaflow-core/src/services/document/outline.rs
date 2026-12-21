@@ -13,6 +13,55 @@
 
 use super::extract::split_into_chunks;
 
+/// Keep the same markdown boundaries as the editor, including setext and
+/// ATX headings, while preserving the original text of fenced code blocks.
+pub fn split_markdown(text: &str, size: usize, overlap: usize) -> Vec<String> {
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    let mut out = Vec::new();
+    let mut path: Vec<(usize, String)> = Vec::new();
+    let mut start = 0;
+    let mut emit = |body: &str, path: &[(usize, String)]| {
+        let context = path
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>()
+            .join(PATH_SEPARATOR);
+        for piece in split_into_chunks(body.trim(), size, overlap) {
+            if context.is_empty() {
+                out.push(piece);
+            } else {
+                out.push(format!("{CONTEXT_MARK}{context}\n{piece}"));
+            }
+        }
+    };
+    let mut depth = 0;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if let Tag::Heading { level, .. } = tag {
+                    if depth == 0 {
+                        emit(&text[start..range.start], &path);
+                        let level = level as usize;
+                        path.retain(|(n, _)| *n < level);
+                        let line = text[range.clone()].lines().next().unwrap_or_default();
+                        let name = line.trim().trim_matches('#').trim();
+                        if !name.is_empty() {
+                            path.push((level, tidy(name, HEADING_MAX_CHARS)));
+                        }
+                        start = range.start;
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    emit(&text[start..], &path);
+    out
+}
+
 /// Opens the context line of a fragment. A markdown heading mark, because that
 /// is how every model already reads "this is where the text below belongs".
 pub const CONTEXT_MARK: &str = "# ";

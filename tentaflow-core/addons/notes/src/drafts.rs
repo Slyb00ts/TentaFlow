@@ -253,7 +253,7 @@ mod tests {
                 "org",
                 "u1",
                 Some("F"),
-                &[],
+                "{}",
                 &crate::db::Stamp {
                     ms: 1,
                     node: "a".into(),

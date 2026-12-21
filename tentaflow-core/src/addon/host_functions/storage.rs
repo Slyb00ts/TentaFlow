@@ -95,9 +95,11 @@ pub fn storage_get(
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
 
-    if let Some((authority_node_id, iroh)) =
-        central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key)
-    {
+    let target = match central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key) {
+        Ok(target) => target,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -260,9 +262,11 @@ pub fn storage_set(
     let actor_user_id = caller.data().user_id.clone();
     let value_size = value.len() as i64;
 
-    if let Some((authority_node_id, iroh)) =
-        central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key)
-    {
+    let target = match central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key) {
+        Ok(target) => target,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -489,9 +493,11 @@ pub fn storage_delete(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key_
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
     let actor_user_id = caller.data().user_id.clone();
-    if let Some((authority_node_id, iroh)) =
-        central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key)
-    {
+    let target = match central_kv_target(caller.data(), &org_id, &addon_id, &instance_id, &key) {
+        Ok(target) => target,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -669,9 +675,11 @@ pub fn storage_list(
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
 
-    if let Some((authority_node_id, iroh)) =
-        central_kv_list_target(caller.data(), &org_id, &addon_id)
-    {
+    let target = match central_kv_list_target(caller.data(), &org_id, &addon_id) {
+        Ok(target) => target,
+        Err(error) => return error.as_i32(),
+    };
+    if let Some((authority_node_id, iroh)) = target {
         let request = StorageProxyRequestPayload {
             request_id: String::new(),
             from_node_id: iroh.node_id(),
@@ -788,10 +796,7 @@ fn central_kv_target(
     addon_id: &str,
     instance_id: &str,
     key: &str,
-) -> Option<(
-    String,
-    std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-)> {
+) -> Result<super::sql::StorageTarget, AbiError> {
     super::sql::central_storage_target(
         state,
         org_id,
@@ -805,14 +810,11 @@ fn central_kv_list_target(
     state: &AddonState,
     org_id: &str,
     addon_id: &str,
-) -> Option<(
-    String,
-    std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-)> {
+) -> Result<super::sql::StorageTarget, AbiError> {
     super::sql::central_storage_target(state, org_id, addon_id, "addon.kv", "")
 }
 
-fn kv_resource_id(instance_id: &str, key: &str) -> String {
+pub(crate) fn kv_resource_id(instance_id: &str, key: &str) -> String {
     use sha2::{Digest, Sha256};
 
     let mut hasher = Sha256::new();
@@ -840,6 +842,7 @@ fn storage_proxy_error_to_abi(
     error: &crate::services::storage_proxy::StorageProxyError,
 ) -> AbiError {
     match error {
+        crate::services::storage_proxy::StorageProxyError::Shutdown => AbiError::NoAvailableTarget,
         crate::services::storage_proxy::StorageProxyError::Timeout(_) => AbiError::Timeout,
         crate::services::storage_proxy::StorageProxyError::Remote { code, .. }
             if code == "authority_denied" =>

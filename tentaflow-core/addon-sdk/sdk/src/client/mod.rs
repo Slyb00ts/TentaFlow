@@ -41,6 +41,9 @@ impl ClientHandlerRef {
     }
 }
 
+mod fragment;
+pub use fragment::SlotFragment;
+
 #[cfg(feature = "client")]
 mod executor;
 #[cfg(feature = "client")]

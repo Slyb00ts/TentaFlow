@@ -20,7 +20,7 @@ use tentaflow_sdk_spec::FileAvailability;
 
 use super::ui_channel::run_blocking;
 use super::HandlerContext;
-use crate::addon::files::{access, fetch, store};
+use crate::addon::files::{access, archive, fetch, store};
 
 fn wire_availability(availability: FileAvailability) -> AddonFileAvailability {
     match availability {
@@ -33,7 +33,19 @@ fn wire_availability(availability: FileAvailability) -> AddonFileAvailability {
     }
 }
 
-fn not_found() -> ProtocolError {
+pub(crate) fn archive_response((size, bytes): (u64, Vec<u8>)) -> AddonDocumentPayload {
+    AddonDocumentPayload::FileReadResponse(AddonFileReadResponse {
+        availability: AddonFileAvailability::Local,
+        size,
+        mime: "application/zip".to_string(),
+        bytes,
+        holder_node_id: None,
+        holder_last_seen_ms: None,
+        bytes_done: None,
+    })
+}
+
+pub(crate) fn not_found() -> ProtocolError {
     ProtocolError::new(ProtocolErrorCode::NotFound, "file not found")
 }
 
@@ -57,6 +69,53 @@ pub fn addon_file_read(
         ));
     };
     let user_id = uuid::Uuid::from_bytes(*user_id).to_string();
+    if request.grant.starts_with("az-") {
+        let org = ctx
+            .org_context
+            .as_ref()
+            .ok_or_else(not_found)?
+            .org_id
+            .clone();
+        let db = ctx.state.db.clone();
+        let connection = ctx.connection_id;
+        if let Some(result) = crate::collab::authority::archive::download(
+            connection,
+            &user_id,
+            &org,
+            &db,
+            &ctx.state.router,
+            request,
+        ) {
+            return result;
+        }
+        let request = request.clone();
+        return run_blocking(move || {
+            let exports = crate::collab::hooks::exports().ok_or_else(not_found)?;
+            let data = archive::download(
+                &request,
+                &org,
+                &user_id,
+                connection,
+                || crate::db::repository::get_sync_permission_epoch(&db, &org).ok(),
+                |owner, scopes| {
+                    exports
+                        .permitted(&owner.addon, &org, &user_id, &["file.read"])
+                        .unwrap_or(false)
+                        && access::user_may_read(&owner.addon, &org, &owner.store, &user_id, scopes)
+                },
+            )
+            .map_err(|_| not_found())?;
+            Ok(MessageBody::AddonDocumentBody(archive_response(data)))
+        });
+    }
+    if let Some(result) = crate::collab::authority::read_attachment(
+        ctx.connection_id,
+        &user_id,
+        &ctx.org_context.as_ref().ok_or_else(not_found)?.org_id,
+        request,
+    ) {
+        return result;
+    }
     let binding =
         access::resolve(&request.grant, ctx.connection_id, &user_id).ok_or_else(not_found)?;
     // The grant names its org; a session of another org never reads it.
@@ -75,51 +134,58 @@ pub fn addon_file_read(
     {
         return Err(not_found());
     }
+    run_blocking(|| read_chunk(&binding, request))
+}
+
+pub(crate) fn read_chunk(
+    binding: &access::GrantBinding,
+    request: &tentaflow_protocol::AddonFileReadRequest,
+) -> Result<MessageBody, ProtocolError> {
     let (offset, len) = (request.offset, request.len);
-    let grant = request.grant.clone();
-    let connection_id = ctx.connection_id;
-    run_blocking(move || {
-        let pool = crate::addon::storage_sql::open_addon_db(&binding.org_id, &binding.addon_id)
-            .map_err(|_| not_found())?;
-        let decl = pool.file_store(&binding.store).ok_or_else(not_found)?;
-        let row = store::load_row(&binding.org_id, &binding.addon_id, &decl, &binding.file_id)
-            .map_err(|_| not_found())?
-            .filter(|row| row.sha256 == binding.sha256)
-            .ok_or_else(not_found)?;
-        let dir = store::files_dir(&binding.org_id, &binding.addon_id).map_err(|_| not_found())?;
-        let seen = fetch::observe(
-            &fetch::FileRef {
-                org_id: &binding.org_id,
-                addon_id: &binding.addon_id,
-                decl: &decl,
-                dir: &dir,
-                row: &row,
-            },
-            Some(&binding.user_id),
-        );
-        let bytes = if seen.availability == FileAvailability::Local {
-            let bytes =
-                store::read_range(&dir, &row.sha256, offset, len).map_err(|_| not_found())?;
-            store::touch(&dir, &row.sha256);
-            bytes
-        } else {
-            Vec::new()
-        };
-        // A grant revoked while the bytes were read (its collab handle
-        // closed) answers like one that never existed.
-        if access::resolve(&grant, connection_id, &binding.user_id).is_none() {
-            return Err(not_found());
-        }
-        Ok(MessageBody::AddonDocumentBody(
-            AddonDocumentPayload::FileReadResponse(AddonFileReadResponse {
-                availability: wire_availability(seen.availability),
-                size: row.size,
-                mime: row.mime,
-                bytes,
-                holder_node_id: seen.holder_node_id,
-                holder_last_seen_ms: seen.holder_last_seen_ms,
-                bytes_done: seen.bytes_done,
-            }),
-        ))
-    })
+    if len == 0 || len > ADDON_FILE_READ_MAX_BYTES {
+        return Err(ProtocolError::bad_request("len must be 1..=524288"));
+    }
+    let grant = &request.grant;
+    let connection_id = binding.connection_id;
+    let pool = crate::addon::storage_sql::open_addon_db(&binding.org_id, &binding.addon_id)
+        .map_err(|_| not_found())?;
+    let decl = pool.file_store(&binding.store).ok_or_else(not_found)?;
+    let row = store::load_row(&binding.org_id, &binding.addon_id, &decl, &binding.file_id)
+        .map_err(|_| not_found())?
+        .filter(|row| row.sha256 == binding.sha256)
+        .ok_or_else(not_found)?;
+    let dir = store::files_dir(&binding.org_id, &binding.addon_id).map_err(|_| not_found())?;
+    let seen = fetch::observe(
+        &fetch::FileRef {
+            org_id: &binding.org_id,
+            addon_id: &binding.addon_id,
+            decl: &decl,
+            dir: &dir,
+            row: &row,
+        },
+        Some(&binding.user_id),
+    );
+    let bytes = if seen.availability == FileAvailability::Local {
+        let bytes = store::read_range(&dir, &row.sha256, offset, len).map_err(|_| not_found())?;
+        store::touch(&dir, &row.sha256);
+        bytes
+    } else {
+        Vec::new()
+    };
+    // A grant revoked while the bytes were read (its collab handle
+    // closed) answers like one that never existed.
+    if access::resolve(grant, connection_id, &binding.user_id).is_none() {
+        return Err(not_found());
+    }
+    Ok(MessageBody::AddonDocumentBody(
+        AddonDocumentPayload::FileReadResponse(AddonFileReadResponse {
+            availability: wire_availability(seen.availability),
+            size: row.size,
+            mime: row.mime,
+            bytes,
+            holder_node_id: seen.holder_node_id,
+            holder_last_seen_ms: seen.holder_last_seen_ms,
+            bytes_done: seen.bytes_done,
+        }),
+    ))
 }

@@ -244,6 +244,9 @@ test.describe('Addon local UI (N2, C.1)', () => {
     const baseline = await readEventTiming(page);
     await page.evaluate(() => window.__etObserver.disconnect());
 
+    // A font file is otherwise fetched when its first glyph or weight is
+    // drawn, in the middle of the interactions.
+    await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
     const requests = [];
     page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
     const wsBefore = await page.evaluate(() => window.__wire.sockets.length);
@@ -386,8 +389,6 @@ test.describe('Addon local UI (N2, C.1)', () => {
     // A nav-count tick is five frames sent together, at most one per 30 s.
     expect(cls.navCounts.length % NAV_COUNT_VARIANTS.size, 'partial nav-count set').toBe(0);
     expect(cls.navCounts.length / NAV_COUNT_VARIANTS.size).toBeLessThanOrEqual(Math.ceil(elapsedS / 30));
-    // Requests to the node. A web-font file the browser fetches from its CDN
-    // the first time a glyph or weight is drawn is reported, not counted.
     expect(ownRequests, 'HTTP requests to the node during local interaction').toEqual([]);
     expect(wsAfter - wsBefore, 'a new connection was opened').toBe(0);
     expect(et.interactions, 'interactions were counted').toBeGreaterThan(CYCLES * 10);

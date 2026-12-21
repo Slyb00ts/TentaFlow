@@ -39,7 +39,9 @@
 //          Hello names the room's rebuild generation (`epoch`), and a
 //          document of another generation is dropped the same way, so a tab
 //          that missed the `Reset` (offline, its outbox overflowed) never
-//          merges the refused change back. Joins and updates carry the
+//          merges the refused change back. After a process crash only, a
+//          fresh full snapshot can prove this tab's queued edits are the
+//          only missing changes and allow them to be resent. Joins and updates carry the
 //          generation, and Core takes neither from an older one; updates
 //          and source text carry the generation they were read from, and
 //          one of another generation is dropped. `Closed`
@@ -196,7 +198,15 @@ export class DocEntry {
       onConnectionLost: () => this.connectionLost(),
     };
     this.onYUpdate = (update, origin) => this.localUpdate(update, origin);
-    this.ydoc.on('update', this.onYUpdate);
+    // Yjs re-encodes each transaction for 'update' observers, including a
+    // whole snapshot from Core. Subscribe on the first local transaction,
+    // before it changes the document, so its very first edit is sent too.
+    this.onFirstLocal = (transaction, doc) => {
+      if (transaction.origin === REMOTE_ORIGIN) return;
+      doc.off('beforeTransaction', this.onFirstLocal);
+      doc.on('update', this.onYUpdate);
+    };
+    this.ydoc.on('beforeTransaction', this.onFirstLocal);
   }
 
   subscribe(fn) {
@@ -229,7 +239,7 @@ export class DocEntry {
     if (this.closedReason === 'outdated') return 'outdated';
     // Core could not read the store, also after its retries: the note may
     // well exist, so the editor offers to open it again instead of a dead end.
-    if (this.closedReason === 'unavailable') return 'unavailable';
+    if (this.closedReason === 'unavailable' || this.closedReason === 'remote_storage') return 'unavailable';
     if (this.closedReason) return 'closed';
     if (!this.joined) return this.everJoined ? 'offline' : 'connecting';
     if (this.pending.length || this.sourceDraft?.state === 'saving') return 'saving';
@@ -675,11 +685,12 @@ export class DocEntry {
       return;
     }
     // A document of another rebuild generation may hold what the store
-    // refused: it is dropped, never merged into, whether or not the `Reset`
-    // reached this tab, and its unsaved edits are set aside.
+    // refused. Never merge its state into the room, even after a lost Reset.
+    let recovered = null;
     if (this.epoch !== null && frame.epoch !== this.epoch) {
-      if (this.pending.length) this.refuseSync('reset');
-      else this.replaceDoc();
+      if (this.pending.length) recovered = this.recoverAfterCrash(frame);
+      if (this.pending.length && !recovered) this.refuseSync('reset');
+      else this.replaceDoc(recovered);
     }
     this.epoch = frame.epoch;
     this.pullDrafts();
@@ -696,7 +707,7 @@ export class DocEntry {
     }
     // Source text cannot be written back through a Read handle.
     if (frame.access === 'read' && this.sourceDraft?.state === 'editing') this.refuseDraft('read_only');
-    if (frame.state) this.Y.applyUpdate(this.ydoc, frame.state, REMOTE_ORIGIN);
+    if (frame.state && !recovered) this.Y.applyUpdate(this.ydoc, frame.state, REMOTE_ORIGIN);
     // Every Hello decides readiness again, before the Join and any resend:
     // a state too large for the Hello comes as the Join's answer.
     this.ready = Boolean(frame.state);
@@ -717,6 +728,30 @@ export class DocEntry {
     // since a version set aside never pins a handle.
     if (this.docMode && !this.shown) this.leaveIfSaved();
     if (this.panel && !this.destroyed) this.panel.helloReceived(this);
+  }
+
+  /// The high half of the epoch counts unclean restarts, the low half
+  /// explicit document rebuilds. Only the former admits a proof of replay.
+  recoverAfterCrash(frame) {
+    if (!frame.state || frame.access !== 'write' || this.awaitingHello
+        || !Number.isSafeInteger(frame.epoch) || !Number.isSafeInteger(this.epoch)
+        || frame.epoch <= this.epoch || (frame.epoch >>> 0) !== (this.epoch >>> 0)) return null;
+    const candidate = new this.Y.Doc();
+    let verified = false;
+    try {
+      this.Y.applyUpdate(candidate, frame.state, REMOTE_ORIGIN);
+      for (const { data } of this.pending) this.Y.applyUpdate(candidate, data, REMOTE_ORIGIN);
+      // An edit may depend on another participant's uncommitted insertion.
+      if (candidate.store.pendingStructs || candidate.store.pendingDs) return null;
+      // A vector alone misses deletions. The old copy must add *nothing*
+      // to the full state rebuilt from the authority and this tab only.
+      const rebuilt = this.Y.encodeStateAsUpdate(candidate);
+      this.Y.applyUpdate(candidate, this.Y.encodeStateAsUpdate(this.ydoc), REMOTE_ORIGIN);
+      verified = sameBytes(rebuilt, this.Y.encodeStateAsUpdate(candidate));
+      return verified ? candidate : null;
+    } finally {
+      if (!verified) candidate.destroy();
+    }
   }
 
   /// The presence of this tab on the current doc, under Core's client id.
@@ -830,6 +865,7 @@ export class DocEntry {
     if (this.sourceDraft && (this.sourceDraft.state === 'editing' || this.sourceDraft.state === 'saving')) {
       this.refuseDraft(reason);
     }
+    this.ydoc.off('beforeTransaction', this.onFirstLocal);
     this.ydoc.off('update', this.onYUpdate);
     if (this.syncRefused) {
       this.ydoc.destroy();
@@ -843,23 +879,25 @@ export class DocEntry {
     this.startDoc();
   }
 
-  /// Drops the document (it holds nothing of this tab Core has not
-  /// confirmed) and starts an empty one.
-  replaceDoc() {
+  /// Drops the old copy before binding the document of a new generation.
+  replaceDoc(recovered = null) {
+    this.ydoc.off('beforeTransaction', this.onFirstLocal);
     this.ydoc.off('update', this.onYUpdate);
     this.ydoc.destroy();
-    this.startDoc();
+    this.startDoc(recovered);
   }
 
   /// The new copy writes nothing until a Hello gives it Core's client id.
-  startDoc() {
-    this.ydoc = new this.Y.Doc();
-    this.ydoc.on('update', this.onYUpdate);
+  startDoc(recovered = null) {
+    this.ydoc = recovered ?? new this.Y.Doc();
+    this.ydoc.on('beforeTransaction', this.onFirstLocal);
     this.incoming = null;
-    this.pending = [];
-    this.yBytes = 0;
-    if (!this.sourceDraft) this.pendingSince = null;
-    this.unsavedClients = [];
+    if (!recovered) {
+      this.pending = [];
+      this.yBytes = 0;
+      if (!this.sourceDraft) this.pendingSince = null;
+      this.unsavedClients = [];
+    }
     this.ready = false;
     if (this.presence) this.presence.destroy();
     this.presence = null;
@@ -1069,6 +1107,9 @@ export class DocEntry {
     this.incomingDropped = null;
     this.sourcePartsDropped = null;
     if (this.presence) this.presence.clearRemote();
+    // No frame and no shell follows until the connection is back: without
+    // this the note would turn read-only and not say why (§2.5).
+    if (this.panel) this.panel.publishView();
     this.notify();
     this.failWaiting('connection_lost');
   }

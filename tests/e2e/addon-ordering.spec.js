@@ -8,18 +8,18 @@
 //              user whose lists follow each other, whose tabs and panes stay
 //              put while the other tab works, and whose editors show one room
 //              (N4: concurrent edits of both tabs merge, nothing asks), a
-//              node restart with the panel resyncing and a title typed while
-//              the node was down kept and stored once, and a long streamed
+//              node restart with the panel resyncing and a title that never
+//              left the tab kept and stored once, and a long streamed
 //              search answer that never freezes the panel and ends when the
 //              search tab is left (C.8).
-//              The model behind notes-llm is the scripted endpoint
+//              The model behind rag-llm is the scripted endpoint
 //              (helpers/scripted-model.js), so the stream is deterministic.
 // Example: npx playwright test --project=addon-ordering
 // =============================================================================
 
 const { test, expect } = require('@playwright/test');
 const {
-  startBinary, stopBinary, waitForServer, binaryExists, baseUrl,
+  startBinary, homeForPort, waitForServer, binaryExists, baseUrl,
 } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance } = require('./helpers/addon-setup');
@@ -27,7 +27,8 @@ const {
   startScriptedModel, streamSay, longAnswerChunks, say,
 } = require('./helpers/scripted-model');
 const {
-  text, saveBody, setTitle, replaceText, saveState, waitSaved, noteView, titleBox, contentBox, addonDb, WWW_DIR,
+  NOTES_PERMISSIONS, waitKnowledgeMatches, saveBody, setTitle, replaceText, saveState, waitSaved, noteView, titleBox, contentBox, addonDb, cuttableLink,
+  WWW_DIR, stopNode,
 } = require('./helpers/notes-workspace');
 
 // Same cap as addon-action-budget.spec.js: section 3 of the plan, "Handler na
@@ -39,13 +40,9 @@ const TARGET_P95_MS = { open_note: 150, set_mode: 16 };
 const SETTLE_WATCH_MS = 3000;
 
 const BASE_PORT = 18611;
-const PERMISSIONS = [
-  'ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info',
-  'llm.generate', 'alias.read', 'collab', 'file.read', 'file.write',
-];
 const SHELL = '.addon-app-shell';
-// Marker of the answer prompt (addons/notes/src/search.rs, build_answer_prompt).
-const ANSWER_PROMPT_MARKER = 'Jesteś asystentem przeszukującym prywatne notatki';
+// Marker of the system prompt in addon/knowledge/query.rs.
+const ANSWER_PROMPT_MARKER = 'Answer the question in its language using only the supplied sources.';
 
 // Chunk layout of the long answer: 300 chunks, 50 ms apart = 15 s. With the
 // two-note corpus below the answer gets 2 sources, so [1] and [2] are real
@@ -91,9 +88,9 @@ async function api(page, action, payload) {
 }
 
 // Registers the scripted endpoint as an OpenAI-compatible provider (the call
-// the deploy wizard makes) and binds the Notes answer alias to it, the way an
+// the deploy wizard makes) and binds the knowledge alias to it, the way an
 // admin does on Services -> Aliasy.
-async function bindNotesLlm(page) {
+async function bindKnowledgeModel(page) {
   const nodes = await api(page, 'meshNodeListRequest');
   const nodeId = (nodes?.nodes ?? [])[0]?.nodeId ?? '';
   const deployed = await api(page, 'serviceManifestDeployRequest', {
@@ -117,8 +114,8 @@ async function bindNotesLlm(page) {
     const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
     return ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' });
   });
-  const alias = aliases.find((a) => a.alias === 'notes-llm');
-  expect(alias, `notes-llm alias missing: ${aliases.map((a) => a.alias).join(', ')}`).toBeTruthy();
+  const alias = aliases.find((a) => a.alias === 'rag-llm');
+  expect(alias, `rag-llm alias missing: ${aliases.map((a) => a.alias).join(', ')}`).toBeTruthy();
   await api(page, 'modelAliasUpdateRequest', {
     id: alias.id,
     alias: alias.alias,
@@ -141,7 +138,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       { match: null, repeat: true, steps: [say('{"entities": [], "relations": []}')] },
     ],
   });
-  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attachOutput(proc);
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
@@ -149,14 +146,14 @@ test.beforeAll(async ({ browser }, testInfo) => {
   addonId = await installAddonInstance(page, {
     packageId: 'notes',
     displayName: 'Notatki Ordering E2E',
-    permissions: PERMISSIONS,
+    permissions: NOTES_PERMISSIONS,
   });
-  await bindNotesLlm(page);
+  await bindKnowledgeModel(page);
   await page.close();
 });
 
 test.afterAll(async () => {
-  stopBinary(proc);
+  await stopNode(proc);
   model?.stop();
 });
 
@@ -183,7 +180,6 @@ async function installProbe(page) {
   await page.evaluate((shellSel) => {
     const shell = () => document.querySelector(shellSel);
     const byTid = (id) => shell()?.querySelector(`[data-testid="${id}"]`) ?? null;
-    const byCid = (id) => shell()?.querySelector(`[data-component-id="${id}"]`) ?? null;
     const visible = (el) => !!el && el.isConnected && el.getClientRects().length > 0;
     // The editor (tf-rich-editor): title and body as their text.
     const box = (part) => shell()?.querySelector(`tf-rich-editor .tf-rich-editor__${part}`) ?? null;
@@ -223,7 +219,7 @@ async function installProbe(page) {
       title: field('title-content'),
       content: field('content'),
       cards: cardTitles().join('\u0001'),
-      answer: byCid('ans-body')?.textContent ?? null,
+      answer: byTid('ws-sem-results')?.querySelector('.tf-knowledge-answer')?.textContent ?? null,
     });
     const predicates = {
       titleIs: (t) => visible(box('title-content')) && field('title-content') === t,
@@ -252,12 +248,13 @@ async function installProbe(page) {
             log.push({ t: performance.now(), ...cur });
           }
         };
-        // Title of the list row under each pointer press (null = no row):
-        // proves where a click at fixed coordinates actually landed.
+        // Fixed coordinates can hit a different tab if the strip scrolls
+        // between two presses, even when the final selection is correct.
         const hits = [];
         const onPress = (e) => {
           const row = e.target?.closest?.('.tf-list-item[data-key]');
-          hits.push(row && byTid('ws-note-list')?.contains(row) ? rowTitle(row) : null);
+          if (row && byTid('ws-note-list')?.contains(row)) hits.push(rowTitle(row));
+          else hits.push(row && byTid('ws-tab-strip')?.contains(row) ? row.dataset.key : null);
         };
         // User input only: a component re-dispatching a click is not a click.
         const onClick = (e) => { if (e.isTrusted) clicks.push(performance.now()); };
@@ -536,7 +533,8 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
       const keyClicks = burst.steps.map(keyOf);
       const viewClicks = burst.steps.map(viewOf);
       const last = burst.steps[burst.steps.length - 1];
-      const expectTitle = noteClicks.length ? noteClicks[noteClicks.length - 1] : initial.title;
+      // The graph and search tabs hold no document, so the editor has none.
+      const expectTitle = last[0] === 'pane' ? null : last[1];
       const expectSeg = keyOf(last);
       const expectView = viewOf(last);
       const lastClick = clicks[clicks.length - 1];
@@ -564,12 +562,15 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
         observed_views: views,
         blank_title_samples: log.filter((s) => !s.title).length,
         row_clicks_landed_on: hits.filter((_, i) => burst.steps[i]?.[0] === 'row'),
+        tab_clicks_landed_on: hits.filter((_, i) => burst.steps[i]?.[0] === 'tab'),
       };
       console.log(`[addon-ordering] burst ${JSON.stringify(entry)}`);
 
       expect(clicks.length, `${burst.name}: every click reached the page`).toBe(burst.steps.length);
       expect(entry.row_clicks_landed_on, `${burst.name}: every row click landed on the row it aimed at`).toEqual(rowClicks);
-      expect(final.title, `${burst.name}: editor shows the last clicked note`).toBe(expectTitle);
+      expect(entry.tab_clicks_landed_on, `${burst.name}: the strip moved under the pointer`)
+        .toEqual(burst.steps.filter(([kind]) => kind === 'tab').map(keyOf));
+      expect(final.title, `${burst.name}: the editor does not hold the note of the last click`).toBe(expectTitle);
       expect(final.seg, `${burst.name}: the active tab is the last chosen one`).toBe(expectSeg);
       expect(final.view, `${burst.name}: the visible pane is the last chosen one`).toBe(expectView);
       expect(settledAt, `${burst.name}: final state reached and then held to the end of the watch`).not.toBeNull();
@@ -578,6 +579,14 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
       expect(findRollback(titles_, noteClicks, initial.title), `${burst.name}: editor went back to an earlier note`).toBeNull();
       expect(findRollback(segs, keyClicks, initial.seg), `${burst.name}: tab strip went back to an earlier tab`).toBeNull();
       expect(findRollback(views, viewClicks, initial.view), `${burst.name}: pane went back to an earlier one`).toBeNull();
+    }
+
+    const strip = tid(page, 'ws-tab-strip').locator('[role="tablist"]');
+    for (const [key, id] of [['Home', ids[titles[0]]], ['End', 'graph']]) {
+      await strip.press(key);
+      const selected = strip.locator('[aria-selected="true"]');
+      await expect(selected).toHaveAttribute('data-key', id);
+      await expect(selected).toBeInViewport({ ratio: 0.98 });
     }
 
     // The note chosen before the last pane burst is the one its tab shows.
@@ -603,10 +612,12 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
         window.__ord.sampler.stop();
         return { log: window.__ord.sampler.log };
       });
-      const seen = distinct(log.map((s) => s.title));
+      // null: no document in the editor, the state a note not yet open shows
+      // on the way, never at the end.
+      const seen = distinct(log.map((s) => s.title).filter((v) => v !== null));
       const want = next === 'row' ? titles[1] : '';
       console.log(`[addon-ordering] body-then-${next} ${JSON.stringify(seen)}`);
-      expect(seen[seen.length - 1], `body then ${next}: the editor does not show the chosen note`).toBe(want);
+      expect(log[log.length - 1].title, `body then ${next}: the editor does not show the chosen note`).toBe(want);
       expect(findRollback(seen, [want], titles[0]), `body then ${next}: the edited note came back into the editor`).toBeNull();
       // The switch flushed the pending body: the edit is stored, not lost.
       await expect.poll(() => previewShows(page, `Szybka zmiana ${next} ${tag}.`), { timeout: 15_000, message: `body then ${next}: the pending edit was lost` }).toBe(true);
@@ -713,6 +724,9 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     const others = [0, 1, 2].map((i) => `Strumien ${tag} inna ${i}`);
     for (const t of others) await createNote(page, t, `Bez slowa kluczowego, ${t}.`);
 
+    // Keep an unrelated late index update out of the cancellation probe.
+    await waitKnowledgeMatches(PORT, addonId, DB, tag, 5);
+    await waitKnowledgeMatches(PORT, addonId, DB, word, 2);
     const answerText = () => page.evaluate(() => window.__ord.read().answer ?? '');
     const answerWords = (text) => [...text.matchAll(/slowo(\d+)/g)].map((m) => Number(m[1]));
     // Every answer text the page ever showed, sampled on each DOM change.
@@ -729,12 +743,14 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
       return log;
     };
 
-    const heroBox = page.locator(`${SHELL} [data-component-id="search-hero-box"] input`);
-    const runQuery = async (q) => {
+    const heroBox = tid(page, 'ws-find-query').locator('input');
+    const results = tid(page, 'ws-sem-results');
+    const sources = results.locator('.tf-knowledge-source');
+    const runQuery = async q => {
       await heroBox.fill(q);
-      await heroBox.press('Enter');
+      await tid(page, 'ws-find-ask').click();
     };
-    const streaming = page.locator(`${SHELL} [data-component-id="ans-streaming"]`);
+    const streaming = results.locator('.tf-knowledge-answer[aria-busy=true]');
     const streamsBefore = model.streams.length;
 
     // --- Stream 1: start, see it grow, then change scope mid-stream. ---
@@ -746,17 +762,27 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     await runQuery(word);
     await expect(streaming).toBeVisible({ timeout: 15_000 });
     await expect.poll(async () => answerWords(await answerText()).length, { timeout: 15_000 }).toBeGreaterThan(30);
-    const citeChips = await page.locator(`${SHELL} [data-component-id^="ans-cite-"]`).count();
-    expect(citeChips, 'answer card lists both matching notes as sources').toBe(2);
+    await expect(sources, 'answer card lists both matching notes as sources').toHaveCount(2);
+    await expect(results.locator('.tf-knowledge-citation')).toHaveText(['[1]', '[2]']);
+    expect((await sources.locator('.tf-knowledge-title').allTextContents()).sort()).toEqual([
+      `Strumien ${tag} A`, `Strumien ${tag} B`,
+    ]);
+    const firstAnswer = await streaming.elementHandle();
     const grow1 = answerWords(await answerText()).length;
     await expect.poll(async () => answerWords(await answerText()).length, { timeout: 5_000 })
       .toBeGreaterThan(grow1 + 5);
     expect(model.streams.length).toBe(streamsBefore + 1);
 
-    // A scope chip re-runs the search: the old answer must end and the new
-    // one start from its first word, never interleaved with the old one.
-    const mineLabel = await text(page, 'notes.search.scope_mine');
-    await page.locator(`${SHELL} [data-component-id="search-scope-chips"]`).getByText(mineLabel, { exact: true }).click();
+    // Reducing the source set must stop the broad stream immediately.
+    // Billing another answer requires an explicit request.
+    await tid(page, 'ws-find-toggle').click();
+    const mine = tid(page, 'ws-find-mine').getByRole('switch');
+    await mine.click();
+    await expect(mine).toHaveAttribute('aria-checked', 'true');
+    await expect.poll(() => firstAnswer.evaluate(el => el.isConnected)).toBe(false);
+    await expect(sources).toHaveCount(0);
+    expect(model.streams.length).toBe(streamsBefore + 1);
+    await tid(page, 'ws-find-ask').click();
     await expect.poll(() => model.streams.length, { timeout: 10_000 }).toBe(streamsBefore + 2);
     await expect.poll(() => model.streams[streamsBefore].aborted, {
       timeout: 10_000, message: 'superseded answer stream was not closed upstream',
@@ -765,30 +791,40 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
 
     // --- Leaving the search tab for the graph while the second answer streams
     // ends it (plan C.8); the graph tab draws the note graph. ---
+    const secondAnswer = await streaming.elementHandle();
     const setPaneWhileStreaming = await measure(page, {
       kind: 'viewIs', arg: 'graph', action: () => tid(page, PANE_CHIP.graph).click(),
     });
-    await expect(tid(page, 'g-canvas')).toBeVisible();
-    await expect(page.locator(`${SHELL} [data-component-id="g-counter"]`)).toHaveText(/^[1-9]\d* /, { timeout: 15_000 });
-    const frozenAt = await answerText();
+    const graph = tid(page, 'ws-graph-view').locator('tf-relation-graph');
+    await expect(graph).toBeVisible({ timeout: 15_000 });
+    await expect(graph.locator('.tf-graph-counts')).toHaveText(/^[1-9]\d* /, { timeout: 15_000 });
+    await expect.poll(() => secondAnswer.evaluate(el => el.isConnected)).toBe(false);
+    const stoppedText = () => secondAnswer.evaluate(el => el.textContent);
+    const frozenAt = await stoppedText();
     await expect.poll(() => model.streams[streamsBefore + 1].aborted, {
       timeout: 10_000, message: 'answer stream kept running upstream after leaving the search tab',
     }).toBe(true);
-    // The text written so far stays and does not grow for 3 s.
+    // A released view detaches the answer. Watch the original article too,
+    // so clearing its host cannot conceal a stale callback that still appends.
     const stopT0 = Date.now();
     const lengths = [];
     await expect.poll(async () => {
-      lengths.push((await answerText()).length);
+      expect(await answerText()).toBe('');
+      lengths.push((await stoppedText()).length);
       return Date.now() - stopT0;
     }, { timeout: SETTLE_WATCH_MS + 5_000, intervals: [100] }).toBeGreaterThanOrEqual(SETTLE_WATCH_MS);
     const log1 = await collectAnswer();
     expect(new Set(lengths).size, `answer still grew after leaving search: ${lengths.join(',')}`).toBe(1);
     expect(frozenAt.length).toBeGreaterThan(0);
-    // Back in search: the streaming flag is down, the text is what it was.
+    // Returning must never resurrect content from a released view.
     await tid(page, PANE_CHIP.search).click();
     await page.waitForFunction(() => window.__ord.predicates.viewIs('search'));
     await expect(streaming).toBeHidden();
-    expect((await answerText()).length).toBe(lengths[0]);
+    expect(await stoppedText()).toBe(frozenAt);
+    expect(await answerText()).toBe('');
+    await expect(sources).toHaveCount(0);
+    await firstAnswer.dispose();
+    await secondAnswer.dispose();
 
     // --- Stream 3: while it runs, a second tab of the same user works. ---
     await watchAnswer();
@@ -821,18 +857,15 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     expect(model.streams[streamsBefore + 2].aborted, 'tab B ended tab A\'s stream').toBe(false);
     expect(streamEndWords, 'tab A answer stopped growing while tab B worked').toBeGreaterThan(streamStartWords);
 
-    // --- Stream 3 ends by a citation click, which opens its note. ---
+    // A reference focuses its numbered source. The source opens the note.
+    const sourceA = sources.filter({ has: page.getByText(`Strumien ${tag} A`, { exact: true }) });
+    const number = await sourceA.locator('.tf-knowledge-number').textContent();
+    await results.locator('.tf-knowledge-citation').getByText(number, { exact: true }).click();
+    await expect(sourceA).toBeFocused();
     const openFromCitation = await measure(page, {
       kind: 'titleIs',
       arg: `Strumien ${tag} A`,
-      action: async () => {
-        const chips = page.locator(`${SHELL} [data-component-id^="ans-cite-"]`);
-        const n = await chips.count();
-        for (let c = 0; c < n; c += 1) {
-          if ((await chips.nth(c).textContent()).includes(`Strumien ${tag} A`)) return chips.nth(c).click();
-        }
-        throw new Error('no citation chip for note A');
-      },
+      action: () => sourceA.locator('.tf-knowledge-open').click(),
     });
     await expect.poll(() => model.streams[streamsBefore + 2].aborted, { timeout: 10_000 }).toBe(true);
     const log3 = await collectAnswer();
@@ -870,8 +903,9 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     }
   });
 
-  test('node restart: the panel resyncs, a title typed while the node is down is kept and stored once', async ({ page }) => {
+  test('node restart: the panel resyncs, a title that never left the tab is kept and stored once', async ({ page }) => {
     test.setTimeout(240_000);
+    const link = await cuttableLink(page);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page);
     const tag = Date.now().toString(36);
@@ -884,30 +918,31 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     const noteId = activeBefore;
     expect(new Set(cardsBefore).size, 'duplicate rows before the restart').toBe(cardsBefore.length);
 
-    // The user is in the title when the node goes away and types the whole
-    // new title while it is down, so no keystroke reached the node.
+    // The network loses what the page sends while the user types the whole
+    // new title, then the node stops: no keystroke reached it.
     const db = addonDb(PORT, addonId);
     const unsent = `Niewyslany tytul ${tag}`;
     await titleBox(page).click();
-    const exited = new Promise((resolve) => proc.once('exit', resolve));
-    proc.kill('SIGTERM');
-    await exited;
+    link.stall('out');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type(unsent, { delay: 20 });
+    await stopNode(proc);
+    link.cut();
     await page.waitForFunction(async () => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
       return !ApiBinary.isConnected();
     }, null, { timeout: 15_000 });
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type(unsent, { delay: 20 });
     // Nothing claims the edit is saved while the node is down.
     await expect.poll(() => saveState(page), { timeout: 10_000 }).not.toBe('saved');
     expect(await page.evaluate((t) => window.__ord.cardTitles().includes(t), unsent), 'the unsent title shows as stored').toBe(false);
     expect(noteView(db, noteId)?.title, 'the unsent title reached the db while the node was down').toBe(titles[1]);
 
     // Same data dir, same port: the node comes back, the socket reconnects,
-    // the panel rebuilds itself and the room takes the offline edit.
-    proc = startBinary({ port: PORT, db: DB, keepDb: true, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+    // the panel rebuilds itself and the room takes the unsent edit.
+    proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, keepDb: true, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
     attachOutput(proc);
     await waitForServer(PORT);
+    link.restore();
     await page.waitForFunction(async () => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
       return ApiBinary.isConnected();
@@ -920,7 +955,7 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), unsent, { timeout: 20_000 });
     const expected = cardsBefore.map((t) => (t === titles[1] ? unsent : t));
     await expect.poll(async () => [...(await page.evaluate(() => window.__ord.cardTitles()))].sort(), {
-      timeout: 20_000, message: `the offline title never reached the list\n${serverTail()}`,
+      timeout: 20_000, message: `the unsent title never reached the list\n${serverTail()}`,
     }).toEqual([...expected].sort());
     const cardsAfter = await page.evaluate(() => window.__ord.cardTitles());
     // Stored once: a replayed update would leave the text twice.

@@ -181,12 +181,12 @@ function menuHoldsFocus() {
   return false;
 }
 
-// The one listener for the overlays' keys: a key reaches only the overlay on
-// top, so closing one can never make the next one see itself on top and
-// take the same key.
-document.addEventListener('keydown', (e) => {
+// A key reaches only the top overlay. An isolated control can hand the
+// key here at its event boundary instead of letting it reach document.
+export function routeOverlayKey(e) {
   if ((e.key === 'Escape' || e.key === 'Tab') && !menuHoldsFocus()) topOverlay()?._overlayKey(e);
-});
+}
+document.addEventListener('keydown', routeOverlayKey);
 
 /** Overlays that took focus and have not closed, in the order they opened. */
 export function openedOverlays() {

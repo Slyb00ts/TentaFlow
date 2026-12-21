@@ -108,10 +108,10 @@ function comp(text) {
   };
 }
 
-function makeSlotManager(storeOverride) {
+function makeSlotManager(storeOverride, overlaySlots) {
   const store = storeOverride || makeStore();
   const renderer = makeRenderer(store);
-  return { sm: new SlotManager({ store, componentRenderer: renderer }), store };
+  return { sm: new SlotManager({ store, componentRenderer: renderer, overlaySlots }), store };
 }
 
 function setup() {
@@ -395,9 +395,13 @@ test('MutationObserver auto-registers elements with data-slot-id', () => {
   sm.destroy();
 });
 
-test('observe auto-registers dynamic slot so later handleSlotContent renders into it', () => {
+test('a dynamic modal body keeps its declared default across content and clear', () => {
   setup();
-  const { sm } = makeSlotManager();
+  const { sm } = makeSlotManager(makeStore(), [{
+    id: 'modal-body-1',
+    visibility: { kind: 'hidden' },
+    default_state: { kind: 'static', fragment: comp('Picker') },
+  }]);
 
   // Static declared slot exists before observe (mirrors handlePanelShell order).
   const staticSlot = document.createElement('div');
@@ -407,7 +411,6 @@ test('observe auto-registers dynamic slot so later handleSlotContent renders int
 
   sm.observe(document.body);
 
-  // Before observe wires the dynamic slot, handleSlotContent for it warns+returns.
   assert(!sm.hasSlot('modal-body-1'), 'dynamic slot absent before insertion');
 
   // Overlay renderer creates a dynamic container with a new data-slot-id
@@ -417,11 +420,15 @@ test('observe auto-registers dynamic slot so later handleSlotContent renders int
   document.body.appendChild(modalBody);
 
   assert(sm.hasSlot('modal-body-1'), 'dynamic slot should be auto-registered');
+  assertEq(modalBody.textContent, 'Picker');
+  assert(!modalBody.hasAttribute('hidden'), 'the modal owns visibility');
 
   // A later SlotContent for the dynamic slot must render into it, not warn+return.
   sm.handleSlotContent({ slot_id: 'modal-body-1', fragment: comp('Modal body') });
   assertEq(modalBody.children.length, 1, 'dynamic slot received content');
   assertEq(modalBody.children[0].textContent, 'Modal body', 'dynamic slot content text');
+  sm.handleSlotClear({ slot_id: 'modal-body-1' });
+  assertEq(modalBody.textContent, 'Picker');
 
   // Static slot still works (no regression).
   sm.handleSlotContent({ slot_id: 'content', fragment: comp('Static') });

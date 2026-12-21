@@ -10,7 +10,10 @@
 // `KnowledgeCatalog`, so blocks and tools do not reach into the Projects module
 // storage directly.
 
+pub(crate) mod addon_index;
+pub mod addon_source;
 pub mod catalog;
+mod owner_cache;
 pub mod scope;
 
 pub use catalog::KnowledgeCatalog;
@@ -18,3 +21,37 @@ pub use scope::{
     project_vector_scope, KnowledgeAccess, KnowledgeHandle, KnowledgeKind, KnowledgeScope,
     KnowledgeSet, PROJECT_ID_KEY, PROJECT_NAME_KEY,
 };
+
+/// One list out of the ranked lists of several wordings of a question: the
+/// lists are read in turns, a fragment found by more than one wording counts
+/// once, and `limit` fragments are kept.
+pub(crate) fn interleave_hits<T, K: Eq + std::hash::Hash>(
+    ranked: Vec<Vec<T>>,
+    limit: usize,
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut lists: Vec<_> = ranked.into_iter().map(Vec::into_iter).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    loop {
+        let mut advanced = false;
+        for list in lists.iter_mut() {
+            for hit in list.by_ref() {
+                advanced = true;
+                if seen.insert(key(&hit)) {
+                    out.push(hit);
+                    break;
+                }
+            }
+            if out.len() >= limit {
+                return out;
+            }
+        }
+        if !advanced {
+            return out;
+        }
+    }
+}

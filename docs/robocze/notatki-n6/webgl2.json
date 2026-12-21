@@ -1,0 +1,436 @@
+{
+  "date": "2026-12-20",
+  "browser": "Chromium 149.0.7827.55, darwin arm64",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)",
+  "runs": [
+    [
+      {
+        "nodes": 5000,
+        "edges": 20000,
+        "buildMs": 19.8,
+        "coldMs": 23.7,
+        "layoutMs": 1503.8,
+        "warmMs": 33.2,
+        "searchMs": 1,
+        "filterMs": 2.3,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 16.8,
+        "patchMs": 0.4,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 326560,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 25120,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 20000,
+        "edges": 100000,
+        "buildMs": 81.2,
+        "coldMs": 87.5,
+        "layoutMs": 4253.3,
+        "warmMs": 35.2,
+        "searchMs": 6.8,
+        "filterMs": 10.7,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 16.8,
+        "patchMs": 0.2,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 1562912,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 120224,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 50000,
+        "edges": 250000,
+        "buildMs": 151.2,
+        "coldMs": 163.8,
+        "layoutMs": 10627.1,
+        "warmMs": 100,
+        "searchMs": 8.7,
+        "filterMs": 4.4,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 17.9,
+        "patchMs": 0,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 3902288,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 300176,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      }
+    ],
+    [
+      {
+        "nodes": 5000,
+        "edges": 20000,
+        "buildMs": 18.1,
+        "coldMs": 21.8,
+        "layoutMs": 1516.4,
+        "warmMs": 33.5,
+        "searchMs": 0.9,
+        "filterMs": 2.3,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 17.5,
+        "patchMs": 0.3,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 326560,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 25120,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 20000,
+        "edges": 100000,
+        "buildMs": 77.1,
+        "coldMs": 83,
+        "layoutMs": 4276.6,
+        "warmMs": 33.4,
+        "searchMs": 6.5,
+        "filterMs": 10.6,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 16.8,
+        "patchMs": 0.2,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 1562912,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 120224,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 50000,
+        "edges": 250000,
+        "buildMs": 167.9,
+        "coldMs": 180.4,
+        "layoutMs": 10690.7,
+        "warmMs": 108.5,
+        "searchMs": 11.3,
+        "filterMs": 3.8,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 18.5,
+        "patchMs": 0,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 3902288,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 300176,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      }
+    ],
+    [
+      {
+        "nodes": 5000,
+        "edges": 20000,
+        "buildMs": 19.9,
+        "coldMs": 24.4,
+        "layoutMs": 1549,
+        "warmMs": 33.3,
+        "searchMs": 1.1,
+        "filterMs": 2.5,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 16.8,
+        "patchMs": 0.3,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 326560,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 25120,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 5120,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 20000,
+        "edges": 100000,
+        "buildMs": 85.4,
+        "coldMs": 91.5,
+        "layoutMs": 4480.5,
+        "warmMs": 66.5,
+        "searchMs": 2.6,
+        "filterMs": 11.2,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 17.1,
+        "patchMs": 0.1,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 1562912,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 120224,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 20224,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      },
+      {
+        "nodes": 50000,
+        "edges": 250000,
+        "buildMs": 170.4,
+        "coldMs": 183.7,
+        "layoutMs": 11005.8,
+        "warmMs": 128.7,
+        "searchMs": 6.7,
+        "filterMs": 4,
+        "count": 20,
+        "fps": 60,
+        "p95Ms": 16.8,
+        "patchMs": 0,
+        "mutations": 1,
+        "upload": {
+          "mount": {
+            "bytes": 3902288,
+            "draws": 2
+          },
+          "search": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "filter": {
+            "bytes": 300176,
+            "draws": 2
+          },
+          "zoom": {
+            "bytes": 0,
+            "draws": 240
+          },
+          "select": {
+            "bytes": 50176,
+            "draws": 2
+          },
+          "title": {
+            "bytes": 0,
+            "draws": 0
+          },
+          "edge": {
+            "bytes": 4,
+            "draws": 2
+          }
+        },
+        "error": 0,
+        "available": true
+      }
+    ]
+  ]
+}

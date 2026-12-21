@@ -110,7 +110,7 @@ impl Router {
             false
         };
 
-        let compliance_event = if let Some(db) = self.db.as_ref() {
+        let mut compliance_event = if let Some(db) = self.db.as_ref() {
             let gateway = AiGateway::new(
                 db.clone(),
                 self.local_node_id(),
@@ -254,7 +254,8 @@ impl Router {
             // request_id so every per-call `llm` event in the flow links back to
             // this one row. Without a session event (no DB) there is nothing to
             // correlate, so the key is simply absent.
-            if let Some(handle) = compliance_event.as_ref() {
+            if let Some(handle) = compliance_event.as_mut() {
+                handle.bind_run(&meta.settle);
                 initial.meta.insert(
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),

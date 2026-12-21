@@ -179,7 +179,11 @@ export function compileQuery(descriptor, resolve) {
 /// Stable text of a compiled query: two plans with the same key give the
 /// same result over the same items.
 export function queryKey(plan) {
-  return JSON.stringify(plan, (_k, v) => (typeof v === 'bigint' ? `${v}n` : v));
+  // A text id in an In list can be any string, including a formatted integer.
+  return JSON.stringify(plan, (_k, v) => {
+    if (typeof v === 'bigint') return `#${v}`;
+    return typeof v === 'string' && v.startsWith('#') ? `#${v}` : v;
+  });
 }
 
 function prepareConditionValue(op, value) {
@@ -331,6 +335,45 @@ function compareIds(a, b) {
   return 0;
 }
 
+function sortKeys(sort, item, folded) {
+  return sort.map((k) => sortValue(item, k.field, folded));
+}
+
+function compareKeys(sort, a, b) {
+  for (let i = 0; i < sort.length; i++) {
+    const c = compareForSort(a[i], b[i], sort[i].desc);
+    if (c !== 0) return c;
+  }
+  return 0;
+}
+
+// Remove all touched ids before binary search: their old positions are no
+// longer ordered by the current values. Readers may still hold the old array.
+export function updateQueryIds(plan, previous, changed, items, folded) {
+  const present = changed.filter((id) => items.has(id));
+  const matches = filterIds(plan, present, items, folded);
+  const ids = previous.slice();
+  for (const id of changed) {
+    const index = ids.indexOf(id);
+    if (index >= 0) ids.splice(index, 1);
+  }
+  const { sort } = plan;
+  for (const id of matches) {
+    const keys = sortKeys(sort, items.get(id), folded);
+    let lo = 0;
+    let hi = ids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const other = ids[mid];
+      const order = compareKeys(sort, keys, sortKeys(sort, items.get(other), folded));
+      if ((order || compareIds(id, other)) < 0) hi = mid;
+      else lo = mid + 1;
+    }
+    ids.splice(lo, 0, id);
+  }
+  return ids.length === previous.length && ids.every((id, i) => id === previous[i]) ? previous : ids;
+}
+
 /// Every id of `items` (Map<id, item>) in the order of `sort` (compiled
 /// sort keys), ties broken by id. `folded` is `(item, fieldName) -> folded
 /// text`. A collection caches this per data version, so a filter change
@@ -340,17 +383,11 @@ export function sortIds(sort, items, folded) {
   if (sort.length === 0) return ids;
   const rows = ids.map((id) => {
     const item = items.get(id);
-    return { id, keys: sort.map((k) => sortValue(item, k.field, folded)) };
+    return { id, keys: sortKeys(sort, item, folded) };
   });
   // Array.prototype.sort is stable and the rows start in id order, so equal
   // keys keep the id tie-breaker without comparing ids again.
-  rows.sort((x, y) => {
-    for (let i = 0; i < sort.length; i++) {
-      const c = compareForSort(x.keys[i], y.keys[i], sort[i].desc);
-      if (c !== 0) return c;
-    }
-    return 0;
-  });
+  rows.sort((x, y) => compareKeys(sort, x.keys, y.keys));
   return rows.map((row) => row.id);
 }
 

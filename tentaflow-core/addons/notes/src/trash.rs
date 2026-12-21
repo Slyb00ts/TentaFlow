@@ -18,7 +18,8 @@
 use crate::errors::NotesError;
 use std::collections::BTreeSet;
 
-use tentaflow_addon_sdk::{log, sql_query, SqlRow, SqlValue};
+use crate::db::sharing::audit_changes;
+use tentaflow_addon_sdk::{log, sql_query, KnowledgeAuditKind, SqlRow, SqlValue};
 
 use crate::db::{
     lww_update_stmt, next_stamp, now_unix, now_unix_ms, run_transaction, write_target, Field,
@@ -32,34 +33,19 @@ pub const RETENTION_BATCH: usize = 32;
 /// Notes purged per transaction when the trash is emptied.
 const EMPTY_BATCH: usize = 50;
 
-/// Statements trashing one note at `deleted_at` (seconds): the stamped mark
-/// plus a queued analysis run, which sees the mark and drops the note's
-/// vectors. Pure - tested on SQLite.
+/// The tombstone always outranks a restore, including one replayed later.
 pub fn trash_stmts(note_id: &str, deleted_at: i64, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>)> {
-    let job = crate::analysis::stamp_job(stamp);
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, deleted_at, &stamp.node, &job);
-    vec![
-        lww_update_stmt(
-            note_id,
-            &[Field::Trash(Some(deleted_at))],
-            stamp,
-            deleted_at,
-        ),
-        (q.to_string(), qp),
-    ]
+    vec![lww_update_stmt(
+        note_id,
+        &[Field::Trash(Some(deleted_at))],
+        stamp,
+        deleted_at,
+    )]
 }
 
-/// Statements restoring one note; the queued analysis indexes it again. A
-/// tombstone's stamp is the maximum, so a restore never revives it. Pure -
-/// tested on SQLite.
 pub fn restore_stmts(note_id: &str, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>)> {
     let now = stamp.ms / 1000;
-    let job = crate::analysis::stamp_job(stamp);
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, now, &stamp.node, &job);
-    vec![
-        lww_update_stmt(note_id, &[Field::Trash(None)], stamp, now),
-        (q.to_string(), qp),
-    ]
+    vec![lww_update_stmt(note_id, &[Field::Trash(None)], stamp, now)]
 }
 
 /// Statements purging the note trashed at `deleted_at`. The request row is
@@ -67,21 +53,15 @@ pub fn restore_stmts(note_id: &str, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>
 /// replica); the trigger applies it unconditionally. Node-local derived rows
 /// go with the tombstone through its trigger. Pure - tested on SQLite.
 pub fn purge_stmts(note_id: &str, deleted_at: i64, purged_at: i64) -> Vec<(String, Vec<SqlValue>)> {
-    // Every node computes the same purge (same job); its cleanup is anyone's.
-    let job = format!("p:{deleted_at}:{purged_at}");
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, purged_at, "", &job);
-    vec![
-        (
-            "INSERT OR IGNORE INTO note_purges (note_id, deleted_at, purged_at) VALUES (?, ?, ?)"
-                .into(),
-            vec![
-                SqlValue::String(note_id.to_string()),
-                SqlValue::I64(deleted_at),
-                SqlValue::I64(purged_at),
-            ],
-        ),
-        (q.to_string(), qp),
-    ]
+    vec![(
+        "INSERT OR IGNORE INTO note_purges (note_id, deleted_at, purged_at) VALUES (?, ?, ?)"
+            .into(),
+        vec![
+            SqlValue::String(note_id.to_string()),
+            SqlValue::I64(deleted_at),
+            SqlValue::I64(purged_at),
+        ],
+    )]
 }
 
 /// Closes the open editors of notes that left the live set.
@@ -91,13 +71,11 @@ fn revoke<'a>(note_ids: impl Iterator<Item = &'a String>) {
     }
 }
 
-/// Related-list panels showing these notes changed.
-fn bump_links(note_ids: &[String]) {
-    let mut touched: Vec<String> = note_ids.to_vec();
-    for note_id in note_ids {
-        touched.extend(crate::links::neighbours(note_id));
-    }
-    crate::links::bump(&touched);
+pub(crate) fn after_trash(done: &[String]) {
+    // A folder job can be cancelled between batches. Close live handles
+    // and invalidate neighbours as soon as each transaction commits.
+    revoke(done.iter());
+    crate::links::bump_neighbours(done);
 }
 
 fn unique(note_ids: &[String]) -> Vec<String> {
@@ -133,9 +111,7 @@ pub fn move_to_trash(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, 
         return Ok(done);
     }
     run_transaction(&stmts).map_err(|e| NotesError::internal("trash", e))?;
-    // A trashed note is read-only: open write handles must not keep going.
-    revoke(done.iter());
-    bump_links(&done);
+    after_trash(&done);
     Ok(done)
 }
 
@@ -185,7 +161,7 @@ pub fn restore(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, NotesE
         return Ok(done);
     }
     run_transaction(&stmts).map_err(|e| NotesError::internal("restore", e))?;
-    bump_links(&done);
+    crate::links::bump_neighbours(&done);
     Ok(done)
 }
 
@@ -211,6 +187,7 @@ pub fn purge(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, NotesErr
         return Ok(done);
     }
     run_transaction(&stmts).map_err(|e| NotesError::internal("purge", e))?;
+    audit_changes(KnowledgeAuditKind::Purge, &done);
     revoke(done.iter());
     Ok(done)
 }
@@ -249,6 +226,10 @@ pub fn empty_trash(
             .flat_map(|(id, deleted_at)| purge_stmts(id, *deleted_at, now))
             .collect();
         run_transaction(&stmts).map_err(|e| NotesError::internal("empty trash", e))?;
+        audit_changes(
+            KnowledgeAuditKind::Purge,
+            &batch.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+        );
         revoke(batch.iter().map(|(id, _)| id));
         progress((i * EMPTY_BATCH + batch.len()).min(total), total);
     }
@@ -306,7 +287,14 @@ pub fn retention_batch() {
         return;
     }
     match run_transaction(&stmts) {
-        Ok(()) => revoke(trashed_rows(&rows).iter().map(|(id, _)| id)),
+        Ok(()) => {
+            let removed = trashed_rows(&rows)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            audit_changes(KnowledgeAuditKind::Retention, &removed);
+            revoke(removed.iter());
+        }
         Err(e) => log::warn(&format!(
             "notes: trash retention purge failed: {}",
             e.log_text()
@@ -348,7 +336,7 @@ mod tests {
         let conn = testdb::migrated();
         testdb::insert_note(&conn, "n1", "u1", "Łódź", "Tajne #tag [[Cel]]");
         let d = crate::index::derive("Łódź", "Tajne #tag [[Cel]]", &[]);
-        testdb::exec_all(&conn, &crate::index::index_stmts("n1", &d));
+        testdb::exec_all(&conn, &crate::index::index_stmts("n1", &d, None));
         conn.execute_batch(
             "INSERT INTO note_shares (note_id, subject_type, subject_id, access, created_by, created_at)
                VALUES ('n1', 'user', 'u2', 'read', 'u1', 1);
@@ -391,13 +379,6 @@ mod tests {
                 "{table}"
             );
         }
-        assert_eq!(
-            testdb::scalar_i64(
-                &conn,
-                "SELECT COUNT(*) FROM analysis_queue WHERE note_id = 'n1'"
-            ),
-            1
-        );
         // A replicated save or restore stamped far in the future still
         // matches the row (no ordering gap) and changes nothing.
         let late = st(i64::MAX - 1, "zzz");

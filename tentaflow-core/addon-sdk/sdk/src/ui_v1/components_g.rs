@@ -40,7 +40,7 @@ pub use tentaflow_sdk_spec::protocol::ui::data::{
     ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat, StatCard, Table, Tag, Text,
     Timeline, Tree, VisuallyHidden,
 };
-pub use tentaflow_sdk_spec::protocol::ui::domain::RelationGraph;
+pub use tentaflow_sdk_spec::protocol::ui::domain::{KnowledgeView, RelationGraph, ShareDialog};
 pub use tentaflow_sdk_spec::protocol::ui::error_code::ErrorCode;
 pub use tentaflow_sdk_spec::protocol::ui::event::{Event, Topic, TopicSegment};
 pub use tentaflow_sdk_spec::protocol::ui::feedback::{
@@ -304,6 +304,8 @@ mod catalog_conformance {
         assert_eq!(DocHistory::TAG, 0x0614u16, "DocHistory");
         assert_eq!(StepProgress::TAG, 0x060Fu16, "StepProgress");
         assert_eq!(RelationGraph::TAG, 0x0703u16, "RelationGraph");
+        assert_eq!(KnowledgeView::TAG, 0x070Bu16, "KnowledgeView");
+        assert_eq!(ShareDialog::TAG, 0x070Cu16, "ShareDialog");
     }
 
     #[test]

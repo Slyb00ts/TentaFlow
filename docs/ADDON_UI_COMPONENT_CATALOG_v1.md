@@ -36,7 +36,7 @@ Komponenty są pogrupowane w **8 kategorii** po high-byte taga:
 | 0x0400–0x04FF  | Action                 | 12      |
 | 0x0500–0x05FF  | Feedback               | 16      |
 | 0x0600–0x06FF  | Specialized            | 17      |
-| 0x0700–0x07FF  | Domain-specific        | 10      |
+| 0x0700–0x07FF  | Domain-specific        | 11      |
 | **Total**      | **v1.0**               | **~151** |
 
 > Autoritative count: `tentaflow-sdk-gen --emit catalog-stats` z `tentaflow-sdk-spec`. Liczby w tabeli są informacyjne, dokładność ±3.
@@ -214,6 +214,13 @@ BindSpec (deklaracja reactivnego bindingu na komponencie):
   - { kind: "list", path: StatePath, item_template_id: tstr, key_field: tstr or null }
   - { kind: "two_way", path: StatePath }                            // form fields only
 ```
+
+Na komponencie `Box` wiązanie `class_toggle` pozwala zmieniać układ bez
+powielania dzieci. Klasa `tf-box--stack` (`ui_v1::BOX_STACK_CLASS`) układa
+dzieci pionowo. Klasa `tf-box--contents` (`ui_v1::BOX_CONTENTS_CLASS`) włącza
+dzieci grupy bezpośrednio do układu rodzica. Używaj jej wyłącznie na grupie
+bez roli, obramowania i obsługi fokusu. Oba warianty zachowują elementy DOM,
+ich stan i subskrypcje. Reguły responsywne i `hidden` mają pierwszeństwo.
 
 ### 1.5 Cross-referenced types
 
@@ -430,6 +437,7 @@ TabItem:                                                                    // d
   badge: Badge or null
   locked: bool
   content_template_id: tstr or null                                         // alternatywa do content_slot
+  visible_when: BindRef<bool> or null
 
 MenuItem:
   id: tstr
@@ -815,9 +823,9 @@ EventPayload (per EventKind):
 "confirm":             { }
 "cancel":              { }
 
-"drag_start":          { source_id: tstr, data: Value or null }
-"drag_end":            { source_id: tstr, destination_id: tstr or null }
-"drop":                { source_id: tstr, target_id: tstr, position: DropPosition }
+"drag_start":          { source_id: tstr, data: Value or null }               // List przekazuje id wiersza i data = null
+"drag_end":            { source_id: tstr, destination_id: tstr or null }       // id celu lub null po anulowaniu
+"drop":                { source_id: tstr, target_id: tstr, position: DropPosition } // List i Tree przyjmują "inside"
 
 "scroll":              { scroll_x: u32, scroll_y: u32 }
 "scroll_end":          { scroll_x: u32, scroll_y: u32, edge: ScrollEdge }    // bottom, top, left, right
@@ -856,10 +864,10 @@ EventPayload (per EventKind):
 "point_hover":         { series_id: tstr, x_value: Value, y_value: f64 }
 "range_select":        { x_from: Value, x_to: Value }
 
-"files_selected":      { files: array<FileMeta> }
-"upload_progress":     { file_id: tstr, percent: f32 }
-"upload_complete":     { file_id: tstr, signed_url_ref: tstr }
-"upload_error":        { file_id: tstr, error_code: u16, message: tstr }
+"files_selected":      { value: array<FileMeta>, kind: "files", upload_action_id: tstr, selection_id: tstr }
+"upload_progress":     { filename, name, mime, sent_bytes, total_bytes, percent, selection_id, selection_last }
+"upload_complete":     { doc_ref: tstr, filename: tstr, mime: tstr, name: tstr, size: u64, selection_id: tstr, selection_last: bool }
+"upload_error":        { reason: tstr, name?, filename?, mime?, message?, selection_id?, selection_last? }
 
 "step_change":         { from_id: tstr, to_id: tstr }
 "step_click":          { id: tstr }
@@ -986,6 +994,25 @@ Visibility:
   display_below_breakpoint: Breakpoint or null
   hidden_for_assistive: bool                                         // aria-hidden
 ```
+
+### 1.7 Handlery kodu klienta i właściciel slotu
+
+`Handler` (ADDON_BINARY_PROTOCOL_v1 §10.3) ma cztery warianty: `Backend`
+(funkcja addonu w Core), `Local` (akcje przeglądarki), `Both` (zmiana
+optymistyczna w przeglądarce i ta sama akcja w Core) i `Client` (funkcja
+`#[client]` z `client.wasm` addonu, protokół §22). `Client` niesie `handler`,
+`params` i `include_state`; funkcja dostaje `ClientEvent {params, detail,
+state}`, gdzie `detail` to parametry zdarzenia opisane przy komponencie (np.
+`{ node_id, node_label, id }` drzewa). Każde miejsce, które przyjmuje `Handler`,
+przyjmuje też `Client`, również krok `Sequence` i handler slotu `Loaded`.
+Handler, którego moduł panelu nie eksportuje, odrzuca cały komunikat.
+
+`SlotDecl.owner` mówi, kto wypełnia slot: `server` (domyślnie, komunikaty
+addonu z Core) albo `client` (tylko `render` kodu klienta). Komunikat z
+niewłaściwej strony jest odrzucany. Fragment klienta przechodzi tę samą
+walidację drzewa co fragment z Core, ale jego pola pisane do stanu (`bind`,
+akcje lokalne) muszą leżeć pod `__ui`, `__draft` albo `__optimistic`, a akcje
+`Backend` muszą być już zadeklarowane przez powłokę lub fragmenty z Core.
 
 ---
 
@@ -1375,13 +1402,20 @@ Horizontal tabs z content area.
 ```
 Fields:
   0: variant         TabsVariant                    // "default" | "pills" | "underlined" | "boxed"
-  1: items           array<TabItem>                 // { id, label, icon?, badge?, locked? }
+  1: items           array<TabItem>
   2: active_id       BindRef<tstr>
   3: content_slot    tstr                           // slot rendered for active tab
   4: density         Density
 Handlers:
   "select":          Handler                         // emitted z params { id: tstr }
 ```
+
+Pole `TabItem.visible_when` (klucz 6) jest opcjonalne. Zakładka bez warunku jest widoczna.
+Gdy addon podaje warunek, SDK pokazuje zakładkę tylko dla wartości `true`. Pozostałe
+zakładki zachowują swoje elementy i fokus. Jeżeli wybór zapisany lokalnie w `__ui`
+lub `__draft` stanie się niewidoczny, pasek pokazuje pierwszą widoczną, odblokowaną
+zakładkę. Po ponownym spełnieniu warunku powraca do zapamiętanego wyboru, o ile
+użytkownik nie wybrał w międzyczasie innej zakładki. Uprawnienia do danych sprawdza serwer.
 
 ### 0x010C - `NavTabs`
 
@@ -1821,13 +1855,13 @@ Fields:
                                                       // licznik z szablonu elementu (np. __item.count),
                                                       // strzałki jak w poziomej; pozioma i wrap bez virtualize
 Handlers:
-  "item_click":      Handler                           // params { id, index }; klik najpierw zapisuje selected_path;
-                                                      // klik kontrolki w wierszu (np. przycisk zamknięcia)
-                                                      // wywołuje tylko jej handler, bez item_click i zaznaczenia
-  "item_aux_click":  Handler                           // params { id, index }; Ctrl+klik (Cmd+klik na macOS)
-                                                      // albo środkowy przycisk (auxclick, button 1); też
-                                                      // najpierw zapisuje selected_path; bez tego handlera
-                                                      // taki klik działa jak item_click
+  "item_click":      Handler                          // { id, index } po zapisie selected_path. Klik kontrolki
+                                                      // w wierszu uruchamia tylko jej handler, bez zaznaczenia.
+  "item_aux_click":  Handler                          // { id, index } po zapisie selected_path. Ctrl/Cmd+klik lub
+                                                      // środkowy przycisk. Bez handlera działa jak item_click.
+  "drag_start":      Handler                          // włącza przeciąganie wierszy collection_id, także z Local(Noop)
+  "drag_end":        Handler                          // opcjonalny. Dane wszystkich trzech zdarzeń opisuje §1.55.
+  "drop":            Handler                          // cel to wiersz z unikalnym id w kolekcji lub tablicy items_path
 
 CollectionQuery:
   0: conditions      array<QueryCondition>            // ≤ 16
@@ -1855,16 +1889,16 @@ QuerySortPreset:
   1: sort            array<QuerySortKey>              // 1..=4
 ```
 
-Lista może renderować kolekcję pochodną (`CollectionDecl.derive`, protokół §6.9): elementy
-`{ id, count }`, np. tagi z licznikami.
+Lista może renderować kolekcję pochodną (`CollectionDecl.derive`, §6.9) z elementami `{ id, count }`, np. tagi.
+Przeciąganie działa w jednym panelu. `DataTransfer` zawiera tylko losowy znacznik. Addon weryfikuje uprawnienia.
 
 ### 0x0213 - `Tree`
 
-Hierarchical data tree.
+Drzewo hierarchiczne z tablicy zagnieżdżonej lub płaskiej mapy węzłów.
 
 ```
 Fields:
-  0: nodes_path      StatePath                        // tree structure: array<{ id, label, children[]? }>
+  0: nodes_path      StatePath                        // array<{ id, label, children? }> lub mapa po id
   1: expanded_ids    BindRef<array<tstr>>
   2: selected_id     BindRef<tstr> or null
   3: variant         TreeVariant                      // "default" | "compact" | "with_icons"
@@ -1874,23 +1908,25 @@ Handlers:
   "expand":          Handler
   "collapse":        Handler
   "select":          Handler
-  "context_menu":    Handler                          // params { node_id, id }
+  "context_menu":    Handler                          // params { node_id, node_label, id }
+  "drop":            Handler                          // wiersz kolekcji List na włączony węzeł. target_id = id węzła (§1.55)
 ```
 
-Węzeł w `nodes_path` to wolna mapa: `id`, `label`, `children?`, `disabled?`,
-`has_children?`, `icon?` (wariant `with_icons`) oraz:
+W płaskiej mapie kluczem jest `id`, a wartością rekord `{parent_id: tstr|null, position: tstr, label: tstr}`.
+`merge_map` wstawia lub zastępuje całe rekordy, a `delete` pod `nodes_path/id` usuwa jeden węzeł.
+Rodzeństwo ma porządek leksykograficzny ASCII po `position`, potem `id`. Brak rodzica oznacza korzeń.
+W cyklu korzeniem zostaje węzeł o najmniejszym `id`. Korzenie są na poziomie 1. Głębiej niż 16
+węzły trafiają na poziom 16 jako rodzeństwo w kolejności preorder.
+Obie postacie obsługują opcjonalne `disabled`, `has_children`, `icon` (wariant `with_icons`),
+`count` (liczba ≥ 0, brak lub null ukrywa licznik) i `menu` (lista id w kolejności `row_menu`).
+Puste `menu` ukrywa wyzwalacz. Brak lub null udostępnia wszystkie pozycje.
 
-- `count` (liczba ≥ 0 lub null) - licznik przy prawej krawędzi wiersza,
-  wyciszony; brak = brak licznika.
-- `menu` (array<tstr> lub null) - id pozycji `row_menu` dostępnych dla tego
-  węzła, w kolejności `row_menu`; pusta tablica chowa wyzwalacz; brak = całe
-  menu.
-
-Z `row_menu` każdy wiersz dostaje wyzwalacz „⋯" (widoczny przy hover, focus i
-zaznaczeniu, zawsze na dotyku), a prawy klik i Shift+F10 otwierają to samo
-menu. Licznik i wyzwalacz dzielą miejsce: wyzwalacz zastępuje licznik, gdy
-jest widoczny. Wybór pozycji wywołuje `context_menu` z `{ node_id, id }`
-(`id` = `MenuItem.id`); otwarcie menu nie zmienia zaznaczenia.
+Wyzwalacz „⋯” w `row_menu` widać przy hover, focus, zaznaczeniu i zawsze na dotyku.
+Prawy klik i Shift+F10 otwierają to samo menu. Wyzwalacz zastępuje licznik, gdy
+jest widoczny. Wybór pozycji wywołuje `context_menu` z `{ node_id, node_label,
+id }` (`id` = `MenuItem.id`, `node_label` = etykieta pokazana w wierszu, null,
+gdy jej nie ma); otwarcie menu nie zmienia zaznaczenia. Etykieta jest w
+zdarzeniu, żeby kod klienta nie musiał dekodować całego drzewa dla tytułu okna.
 
 ### 0x0214 - `EmptyCell`
 
@@ -2351,6 +2387,12 @@ Fields:
 
 Specialized search input (for toolbars).
 
+`Input` aktualizuje powiązaną wartość przy pisaniu. `Change` działa jak w polu
+tekstowym i może wystąpić przy utracie fokusu. Do wyszukiwania po przerwie
+w pisaniu, natychmiast po Enter lub wyczyszczeniu pola służy `Commit`.
+Przekazuje `{ value, kind: "tstr" }` i nie zapisuje ponownie wartości pola.
+Obsługa `Commit` po stronie klienta korzysta z `debounce_ms` kontrolki.
+
 ```
 Fields:
   0: bind_path       StatePath
@@ -2366,7 +2408,7 @@ Fields:
 
 ### 0x0308 - `TagInput`
 
-Multiple values displayed as chips inside input.
+A change includes the resulting `tags` array, the label `added` or `removed` and, for removals, the previous zero-based `index`.
 
 ```
 Fields:
@@ -2648,15 +2690,29 @@ Fields:
   4: multiple        bool
   5: drag_and_drop   bool
   6: capture         FileCapture or null              // mobile: "user" | "environment"
-  7: upload_action_id tstr                            // backend handler - receives Stream
+  7: upload_action_id tstr                            // identyfikator akcji przesyłania
   8: label           BindRef<tstr> or null
   9: hint            BindRef<tstr> or null
+  10: lane           ActionLane or null
+  11: file_store     tstr or null                     // zadeklarowany magazyn plików addonu
+  12: cancel_when    BindRef<bool> or null
 Handlers:
   "files_selected":  Handler                          // before upload
-  "upload_progress": Handler                          // params { file_id, percent }
+  "upload_progress": Handler                          // params { filename, sent_bytes, total_bytes, percent, ... }
   "upload_complete": Handler
   "upload_error":    Handler
 ```
+
+Przeglądarka wysyła pliki porcjami. Przy pustym `file_store` pole `doc_ref`
+w zdarzeniu `upload_complete` wskazuje dokument. Po podaniu nazwy magazynu
+to prywatny uchwyt do pliku tymczasowego. Z tego samego połączenia można go
+przekazać do `file_archive_v1` (operacja `Open`). Zdarzenia nie zawierają
+bajtów pliku.
+
+Zmiana `cancel_when` na `true` przerywa bieżącą transmisję i zatrzymuje
+pozostałe pliki z tego wyboru. Wszystkie zdarzenia zaakceptowanego wyboru
+mają wspólne `selection_id`. Pole `selection_last` wskazuje ostatni plik.
+Klient WASM może dzięki temu pominąć opóźnione zdarzenia anulowanego importu.
 
 ### 0x0319 - `ColorPicker`
 
@@ -3536,12 +3592,19 @@ Fields:
 ### 0x0613 - `RichEditor`
 
 Edytor tekstu sformatowanego ze współedycją (ProseMirror + Yjs). Dokument
-nie jedzie w stanie panelu: addon otwiera uchwyt `collab_open_v1` i kładzie
-`{note_id, handle}` pod `doc_path`, a porcje Yjs, obecność i dyktowanie idą
-kanałem pokoju (`CollabFrame`, ADDON_BINARY_PROTOCOL_v1 §20). Nowy uchwyt pod
-`doc_path` otwiera dokument od nowa. Renderer pisze wyłącznie ścieżki `__ui`
-(`mode_path`, `status_path`) i renderuje do light DOM (y-prosemirror w shadow
-DOM gubi zmiany zdalne).
+nie jedzie w stanie panelu: porcje Yjs, obecność i dyktowanie idą kanałem
+pokoju (`CollabFrame`, ADDON_BINARY_PROTOCOL_v1 §20). Renderer pisze wyłącznie
+ścieżki `__ui` i renderuje do light DOM (y-prosemirror w shadow DOM gubi
+zmiany zdalne).
+
+Dokument wybiera się na jeden z dwóch sposobów:
+
+- **`doc_path`** (bez `doc_id`): addon otwiera uchwyt `collab_open_v1` i kładzie
+  `{note_id, handle}` pod `doc_path`. Nowy uchwyt otwiera dokument od nowa.
+- **`doc_id`**: edytor pokazuje dokument o tym id, a uchwyt zdobywa
+  przeglądarka. Zmiana `doc_id` (np. przełączenie karty przez akcję lokalną)
+  nie wymaga wywołania addonu, a edytor odpina poprzedni dokument od razu.
+  `doc_path` nie jest wtedy czytane. Opis w "Tryb `doc_id`" niżej.
 
 ```
 Fields:
@@ -3564,6 +3627,16 @@ Fields:
                                                       // tekstem jako podpowiedzią; brak = przycisk działa
   15: focus_path         StatePath or null            // __ui: przeglądarka zapisuje true, gdy treść edytora ma fokus,
                                                       // i false po jego utracie; ścieżka spoza __ui = odmowa drzewa
+  16: doc_id             BindRef or null              // id dokumentu albo null (nic nie jest otwarte)
+  17: writable           BindRef or null              // bool z kolekcji; null = dokumentu nie ma w kolekcji
+  18: handles_path       StatePath or null            // stan addonu: mapa doc_id -> HandleEntry
+  19: version_map_path   StatePath or null            // __ui: mapa doc_id -> id porównywanej wersji; wyklucza version_path
+  20: pending_title      BindRef or null              // tekst w miejscu tytułu, zanim dokument jest gotowy
+  21: access_path        StatePath or null            // __ui: renderer zapisuje "write", "read" albo null
+  22: reissue_action_id  tstr or null                 // akcja wydająca uchwyty, których przeglądarka nie otworzy sama
+  23: creating_path      StatePath or null            // __ui: id dokumentu, który właśnie tworzy addon
+  24: create_action_id   tstr or null                 // akcja tworząca dokument; jej wynik kończy `creating_path`
+  25: dictation_prompt_path StatePath or null         // __ui: id dokumentu, dla którego pokazać propozycję dyktowania
 Handlers:
   "item_click":          Handler                      // lokalne otwarcie wiki-linku, detail {id}
 ```
@@ -3574,6 +3647,42 @@ w karcie bez wywołania addonu: renderer zapisuje id rekordu pod
 `link_target_path` i uruchamia handler `item_click` (zwykle sekwencja lokalna
 czytająca tę ścieżkę). Brak rekordu albo kilka o tym samym tytule kieruje
 kliknięcie do `link_action_id` z `{title}`; addon rozstrzyga wtedy link sam.
+
+Odsyłacz `[opis](att:<id>)` pozostaje bez `href`. Kliknięcie lub Enter w odsyłaczu
+`a[data-attachment]` żąda `ReadAttachment` w sesji otwartego dokumentu.
+Przyznane przez Core uprawnienie pozwala `readAddonFile` pobrać zawartość
+w porcjach. `downloadBytes` zapisuje plik pod oczyszczoną nazwą z odpowiedzi.
+W podglądzie wersji obowiązują uprawnienia bieżącego dokumentu, także dla
+obrazów. Osadzony wiki-link `![[cel]]` ma tę samą drogę otwarcia co `[[cel]]`.
+
+Pole `dictation_prompt_path` wymaga `dictation` i `doc_id`. Gdy id się zgadza,
+edytor jest gotowy do pisania i dostępny jest model STT, pojawia się przycisk.
+Tylko kliknięcie użytkownika rozpoczyna nagrywanie. Zmiana dokumentu lub
+utrata prawa zapisu usuwa przycisk. Na telefonie pasek narzędzi podąża za
+dolną krawędzią widocznego okna podczas edycji treści.
+
+**Tryb `doc_id`.** `doc_id` wymaga `writable`, `handles_path` i
+`reissue_action_id`; `pending_title` i `access_path` wymagają `doc_id`;
+`creating_path` i `create_action_id` występują razem. Inne połączenie odrzuca
+drzewo.
+
+1. `writable` różne od null: dokument jest w kolekcji panelu, więc przeglądarka
+   sama wysyła `Open` (protokół §20.2) z dostępem `Write` albo `Read`.
+   Ostatnie słowo o dostępie ma addon (`on_collab_access`).
+2. `writable` null (szkic, dokument spoza kolekcji): przeglądarka woła akcję
+   `reissue_action_id` z `{doc_ids, nonce}` (1-16 id, nonce = 32 znaki
+   szesnastkowe) oraz wartością `__ui.tabs`. Addon otwiera uchwyty przez
+   `collab_open_v1` i wpisuje wyniki do mapy `handles_path`.
+3. `HandleEntry` to `{handle, nonce?}`, `{gone: true, nonce}` (dokumentu nie ma
+   albo brak dostępu) lub `{retry: true, nonce}` (błąd chwilowy). Wpis z
+   cudzym `nonce` jest pomijany.
+4. Dokument spod `creating_path` nie jest wznawiany: jego uchwyt przychodzi bez
+   `nonce` w odpowiedzi `create_action_id`.
+
+Po ponownym połączeniu przeglądarka odzyskuje uchwyty sama: najpierw pokazany
+dokument, potem te z niezapisanymi zmianami (najwyżej 8 `Open` i jedna
+akcja `reissue` naraz). Dokument schowany zostaje w pamięci strony tylko,
+dopóki ma niezapisane zmiany.
 
 Sloty `aside_slot` i `meta_slot` są zwykłymi slotami panelu (treść przez
 `SlotContent`), osadzonymi przez renderer przy tytule dokumentu, który sam
@@ -3592,8 +3701,14 @@ dostaje tylko numer najnowszej wersji.
 ```
 Fields:
   0: doc_path            StatePath                    // {note_id, handle}
-  1: version_path        StatePath                    // __ui: id wybranej wersji
+  1: version_path        StatePath                    // __ui: id wybranej wersji; pomijane, gdy jest version_map_path
+  2: doc_id              BindRef or null              // jak w RichEditor; wymaga handles_path
+  3: handles_path        StatePath or null            // ta sama mapa co edytora
+  4: version_map_path    StatePath or null            // __ui: mapa doc_id -> id wybranej wersji, ta sama co edytora
 ```
+
+Z `doc_id` lista czyta ten sam otwarty dokument co edytor o tym id. Sama
+uchwytu nie otwiera.
 
 ---
 
@@ -3634,16 +3749,20 @@ Handlers:
 
 ### 0x0703 - `RelationGraph`
 
-Graph visualization (Canvas 2D, force-directed) dla Contacts/CRM/Notes.
+Graf WebGL2 z układem siłowym liczonym w osobnym wątku przeglądarki.
+Po włączeniu `controls` użytkownik może wyszukiwać, filtrować i przypinać
+węzły, wyznaczać ścieżki oraz przejść do listy dostępnej z klawiatury.
+Lista jest dostępna także na urządzeniach bez WebGL2.
 
 ```
 Fields:
-  0: nodes_path      StatePath                        // array<{ id, label, type, icon? }>
-  1: edges_path      StatePath                        // array<{ source_id, target_id, label?, weight? }>
+  0: nodes_path      StatePath                        // array<{ id, label, node_type, icon?, tone?, group?, project?, owner?, folder?, tags?, date?, weight? }>
+  1: edges_path      StatePath                        // array<{ id, source_id, target_id, edge_type?, label?, weight?, tone?, style? }>
   2: layout          GraphLayout                      // "force_directed" | "hierarchical" | "radial" | "manual"
   3: interactive     bool
   4: max_nodes       u32                              // cap dla performance
   5: selected_path   StatePath or null                // bound tstr - id zaznaczonego noda; addon może sterować/kasować highlight bez re-renderu
+  6: controls        bool or null                     // pasek narzędzi, filtry i legenda, domyślnie wyłączone
 Handlers:
   "node_click":      Handler                          // params { node_id }
   "edge_click":      Handler                          // params { edge_id }
@@ -3753,6 +3872,102 @@ Fields:
   1: columns         u8
   2: variant         StatusGridVariant                 // "compact" | "default" | "comfortable"
 ```
+
+### 0x070B - `KnowledgeView`
+
+Komponent odbiera bezpośrednio z Core graf, wyniki wyszukiwania lub odpowiedź
+z przypisami. Stan addonu zawiera tylko ścieżkę do uchwytu widoku i sam uchwyt.
+Pusty uchwyt pozostawia widok pusty. Zmiana uchwytu lub cofnięcie dostępu
+natychmiast usuwa poprzednią treść.
+
+```
+Fields:
+  0: handle_path     StatePath                        // string, 32 lowercase hex digits
+  1: controls        bool                             // graph toolbar, filters and details
+Handlers:
+  "node_click":      Handler                          // { node_id: string }
+```
+
+Zdarzenie otwarcia dokumentu przekazuje wyłącznie jego identyfikator w addonie.
+Nawigację do projektu obsługuje dashboard. Dane źródeł, odpowiedzi i operacje
+na grafie pozostają w komponencie hosta.
+Opcjonalny `BindSpec::TwoWay` zapisuje identyfikator wybranego dokumentu
+w lokalnym stanie panelu przed obsługą `node_click`.
+
+#### Składanie wyników wyszukiwania
+
+Ramka `hits` zawiera tablicę `hitOrder: Uint32Array` i listę `hits`.
+Długość tablicy jest liczbą wyników po zmianie, najwyżej 50 dla wyszukiwania
+i 12 dla pytania. Pozycje są numerowane od 1. Dla każdej nowej pozycji
+`n` komponent odczytuje `hitOrder[n - 1]` z tej samej ramki.
+
+- Zero wymaga dokładnie jednego rekordu z `hits` o wartości `number = n`.
+  Rekord zawiera komplet danych nowego lub zmienionego wyniku.
+- Dodatnia liczba `k` wskazuje wynik z pozycji `k` w **poprzednim** rankingu.
+  Komponent przenosi go na pozycję `n` i aktualizuje numer.
+
+Pierwsza ramka ma wyłącznie zera. Przykładowo `[3, 0, 1]` i jeden rekord
+z `number = 2` oznaczają kolejno poprzedni trzeci wynik, pełny rekord
+z ramki i poprzedni pierwszy wynik. Pusta tablica usuwa wszystkie wyniki.
+Gdy ranking i treść się nie zmieniły, Core pomija ramkę `hits`.
+
+Komponent rozpoznaje dokument po `docId`, a plik po parze `projectId`
+i `fileId`. Zachowuje wiersze i fokus dla źródeł, które pozostały na liście.
+Każda zmiana listy unieważnia wcześniejszą odpowiedź i jej przypisy.
+Niepoprawne odwołanie, powtórzenie źródła albo niezgodność `hits` z
+`hitOrder` przerywa subskrypcję i usuwa widoczne dane. Inny uchwyt
+rozpoczyna od pustego rankingu.
+
+### 0x070C - `ShareDialog`
+
+Komponent otwiera okno dla modelu ze ścieżki `dialog_path`. Wartość `null`
+zamyka okno i usuwa szkic. Nowe `requestId` rozpoczyna osobną edycję.
+Zmiana identyfikatora celu lub wersji uprawnień `revision` odrzuca poprzedni szkic.
+Aktualizacje postępu, zajętości i sugestii zachowują wprowadzone zmiany.
+Komponent bierze pod uwagę tylko sugestie zgodne z identyfikatorem i bieżącym
+tekstem zapytania.
+
+```
+Fields:
+  0: dialog_path       StatePath  // null | Dialog
+  1: suggestions_path  StatePath  // null | { requestId, query, items: Subject[] }
+  2: progress_path     StatePath  // null | { requestId, done: number, total: number }
+Handlers:
+  "input":   Handler              // { requestId, query }
+  "submit":  Handler              // { requestId, entries: Grant[] }
+  "close":   Handler              // { requestId }
+
+Grant = { kind: "user" | "group" | "project" | "org", id: string, access: "read" | "write" }
+Subject = Grant & { name: string, description?: string }
+Dialog = {
+  requestId: string, title: string, mode: "share" | "link",
+  target?: string, targetId?: string, revision?: string,
+  direct: Subject[], inherited?: Subject[], itemId?: string,
+  folder?: bool, canOrg?: bool, canProjects?: bool, busy?: bool, reconfirm?: bool
+}
+```
+
+Tryb `share` pozwala edytować wyłącznie wpisy bezpośrednie. Wpisy
+`inherited` są widoczne jako opis i nie trafiają do `submit`. Organizacja
+ma pusty identyfikator i uprawnienie `read`. Flaga `canOrg` pozwala je
+nadać, a istniejący wpis można zawsze usunąć. Flaga `reconfirm` pozwala
+ponownie potwierdzić wcześniejsze nadania bez zmiany listy. Tryb `link`
+wiąże element z jednym projektem i nie nadaje uprawnień. Pusta lista oznacza
+odpięcie. Projekty wymagają `canProjects` w obu trybach. Dodatek ponownie
+sprawdza uprawnienia, członkostwo i wersję zapisywanego zestawu na serwerze.
+
+Panel z uprawnieniem `projects.read` może obserwować zmiany listy
+`projects_for_user()`. W `PanelShell.initial_state` deklaruje wpis o ścieżce
+`tentaflow_addon_sdk::PROJECT_ACCESS_REVISION` i wartości `Value::Text(String::new())`.
+Core aktualizuje tylko ten wpis po zmianie projektów widocznych dla użytkownika.
+Losowy znacznik nie zawiera nazw ani identyfikatorów. Klient WASM obserwuje
+ścieżkę przez `cx.watch(...)`, usuwa nieaktualne sugestie i szkic, a po każdym
+odczycie katalogu sprawdza, czy znacznik jest wciąż taki sam. Dzięki temu
+spóźniona odpowiedź nie przywraca nazwy cofniętego projektu.
+
+Opcjonalne `itemId` w trybie `share` udostępnia przycisk kopiowania linku.
+Dashboard wyznacza adres z identyfikatorów bieżącego addonu, panelu i elementu.
+Kopiowanie wymaga kliknięcia przez użytkownika i nie zmienia uprawnień.
 
 ---
 

@@ -9,6 +9,9 @@
 // sources kept with the answer are exactly the fragments it cites, each
 // carrying the number the text uses.
 
+mod access;
+
+pub(crate) use access::{DocumentAccess, Documents, Evidence};
 use serde_json::Value;
 
 /// An answer whose footnotes all point at a fragment it was given.
@@ -98,6 +101,46 @@ pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, V
     settle(streamed, meta.get("rag_citations"))
 }
 
+/// Keep the first maximal mention per candidate, in input order. A shorter
+/// name inside another name is not evidence for a second document. Only
+/// the actual title span is excluded from a search for source or author.
+fn named_spans(
+    text: &str,
+    given: &[Value],
+    key: &str,
+    candidates: impl Iterator<Item = (usize, std::ops::Range<usize>)>,
+) -> Vec<(usize, std::ops::Range<usize>)> {
+    let mut ends = vec![0; text.len() + 1];
+    let mut matches = Vec::new();
+    for (position, exclude) in candidates {
+        let Some(name) = given[position]
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        for (start, _) in text.match_indices(name) {
+            let end = start + name.len();
+            if end <= exclude.start || start >= exclude.end {
+                ends[start] = ends[start].max(end);
+                matches.push((position, start..end));
+            }
+        }
+    }
+    let mut covered = 0;
+    for end in &mut ends {
+        if *end <= covered {
+            *end = 0;
+        } else {
+            covered = *end;
+        }
+    }
+    matches.retain(|(_, span)| ends[span.start] == span.end);
+    matches.dedup_by_key(|(position, _)| *position);
+    matches
+}
+
 /// The fragment numbers a bracket content refers to: `None` when it is no
 /// reference, an empty list when it is one that points at nothing given.
 fn resolve(inner: &str, given: &[Value]) -> Option<Vec<usize>> {
@@ -146,49 +189,44 @@ fn resolve(inner: &str, given: &[Value]) -> Option<Vec<usize>> {
         }
         return Some(numbers);
     }
-    // A reference by file name, with or without the fragment's index.
-    let named: Vec<usize> = given
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| {
-            c.get("path")
-                .and_then(|v| v.as_str())
-                .is_some_and(|path| !path.is_empty() && trimmed.contains(path))
-        })
-        .map(|(position, _)| position)
-        .collect();
-    if named.is_empty() {
+    let names = named_spans(trimmed, given, "path", (0..given.len()).map(|p| (p, 0..0)));
+    if names.is_empty() {
         return None;
     }
-    // Two projects of one answer may each hold a file of that name. The
-    // reference counts only when it names the project too, or when the name
-    // leads to one project alone; a guess would put one project's fact under
-    // another's document, so an undecidable reference points at nothing.
-    let project_of = |position: &usize| {
-        given[*position]
-            .get(crate::services::knowledge::PROJECT_ID_KEY)
-            .and_then(|v| v.as_str())
+    let mut named = names.iter().map(|(p, _)| *p).collect::<Vec<_>>();
+    // A project file and an addon document can share both their id and
+    // display name. Resolve a named reference only within one document.
+    let document = |position: usize| {
+        let c = &given[position];
+        (
+            c.get("handle"),
+            c.get(crate::services::knowledge::PROJECT_ID_KEY),
+            c.get("doc_id"),
+        )
     };
-    let first_project = project_of(&named[0]);
-    let named: Vec<usize> = if named.iter().any(|p| project_of(p) != first_project) {
-        let narrowed: Vec<usize> = named
-            .iter()
-            .copied()
-            .filter(|position| {
-                given[*position]
-                    .get(crate::services::knowledge::PROJECT_NAME_KEY)
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|project| !project.is_empty() && trimmed.contains(project))
-            })
-            .collect();
-        let first = narrowed.first().map(project_of);
-        if narrowed.is_empty() || narrowed.iter().any(|p| Some(project_of(p)) != first) {
+    let ambiguous =
+        |indices: &[usize]| indices.iter().any(|&p| document(p) != document(indices[0]));
+    if ambiguous(&named) {
+        let mut candidates = names;
+        for key in [
+            "handle",
+            crate::services::knowledge::PROJECT_NAME_KEY,
+            "source_name",
+            "author",
+        ] {
+            let clues = named_spans(trimmed, given, key, candidates.iter().cloned());
+            if !clues.is_empty() {
+                named = clues.into_iter().map(|(p, _)| p).collect();
+                if !ambiguous(&named) {
+                    break;
+                }
+                candidates.retain(|(p, _)| named.binary_search(p).is_ok());
+            }
+        }
+        if ambiguous(&named) {
             return Some(Vec::new());
         }
-        narrowed
-    } else {
-        named
-    };
+    }
     let index = trimmed
         .split_once("chunk=")
         .and_then(|(_, rest)| {

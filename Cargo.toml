@@ -304,6 +304,7 @@ tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
 tentaflow-transport = {path = "tentaflow-transport"}
 tentaflow-ui = {path = "tentaflow-ui"}
+tentaflow-ui-validate-wasm = {path = "tentaflow-ui-validate-wasm"}
 tentaflow-voice = {path = "tentaflow-voice"}
 tentaflow-wrappers = {path = "tentaflow-wrappers"}
 tentaflow-zvec = {path = "tentaflow-zvec"}
@@ -453,6 +454,13 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The browser downloads metered code. Whole-module optimization before
+# instrumentation also eliminates the fuel checks of dead SDK paths.
+[profile.release-wasm-ui]
+inherits = "release-wasm"
+opt-level = "z"
+lto = "fat"
 
 [profile.bench]
 inherits = "release"

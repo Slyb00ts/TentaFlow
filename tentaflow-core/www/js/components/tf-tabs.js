@@ -30,12 +30,15 @@
 //   reader may not see at all, as opposed to `disabled`, one shown with a reason).
 //   The leading slot holds exactly one marker, resolved dot > marker > icon.
 //
+// JS: provisional = true when the highlighted tab is standing in for an
+//   unavailable choice. An explicit click on it also commits a change.
 // Events: "change" on <tf-tabs> (detail {value}), "tab-close" on <tf-tab>
 //   (bubbles, cancelable; detail {id}) - closing is the host's decision, the
 //   component never removes the tab itself.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { patchHtml, placeChildren, setAttr, setText } from '../lib/dom-patch.js';
 import { safeIconName } from './icon-name.js';
 
 function escapeHtml(value) {
@@ -64,6 +67,7 @@ class TfTab extends HTMLElement {
   constructor() {
     super();
     this._btn = null;
+    this._active = false;
     this._closeBtn = null;
     this._onClick = this._onClick.bind(this);
     this._onCloseClick = this._onCloseClick.bind(this);
@@ -81,8 +85,8 @@ class TfTab extends HTMLElement {
     }
   }
 
-  attributeChangedCallback(name) {
-    if (!this._btn) return;
+  attributeChangedCallback(name, prev, next) {
+    if (!this._btn || prev === next) return;
     this._update();
     // A counter or label changes the tab's width: a centring strip re-centres.
     if (name === 'count' || name === 'label') {
@@ -100,11 +104,11 @@ class TfTab extends HTMLElement {
     btn.dataset.tab = '';
     btn.dataset.tabId = this.id || '';
     btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', 'false');
     btn.addEventListener('click', this._onClick);
     btn._label = label;
-    this.appendChild(btn);
     this._btn = btn;
+    this.setActive(this._active);
+    this.appendChild(btn);
   }
 
   _update() {
@@ -138,38 +142,52 @@ class TfTab extends HTMLElement {
     // there IS a chip, so a tab without one keeps the exact markup it had.
     const account = this.getAttribute('account');
     const labelCls = `tf-tab-label${this.hasAttribute('mono') ? ' tf-tab-label--mono' : ''}`;
-    let labelHtml;
+    const name = `<span class="${labelCls}"></span>`;
+    let labelHtml = name;
     if (account) {
       const line = `<tf-chip size="sm" variant="outline" class="tf-tab-account" `
         + `label="${escapeHtml(account)}"></tf-chip>`
         + (sub ? `<span class="tf-tab-sub">${escapeHtml(sub)}</span>` : '');
-      labelHtml = `<span class="tf-tab-text"><span class="${labelCls}">${escapeHtml(label)}</span>`
+      labelHtml = `<span class="tf-tab-text">${name}`
         + `<span class="tf-tab-subrow">${line}</span></span>`;
     } else if (sub) {
-      labelHtml = `<span class="tf-tab-text"><span class="${labelCls}">${escapeHtml(label)}</span>`
+      labelHtml = `<span class="tf-tab-text">${name}`
         + `<span class="tf-tab-sub">${escapeHtml(sub)}</span></span>`;
-    } else {
-      labelHtml = `<span class="${labelCls}">${escapeHtml(label)}</span>`;
     }
 
-    const countHtml = count
-      ? `<span class="tf-tab-count${toneClass('tf-tab-count', this.getAttribute('count-tone'))}">`
-        + `${escapeHtml(count)}</span>`
-      : '';
+    if (patchHtml(this._btn, leadHtml + labelHtml)) {
+      this._name = this._btn.querySelector('.tf-tab-label');
+      this._count = null;
+      this._dirty = null;
+    }
+    setText(this._name, label);
+    if (count) {
+      if (!this._count) {
+        this._count = document.createElement('span');
+        this._btn.append(this._count);
+      }
+      setAttr(this._count, 'class', `tf-tab-count${toneClass('tf-tab-count', this.getAttribute('count-tone'))}`);
+      setText(this._count, count);
+    } else if (this._count) {
+      this._count.remove();
+      this._count = null;
+    }
     // Unsaved-content dot; sits between the label and the count so the label
     // keeps its position whether or not the tab is dirty.
     const dirty = this.hasAttribute('dirty');
-    const dirtyHtml = dirty
-      ? '<span class="tf-tab-dirty" aria-hidden="true"></span>'
-      : '';
-    this._btn.innerHTML = `${leadHtml}${labelHtml}${dirtyHtml}${countHtml}`;
+    if (dirty && !this._dirty) {
+      this._dirty = document.createElement('span');
+      this._dirty.className = 'tf-tab-dirty';
+      this._dirty.setAttribute('aria-hidden', 'true');
+      this._btn.insertBefore(this._dirty, this._count);
+    } else if (!dirty && this._dirty) {
+      this._dirty.remove();
+      this._dirty = null;
+    }
     this._btn.classList.toggle('is-dirty', dirty);
-    this._btn.dataset.tabId = this.id || '';
-    const panel = this.getAttribute('panel');
-    if (panel) this._btn.setAttribute('aria-controls', panel);
-    else this._btn.removeAttribute('aria-controls');
-    if (this.hasAttribute('disabled')) this._btn.setAttribute('disabled', '');
-    else this._btn.removeAttribute('disabled');
+    if (this._btn.dataset.tabId !== this.id) this._btn.dataset.tabId = this.id;
+    setAttr(this._btn, 'aria-controls', this.getAttribute('panel'));
+    setAttr(this._btn, 'disabled', this.hasAttribute('disabled'));
     this._syncClose();
   }
 
@@ -198,8 +216,12 @@ class TfTab extends HTMLElement {
   }
 
   setActive(on) {
-    this._btn.classList.toggle('active', !!on);
-    this._btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    // A batch can replace the tabs of a detached strip before its parent
+    // slot is mounted. The chosen tab must start selected on connection.
+    this._active = !!on;
+    if (!this._btn) return;
+    this._btn.classList.toggle('active', this._active);
+    setAttr(this._btn, 'aria-selected', on ? 'true' : 'false');
   }
 
   _onClick() {
@@ -249,16 +271,14 @@ class TfTabs extends HTMLElement {
     this._onChevRight = this._onChevRight.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
     this._lastActiveId = null;
+    this._layoutFrame = 0;
+    this.provisional = false;
     this._adopting = false;
   }
 
   connectedCallback() {
     if (!this._scroller) this._build();
     this._applyVariant();
-    requestAnimationFrame(() => {
-      this._syncIndicator();
-      this._updateFades();
-    });
     this.addEventListener('tf-tab-click', this._onTabClick);
     this._scroller.addEventListener('keydown', this._onKeyDown);
     this._scroller.addEventListener('scroll', this._onScroll, { passive: true });
@@ -266,7 +286,7 @@ class TfTabs extends HTMLElement {
     this._chevLeft.addEventListener('click', this._onChevLeft);
     this._chevRight.addEventListener('click', this._onChevRight);
     if ('ResizeObserver' in window) {
-      this._resizeObs = new ResizeObserver(this._onResize);
+      this._resizeObs = new window.ResizeObserver(this._onResize);
       this._resizeObs.observe(this);
       this._resizeObs.observe(this._scroller);
     } else {
@@ -276,6 +296,8 @@ class TfTabs extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._layoutFrame) cancelAnimationFrame(this._layoutFrame);
+    this._layoutFrame = 0;
     this.removeEventListener('tf-tab-click', this._onTabClick);
     if (this._scroller) {
       this._scroller.removeEventListener('keydown', this._onKeyDown);
@@ -288,13 +310,31 @@ class TfTabs extends HTMLElement {
     else window.removeEventListener('resize', this._onResize);
   }
 
+  // After discarded tabs are removed, order the survivors and insertions
+  // directly in the tablist. Adopting them one at a time would select and
+  // measure a succession of incomplete strips.
+  placeTabs(tabs, value, displacedId) {
+    if (!this._scroller) {
+      placeChildren(this, tabs);
+      this.value = value;
+      return;
+    }
+    placeChildren(this._scroller, [...tabs, this._indicator]);
+    // A changed value already runs _syncActive on the complete strip.
+    if (this.value !== value) this.value = value;
+    else this._syncActive();
+    if (displacedId != null) {
+      const enabled = tabs.filter(t => !t.hasAttribute('disabled') && !t.hidden);
+      const next = enabled.find(t => t.id === displacedId)
+        ?? enabled.find(t => t.id === value) ?? enabled[0];
+      next?.querySelector('.tf-tab')?.focus({ preventScroll: true });
+    }
+  }
+
   // Called by a <tf-tab> that connected straight onto the host.
   _adoptLateTab() {
     if (!this._scroller) return;   // not built yet - _build() will collect it
-    if (this._adoptStrayTabs()) {
-      this._syncActive();
-      this._updateFades();
-    }
+    if (this._adoptStrayTabs()) this._syncActive();
   }
 
   // _build() only collects the tabs present at connect time. A tab appended
@@ -318,8 +358,8 @@ class TfTabs extends HTMLElement {
     return true;
   }
 
-  attributeChangedCallback(name) {
-    if (!this._scroller) return;
+  attributeChangedCallback(name, prev, next) {
+    if (!this._scroller || prev === next) return;
     if (name === 'variant' || name === 'orientation') this._applyVariant();
     if (name === 'value') this._syncActive();
     // layout drives the indicator inset (stacked bars underline only the middle),
@@ -329,10 +369,8 @@ class TfTabs extends HTMLElement {
 
   get value() { return this.getAttribute('value'); }
   set value(v) {
-    this.setAttribute('value', v);
-    // Sync directly as well: attributeChangedCallback is not dispatched in
-    // every DOM environment (e.g. happy-dom); _syncActive is idempotent.
-    if (this._scroller) this._syncActive();
+    // The empty string is distinct from a missing value (no active tab).
+    if (this.value !== v) this.setAttribute('value', v);
   }
 
   _build() {
@@ -437,7 +475,6 @@ class TfTabs extends HTMLElement {
   _syncActive() {
     const value = this.getAttribute('value');
     const tabs = this._getTabs();
-    if (!tabs.length) return;
     // An explicitly EMPTY `value` means "no tab is active": a strip whose tabs
     // address another object (the TentaNas fleet view, where the six tabs
     // belong to a node that is not selected yet) must not preselect one.
@@ -454,22 +491,21 @@ class TfTabs extends HTMLElement {
     // (scroll and resize also run _syncIndicator).
     const activeId = activeTab ? activeTab.id : null;
     const switched = this._lastActiveId !== null && this._lastActiveId !== activeId;
-    this._lastActiveId = activeId;
-    if (switched) this._playIndicatorEnter();
-    requestAnimationFrame(() => {
-      this._syncIndicator();
-      // Glide only on a real switch; the first placement (a deep link, a
-      // reload) jumps straight there.
+    // Only the bar variant animates on entry. Removing the class here and
+    // reading geometry in the frame restarts it without an extra reflow.
+    const enter = switched && activeTab && this._indicator.classList.contains('tf-tab-bar-line');
+    if (enter) this._indicator.classList.remove('is-entering');
+    // Conditional tabs can change while a whole panel is being patched.
+    // Read scroll and width only for the final strip, after those writes.
+    if (this._layoutFrame) cancelAnimationFrame(this._layoutFrame);
+    this._layoutFrame = requestAnimationFrame(() => {
+      this._layoutFrame = 0;
+      this._lastActiveId = activeId;
       this._scrollActiveIntoView(activeTab, switched);
+      this._updateFades();
+      this._syncIndicator();
+      if (enter) this._indicator.classList.add('is-entering');
     });
-  }
-
-  _playIndicatorEnter() {
-    const el = this._indicator;
-    el.classList.remove('is-entering');
-    // Force a reflow so re-adding the class restarts the animation.
-    void el.offsetWidth;
-    el.classList.add('is-entering');
   }
 
   // Horizontal inset applied to both ends of the moving rule. Underline keeps
@@ -488,19 +524,24 @@ class TfTabs extends HTMLElement {
     const active = this._scroller.querySelector('tf-tab > .tf-tab.active');
     // A vertical menu marks the active row itself; there is no strip to slide along.
     if (!active || this._isVertical()) {
-      this._indicator.removeAttribute('data-ready');
+      setAttr(this._indicator, 'data-ready', false);
       return;
     }
     const hostTab = active.parentElement;
     // Layout metrics, not on-screen rects: a screen that scales in (page-enter animation) would
     // otherwise size the pill to a transient, smaller tab and leave the label touching its edge.
     // `offsetLeft` is measured from the scroller's padding box, which is where the pill is placed.
-    const tabRect = { width: hostTab.offsetWidth };
-    const offsetX = hostTab.offsetLeft;
-    const inset = this._indicatorInset(tabRect.width);
-    this._indicator.style.transform = `translateX(${offsetX + inset}px)`;
-    this._indicator.style.width = `${Math.max(0, tabRect.width - inset * 2)}px`;
-    this._indicator.setAttribute('data-ready', '');
+    const width = hostTab.offsetWidth;
+    // A hidden pane has no geometry. Keep its last placement until the
+    // resize observer sees the real size again.
+    if (!width) return;
+    const inset = this._indicatorInset(width);
+    const transform = `translateX(${hostTab.offsetLeft + inset}px)`;
+    const size = `${Math.max(0, width - inset * 2)}px`;
+    const { style } = this._indicator;
+    if (style.transform !== transform) style.transform = transform;
+    if (style.width !== size) style.width = size;
+    setAttr(this._indicator, 'data-ready', true);
   }
 
   _isCentring() {
@@ -517,11 +558,11 @@ class TfTabs extends HTMLElement {
   _scrollActiveIntoView(tab, smooth = true) {
     if (!tab || this._isVertical()) return;
     const s = this._scroller;
+    if (s.scrollWidth <= s.clientWidth) return;
     const tabEl = tab.querySelector('.tf-tab') || tab;
     const tabRect = tabEl.getBoundingClientRect();
     const sRect = s.getBoundingClientRect();
     if (this._isCentring()) {
-      if (s.scrollWidth <= s.clientWidth) return;
       const delta = (tabRect.left + tabRect.width / 2) - (sRect.left + sRect.width / 2);
       if (Math.abs(delta) > 1) s.scrollBy({ left: delta, behavior: smooth ? 'smooth' : 'auto' });
       return;
@@ -544,13 +585,14 @@ class TfTabs extends HTMLElement {
     this._fadeRight.classList.toggle('visible', hasRight);
     this._chevLeft.classList.toggle('visible', hasLeft);
     this._chevRight.classList.toggle('visible', hasRight);
-    this._chevLeft.setAttribute('tabindex', hasLeft ? '0' : '-1');
-    this._chevRight.setAttribute('tabindex', hasRight ? '0' : '-1');
+    setAttr(this._chevLeft, 'tabindex', hasLeft ? '0' : '-1');
+    setAttr(this._chevRight, 'tabindex', hasRight ? '0' : '-1');
   }
 
   _onTabClick(e) {
     const id = e.detail?.id;
-    if (!id || id === this.getAttribute('value')) return;
+    if (!id || (id === this.value && !this.provisional)) return;
+    this.provisional = false;
     this.value = id;
     this.dispatchEvent(new CustomEvent('change', {
       bubbles: true,

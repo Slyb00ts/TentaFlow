@@ -190,6 +190,34 @@ pub trait ProgressSink: Send + Sync {
     }
 }
 
+/// Keep progress, metering and permission prompts live. Document text and
+/// generated answers may only be retained by their authorized chat.
+pub(crate) struct RunProgress {
+    pub(crate) sink: std::sync::Arc<dyn ProgressSink>,
+    pub(crate) settle: std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>,
+}
+
+impl ProgressSink for RunProgress {
+    fn emit(&self, scope: &str, event: ProgressEvent) {
+        if self.settle.has_private_documents()
+            && matches!(
+                event,
+                ProgressEvent::NodeIo { .. }
+                    | ProgressEvent::ToolIo { .. }
+                    | ProgressEvent::RouterDecision { .. }
+                    | ProgressEvent::NodeFailed { .. }
+            )
+        {
+            return;
+        }
+        self.sink.emit(scope, event);
+    }
+
+    fn wants_io(&self) -> bool {
+        !self.settle.has_private_documents() && self.sink.wants_io()
+    }
+}
+
 /// The run a model call is made on behalf of, when the call is not a top-level
 /// run itself (an `addon.*` block inside a flow calling `llm_generate`).
 ///
@@ -265,4 +293,45 @@ pub struct NoopProgress;
 
 impl ProgressSink for NoopProgress {
     fn emit(&self, _scope: &str, _event: ProgressEvent) {}
+}
+
+#[cfg(test)]
+#[test]
+fn private_documents_stop_in_flight_content_events_without_hiding_usage() {
+    use crate::flow_engine::node_adapter::test_support::{stub_ctx, CapturingProgress};
+    use std::sync::Arc;
+
+    let ctx = stub_ctx();
+    let sink = Arc::new(CapturingProgress::keeping_io());
+    let progress = RunProgress {
+        sink: sink.clone(),
+        settle: ctx.settle.clone(),
+    };
+    assert!(progress.wants_io());
+    ctx.clone().protect_documents();
+    assert!(!progress.wants_io());
+    for event in [
+        ProgressEvent::NodeIo {
+            node_id: "answer".into(),
+            input: Some("protected passage".into()),
+            output: Some("protected answer".into()),
+        },
+        ProgressEvent::ToolIo {
+            call_id: "search".into(),
+            arguments: None,
+            result: Some("protected fragment".into()),
+        },
+        ProgressEvent::NodeModel {
+            node_id: "answer".into(),
+            requested: None,
+            served: None,
+            prompt_tokens: Some(50),
+            completion_tokens: Some(12),
+        },
+    ] {
+        progress.emit("scope", event);
+    }
+    let events = sink.events();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(events[0].1, ProgressEvent::NodeModel { .. }));
 }

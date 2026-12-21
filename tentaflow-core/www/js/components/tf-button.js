@@ -41,6 +41,15 @@ const CONSUMED_ARIA = {
   'aria-pressed': 'data-pressed',
 };
 
+const BUTTON_ATTRS = new Map([
+  ...FORWARDED_ARIA.map((name) => [name, name]),
+  ...Object.entries(CONSUMED_ARIA).map(([name, source]) => [source, name]),
+]);
+
+function spriteIcon(icon, position) {
+  return `<svg data-tf-glyph="${position}" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${icon}"/></svg>`;
+}
+
 const VARIANT_CLASS = {
   primary:        'tf-btn-primary',
   secondary:      'tf-btn-secondary',
@@ -101,8 +110,7 @@ class TfButton extends HTMLElement {
 
   attributeChangedCallback(name, before, value) {
     // An attribute set again to its value changes nothing. A renderer pass on a
-    // kept button sets every attribute anew, and a full _update (the label is
-    // rebuilt as markup) per attribute was most of a note switch's apply.
+    // kept button may repeat every attribute while changing only one.
     if (before === value) return;
     const mirror = CONSUMED_ARIA[name];
     if (mirror) {
@@ -111,7 +119,14 @@ class TfButton extends HTMLElement {
       this.removeAttribute(name);
       return;
     }
-    if (this._btn) this._update();
+    if (!this._btn) return;
+    if (BUTTON_ATTRS.has(name)) {
+      this._mirror(name);
+      return;
+    }
+    if (name === 'label') this._updateLabel(value);
+    if (name === 'icon' || name === 'trailing-icon') this._updateIcon(name);
+    this._update(name);
   }
 
   // The rebuild re-appends the button, which mutates children again; that pass
@@ -134,11 +149,19 @@ class TfButton extends HTMLElement {
     // przenosimy slot content do wnetrza <button>, zachowujac HTML
     // jesli podano atrybut "label" - ma pierwszenstwo nad slotem
     const labelAttr = this.getAttribute('label');
+    // Keep slotted nodes intact. Asset URLs are installed by a deferred
+    // renderer effect after an atomic UI batch commits.
+    const leading = this.querySelector(':scope > [slot="icon"]');
+    const trailing = this.querySelector(':scope > [slot="trailing-icon"]');
+    leading?.remove();
+    trailing?.remove();
     const innerHtml = labelAttr !== null ? escapeHtml(labelAttr) : this.innerHTML;
     this.innerHTML = '';
     const btn = document.createElement('button');
     btn.className = 'tf-btn';
     btn.innerHTML = this._renderContent(innerHtml);
+    if (leading) btn.prepend(leading);
+    if (trailing) btn.append(trailing);
     this._attachClick(btn);
     this.appendChild(btn);
     this._btn = btn;
@@ -163,9 +186,7 @@ class TfButton extends HTMLElement {
     // Stroke + fill ustawione inline, bo symbole w spricie nie maja wlasnych
     // atrybutow (sprite() w modulach dodaje to przez klase .icon; tu emitujemy
     // SVG bez tej klasy, wiec atrybuty musza byc explicit).
-    let iconSvg = icon
-      ? `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${icon}"/></svg>`
-      : '';
+    let iconSvg = icon ? spriteIcon(icon, 'icon') : '';
     let body = typeof text === 'string' ? text : '';
     // Jesli brak atrybutu icon, ale tresc zaczyna sie od <svg>, traktujemy go
     // jak ikone - dzieki temu oba elementy (svg + span) sa flex-children .tf-btn
@@ -189,28 +210,51 @@ class TfButton extends HTMLElement {
     // Atrybut "trailing-icon" wygrywa nad wykrytym koncowym <svg> w tresci -
     // emitujemy ikone ze spritu po tekscie (np. strzalka, check).
     const trailingIcon = safeIconName(this.getAttribute('trailing-icon'));
-    if (trailingIcon) {
-      trailSvg = `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${trailingIcon}"/></svg>`;
-    }
+    if (trailingIcon) trailSvg = spriteIcon(trailingIcon, 'trailing-icon');
     const hasText = body && body.trim().length > 0;
     return iconSvg + (hasText ? `<span>${body}</span>` : '') + trailSvg;
   }
 
-  _update() {
+  _updateLabel(value) {
+    const current = this._btn.querySelector(':scope > span');
+    if (!value?.trim()) {
+      current?.remove();
+      return;
+    }
+    if (current) {
+      if (current.childNodes.length === 1 && current.firstChild.nodeType === 3) {
+        current.firstChild.data = value;
+      } else {
+        current.textContent = value;
+      }
+    } else {
+      const label = document.createElement('span');
+      label.textContent = value;
+      const trailing = this._btn.querySelector(':scope > [slot="trailing-icon"], :scope > [data-tf-glyph="trailing-icon"]');
+      this._btn.insertBefore(label, trailing);
+    }
+  }
+
+  _updateIcon(name) {
+    const icon = safeIconName(this.getAttribute(name));
+    const glyph = this._btn.querySelector(`:scope > svg[data-tf-glyph="${name}"]`);
+    if (!icon) glyph?.remove();
+    else if (glyph) glyph.querySelector('use').setAttribute('href', `#i-${icon}`);
+    else this._btn.insertAdjacentHTML(name === 'icon' ? 'afterbegin' : 'beforeend', spriteIcon(icon, name));
+  }
+
+  _mirror(source) {
+    const name = BUTTON_ATTRS.get(source);
+    const value = this.getAttribute(source);
+    if (value === null || value === '') this._btn.removeAttribute(name);
+    else if (this._btn.getAttribute(name) !== value) this._btn.setAttribute(name, value);
+  }
+
+  _update(changed) {
     if (!this._btn) return;
     const variant = this.getAttribute('variant') || 'primary';
     const size = this.getAttribute('size') || 'md';
-    const icon = this.getAttribute('icon');
-
-    // aktualizacja tekstu przez atrybut "label" - przerenderowanie contentu
-    if (this.hasAttribute('label')) {
-      this._btn.innerHTML = this._renderContent(escapeHtml(this.getAttribute('label')));
-    }
-
-    // A changed `icon` has to reach the glyph that is already built (Send <-> Stop).
-    const glyph = this._btn.querySelector(':scope > svg:first-child > use');
-    const wanted = safeIconName(icon);
-    if (glyph && wanted) glyph.setAttribute('href', `#i-${wanted}`);
+    const icon = this.getAttribute('icon') || this._btn.querySelector(':scope > [slot="icon"]');
 
     const hasText = (this.textContent || '').trim().length > 0 || this._btn.textContent.trim().length > 0;
 
@@ -224,29 +268,23 @@ class TfButton extends HTMLElement {
     if (this.hasAttribute('full-width')) classes.push('tf-btn-full-width');
     if (this.hasAttribute('wrap')) classes.push('tf-btn-wrap');
     if (icon && hasText && this.getAttribute('icon-position') === 'top') classes.push('tf-btn-icon-top');
-    this._btn.className = classes.join(' ');
+    const next = classes.join(' ');
+    if (this._btn.className !== next) this._btn.className = next;
 
-    if (this.hasAttribute('disabled')) {
-      this._btn.setAttribute('disabled', '');
-      // The host is a custom element, not a form control, so nothing outside
-      // this component treats it as disabled: assistive tech announces it as a
-      // live button and automation happily "clicks" it while the handler above
-      // swallows the event. Both readings have to see the state.
-      this.setAttribute('aria-disabled', 'true');
-      this.style.pointerEvents = 'none';
-    } else {
-      this._btn.removeAttribute('disabled');
-      this.removeAttribute('aria-disabled');
-      this.style.pointerEvents = '';
+    if (!changed || changed === 'disabled') {
+      const disabled = this.hasAttribute('disabled');
+      this._btn.toggleAttribute('disabled', disabled);
+      if (disabled) this.setAttribute('aria-disabled', 'true');
+      else this.removeAttribute('aria-disabled');
+      this.style.pointerEvents = disabled ? 'none' : '';
     }
-
-    const type = this.getAttribute('type');
-    if (type) this._btn.setAttribute('type', type);
-    const mirrored = [...FORWARDED_ARIA.map((name) => [name, name]), ...Object.entries(CONSUMED_ARIA)];
-    for (const [name, source] of mirrored) {
-      const value = this.getAttribute(source);
-      if (value === null || value === '') this._btn.removeAttribute(name);
-      else this._btn.setAttribute(name, value);
+    if (!changed || changed === 'type') {
+      const type = this.getAttribute('type');
+      if (type) this._btn.setAttribute('type', type);
+      else this._btn.removeAttribute('type');
+    }
+    if (!changed) {
+      for (const source of BUTTON_ATTRS.keys()) this._mirror(source);
     }
   }
 }

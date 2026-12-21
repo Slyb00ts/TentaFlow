@@ -4139,6 +4139,20 @@ pub const FILEINPUT_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 11,
+            name: "file_store",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 12,
+            name: "cancel_when",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &[
         "files_selected",
@@ -7933,6 +7947,13 @@ pub const RICHEDITOR_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 25,
+            name: "dictation_prompt_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["item_click"],
 };
@@ -8065,8 +8086,68 @@ pub const RELATIONGRAPH_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 6,
+            name: "controls",
+            wire: "Option<bool>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["node_click", "edge_click", "deselect"],
+};
+
+pub const KNOWLEDGEVIEW_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x070B,
+    name: "KnowledgeView",
+    section: section::DOMAIN,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "handle_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "controls",
+            wire: "bool",
+            required: true,
+            default: None,
+        },
+    ],
+    handlers: &["node_click"],
+};
+
+pub const SHAREDIALOG_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x070C,
+    name: "ShareDialog",
+    section: section::DOMAIN,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "dialog_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "suggestions_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "progress_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+    ],
+    handlers: &["input", "submit", "close"],
 };
 
 /// All catalog components (ordered by file scan order).
@@ -8215,6 +8296,8 @@ pub const ALL_COMPONENTS: &[&ComponentMeta] = &[
     &DOCHISTORY_SCHEMA,
     &STEPPROGRESS_SCHEMA,
     &RELATIONGRAPH_SCHEMA,
+    &KNOWLEDGEVIEW_SCHEMA,
+    &SHAREDIALOG_SCHEMA,
 ];
 
 /// All catalog enums (`Enum<X>` wire types), from each `wire_enum!`'s `META`.
@@ -8401,10 +8484,17 @@ pub const ALL_WIRE_ENUMS: &[&EnumMeta] = &[
     &crate::protocol::file_store::FileMode::META,
     &crate::protocol::file_store::FileAvailability::META,
     &crate::protocol::file_store::FileAccess::META,
+    &crate::protocol::file_store::FileArchiveAction::META,
     &crate::protocol::flow::FlowInvocationStatus::META,
     &crate::protocol::http::HttpMethod::META,
     &crate::protocol::inference::LlmTask::META,
     &crate::protocol::inference::LlmFinishReason::META,
+    &crate::protocol::knowledge::KnowledgeAuditKind::META,
+    &crate::protocol::knowledge::KnowledgeViewKind::META,
+    &crate::protocol::knowledge::KnowledgeFrameKind::META,
+    &crate::protocol::knowledge::KnowledgeViewError::META,
+    &crate::protocol::knowledge::KnowledgeNodeKind::META,
+    &crate::protocol::knowledge::KnowledgeEdgeKind::META,
     &crate::protocol::robot::RobotActionKind::META,
     &crate::protocol::robot::RobotRejectReason::META,
     &crate::protocol::services::ServiceKind::META,
@@ -8878,6 +8968,13 @@ pub const TABITEM_INLINE: InlineMeta = InlineMeta {
             key: 5,
             name: "content_template_id",
             wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 6,
+            name: "visible_when",
+            wire: "Option<BindRef>",
             required: false,
             default: None,
         },

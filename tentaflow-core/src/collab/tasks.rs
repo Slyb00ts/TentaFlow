@@ -120,11 +120,13 @@ pub(crate) fn task_slot(h: &Handle) -> Option<TaskSlot> {
 // -----------------------------------------------------------------------------
 
 /// The `[[file_store]]` holding the attachments of the room's documents.
-fn attachment_store(h: &Handle, decl: &CollabStoreDecl) -> Option<FileStoreDecl> {
+pub(crate) fn attachment_store(
+    org: &str,
+    addon: &str,
+    decl: &CollabStoreDecl,
+) -> Option<FileStoreDecl> {
     let name = decl.file_store.as_deref()?;
-    crate::addon::storage_sql::open_addon_db(&h.room.org_id, &h.room.addon_id)
-        .ok()?
-        .file_store(name)
+    crate::addon::storage_sql::get_addon_pool(org, addon)?.file_store(name)
 }
 
 /// A read grant for an attachment of the handle's document. Another
@@ -140,8 +142,9 @@ pub(crate) fn read_attachment(
     CollabFrame::Attachment {
         handle: h.id,
         file_id,
-        grant: grant.as_ref().map(|(g, _)| g.clone()),
-        expires_ms: grant.map(|(_, e)| e),
+        grant: grant.as_ref().map(|(g, _, _)| g.clone()),
+        expires_ms: grant.as_ref().map(|(_, e, _)| *e),
+        name: grant.map(|(_, _, name)| name),
         error: None,
     }
 }
@@ -151,11 +154,21 @@ fn attachment_grant(
     h: &Handle,
     decl: &CollabStoreDecl,
     file_id: &str,
-) -> Option<(String, i64)> {
-    if h.is_closed() || !exports.permitted(&h.room.addon_id, &h.user_id, PERM_FILE_READ) {
+) -> Option<(String, i64, String)> {
+    if h.is_closed()
+        || !exports
+            .permitted(
+                &h.room.addon_id,
+                &h.room.org_id,
+                &h.user_id,
+                &[PERM_FILE_READ],
+            )
+            .unwrap_or(false)
+    {
         return None;
     }
-    let store = attachment_store(h, decl)?;
+    exports.local_store(&h.room, decl, None, None).ok()?;
+    let store = attachment_store(&h.room.org_id, &h.room.addon_id, decl)?;
     let row = load_row(&h.room.org_id, &h.room.addon_id, &store, file_id)
         .ok()
         .flatten()
@@ -178,7 +191,7 @@ fn attachment_grant(
         revoke(&grant);
         return None;
     }
-    Some((grant, expires_ms))
+    Some((grant, expires_ms, row.name))
 }
 
 /// Commits a staged upload as an attachment of the handle's document; the
@@ -199,8 +212,22 @@ pub(crate) fn commit_attachment(
     // markdown write cannot insert the parent row beside this commit.
     let _first = room.first_write_lock();
     let pending = room.pending_create_row();
-    let hold = || h.hold_open().map(|gate| Box::new(gate) as WriterLease<'_>);
+    let hold = || {
+        h.hold_open()
+            .filter(|_| h.can_write())
+            .map(|gate| Box::new(gate) as WriterLease<'_>)
+    };
     let guard = CommitGuard {
+        authorization: super::store::write_epoch(
+            &room.key,
+            &room.decl,
+            &h.user_id,
+            h.authority.get().map(AsRef::as_ref),
+        )
+        .map_err(|_| FileError::NotFound)?
+        .map(super::store::WriteGuard::Session),
+        key: &room.key,
+        decl: &room.decl,
         hold: &hold,
         create_row: pending.as_ref().map(|c| {
             (
@@ -241,11 +268,19 @@ pub(crate) fn attachment_target(
 ) -> Option<FileStoreDecl> {
     if !h.can_write()
         || h.is_closed()
-        || !exports.permitted(&h.room.addon_id, &h.user_id, PERM_FILE_WRITE)
+        || !exports
+            .permitted(
+                &h.room.addon_id,
+                &h.room.org_id,
+                &h.user_id,
+                &[PERM_FILE_WRITE],
+            )
+            .unwrap_or(false)
     {
         return None;
     }
-    attachment_store(h, decl)
+    exports.local_store(&h.room, decl, None, None).ok()?;
+    attachment_store(&h.room.org_id, &h.room.addon_id, decl)
 }
 
 // -----------------------------------------------------------------------------
@@ -420,12 +455,22 @@ pub(crate) enum RecordingRefusal {
     Busy,
 }
 
-fn dictation_allowed(exports: &dyn AddonExports, h: &Handle, decl: &CollabStoreDecl) -> bool {
+pub(super) fn dictation_allowed(
+    exports: &dyn AddonExports,
+    h: &Handle,
+    decl: &CollabStoreDecl,
+) -> bool {
     h.can_write()
         && !h.is_closed()
         && decl.stt_alias.is_some()
-        && exports.permitted(&h.room.addon_id, &h.user_id, PERM_AUDIO_CAPTURE)
-        && exports.permitted(&h.room.addon_id, &h.user_id, PERM_STT)
+        && exports
+            .permitted(
+                &h.room.addon_id,
+                &h.room.org_id,
+                &h.user_id,
+                &[PERM_AUDIO_CAPTURE, PERM_STT],
+            )
+            .unwrap_or(false)
 }
 
 /// Accepts one chunk of a dictation recording of the handle. The upload is

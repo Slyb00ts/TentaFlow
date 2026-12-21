@@ -23,6 +23,8 @@ extern "C" {
     /// otherwise. Matches `host_functions/ui.rs::ui_render_cbor`.
     fn ui_render_cbor(cbor_ptr: i32, cbor_len: i32) -> i32;
 
+    fn ui_collection_cursor(id_ptr: i32, id_len: i32, out_ptr: i32) -> i32;
+
     /// ABI: (cbor_ptr, cbor_len, audience_ptr, audience_len) -> 0 on success,
     /// negative AbiError code otherwise. Matches
     /// `host_functions/ui.rs::ui_render_cbor_to_v1`.
@@ -32,6 +34,26 @@ extern "C" {
         audience_ptr: i32,
         audience_len: i32,
     ) -> i32;
+}
+
+/// Last complete server collection cursor of the calling panel. It can
+/// originate from PanelOpen, so it only bounds a read, never grants access.
+/// A concurrent send may advance it. Overlapping deltas are safe.
+#[cfg(not(feature = "client"))]
+pub fn collection_cursor(id: &str) -> Result<Option<u64>, crate::AbiError> {
+    let mut seq = 0u64;
+    let rc = unsafe {
+        ui_collection_cursor(
+            id.as_ptr() as i32,
+            id.len() as i32,
+            &mut seq as *mut u64 as i32,
+        )
+    };
+    match crate::AbiError::from_i32(rc) {
+        crate::AbiError::Ok => Ok(Some(seq)),
+        crate::AbiError::NotFound => Ok(None),
+        error => Err(error),
+    }
 }
 
 /// Users one [`render_to`] call may name (the host's `UI_AUDIENCE_MAX`).
@@ -211,6 +233,12 @@ pub fn backend_kv(
 pub fn local(kind: EventKind, action: LocalAction) -> HandlerMap {
     HandlerMap(vec![(kind, Handler::Local(action))])
 }
+
+/// Bind with `BindSpec::ClassToggle` to stack a row without moving its children.
+pub const BOX_STACK_CLASS: &str = "tf-box--stack";
+/// A layout-only group whose children participate directly in the parent layout.
+/// Keep roles, labels and focus targets on its children.
+pub const BOX_CONTENTS_CLASS: &str = "tf-box--contents";
 
 /// Dotted key path into panel state (`"user.name"` → `[Key("user"), Key("name")]`).
 /// Array indices need explicit [`PathSegment::Index`] via [`StatePath::new`].

@@ -6,6 +6,7 @@
 // =============================================================================
 
 use crate::routing::Router;
+use crate::services::runtime::context::ExecutionContext;
 
 use dashmap::DashMap;
 use std::sync::OnceLock;
@@ -250,14 +251,7 @@ pub async fn dispatch_reverse_request(
                             "router executor not wired for mesh-reverse chat",
                         );
                     };
-                    // §2.5 - the originating user stays on the initiator's
-                    // node; the acting identity here is the mesh peer.
-                    let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-                        None,
-                        crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-                        crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-                    );
-                    exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
+                    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
                     // EXEMPT-MESH-INBOUND (stage 3d v1.5): mesh reverse chat -
                     // peer forwarduje request, my wykonujemy direct executor
                     // żeby zachować ultra-low latency LAN budżet. Flow żyje
@@ -331,7 +325,11 @@ pub async fn dispatch_reverse_request(
 
         ModelPayload::Embeddings(ref emb_payload) => {
             match router
-                .route_embeddings_via_quic(&emb_payload.model, emb_payload.input.clone())
+                .route_embeddings_via_quic(
+                    &emb_payload.model,
+                    emb_payload.input.clone(),
+                    ExecutionContext::mesh_reverse(request.metadata.as_deref()),
+                )
                 .await
             {
                 Ok(response) => response,
@@ -771,13 +769,16 @@ pub async fn dispatch_reverse_stream_request(
     // discriminator. Mirrors the direct-executor rule of the non-streaming
     // Completion branch (`executor.execute_chat`).
     let model_name = chat_request.model.clone();
+    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
     let mut stream: std::pin::Pin<
         Box<
             dyn futures::Stream<
                     Item = crate::error::Result<crate::api::openai::types::ChatCompletionChunk>,
                 > + Send,
         >,
-    > = if crate::routing::chat::model_resolves_to_flow(&router.catalog_snapshot(), &model_name) {
+    > = if !exec_ctx.exact_model
+        && crate::routing::chat::model_resolves_to_flow(&router.catalog_snapshot(), &model_name)
+    {
         // Published flow-as-model: execute THAT flow on this node.
         match router
             .route_chat_completion_stream(
@@ -826,14 +827,6 @@ pub async fn dispatch_reverse_stream_request(
             );
             return;
         };
-        // §2.5 - the originating user stays on the initiator's node; the
-        // acting identity here is the mesh peer.
-        let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-            crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-        );
-        exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
         match executor.stream_chat(chat_request, &mut exec_ctx).await {
             Ok(s) => s,
             Err(e) => {

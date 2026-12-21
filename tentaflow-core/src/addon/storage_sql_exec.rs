@@ -119,6 +119,10 @@ pub enum StorageSqlError {
     /// client-id and size checks.
     #[error("collaborative store table is written by Core only")]
     CollabTableBlocked,
+    #[error("collaborative store is remote")]
+    RemoteStorage,
+    #[error("collaborative storage authority unknown")]
+    UnknownAuthority,
     /// The metadata table of a `[[file_store]]`: Core writes every row and
     /// tombstone, the addon only reads it.
     #[error("file store table is written by Core only")]
@@ -180,7 +184,9 @@ impl StorageSqlError {
     pub fn is_store_outage(&self) -> bool {
         matches!(
             self,
-            StorageSqlError::Unavailable | StorageSqlError::StoreFailure(_)
+            StorageSqlError::Unavailable
+                | StorageSqlError::UnknownAuthority
+                | StorageSqlError::StoreFailure(_)
         )
     }
 
@@ -193,6 +199,9 @@ impl StorageSqlError {
             StorageSqlError::NotReadOnly => AbiError::Permission,
             StorageSqlError::InternalTableBlocked => AbiError::Permission,
             StorageSqlError::CollabTableBlocked => AbiError::Permission,
+            StorageSqlError::RemoteStorage | StorageSqlError::UnknownAuthority => {
+                AbiError::NoAvailableTarget
+            }
             StorageSqlError::FileTableBlocked => AbiError::Permission,
             StorageSqlError::InvalidParams(_) => AbiError::Operation,
             StorageSqlError::SqlSyntax => AbiError::SqlSyntax,
@@ -215,6 +224,8 @@ impl StorageSqlError {
             StorageSqlError::NotReadOnly => "not_write_statement",
             StorageSqlError::InternalTableBlocked => "internal_table_blocked",
             StorageSqlError::CollabTableBlocked => "collab_table_blocked",
+            StorageSqlError::RemoteStorage => "collab_remote_storage",
+            StorageSqlError::UnknownAuthority => "collab_authority_unknown",
             StorageSqlError::FileTableBlocked => "file_table_blocked",
             StorageSqlError::InvalidParams(_) => "invalid_params",
             StorageSqlError::SqlSyntax => "sql_syntax",
@@ -270,26 +281,11 @@ fn delete_regex() -> &'static Regex {
     })
 }
 
-fn select_table_regex() -> &'static Regex {
-    static RX: OnceLock<Regex> = OnceLock::new();
-    RX.get_or_init(|| {
-        Regex::new(r#"(?i)\bFROM\s+["`\[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?"#)
-            .expect("select table regex stale poprawny")
-    })
-}
-
 fn identifier_regex() -> &'static Regex {
     static RX: OnceLock<Regex> = OnceLock::new();
     RX.get_or_init(|| {
         Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("identifier regex stale poprawny")
     })
-}
-
-pub fn resource_type_for_query(query: &str) -> Option<String> {
-    select_table_regex()
-        .captures(query.trim())
-        .and_then(|captures| captures.get(1))
-        .map(|table| table.as_str().to_string())
 }
 
 fn strip_leading_noise(q: &str) -> &str {
@@ -430,7 +426,7 @@ fn is_plain_sqlite_error(error: &rusqlite::ffi::Error) -> bool {
 /// Classifies by SQLite's result code, never by message text: callers retry
 /// what may pass later, so an error that repeats on every attempt must not
 /// look like one that passes.
-fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
+pub(crate) fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
     use rusqlite::ErrorCode;
     match store_outage(e) {
         Some(StoreOutage::Busy) => return StorageSqlError::Unavailable,
@@ -515,7 +511,7 @@ struct TableAccess {
 /// `[[collab_store]]` or a `[[file_store]]`. Writes made by triggers are the
 /// addon's migrations (a purge removing a note's updates, tombstoning its
 /// attachments) and are never refused here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum CollabWrites {
     Refused,
     Allowed,
@@ -529,6 +525,73 @@ struct ClassifiedWrite<'conn> {
     /// capture records this name, never one read from the statement text,
     /// which `UPDATE OR IGNORE x` or `DELETE FROM main.x` would mislead.
     table: String,
+}
+
+fn prepare_with_accesses<'conn>(
+    conn: &'conn rusqlite::Connection,
+    query: &str,
+    on_prepare_error: fn(&rusqlite::Error) -> StorageSqlError,
+) -> Result<(rusqlite::Statement<'conn>, Vec<TableAccess>), StorageSqlError> {
+    let accesses = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<TableAccess>::new()));
+    let sink = std::sync::Arc::clone(&accesses);
+    conn.authorizer(Some(move |ctx: rusqlite::hooks::AuthContext<'_>| {
+        use rusqlite::hooks::AuthAction;
+        let (table, write) = match ctx.action {
+            AuthAction::Read { table_name, .. } => (table_name, false),
+            AuthAction::Insert { table_name }
+            | AuthAction::Delete { table_name }
+            | AuthAction::Update { table_name, .. } => (table_name, true),
+            _ => return rusqlite::hooks::Authorization::Allow,
+        };
+        sink.lock().push(TableAccess {
+            table: table.to_string(),
+            key: table.to_ascii_lowercase(),
+            write,
+            accessor: ctx.accessor.map(str::to_ascii_lowercase),
+        });
+        rusqlite::hooks::Authorization::Allow
+    }))
+    .map_err(|e| StorageSqlError::Internal(format!("authorizer: {e}")))?;
+    let prepared = conn.prepare(query);
+    let reset = conn
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>);
+    let statement = prepared.map_err(|e| on_prepare_error(&e))?;
+    reset.map_err(|e| StorageSqlError::Internal(format!("authorizer: {e}")))?;
+    let accesses = std::mem::take(&mut *accesses.lock());
+
+    Ok((statement, accesses))
+}
+
+/// SQLite resolves views, CTEs and nested SELECTs before reporting accesses.
+/// Looking at the first FROM would select a CTE or json_each as the target.
+pub(crate) fn proxy_tables<'a>(
+    org: &str,
+    addon: &str,
+    queries: impl IntoIterator<Item = &'a str>,
+) -> Result<std::collections::BTreeSet<(String, bool)>, StorageSqlError> {
+    let pool = acquire_pool(org, addon)?;
+    let conn = pool.get().map_err(abi_to_storage)?;
+    let names = pool.schema_names(&conn).map_err(|e| map_sqlite_error(&e))?;
+    let mut tables = std::collections::BTreeSet::new();
+    for query in queries {
+        let (_, accesses) = prepare_with_accesses(&conn, query, map_sqlite_error)?;
+        for access in accesses {
+            if access
+                .accessor
+                .as_ref()
+                .is_some_and(|name| names.triggers.contains(name))
+            {
+                continue;
+            }
+            if access.key.starts_with("__tentaflow_") {
+                return Err(StorageSqlError::InternalTableBlocked);
+            }
+            if names.relations.contains(&access.key) && !names.shadow.contains(&access.key) {
+                tables.insert((access.table, access.write));
+            }
+        }
+    }
+    Ok(tables)
 }
 
 /// Compiles a write statement with an authorizer that reports every table it
@@ -558,33 +621,7 @@ fn prepare_write<'conn>(
     collab: CollabWrites,
 ) -> Result<ClassifiedWrite<'conn>, StorageSqlError> {
     use std::collections::BTreeSet;
-    let accesses = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<TableAccess>::new()));
-    let sink = std::sync::Arc::clone(&accesses);
-    conn.authorizer(Some(move |ctx: rusqlite::hooks::AuthContext<'_>| {
-        use rusqlite::hooks::AuthAction;
-        let (table, write) = match ctx.action {
-            AuthAction::Read { table_name, .. } => (table_name, false),
-            AuthAction::Insert { table_name }
-            | AuthAction::Delete { table_name }
-            | AuthAction::Update { table_name, .. } => (table_name, true),
-            _ => return rusqlite::hooks::Authorization::Allow,
-        };
-        sink.lock().push(TableAccess {
-            table: table.to_string(),
-            key: table.to_ascii_lowercase(),
-            write,
-            accessor: ctx.accessor.map(str::to_ascii_lowercase),
-        });
-        rusqlite::hooks::Authorization::Allow
-    }))
-    .map_err(|e| StorageSqlError::Internal(format!("authorizer: {e}")))?;
-    let prepared = conn.prepare(query);
-    let reset = conn
-        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>);
-    let statement = prepared.map_err(|e| on_prepare_error(&e))?;
-    reset.map_err(|e| StorageSqlError::Internal(format!("authorizer: {e}")))?;
-    let accesses = std::mem::take(&mut *accesses.lock());
-
+    let (statement, accesses) = prepare_with_accesses(conn, query, on_prepare_error)?;
     let names = pool.schema_names(conn).map_err(|e| map_sqlite_error(&e))?;
     let local_tables = pool.local_tables();
     let collab_tables = pool.collab_tables();
@@ -679,54 +716,76 @@ fn acquire_pool(org_id: &str, addon_id: &str) -> Result<AddonDbPool, StorageSqlE
     get_addon_pool(org_id, addon_id).ok_or(StorageSqlError::NotDeclared)
 }
 
-/// Guard, ktory uruchamia watchdog thread przerywajacy zapytanie SQL po
-/// uplywie `timeout_ms`. Drop guarda anuluje watek bez wycieku.
-///
-/// The watchdog PARKS until the deadline instead of sleeping in fixed steps,
-/// and the drop unparks it. A stepped sleep made every query - including a
-/// microsecond one - wait for the current step to end before `join` returned:
-/// a flat ~50 ms per SQL call, which alone pushed an addon's 100 ms tick over
-/// budget and dropped robot LiDAR frames.
-struct QueryTimeoutGuard {
-    canceled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    join: Option<std::thread::JoinHandle<()>>,
+/// A query is often shorter than starting and joining an OS thread. The
+/// watchdog sleeps until the earliest registered deadline or a new minimum.
+type Deadline = (Instant, u64);
+
+#[derive(Default)]
+struct QueryDeadlines {
+    active: parking_lot::Mutex<std::collections::BTreeMap<Deadline, rusqlite::InterruptHandle>>,
+    changed: parking_lot::Condvar,
 }
+
+impl QueryDeadlines {
+    fn shared() -> &'static Self {
+        static WATCHDOG: OnceLock<std::sync::Arc<QueryDeadlines>> = OnceLock::new();
+        WATCHDOG.get_or_init(|| {
+            let deadlines = std::sync::Arc::new(Self::default());
+            let worker = deadlines.clone();
+            std::thread::Builder::new()
+                .name("addon-sql-watchdog".into())
+                .spawn(move || worker.run())
+                .expect("start addon SQL watchdog");
+            deadlines
+        })
+    }
+
+    fn run(&self) {
+        let mut active = self.active.lock();
+        loop {
+            let Some((&(deadline, _), _)) = active.first_key_value() else {
+                self.changed.wait(&mut active);
+                continue;
+            };
+            if deadline > Instant::now() {
+                self.changed.wait_until(&mut active, deadline);
+            } else if let Some((_, handle)) = active.pop_first() {
+                // Drop takes the same lock before returning the connection
+                // to the pool. A late interrupt cannot hit its next user.
+                handle.interrupt();
+            }
+        }
+    }
+}
+
+struct QueryTimeoutGuard(Deadline);
 
 impl QueryTimeoutGuard {
     fn new(conn: &rusqlite::Connection, timeout_ms: u64) -> Self {
-        let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let canceled_clone = std::sync::Arc::clone(&canceled);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let deadlines = QueryDeadlines::shared();
+        let key = (
+            Instant::now() + Duration::from_millis(timeout_ms),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        );
         let handle = conn.get_interrupt_handle();
-        let join = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-            loop {
-                if canceled_clone.load(std::sync::atomic::Ordering::Relaxed) {
-                    return;
-                }
-                let now = Instant::now();
-                if now >= deadline {
-                    handle.interrupt();
-                    return;
-                }
-                // Spurious wake-ups are fine: the loop re-checks both exits.
-                std::thread::park_timeout(deadline.saturating_duration_since(now));
-            }
-        });
-        Self {
-            canceled,
-            join: Some(join),
+        let mut active = deadlines.active.lock();
+        let earliest = active
+            .first_key_value()
+            .is_none_or(|(first, _)| key < *first);
+        active.insert(key, handle);
+        if earliest {
+            deadlines.changed.notify_one();
         }
+        Self(key)
     }
 }
 
 impl Drop for QueryTimeoutGuard {
     fn drop(&mut self) {
-        self.canceled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(j) = self.join.take() {
-            j.thread().unpark();
-            let _ = j.join();
-        }
+        // Removing the earliest deadline cannot make the next one earlier.
+        QueryDeadlines::shared().active.lock().remove(&self.0);
     }
 }
 
@@ -735,14 +794,53 @@ impl Drop for QueryTimeoutGuard {
 // Permission check (sql.read / sql.write) jest odpowiedzialnoscia callera.
 // =============================================================================
 
+/// A user statement is authorized before it waits for the addon writer.
+/// Internal operations with no sync policy decision carry no epoch.
+#[derive(Default)]
+pub struct SqlWriteContext<'a> {
+    pub user_id: Option<String>,
+    pub(crate) policy: Option<(&'a DbPool, u64)>,
+}
+
+fn commit_statement(
+    org_id: &str,
+    policy: Option<(&DbPool, u64)>,
+    tx: rusqlite::Transaction<'_>,
+) -> Result<(), StorageSqlError> {
+    match policy {
+        Some((db, epoch)) => commit_at_epoch(db, org_id, epoch, tx),
+        None => tx.commit().map_err(|e| map_sqlite_error(&e)),
+    }
+}
+
+/// The addon writer is acquired first. No addon pool lookup, WASM call,
+/// or other Core lock may occur between checking the epoch and COMMIT.
+pub(crate) fn commit_at_epoch(
+    db: &DbPool,
+    org_id: &str,
+    expected: u64,
+    tx: rusqlite::Transaction<'_>,
+) -> Result<(), StorageSqlError> {
+    let writer = db.write().map_err(|_| StorageSqlError::UnknownAuthority)?;
+    let current = repository::read_sync_permission_epoch_with_conn(&writer, org_id)
+        .map_err(|_| StorageSqlError::UnknownAuthority)?;
+    if current != expected {
+        return Err(StorageSqlError::UnknownAuthority);
+    }
+    tx.commit().map_err(|e| map_sqlite_error(&e))?;
+    drop(writer);
+    Ok(())
+}
+
 /// DML (INSERT/UPDATE/DELETE). Returns `(rows_affected, last_insert_id)`.
 pub fn exec_for_addon(
     org_id: &str,
     addon_id: &str,
     query: &str,
     params: &[JsonValue],
-    actor_user_id: Option<String>,
+    context: Option<SqlWriteContext<'_>>,
 ) -> Result<(u64, i64), StorageSqlError> {
+    let context = context.unwrap_or_default();
     if is_ddl(query) {
         return Err(StorageSqlError::DdlBlocked);
     }
@@ -752,7 +850,7 @@ pub fn exec_for_addon(
         .iter()
         .map(json_to_sqlite_value)
         .collect::<Result<_, _>>()?;
-    let mut conn = pool.get().map_err(abi_to_storage)?;
+    let mut conn = pool.writer().map_err(abi_to_storage)?;
     let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     // IMMEDIATE: `prepare_write` reads the schema before the write, so a
     // deferred transaction would hold a read snapshot, and once another
@@ -774,7 +872,7 @@ pub fn exec_for_addon(
     };
     let last_id = tx.last_insert_rowid();
     if scope == StatementScope::Local {
-        tx.commit().map_err(|e| map_sqlite_error(&e))?;
+        commit_statement(org_id, context.policy, tx)?;
         return Ok((rows as u64, last_id));
     }
     let capture = build_capture(
@@ -786,11 +884,16 @@ pub fn exec_for_addon(
         params,
         rows as u64,
         last_id,
-        actor_user_id,
+        context.user_id,
     )?;
     insert_capture(&tx, &capture)?;
-    tx.commit().map_err(|e| map_sqlite_error(&e))?;
-    publish_capture(&conn, &capture);
+    commit_statement(org_id, context.policy, tx)?;
+    if rows > 0 {
+        notify_file_access(&pool, std::slice::from_ref(&capture));
+    }
+    drop(_timeout);
+    drop(conn);
+    publish_capture(&pool, &capture);
     Ok((rows as u64, last_id))
 }
 
@@ -857,7 +960,7 @@ pub fn transaction_for_addon(
     org_id: &str,
     addon_id: &str,
     statements: &[(String, Vec<JsonValue>)],
-    actor_user_id: Option<String>,
+    context: Option<SqlWriteContext<'_>>,
 ) -> Result<i64, StorageSqlError> {
     let statements: Vec<TxStatement<'_>> = statements
         .iter()
@@ -870,7 +973,15 @@ pub fn transaction_for_addon(
             skip_check: None,
         })
         .collect();
-    run_transaction(org_id, addon_id, &statements, None, actor_user_id)
+    let context = context.unwrap_or_default();
+    run_transaction(
+        org_id,
+        addon_id,
+        &statements,
+        None,
+        context.user_id,
+        context.policy,
+    )
 }
 
 /// One write of [`transaction_for_collab`], captured with `actor` as its
@@ -885,21 +996,28 @@ pub(crate) struct CollabStatement {
     pub skip_check: Option<(String, Vec<JsonValue>)>,
 }
 
+pub(crate) struct CollabTarget<'a> {
+    pub key: &'a crate::collab::RoomKey,
+    pub decl: &'a crate::collab::CollabStoreDecl,
+    pub materialize: bool,
+    pub guard: Option<crate::collab::store::WriteGuard<'a>>,
+}
+
 /// Core's write into the tables only Core writes: the updates of a
-/// `[[collab_store]]` Core accepted (and validated) for one document, or the
+/// `[[collab_store]]` Core accepted for one document, a bounded migration
+/// batch sharing an unpartitioned store at a verified epoch, or the
 /// metadata rows and tombstones of a `[[file_store]]`, captured and
 /// replicated with each statement's author as actor (several authors'
 /// updates are stored together when one builds on another). `create_row` is the addon's own statement creating
 /// the document's parent row; it runs first, with the addon's rights, and
-/// must be an `INSERT` whose target is `parent_table`. `pending_doc` is the
-/// document whose updates these are: its materialization is marked pending
-/// in the same transaction.
+/// must be an `INSERT` whose target is `parent_table`. Document writes validate their target inside
+/// the transaction, including the physical key of a newly inserted parent.
 pub(crate) fn transaction_for_collab(
     org_id: &str,
     addon_id: &str,
     create_row: Option<(&str, &[JsonValue], &str)>,
     statements: &[CollabStatement],
-    pending_doc: Option<&str>,
+    target: Option<CollabTarget<'_>>,
     actor_user_id: Option<String>,
 ) -> Result<i64, StorageSqlError> {
     let mut all = Vec::with_capacity(statements.len() + 1);
@@ -926,7 +1044,7 @@ pub(crate) fn transaction_for_collab(
                 .map(|(q, p)| (q.as_str(), p.as_slice())),
         }
     }));
-    run_transaction(org_id, addon_id, &all, pending_doc, actor_user_id)
+    run_transaction(org_id, addon_id, &all, target, actor_user_id, None)
 }
 
 /// One statement of [`run_transaction`].
@@ -946,8 +1064,9 @@ fn run_transaction(
     org_id: &str,
     addon_id: &str,
     statements: &[TxStatement<'_>],
-    pending_doc: Option<&str>,
+    target: Option<CollabTarget<'_>>,
     actor_user_id: Option<String>,
+    policy: Option<(&DbPool, u64)>,
 ) -> Result<i64, StorageSqlError> {
     let mut actions = Vec::with_capacity(statements.len());
     for statement in statements {
@@ -957,7 +1076,10 @@ fn run_transaction(
         actions.push(parse_write_action_and_table(statement.query)?.0);
     }
     let pool = acquire_pool(org_id, addon_id)?;
-    let mut conn = pool.get().map_err(abi_to_storage)?;
+    let waiting = crate::services::pipeline_rate::timer("addon.transaction_wait", addon_id);
+    let mut conn = pool.writer().map_err(abi_to_storage)?;
+    drop(waiting);
+    let holding = crate::services::pipeline_rate::timer("addon.transaction", addon_id);
     let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     // BEGIN IMMEDIATE (nie domyslny DEFERRED): bierze write-lock juz na starcie tx, wiec
     // dwie rownolegle transakcje tej instancji serializuja sie OD POCZATKU, a nie dopiero
@@ -971,23 +1093,33 @@ fn run_transaction(
     tx.set_drop_behavior(rusqlite::DropBehavior::Rollback);
     let mut total: i64 = 0;
     let mut captures = Vec::with_capacity(statements.len());
+    // BEGIN IMMEDIATE keeps the schema and trigger set fixed for this
+    // transaction. Reuse an exact statement only with its original access
+    // mode. Nothing compiled for a Core write escapes to addon SQL.
+    const MAX_PREPARED: usize = 32;
+    let mut prepared = std::collections::HashMap::new();
     for (statement, action) in statements.iter().zip(actions) {
         let params: Vec<SqliteValue> = statement
             .params
             .iter()
             .map(json_to_sqlite_value)
             .collect::<Result<_, _>>()?;
-        // Each statement is classified on its own: one transaction may update
-        // replicated rows and the local data derived from them together, and
-        // only the replicated statements are captured.
         let (n, scope, table_name) = {
-            let mut write = prepare_write(
-                &tx,
-                &pool,
-                statement.query,
-                map_sqlite_error,
-                statement.collab,
-            )?;
+            use std::collections::hash_map::Entry;
+            let key = (statement.query, statement.collab);
+            if prepared.len() == MAX_PREPARED && !prepared.contains_key(&key) {
+                prepared.clear();
+            }
+            let write = match prepared.entry(key) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(prepare_write(
+                    &tx,
+                    &pool,
+                    statement.query,
+                    map_sqlite_error,
+                    statement.collab,
+                )?),
+            };
             if let Some(parent) = statement.insert_into {
                 if !matches!(action, SqlWriteAction::Insert)
                     || write.scope != StatementScope::Replicated
@@ -1002,7 +1134,8 @@ fn run_transaction(
                 .statement
                 .execute(rusqlite::params_from_iter(params.iter()))
                 .map_err(|e| map_sqlite_error(&e))?;
-            (n, write.scope, write.table)
+            write.statement.clear_bindings();
+            (n, write.scope, write.table.as_str())
         };
         if n == 0 {
             if let Some((query, params)) = statement.skip_check {
@@ -1024,13 +1157,22 @@ fn run_transaction(
         }
         total += n as i64;
         let last_id = tx.last_insert_rowid();
+        if let (Some(_), Some(target)) = (statement.insert_into, target.as_ref()) {
+            let parent = crate::collab::store::parent_rowid(&tx, target.decl, &target.key.doc_id)
+                .map_err(|_| StorageSqlError::UnknownAuthority)?;
+            if parent.is_none() || n > 1 || (n == 1 && parent != Some(last_id)) {
+                return Err(StorageSqlError::InvalidParams(
+                    "create_row must target this document".into(),
+                ));
+            }
+        }
         if scope == StatementScope::Local {
             continue;
         }
         let capture = build_capture(
             org_id,
             addon_id,
-            &table_name,
+            table_name,
             action,
             statement.query,
             statement.params,
@@ -1044,12 +1186,53 @@ fn run_transaction(
         insert_capture(&tx, &capture)?;
         captures.push(capture);
     }
-    if let Some(doc_id) = pending_doc {
-        mark_materialization_pending(&tx, doc_id)?;
+    drop(prepared);
+    if let Some(target) = target {
+        use crate::collab::store::WriteGuard;
+        let _writer;
+        let epoch = match target.guard {
+            Some(WriteGuard::Apply(receipt, response)) => {
+                receipt.insert(&tx, response)?;
+                Some(receipt.authorization_epoch)
+            }
+            Some(WriteGuard::Session(epoch)) => Some(epoch),
+            Some(WriteGuard::Backfill { epoch, other_docs }) => {
+                for id in other_docs {
+                    mark_materialization_pending(&tx, id)?;
+                }
+                Some(epoch)
+            }
+            Some(WriteGuard::Archive(stamp)) => {
+                Some(stamp.epoch().ok_or(StorageSqlError::CollabTableBlocked)?)
+            }
+            Some(WriteGuard::Live(handle, epoch)) => {
+                _writer = handle
+                    .hold_open()
+                    .filter(|_| handle.can_write())
+                    .ok_or(StorageSqlError::CollabTableBlocked)?;
+                epoch
+            }
+            None => None,
+        };
+        if target.materialize {
+            mark_materialization_pending(&tx, &target.key.doc_id)?;
+        }
+        // Check after BEGIN IMMEDIATE and the parent INSERT. A refusal rolls
+        // back the document, its pending flag and all unpublished captures.
+        crate::collab::store::commit_local(target.key, target.decl, tx, epoch)?;
+    } else {
+        commit_statement(org_id, policy, tx)?;
     }
-    tx.commit().map_err(|e| map_sqlite_error(&e))?;
+    if total > 0 {
+        notify_file_access(&pool, &captures);
+    }
+    // Ledger work can wait on a different database. Release the addon
+    // writer first. Committed captures are durable even across a crash.
+    drop(_timeout);
+    drop(conn);
+    drop(holding);
     for capture in captures {
-        publish_capture(&conn, &capture);
+        publish_capture(&pool, &capture);
     }
     Ok(total)
 }
@@ -1067,6 +1250,13 @@ fn apply_replicated_write_with_resolution(
     accept_remote: bool,
 ) -> Result<u64, StorageSqlError> {
     let rows = apply_replicated_statement(capture, operation_id, accept_remote)?;
+    if rows > 0 {
+        super::knowledge::replicated(
+            &capture.org_id,
+            &capture.addon_id,
+            crate::collab::hooks::updated_doc(capture).as_deref(),
+        );
+    }
     // A collab store learns of the write after it committed and its
     // connection went back to the pool: a replicated update row reaches the
     // open room of its document now, and the addon re-checks who may keep
@@ -1109,7 +1299,7 @@ fn apply_replicated_statement(
         .iter()
         .map(json_to_sqlite_value)
         .collect::<Result<_, _>>()?;
-    let mut conn = pool.get().map_err(abi_to_storage)?;
+    let mut conn = pool.writer().map_err(abi_to_storage)?;
     let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     let tx = conn.transaction().map_err(|e| map_sqlite_error(&e))?;
     let operation_id_hex = operation_id.to_hex();
@@ -1200,7 +1390,28 @@ fn apply_replicated_statement(
         }
     }
     tx.commit().map_err(|e| map_sqlite_error(&e))?;
+    if rows > 0 {
+        notify_file_access(&pool, std::slice::from_ref(capture));
+    }
     Ok(rows as u64)
+}
+
+fn notify_file_access(pool: &AddonDbPool, writes: &[SqlWriteCapture]) {
+    if writes.is_empty() || pool.file_access_changes.receiver_count() == 0 {
+        return;
+    }
+    // Append-only collaboration data cannot withdraw a file grant. The
+    // file table itself, parents and addon-defined ACLs can.
+    let protected = pool.collab_tables();
+    let files = pool.file_stores();
+    if writes.iter().any(|capture| {
+        !protected.contains(&capture.table_name.to_ascii_lowercase())
+            || files
+                .iter()
+                .any(|f| f.table.eq_ignore_ascii_case(&capture.table_name))
+    }) {
+        pool.file_access_changes.send_replace(());
+    }
 }
 
 /// Marks a document's materialization pending, in the transaction that
@@ -1324,7 +1535,7 @@ pub fn record_sync_conflict(
     error: &StorageSqlError,
 ) -> Result<(), StorageSqlError> {
     let pool = open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
-    let conn = pool.get().map_err(abi_to_storage)?;
+    let conn = pool.writer().map_err(abi_to_storage)?;
     let capture_json = serde_json::to_string(capture)
         .map_err(|e| StorageSqlError::Internal(format!("conflict capture: {e}")))?;
     conn.execute(
@@ -1536,6 +1747,7 @@ pub(crate) fn drain_pending_captures_with(
     let pool = acquire_pool(org_id, addon_id)?;
     let conn = pool.get().map_err(abi_to_storage)?;
     let captures = load_pending_captures(&conn, limit)?;
+    drop(conn);
     let mut drained = 0usize;
     for row in captures {
         let result = match row.operation_id.as_deref() {
@@ -1546,7 +1758,7 @@ pub(crate) fn drain_pending_captures_with(
         match result {
             Ok(Some(record)) => {
                 mark_capture_status(
-                    &conn,
+                    &pool,
                     &row.capture.capture_id,
                     "ledgered",
                     None,
@@ -1556,7 +1768,7 @@ pub(crate) fn drain_pending_captures_with(
             }
             Ok(None) => break,
             Err(e) => mark_capture_status(
-                &conn,
+                &pool,
                 &row.capture.capture_id,
                 "error",
                 Some(&e.to_string()),
@@ -1714,7 +1926,7 @@ pub(crate) fn delete_applied_markers(
         return Ok(0);
     }
     let pool = acquire_pool(org_id, addon_id)?;
-    let mut conn = pool.get().map_err(abi_to_storage)?;
+    let mut conn = pool.writer().map_err(abi_to_storage)?;
     let tx = conn.transaction().map_err(|e| map_sqlite_error(&e))?;
     let mut deleted = 0usize;
     for op_id in operation_ids {
@@ -1866,10 +2078,10 @@ fn insert_capture(
     )
 }
 
-fn publish_capture(conn: &rusqlite::Connection, capture: &SqlWriteCapture) {
+fn publish_capture(pool: &AddonDbPool, capture: &SqlWriteCapture) {
     match sync_runtime::record_sql_capture(capture.clone()) {
         Ok(Some(record)) => mark_capture_status(
-            conn,
+            pool,
             &capture.capture_id,
             "ledgered",
             None,
@@ -1877,7 +2089,7 @@ fn publish_capture(conn: &rusqlite::Connection, capture: &SqlWriteCapture) {
         ),
         Ok(None) => {}
         Err(e) => mark_capture_status(
-            conn,
+            pool,
             &capture.capture_id,
             "error",
             Some(&e.to_string()),
@@ -1887,12 +2099,16 @@ fn publish_capture(conn: &rusqlite::Connection, capture: &SqlWriteCapture) {
 }
 
 fn mark_capture_status(
-    conn: &rusqlite::Connection,
+    pool: &AddonDbPool,
     capture_id: &str,
     status: &str,
     error_message: Option<&str>,
     operation_id: Option<OperationId>,
 ) {
+    let Ok(conn) = pool.writer() else {
+        warn!(%capture_id, "addon capture status update deferred");
+        return;
+    };
     let ledgered_at_ms = if status == "ledgered" {
         Some(sync_runtime::now_ms())
     } else {
@@ -1959,6 +2175,8 @@ mod tests {
     #[test]
     fn a_query_past_its_deadline_is_interrupted() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let other = rusqlite::Connection::open_in_memory().unwrap();
+        let _later = QueryTimeoutGuard::new(&other, query_timeout_ms());
         let _guard = QueryTimeoutGuard::new(&conn, 100);
         let started = Instant::now();
         let result = conn.query_row(
@@ -1998,6 +2216,55 @@ mod tests {
     }
 
     #[test]
+    fn sql_authority_resolves_real_relations_and_rejects_stale_write_permissions() {
+        with_tmp_home(|| {
+            let org = "org-default";
+            let addon = crate::addon::fs_sandbox::unique_test_addon_id("sql-policy");
+            let pool = crate::addon::storage_sql::open_addon_db(org, &addon).unwrap();
+            pool.get()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+                 CREATE TABLE members (id INTEGER PRIMARY KEY);",
+                )
+                .unwrap();
+            let query = "WITH page AS (SELECT id FROM notes)
+                         SELECT page.id FROM page JOIN members ON members.id = page.id
+                         WHERE page.id IN (SELECT value FROM json_each(?1))";
+            assert_eq!(
+                proxy_tables(org, &addon, [query]).unwrap(),
+                [("members".to_owned(), false), ("notes".to_owned(), false)]
+                    .into_iter()
+                    .collect(),
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let db = crate::db::init(&dir.path().join("core.db")).unwrap();
+            let epoch = repository::get_sync_permission_epoch(&db, org).unwrap();
+            let context = || {
+                Some(SqlWriteContext {
+                    user_id: Some("member".into()),
+                    policy: Some((&db, epoch)),
+                })
+            };
+            repository::bump_sync_permission_epoch_with_conn(&db.write().unwrap(), org).unwrap();
+            let insert = "INSERT INTO notes(title) VALUES ('must roll back')";
+            assert!(matches!(
+                exec_for_addon(org, &addon, insert, &[], context()),
+                Err(StorageSqlError::UnknownAuthority)
+            ));
+            assert!(matches!(
+                transaction_for_addon(org, &addon, &[(insert.into(), vec![])], context()),
+                Err(StorageSqlError::UnknownAuthority)
+            ));
+            let count: i64 = pool.get().unwrap().query_row(
+                "SELECT (SELECT count(*) FROM notes) + (SELECT count(*) FROM __tentaflow_sync_captures)",
+                [], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(count, 0);
+        });
+    }
+
+    #[test]
     fn exec_for_addon_persists_sync_capture_with_write() {
         with_tmp_home(|| {
             let addon_id = crate::addon::fs_sandbox::unique_test_addon_id("sync-capture-test");
@@ -2017,7 +2284,10 @@ mod tests {
                 &addon_id,
                 "INSERT INTO contacts (name) VALUES (?1)",
                 &[JsonValue::String("Jan".to_string())],
-                Some("7".to_string()),
+                Some(SqlWriteContext {
+                    user_id: Some("7".to_string()),
+                    policy: None,
+                }),
             )
             .expect("exec");
 
@@ -2132,7 +2402,10 @@ mod tests {
                 &addon_id,
                 "INSERT INTO contacts (name) VALUES (?1)",
                 &[JsonValue::String("Anna".to_string())],
-                Some("9".to_string()),
+                Some(SqlWriteContext {
+                    user_id: Some("9".to_string()),
+                    policy: None,
+                }),
             )
             .expect("exec");
 
@@ -3078,7 +3351,10 @@ mod tests {
                 &addon_id,
                 "INSERT INTO notes (id, title, content) VALUES (?1, ?2, ?3)",
                 &[json!("n1"), json!("Łódź"), json!("Umowa najmu w Łodzi")],
-                Some("u1".to_string()),
+                Some(SqlWriteContext {
+                    user_id: Some("u1".to_string()),
+                    policy: None,
+                }),
             )
             .expect("exec insert");
             assert_eq!(n3_state(&pool, "n1"), (1, 1, 1));
@@ -3087,7 +3363,10 @@ mod tests {
                 &addon_id,
                 "UPDATE notes SET content = ?2 WHERE id = ?1",
                 &[json!("n1"), json!("Umowy dwie")],
-                Some("u1".to_string()),
+                Some(SqlWriteContext {
+                    user_id: Some("u1".to_string()),
+                    policy: None,
+                }),
             )
             .expect("exec update");
             assert_eq!(n3_state(&pool, "n1"), (2, 2, 1));
@@ -3105,7 +3384,10 @@ mod tests {
                         vec![json!("n2"), json!("Żółw domowy")],
                     ),
                 ],
-                Some("u1".to_string()),
+                Some(SqlWriteContext {
+                    user_id: Some("u1".to_string()),
+                    policy: None,
+                }),
             )
             .expect("transaction");
             assert_eq!(n3_state(&pool, "n2"), (4, 4, 1));
@@ -3608,12 +3890,24 @@ mod tests {
                         "INSERT INTO note_tags (note_id, tag) VALUES (?1, ?2)".to_string(),
                         vec![json!("n1"), json!("praca")],
                     ),
+                    (
+                        "INSERT INTO notes (id, title) VALUES (?1, ?2)".to_string(),
+                        vec![json!("n3"), json!("Gamma")],
+                    ),
                 ],
                 None,
             )
             .expect("transaction");
             let captured: Vec<String> = n3_captures(&pool).into_iter().map(|c| c.0).collect();
-            assert_eq!(captured, vec!["notes", "note_tags"]);
+            assert_eq!(captured, vec!["notes", "note_tags", "notes"]);
+            let title: String = pool
+                .get()
+                .unwrap()
+                .query_row("SELECT title FROM notes WHERE id = 'n3'", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(title, "Gamma");
 
             // One mixed statement rolls the whole transaction back.
             let err = transaction_for_addon(
@@ -3641,7 +3935,7 @@ mod tests {
                 })
                 .expect("count");
             assert_eq!(n2, 0);
-            assert_eq!(n3_captures(&pool).len(), 2);
+            assert_eq!(n3_captures(&pool).len(), 3);
         });
     }
 

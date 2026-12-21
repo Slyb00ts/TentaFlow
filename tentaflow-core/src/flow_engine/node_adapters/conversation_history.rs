@@ -179,7 +179,9 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
         let mut history = match session {
             Some(ref s) => {
                 let total = ctx.history.count(s).await?;
-                ctx.history.recent(s, stable_window(total, max)).await?
+                ctx.history
+                    .recent(s, stable_window(total, max), Some(ctx))
+                    .await?
             }
             None => Vec::new(),
         };

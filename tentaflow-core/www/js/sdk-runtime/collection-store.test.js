@@ -38,6 +38,38 @@ function registry() {
   return { reg, gaps };
 }
 
+test('a storage move cannot continue the previous clock, even across a staged reset', () => {
+  const { reg } = registry();
+  reg.declare([{ id: 'notes', maxItems: 10 }]);
+  const c = reg.get('notes');
+  reg.applyDelta({ ...delta('notes', 0, 50, { reset: true, upserts: [{ id: 'old' }] }), origin: 1 });
+  assert.equal(reg.canApplyAll([{ ...delta('notes', 50, 51), origin: 2 }]), false);
+  const first = { ...delta('notes', 0, 1, { reset: true, finalChunk: false, upserts: [{ id: 'new' }] }), origin: 2 };
+  const last = { ...delta('notes', 1, 2), origin: 2 };
+  assert.equal(reg.canApplyAll([first, last]), true);
+  assert.equal(reg.applyDelta(first), 'applied');
+  assert.deepEqual(reg.cursors(), [{ collectionId: 'notes', seq: 50, origin: 1 }]);
+  assert.equal(reg.applyDelta(last), 'applied');
+  assert.equal(c.item('old'), undefined);
+  assert.equal(c.item('new').id, 'new');
+  assert.deepEqual(reg.reportCursors(), [{ collectionId: 'notes', seq: 2, origin: 2 }]);
+});
+
+test('a nested delta cannot replace the ids awaiting item notifications', () => {
+  const { reg } = registry();
+  reg.declare([{ id: 'notes', maxItems: 10 }]);
+  const c = reg.get('notes');
+  reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [{ id: 'a' }, { id: 'b' }] }));
+  const heard = new Set();
+  for (const id of ['a', 'b']) c.subscribeItem(id, ['title'], () => heard.add(id));
+  const stop = c.subscribe(() => {
+    stop();
+    reg.applyDelta(delta('notes', 2, 3, { upserts: [{ id: 'b', title: 'Nested' }] }));
+  });
+  reg.applyDelta(delta('notes', 1, 2, { upserts: [{ id: 'a', title: 'First' }] }));
+  assert.deepEqual(heard, new Set(['a', 'b']));
+});
+
 test('reset, upserts and removes with seq continuity; listeners hear each delta', () => {
   const { reg, gaps } = registry();
   reg.declare([{ id: 'notes', maxItems: 100 }]);
@@ -217,14 +249,40 @@ test('query: the FieldMap form decoded from the wire', () => {
   assert.deepEqual(c.query(wire, null).ids, ['n2']);
 });
 
-test('query: a cached result is reused until the next delta', () => {
+test('query: mixed deltas preserve previous results, folded filters and id tie breaks', () => {
   const { reg } = registry();
-  reg.applyDelta(delta('n', 0, 1, { reset: true, upserts: [{ id: 'a', v: 1 }] }));
+  const row = (id, rank, title = 'Żółw') => ({ id, rank, title });
+  reg.applyDelta(delta('n', 0, 1, { reset: true, upserts: [
+    row('a', 1), row('b', 2), row('c', 3), row('d', 4, 'kot'), row('e', 5), row('f', 2),
+  ] }));
   const c = reg.get('n');
-  const first = c.query({}, null);
-  assert.equal(c.query({}, null).ids, first.ids);
-  reg.applyDelta(delta('n', 1, 2, { upserts: [{ id: 'b', v: 2 }] }));
-  assert.deepEqual(c.query({}, null).ids, ['a', 'b']);
+  const q = { sort: [{ field: 'rank', direction: 'desc' }], text_fields: ['title'], text: literal('zolw') };
+  const first = c.query(q, null).ids;
+  assert.equal(c.query(q, null).ids, first);
+  reg.applyDelta(delta('n', 1, 2, {
+    removes: ['c'], upserts: [row('a', 2), row('b', 5, 'kot'), row('d', 6, 'Żółw zielony'), row('g', null)],
+  }));
+  const narrow = (text) => c.query({ ...q, text: literal(text) }, null).ids;
+  assert.deepEqual(narrow('zolw zi'), ['d'], 'a newly matching row can enter a narrower search');
+  const next = c.query(q, null).ids;
+  const read = c._items.get.bind(c._items);
+  const visits = new Set();
+  c._items.get = id => { visits.add(id); return read(id); };
+  assert.deepEqual(narrow('Żółw ziel'), ['d']);
+  assert.deepEqual([...visits], ['d'], 'typing more searches just the previous matches');
+  delete c._items.get;
+  assert.deepEqual(first, ['e', 'c', 'b', 'f', 'a']);
+  assert.deepEqual(next, ['d', 'e', 'a', 'f', 'g']);
+  reg.applyDelta(delta('n', 2, 3, { upserts: [row('a', 2, 'Żółw morski')] }));
+  assert.equal(c.query(q, null).ids, next);
+  const batch = Array.from({ length: 16 }, (_, i) => row(String(i), i, 'kot'));
+  reg.applyDelta(delta('n', 3, 4, { upserts: batch }));
+  reg.applyDelta(delta('n', 4, 5, { upserts: [{ ...row('a', 2), preview: 'A' }] }));
+  assert.equal(c.query(q, null).ids, next, 'a batched update outside the result keeps its identity');
+  reg.applyDelta(delta('n', 5, 6, { upserts: [row('b', 8), row('a', 3)] }));
+  reg.applyDelta(delta('n', 6, 7, { removes: ['a', 'g'], upserts: [row('b', 2)] }));
+  assert.deepEqual(c.query(q, null).ids, ['d', 'e', 'b', 'f']);
+  assert.deepEqual(next, ['d', 'e', 'a', 'f', 'g']);
 });
 
 test('performance: filtering 10 000 items fits in 30 ms', () => {
@@ -940,10 +998,12 @@ test('derived: In collection_field follows the referenced collection; ids match 
   ] }));
   reg.applyDelta(delta('folders', 0, 1, { reset: true, upserts: [{ id: 'f1', subtree: ['f1', 7n] }] }));
   assert.deepEqual(tags.query({}, null).ids, ['x', 'z'], 'a folders delta recounts with __ui.folder unchanged; 7n matches 7');
-  reg.applyDelta(delta('folders', 1, 2, { upserts: [{ id: 'f1', subtree: ['f1', 'f2'] }] }));
+  reg.applyDelta(delta('folders', 1, 2, { upserts: [{ id: 'f1', subtree: ['f1', '7n'] }] }));
+  assert.deepEqual(tags.query({}, null).ids, ['x'], 'an id read as text must not retain a numeric filter');
+  reg.applyDelta(delta('folders', 2, 3, { upserts: [{ id: 'f1', subtree: ['f1', 'f2'] }] }));
   assert.deepEqual(tags.query({}, null).ids, ['x', 'y']);
   const huge = Array.from({ length: 2049 }, (_, i) => `f${i}`);
-  reg.applyDelta(delta('folders', 2, 3, { upserts: [{ id: 'f1', subtree: huge }] }));
+  reg.applyDelta(delta('folders', 3, 4, { upserts: [{ id: 'f1', subtree: huge }] }));
   assert.deepEqual(tags.query({}, null).ids, [], 'an In list over QUERY_MAX_IN_VALUES matches nothing');
 });
 

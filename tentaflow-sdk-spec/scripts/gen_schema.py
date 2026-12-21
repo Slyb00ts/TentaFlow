@@ -100,6 +100,8 @@ HANDLERS_OVERRIDES = {
     "VirtualizedLog": ("event_click", "scroll_top", "filter_change"),
     # §9 Domain-specific
     "RelationGraph": ("node_click", "edge_click", "deselect"),
+    "KnowledgeView": ("node_click",),
+    "ShareDialog": ("input", "submit", "close"),
 }
 
 # Manual default-on-decode overrides for cases the parser can't detect

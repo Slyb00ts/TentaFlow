@@ -15,7 +15,7 @@
 // TagInput store value is an ARRAY of strings (values_path). It emits:
 //   add    { value, tags }   - a tag was added (tags = resulting array)
 //   remove { value, index, tags }
-//   change { tags, kind: 'array' }
+//   change { tags, kind: 'array', added } or { tags, kind: 'array', removed, index }
 // MentionInput store value is a string (bind_path); mentions_path is an array
 // of suggestion objects {id, label} fed to the popover. It emits:
 //   search  { trigger, query, action_id }
@@ -171,24 +171,22 @@ function renderTagInput(component, ctx) {
   ctx.registerCleanup(ctx.store.subscribe(valuesPath, syncFromStore));
 
   // tf-tag-input 'add' {tag}: validate, then re-emit SDK 'add'. On rejection
-  // restore the component to the store tags (drops the optimistic chip).
+  // drop only the rejected chip, preserving prior edits still in flight.
   const onAdd = (e) => {
     if (e.__tfReemit) return;
     e.stopImmediatePropagation();
     if (!e.detail || typeof e.detail.tag !== 'string') return;
     const tag = e.detail.tag;
-    const current = readTags();
-    if (!tagAllowed(tag)
-      || (dedupe && current.includes(tag))
-      || (maxTags != null && current.length >= maxTags)) {
-      syncFromStore();
+    const tags = el.tags;
+    if (tags.at(-1) !== tag) return;
+    if (!tagAllowed(tag)) {
+      el.tags = tags.slice(0, -1);
       return;
     }
-    const tags = [...current, tag];
     const add = new CustomEvent('add', { bubbles: false, detail: { value: tag, tags } });
     add.__tfReemit = true;
     el.dispatchEvent(add);
-    const change = new CustomEvent('change', { bubbles: false, detail: { tags, kind: 'array' } });
+    const change = new CustomEvent('change', { bubbles: false, detail: { tags, kind: 'array', added: tag } });
     change.__tfReemit = true;
     el.dispatchEvent(change);
   };
@@ -200,18 +198,20 @@ function renderTagInput(component, ctx) {
     if (e.__tfReemit) return;
     e.stopImmediatePropagation();
     if (!e.detail || typeof e.detail.tag !== 'string' || typeof e.detail.index !== 'number') return;
-    const current = readTags();
+    // The control has already removed the chip. Its store binding may
+    // still predate the preceding add, especially while switching notes.
+    const tags = el.tags;
     const index = e.detail.index;
-    if (index < 0 || index >= current.length) { syncFromStore(); return; }
-    const tags = current.slice();
-    tags.splice(index, 1);
+    if (!Number.isInteger(index) || index < 0 || index > tags.length) return;
     const remove = new CustomEvent('remove', {
       bubbles: false,
       detail: { value: e.detail.tag, index, tags },
     });
     remove.__tfReemit = true;
     el.dispatchEvent(remove);
-    const change = new CustomEvent('change', { bubbles: false, detail: { tags, kind: 'array' } });
+    const change = new CustomEvent('change', {
+      bubbles: false, detail: { tags, kind: 'array', removed: e.detail.tag, index },
+    });
     change.__tfReemit = true;
     el.dispatchEvent(change);
   };

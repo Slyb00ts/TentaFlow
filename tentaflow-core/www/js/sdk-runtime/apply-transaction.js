@@ -53,12 +53,22 @@ export function onRollback(undo) {
 
 /// An effect outside the transaction's state: queued during an apply phase
 /// and run after it committed, dropped by a rollback; run at once outside.
-export function defer(effect) {
+/// For a complete visual projection, `paintTarget` lets the last paint in
+/// this commit supersede earlier ones at their original positions. Slot
+/// ownership, mounting, disposal and incremental operations stay ordered.
+export function defer(effect, paintTarget) {
   if (active === null) {
     effect();
     return;
   }
-  if (!active.discarding) active.effects.push(effect);
+  if (active.discarding) return;
+  if (paintTarget) {
+    const paints = commitScope(defer, () => new Map());
+    const previous = paints.get(paintTarget);
+    if (previous !== undefined) active.effects[previous] = null;
+    paints.set(paintTarget, active.effects.length);
+  }
+  active.effects.push(effect);
 }
 
 /// For a catch block that logs and goes on: inside a commit the error is the
@@ -115,6 +125,7 @@ export function runCommit(fn) {
       tx.scopes.clear();
       let failure = null;
       for (const effect of effects) {
+        if (effect === null) continue;
         try {
           effect();
         } catch (e) {

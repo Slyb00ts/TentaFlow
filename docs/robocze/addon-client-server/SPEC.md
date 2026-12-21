@@ -910,7 +910,9 @@ tokenu uprawnień.
    żywego uchwytu → `Open(d, want)` zawsze (po reconnect przez odzyskanie, §2.5).
 4. Gotowość: `pending_title` widoczny do `entry.ready` - przy `Hello` ze stanem od razu, przy `Hello`
    bez stanu do odpowiedzi na `Join` (`doc-store.js:490-505`); potem tytuł z Yjs. `access_path` =
-   `granted` od `Opened`/`Hello`.
+   `granted` po `Hello` potwierdzającym żywy uchwyt dla wskazanego dokumentu.
+   Samo `Opened` rezerwuje uchwyt. Jeśli nie nadejdzie `Hello`, pola edycji
+   pozostają niedostępne i `access_path` pozostaje puste.
 5. `OpenRefused{Unavailable}` → "notatka niedostępna". `Cancelled` → nic (panel się zmienił; transport
    `none`, ponowne rozstrzygnięcie po nowej powłoce, §2.5). `RateLimited` → ponowienia po 250 ms,
    500 ms, 1 s, 2 s; po czwartym stan "nie udało się otworzyć" z ręcznym ponowieniem. `HandleLimit`,
@@ -948,18 +950,49 @@ __ui.active_tab, can_write)`; `handles_path` = `ed.handles`; `version_map_path` 
 `reissue_action_id` = `note_reissue`; `creating_path` = `UI_ED_CREATING`; `create_action_id` = `new_note`. `DocHistory` dostaje te same `doc_id`, `handles_path`,
 `version_map_path`.
 
-**Widoczność historii.** Dziś `Tabs` kontekstu pokazuje historię wg `ed.history`
-(`ui_links.rs:105-119`), ustawianego wyłącznie przez `send_editor_slot` (`ui_workspace.rs:4010-4012`),
-którego zwykłe otwarcie notatki już nie woła. `BindSpec::Show` przyjmuje tylko `StatePath`
-(`bind.rs:578-579`), więc nowa reguła używa istniejącego `shown_when(c, BindRef)` (`notes/src/ui.rs:594-602`):
-`shown_when(zakładka_historii, Match(on: __ui.ed_access, cases: [write → true], otherwise: false))` -
-faktyczny `granted` uchwytu bieżącego dokumentu; `ed.history` znika.
+**Widoczność historii** zależy od uprawnienia potwierdzonego przez otwarty dokument.
+`TabItem.visible_when` w `Tabs` obserwuje `__ui.ed_access` aktywnego edytora lub odpowiedni
+stan drugiego panelu. Karta Historia jest dostępna przy `write`. Po cofnięciu prawa zapisu
+widok przełącza się na dostępną kartę. `RichEditor` i `DocHistory` jedynie odczytują
+`handles_path`. Walidator K11 nadal wymaga lokalnej przestrzeni nazw dla pól, do których
+komponenty zapisują, w tym dla wybranej wersji.
 
-Wiersz meta: z kolekcji tytuł, `owner_name`, `pinned`, `is_owner`, `trashed`, daty (`feed.rs:219-256`).
-Tagi i nazwa folderu w slocie `ws-ed-meta-ctx` z `owner = client` (§8), renderowanym przez `#[client]
-show_ctx` z wyniku `note_ctx`, z samobramką
-`Match(__ui.active_tab == "<note_id>")` (`List` wymaga `items_path` albo `collection_id`,
-`data-list-renderer.js:261-284`; `folder_id` tylko u właściciela, `feed.rs:225-229`).
+**Nagłówek i panel szczegółów** korzystają z odrębnych fragmentów. Po wybraniu notatki
+`show_ctx` w kliencie WASM pobiera `note_ctx` na torze `latest`. Sprawdza identyfikator
+aktywnej karty i stan dostępu także po odebraniu odpowiedzi. Porównuje fragmenty z już
+zamontowanymi i zmienia wyłącznie te, które się różnią. Nagłówek trafia do
+`ws-ed-meta-ctx` w odpowiednim panelu. Stały `ws-ctx` zawiera przycisk powrotu na telefonie,
+pusty stan bez otwartej notatki oraz pasek kart. `Tabs.content_slot` wskazuje na
+`ws-ctx-body`. Zmiana dokumentu zachowuje pasek i od razu ukrywa poprzednie szczegóły.
+
+Warunkiem pokazania szczegółów jest zgodność identyfikatora fragmentu z `__ui.active_tab`
+i `__ui.ctx_ready`. Dane folderu, projektu, powiązań oraz spisu treści mają ścieżki
+`ctx.data.<id>.*`. Serwer publikuje jedną taką mapę. Spóźniona aktualizacja innego dokumentu
+nie zasila bieżących pól. Jeśli usunie aktualny rekord, klient wycofuje gotowość i wznawia
+odczyt. Komunikat o braku dostępu wymaga potwierdzenia dla wybranego identyfikatora.
+Po zamknięciu ostatniej notatki klient zwalnia szczegóły i subskrypcję lokalnego grafu.
+`watch_panel` obserwuje zmiany projektów, udostępnień i magazynu przez cały czas życia
+panelu, również w trakcie nawigacji.
+
+**Aktualizacje pól** korzystają z kolekcji `notes` i stanu dokumentu. Pierwszy zapis
+szkicu uaktywnia kontrolki przez `ed.created.<id>` i `__ui.ctx_created`. Właściciel
+udostępnionej notatki otrzymuje znacznik `recipients` zależny od liczby widocznych
+odbiorców i pierwszych trzech awatarów. Służy wyłącznie do odświeżenia nagłówka.
+Przypięcie i wpisanie tagu nie zmieniają tego znacznika.
+
+Pole `tags` zawiera sumę tagów ręcznych i rozpoznanych w treści. Pierwsze
+`explicit_tags` pozycji stanowi część ręczną. Brak licznika oznacza zero. Klient
+obserwuje oba pola bieżącego wiersza. Ręczne tagi trafiają do `__ui.ctx_tags`.
+Nagłówek korzysta z `__ui.meta_tags`, czyli pierwszych 12 tagów w porządku
+alfabetycznym. Zmiana treści notatki dostarcza etykiety razem z wierszem kolekcji.
+Serwer wysyła osobno tylko rewizję wyszukiwania. Jeśli w momencie otwarcia brakuje
+wiersza, `note_ctx` dołącza etykiety po sprawdzeniu prawa odczytu. Zamknięcie
+ostatniej notatki czyści oba pola.
+
+`TagInput.Change` wskazuje dodany lub usunięty tag. `edit_tags` nakłada oczekujące
+zmiany na najnowsze potwierdzone dane, a `commit_tags` wysyła je kolejno przez
+`save_tag`. Serwer sprawdza prawo zapisu i stosuje pojedynczą zmianę do bieżących
+właściwości notatki. Odrzucenie jednego tagu pozostawia pozostałe zmiany w kolejce.
 
 | Przejście | Dziś | Cel |
 |---|---|---|
@@ -1234,6 +1267,19 @@ fn set_pinned(cx: &ServerCx, args: PinArgs) -> Result<(), NotesError> { /* ... *
 fn may_pin(cx: &ServerCx, args: &PinArgs) -> Result<(), NotesError> { /* ta sama autoryzacja */ }
 ```
 
+Jeśli serwer buduje cały komponent, funkcja `#[server]` może zwrócić
+`tentaflow_addon_sdk::client::SlotFragment` przez `component.into()`. Po sprawdzeniu,
+czy odpowiedź nadal dotyczy aktywnego elementu i bieżących uprawnień, klient przekazuje
+ją do `cx.render_slot(slot_id, fragment)`. Przy przeniesieniu między slotami może użyć
+`fragment.clone()`, który w przeglądarce współdzieli te same bajty.
+
+Format na łączu pozostaje taki sam jak dla `Component`. Klient zachowuje pojedynczą
+mapę z kanonicznego CBOR odpowiedzi. Dzięki temu do `client.wasm` nie trzeba dołączać
+dekoderów całego drzewa, w tym obsługi zdarzeń. Walidator hosta `checkRender` odczytuje
+typowany `SlotContent`, sprawdza właściciela slotu, panel, epokę oraz dopuszczalne
+operacje w drzewie. Obowiązuje ten sam zakaz `state_overlay` co dla komponentów
+zbudowanych lokalnie. O tym, które elementy DOM zachować, decyduje wspólny renderer.
+
 - **Crate makr.** Nowy `tentaflow-addon-macros` (proc-macro) w `tentaflow-core/addon-sdk/macros/`,
   członek workspace, zależności `syn`, `quote`, `proc-macro2` z korzenia; SDK re-eksportuje
   `client` i `server` w `prelude` (bez makr agregujących: każda funkcja ma własny eksport).
@@ -1486,7 +1532,7 @@ tylko z crate Rust w tej samej paczce - poza zakresem tej specyfikacji.
 
 Konwencja `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` (kody jak `ABI_*` SDK), CBOR z
 kluczami liczbowymi, ścisły czytnik. `ABI_OUTPUT_BUFFER_TOO_SMALL` z jednym ponowieniem dotyczy
-wyłącznie importów czytających (`state_read`, `collection_query`, `i18n`), które nic nie zmieniają;
+wyłącznie importów czytających (`state_read`, `collection_item`, `collection_query`, `i18n`), które nic nie zmieniają;
 importy ze skutkiem zwracają tylko kod i liczbę.
 
 Rewizja: sekcja `tentaflow.wire_rev` (§3.3), czytana przez `WebAssembly.Module.customSections` po
@@ -1526,6 +1572,7 @@ modułu; timer porzucony przez `timer_drop` jest czyszczony (`clearTimeout`); po
 |---|---|
 | `state_read(path)` | to, co mogą czytać wiązania; stan zatwierdzony |
 | `state_write(ops)` | tylko `__ui`, `__draft`, `__optimistic` (K11) |
+| `collection_item(collection, id, fields)` | dokładny identyfikator, 1 do 32 pól zatwierdzonego wiersza, `null` przy braku wiersza, koszt jednego elementu i bajtów |
 | `collection_query(q)` | wynik ≤ 256, ≤ 8 zapytań na odcinek, stan zatwierdzony; koszt pobierany z góry (§4.4) |
 | `render(UiPayload)` | `SlotContent`/`SlotClear` tylko do slotów `owner = client`, bez `state_overlay`; `SlotShow`/`SlotHide` jako lokalne dotknięcie; `Command` tylko `Toast`, `Focus`, `Scroll`, `Copy` (gdy zatwierdzone) |
 | `run_local(Handler)` | `Local` z `local_caps`; `Backend` tylko dla akcji z `declared_actions`, bez `optimistic`; `Both` i `Client` odrzucone |
@@ -1533,7 +1580,7 @@ modułu; timer porzucony przez `timer_drop` jest czyszczony (`clearTimeout`); po
 | `server_call_drop(wake_id)`, `timer_drop(wake_id)` | porzucenie (upuszczona przyszłość, §3.2) |
 | `timer(ms) → wake_id` | 10 ms - 60 s, ≤ 16 aktywnych |
 | `now_ms`, `random_bytes(n ≤ 256)` | - |
-| `watch(path) → id`, `unwatch(id)` | ≤ 32 obserwacji; zmiana = `ClientWake{kind = 2, watch_id}` |
+| `watch(path) → id`, `watch_item(collection, id, fields) → id`, `unwatch(id)` | ≤ 32 obserwacji; zmiana = `ClientWake{kind = 2, watch_id}` |
 | `i18n(key, args)` | tabela addonu z powłoki |
 | `log(level, msg ≤ 1 KiB)` | konsola, ≤ 100 / s |
 | `fuel_exhausted()` | wołane tylko przez instrumentację |
@@ -1565,6 +1612,7 @@ własną instancję i `__ui`; funkcje serwera kart użytkownika jadą wspólnym 
   ciasnej pętli w V8 i JSC, 18-34 ms w interpreterze wasmi); host ustawia licznik (`__tf_fuel_set`)
   przed każdym wejściem do modułu.
 - Import pobiera swój koszt PRZED pracą: bazowy 1 000, + 1 na bajt wejścia i wyjścia, dla
+  `collection_item` + 500 na odczyt jednego wiersza,
   `collection_query` + 500 na element przeszukiwanej kolekcji (`sortIds`/`filterIds` pracują po całej
   kolekcji, `collection-query.js:336-368`; P0 zmierzył 107-917 ns na element, więc 20 było tańsze o 2-3
   rzędy, a 500 ogranicza pracę hosta w odcinku do ok. 40 000 elementów). Brak paliwa = odmowa importu
@@ -1657,6 +1705,7 @@ mierzona tylko na Chromium i WebKit z JIT.
 |---|---|---|---|
 | 0x0132 | `ServerCall` | przeglądarka → Core | `{0: addon_id, 1: panel_id, 2: panel_epoch u64, 3: name tstr, 4: args bstr, 5?: idempotency_key bstr16, 6: user_gesture bool}` |
 | 0x0133 | `ServerReply` | Core → przeglądarka, `host_only_tag` | `{0: addon_id, 1: panel_id, 2: panel_epoch, 3: name, 4: status ActionStatus, 5?: result bstr}` (`ActionStatus` niesie `ErrorCode` i `retry_after_ms` jak w `ActionAck`) |
+| 0x0134 | `CancelRead` | przeglądarka → Core | `{0: addon_id, 1: panel_id, 2: panel_epoch u64, 3: intent u64}` |
 
 Intencja = `correlation_id` ramki transportu; `ServerReply` kończy intencję. `idempotency_key` tylko
 dla `mutates` (K12; brak przy `mutates` = `rejected TypeMismatch`), wydaje go host przeglądarki
@@ -1664,6 +1713,14 @@ dla `mutates` (K12; brak przy `mutates` = `rejected TypeMismatch`), wydaje go ho
 NIGDY dowód autoryzacji - Core i funkcja serwera nie opierają na nim żadnej decyzji o dostępie (K11).
 `result` = zakodowany `Result<T, E>` funkcji przy `status = Ok`; inny status = błąd hosta, mapowany na
 `ServerOutcome` (§4.2).
+
+Dla wysłanego odczytu `latest` z `mutates = false` host wysyła `CancelRead`
+po porzuceniu zadania, upływie limitu oczekiwania lub zakończeniu modułu.
+Pole `intent` wskazuje `correlation_id` pierwotnego wywołania. Core sprawdza
+deskryptor funkcji, połączenie, użytkownika, panel i epokę. Usuwa odczyt
+z kolejki lub sygnalizuje przerwanie uruchomionego zadania. Zamknięcie epoki
+przerywa wszystkie takie odczyty panelu. Wiadomość nie ma osobnego
+potwierdzenia. Spóźniona odpowiedź porzuconego zadania nie budzi modułu.
 
 ### 5.2 Ścisłe kodowanie
 
@@ -1837,6 +1894,11 @@ lock dopisywane na końcu swojej grupy, wektory złote regenerowane
 | widoczność slotów | Core i lokalne dotknięcie | - |
 | dokumenty collab | Yjs + Core (§2), tylko bieżący dokument (§2.5) | przez `RichEditor` |
 
+Kursor kolekcji zapisuje numer i opcjonalny znacznik magazynu `origin` nadany przez Core.
+Zmiana magazynu wymaga resetu danej kolekcji. Raportowanie kursora w `PanelOpen`,
+wstępne sprawdzenie paczki oraz jej wycofanie zachowują parę razem. Dopóki klient
+nie zatwierdzi ostatniej porcji, nie zgłasza kursora nowego magazynu.
+
 Jeden właściciel treści slotu (Q2): Core odrzuca `SlotContent`/`SlotClear` addonu do slotu klienta,
 także w `Batch` i we fragmentach statycznych `PanelShell` (`validate_slot_ownership`,
 `ui_session.rs:1068-1087`, dostaje właściciela). Resync niszczy instancję; `__draft` nie przeżywa nowej
@@ -1862,12 +1924,12 @@ Zmiany fundamentu (§2.4, §2.7) plus podział:
 | Handler dziś | Cel |
 |---|---|
 | nawigacja (lista, karty, linki rozwiązane) | `LocalAction` + fundament (§2.7), bez rundy |
-| `note_ctx` | `#[client] show_ctx` + `#[server] note_ctx` (`latest`), slot `ws-ed-meta-ctx` z `owner = client` |
+| `note_ctx` | `#[client] show_ctx` + `#[server] note_ctx` (`latest`), sloty `ws-ed-meta-ctx` i `ws-ctx-body` z `owner = client` |
 | `new_note`, "Utwórz" z wiki-linku | bez zmian względem §2.4 (bramka `SP_NEW_ID` + akcja): chrome jest już lokalny, a ścieżka tworzenia jest zamknięta przeglądami 7-16 |
 | `note_reissue`, `new_id_refresh`, `tab_close` | akcje serwera (§2.4); woła je renderer albo sekwencja deklaratywna |
 | `open_link` | akcja serwera |
 | `folder_dialog`, `tag_dialog`, `note_menu` | `#[client]` (dialog z danych kolekcji, bez rundy) |
-| `dialog_submit`, `save_tags`, `set_pinned`, `move_note`, `trash_note`, `restore_note`, `purge_note`, `empty_trash` | `#[server(lane = "serial", mutates, replay = ...)]`, wołane z handlerów `#[client]`; `dialog_submit` i `empty_trash` startują joby (`job_start_v1` dozwolony dla `ServerCall`, §5.3), zakończenie joba bez zmian |
+| `dialog_submit`, `save_tag`, `set_pinned`, `move_note`, `trash_note`, `restore_note`, `purge_note`, `empty_trash` | `#[server(lane = "serial", mutates, replay = ...)]`, wołane z handlerów `#[client]`; `dialog_submit` i `empty_trash` startują joby (`job_start_v1` dozwolony dla `ServerCall`, §5.3), zakończenie joba bez zmian |
 | `fts_search` | `#[server(lane = "latest")]` + render klienta |
 | `palette_fts` | zostaje akcją serwera: `PaletteBackend` ma obowiązkowe `action_id` wysyłane przy każdym tekście, a jego `handler` jest wyborem wyniku (`palette.rs:82-104`, `panel-palette.js:71-79`, `ui_workspace.rs:611-617`); kontrakt palety bez zmian |
 | `run_search`, `search_*` | zostają akcjami `stream` |

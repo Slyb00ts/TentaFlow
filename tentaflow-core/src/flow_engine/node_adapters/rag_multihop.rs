@@ -22,7 +22,7 @@ use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::output::{OUTPUT_MODE_CITATIONS, OUTPUT_MODE_META};
 use crate::flow_engine::node_adapters::{explicit_limit, setting_usize, shared_window_chars};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::knowledge::{KnowledgeHandle, PROJECT_ID_KEY, PROJECT_NAME_KEY};
+use crate::services::knowledge::{PROJECT_ID_KEY, PROJECT_NAME_KEY};
 
 /// Default of the `max_passages` setting: how many accumulated passages a block
 /// keeps (the best by score), so the answer context cannot grow without bound.
@@ -162,24 +162,26 @@ impl ContextBudget {
 pub(crate) fn dedup_key(passage: &Value) -> String {
     let doc = passage.get("doc_id").cloned().unwrap_or(Value::Null);
     let chunk = passage.get("chunk_index").cloned().unwrap_or(Value::Null);
-    match passage_project_id(passage) {
+    match passage_handle(passage) {
         Some(project) => format!("{project}|{doc}|{chunk}"),
         None => format!("{doc}|{chunk}"),
     }
 }
 
-/// The project a passage came from, set only by a search over several sources.
-fn passage_project_id(passage: &Value) -> Option<&str> {
+/// Document IDs from distinct sources can coincide.
+fn passage_handle(passage: &Value) -> Option<&str> {
     passage
-        .get(PROJECT_ID_KEY)
+        .get("handle")
+        .or_else(|| passage.get(PROJECT_ID_KEY))
         .and_then(|v| v.as_str())
         .filter(|id| !id.is_empty())
 }
 
-/// The name of the project a passage came from, beside `passage_project_id`.
+/// The label displayed alongside the document name.
 fn passage_project(passage: &Value) -> Option<&str> {
     passage
         .get(PROJECT_NAME_KEY)
+        .or_else(|| passage.get("source_name"))
         .and_then(|v| v.as_str())
         .filter(|name| !name.is_empty())
 }
@@ -353,7 +355,7 @@ const FILE_NOTE_CHARS: usize = 240;
 
 /// Passages that span the whole knowledge source rather than one file
 /// (`knowledge::label_overview`).
-const WHOLE_SOURCE_DOCS: [&str; 1] = ["source-overview"];
+const WHOLE_SOURCE_DOCS: [&str; 2] = ["source-overview", "source-catalog"];
 
 /// What a passage is called in its header: its path, else its document id.
 fn passage_source(p: &Value) -> String {
@@ -393,7 +395,7 @@ fn files_section(rendered: &[Value], notes: &std::collections::HashMap<String, S
         if seen.contains(&source) {
             continue;
         }
-        let key = note_key(passage_project_id(p), doc);
+        let key = note_key(passage_handle(p), doc);
         match notes.get(&key).filter(|note| !note.is_empty()) {
             Some(note) => section.push_str(&format!("- {source} - {note}\n")),
             None => section.push_str(&format!("- {source}\n")),
@@ -837,7 +839,7 @@ fn file_notes(
         else {
             continue;
         };
-        let project = passage_project_id(p);
+        let project = passage_handle(p);
         let at = match wanted.iter().position(|(known, _)| *known == project) {
             Some(at) => at,
             None => {
@@ -850,19 +852,29 @@ fn file_notes(
         }
     }
     for (project, docs) in wanted {
-        let scope = match (project, ctx.knowledge_set.as_deref()) {
-            (Some(project), Some(set)) => {
-                set.get(&KnowledgeHandle::Project(project.to_string()))
-            }
-            (None, None) => ctx.knowledge.as_deref(),
-            // A passage naming a project outside the run's set, or a run over
-            // a set handed a passage without one: no source to read from.
+        let source = match (
+            project,
+            ctx.knowledge_set.as_deref(),
+            ctx.knowledge.as_deref(),
+        ) {
+            (Some(source), Some(set), _) => set
+                .sources()
+                .iter()
+                .find(|scope| scope.handle().to_string() == source || scope.source_id() == source),
+            (_, None, Some(scope)) => Some(scope),
             _ => None,
         };
-        let Some(scope) = scope else {
-            continue;
+        let Some(scope) = source else { continue };
+        ctx.protect_knowledge(scope);
+        let catalog = match project {
+            Some(handle) => scope.catalog_for(handle),
+            None => scope.catalog(),
         };
-        match scope.catalog().and_then(|catalog| catalog.summaries_for(&docs)) {
+        let result = catalog.and_then(|catalog| catalog.summaries_for(&docs));
+        if scope.has_shared_input() {
+            ctx.mark_shared_input();
+        }
+        match result {
             Ok(rows) => {
                 for row in rows {
                     let line =

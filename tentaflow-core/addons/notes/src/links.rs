@@ -1,8 +1,7 @@
 // =============================================================================
 // File: addons/notes/src/links.rs
 // Purpose: freshness of the links panel. Every mutation of what a note's
-//          links panel shows (related notes, entities, merge suggestions,
-//          analysis status) bumps the note's version in note_link_versions.
+//          links panel shows bumps the note's version in note_link_versions.
 //          A panel renders the version it read and binds a "links changed"
 //          notice to the state path of THAT version; the service tick sets
 //          the paths of the versions below the newest one, for the readers of
@@ -20,11 +19,12 @@ use std::collections::BTreeSet;
 use tentaflow_addon_sdk::ui_v1::{self as ui, state_path};
 use tentaflow_addon_sdk::ui_v1::{PatchOp, PatchOpKind, StatePatch, UiPayload, Value as CborValue};
 use tentaflow_addon_sdk::{
-    directory_users, log, sql_exec, sql_query, sql_query_one, state_get, state_set, SqlValue,
-    StateTier,
+    directory_users, log, sql_query, sql_query_one, sql_transaction, state_get, state_set,
+    SqlValue, StateTier,
 };
 
 use crate::db::ListRead;
+use crate::errors::NotesError;
 
 /// Notes whose readers one tick notifies; the rest wait for the next tick.
 const NOTICES_PER_TICK: usize = 32;
@@ -84,12 +84,14 @@ pub fn bump(note_ids: &[String]) {
         .map(String::as_str)
         .filter(|id| !id.is_empty())
         .collect();
-    for note_id in unique {
-        let (sql, params) = bump_stmt(note_id);
-        if let Err(e) = sql_exec(sql, &params) {
-            log::warn(&format!(
-                "notes: link version bump of '{note_id}' failed: {e}"
-            ));
+    for chunk in unique.into_iter().collect::<Vec<_>>().chunks(128) {
+        let changes = chunk.iter().map(|id| bump_stmt(id)).collect::<Vec<_>>();
+        let statements = changes
+            .iter()
+            .map(|(sql, params)| (*sql, params.as_slice()))
+            .collect::<Vec<_>>();
+        if let Err(e) = sql_transaction(&statements) {
+            log::warn(&format!("notes: link version update failed: {e}"));
         }
     }
 }
@@ -106,49 +108,19 @@ pub fn version_list(note_id: &str) -> ListRead {
     }
 }
 
-/// Notes linked to or from `note_id`, whatever the link kind: the notes whose
-/// related list shows `note_id` (or is shown by it). Pure - tested on SQLite.
-fn neighbours_stmt(note_id: &str) -> (&'static str, Vec<SqlValue>) {
-    (
-        "SELECT dst_note_id FROM note_links WHERE src_note_id = ? \
-         UNION SELECT src_note_id FROM note_links WHERE dst_note_id = ? \
-         ORDER BY 1",
-        vec![
-            SqlValue::String(note_id.to_string()),
-            SqlValue::String(note_id.to_string()),
-        ],
-    )
-}
-
-pub fn neighbours(note_id: &str) -> Vec<String> {
-    let (sql, params) = neighbours_stmt(note_id);
-    column_strings(sql_query(sql, &params))
-}
-
-/// Notes mentioning any of `entity_ids` directly or through an alias: the
-/// notes whose entity chips and merge cards a merge decision changes. Pure -
-/// tested on SQLite.
-fn entity_notes_stmt(entity_ids: &[String]) -> (String, Vec<SqlValue>) {
-    let ph = vec!["?"; entity_ids.len()].join(", ");
-    let sql = format!(
-        "SELECT DISTINCT ne.note_id FROM note_entities ne \
-         JOIN entities e ON e.id = ne.entity_id \
-         WHERE e.id IN ({ph}) OR e.canonical_id IN ({ph}) ORDER BY 1"
-    );
-    let params = entity_ids
-        .iter()
-        .chain(entity_ids.iter())
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    (sql, params)
-}
-
-pub fn notes_with_entities(entity_ids: &[String]) -> Vec<String> {
-    if entity_ids.is_empty() {
-        return Vec::new();
+/// A share edit or move can affect many notes and the same panel can be
+/// adjacent to more than one of them. Only bump each panel once.
+pub fn bump_neighbours(ids: &[String]) {
+    let mut touched = ids.to_vec();
+    for page in ids.chunks(256) {
+        let params = [SqlValue::String(serde_json::json!(page).to_string())];
+        touched.extend(column_strings(sql_query(
+            "SELECT dst_note_id FROM note_links WHERE src_note_id IN (SELECT value FROM json_each(?1))
+             UNION SELECT src_note_id FROM note_links WHERE dst_note_id IN (SELECT value FROM json_each(?1))",
+            &params,
+        )));
     }
-    let (sql, params) = entity_notes_stmt(entity_ids);
-    column_strings(sql_query(&sql, &params))
+    bump(&touched);
 }
 
 fn column_strings<E: std::fmt::Display>(
@@ -206,6 +178,7 @@ fn pending_stmt(cursor: &Cursor, limit: usize) -> (&'static str, Vec<SqlValue>) 
         concat!(
             "SELECT v.note_id, v.version, v.changed_at_ms, n.owner_user_id \
              FROM note_link_versions v LEFT JOIN notes n ON n.id = v.note_id \
+             AND n.deleted_at IS NULL AND n.purged_at IS NULL \
              WHERE v.changed_at_ms < ",
             now_ms_sql!(),
             " - ? AND (v.changed_at_ms > ? OR (v.changed_at_ms = ? AND v.note_id > ?)) \
@@ -261,13 +234,17 @@ fn store_cursor(cursor: &Cursor) {
     }
 }
 
-/// Shares of the notes in `note_ids`: (note_id, subject_type, subject_id).
+/// Live grants used by links and by the revocation snapshots. Collapse
+/// duplicate paths for the same subject to its strongest remaining role.
 pub(crate) fn shares_stmt(note_ids: &[String]) -> (String, Vec<SqlValue>) {
     let ph = vec!["?"; note_ids.len()].join(", ");
     (
         format!(
-            "SELECT note_id, subject_type, subject_id FROM note_shares \
-             WHERE note_id IN ({ph}) AND revoked = 0 ORDER BY note_id, subject_type, subject_id"
+            "SELECT s.note_id, s.subject_type, s.subject_id, MAX(s.access='write')
+             FROM effective_note_shares s WHERE s.note_id IN ({ph}) AND s.revoked=0
+               AND EXISTS (SELECT 1 FROM notes n WHERE n.id=s.note_id
+                           AND n.deleted_at IS NULL AND n.purged_at IS NULL)
+             GROUP BY s.note_id, s.subject_type, s.subject_id"
         ),
         note_ids
             .iter()
@@ -281,6 +258,36 @@ pub(crate) fn shares_stmt(note_ids: &[String]) -> (String, Vec<SqlValue>) {
 pub struct Reader {
     pub id: String,
     pub groups: Vec<String>,
+    pub projects: Vec<String>,
+}
+
+impl Reader {
+    pub(crate) fn matches(&self, kind: &str, subject: &str) -> bool {
+        match kind {
+            "user" => self.id == subject,
+            "group" => self.groups.iter().any(|g| g == subject),
+            "project" => self.projects.iter().any(|p| p == subject),
+            "org" => true,
+            _ => false,
+        }
+    }
+}
+
+/// All consumers of the feed, links and live document ACL use the same
+/// project membership snapshot, restricted to active directory identities.
+pub(crate) fn active_readers(
+    users: Vec<tentaflow_addon_sdk::DirectoryUser>,
+) -> Result<Vec<Reader>, NotesError> {
+    let mut projects = crate::db::project_members(crate::db::ProjectRelation::Share)?;
+    Ok(users
+        .into_iter()
+        .filter(|u| u.is_active)
+        .map(|u| Reader {
+            projects: projects.remove(&u.id).unwrap_or_default(),
+            id: u.id,
+            groups: u.groups,
+        })
+        .collect())
 }
 
 /// Users who may read a note: its owner, users it is shared with, members of
@@ -292,14 +299,8 @@ pub fn readers_of(owner: &str, shares: &[(String, String)], directory: &[Reader]
     if !owner.is_empty() {
         out.insert(owner.to_string());
     }
-    let org = shares.iter().any(|(kind, _)| kind == "org");
     for user in directory {
-        let shared = org
-            || shares.iter().any(|(kind, subject)| match kind.as_str() {
-                "user" => subject == &user.id,
-                "group" => user.groups.iter().any(|g| g == subject),
-                _ => false,
-            });
+        let shared = shares.iter().any(|(kind, id)| user.matches(kind, id));
         if shared {
             out.insert(user.id.clone());
         }
@@ -369,17 +370,16 @@ pub fn announce_pending() {
     let directory: Vec<Reader> = if shares.is_empty() {
         Vec::new()
     } else {
-        match directory_users() {
-            Ok(users) => users
-                .into_iter()
-                .filter(|u| u.is_active)
-                .map(|u| Reader {
-                    id: u.id,
-                    groups: u.groups,
-                })
-                .collect(),
+        match directory_users()
+            .map_err(|e| NotesError::internal("directory", e))
+            .and_then(active_readers)
+        {
+            Ok(readers) => readers,
             Err(e) => {
-                log::warn(&format!("notes: link notice directory read failed: {e}"));
+                log::warn(&format!(
+                    "notes: link notice directory read failed: {}",
+                    e.log_text()
+                ));
                 return;
             }
         }
@@ -478,15 +478,6 @@ mod tests {
             .unwrap()
     }
 
-    fn strings(conn: &rusqlite::Connection, sql: &str, params: &[SqlValue]) -> Vec<String> {
-        conn.prepare(sql)
-            .unwrap()
-            .query_map(rusqlite::params_from_iter(bind(params)), |r| r.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect()
-    }
-
     fn pending(
         conn: &rusqlite::Connection,
         ms: i64,
@@ -573,24 +564,6 @@ mod tests {
         );
     }
 
-    /// A merge touches notes mentioning the merged entity itself and notes
-    /// mentioning an alias already pointing at the survivor.
-    #[test]
-    fn entity_notes_follow_aliases() {
-        let conn = migrated();
-        conn.execute_batch(
-            "INSERT INTO entities (id, org_scope, name, entity_type, canonical_id) VALUES
-               ('e1', 'o', 'Acme', 'company', NULL),
-               ('e2', 'o', 'ACME SA', 'company', 'e1'),
-               ('e3', 'o', 'Other', 'company', NULL);
-             INSERT INTO note_entities (note_id, entity_id, count) VALUES
-               ('n1', 'e1', 1), ('n2', 'e2', 1), ('n3', 'e3', 1);",
-        )
-        .unwrap();
-        let (sql, params) = entity_notes_stmt(&["e1".to_string()]);
-        assert_eq!(strings(&conn, &sql, &params), vec!["n1", "n2"]);
-    }
-
     #[test]
     fn stale_versions_cover_older_renders_and_stay_bounded() {
         assert_eq!(stale_versions(1), 0..1);
@@ -606,14 +579,17 @@ mod tests {
             Reader {
                 id: "u1".into(),
                 groups: vec![],
+                projects: vec![],
             },
             Reader {
                 id: "u2".into(),
                 groups: vec!["g1".into()],
+                projects: vec![],
             },
             Reader {
                 id: "u3".into(),
                 groups: vec!["g2".into()],
+                projects: vec!["g1".into()],
             },
         ];
         assert_eq!(readers_of("u1", &[], &directory), vec!["u1"]);
@@ -621,6 +597,11 @@ mod tests {
         assert_eq!(readers_of("u1", &user_share, &directory), vec!["u1", "u3"]);
         let group_share = vec![("group".to_string(), "g1".to_string())];
         assert_eq!(readers_of("u1", &group_share, &directory), vec!["u1", "u2"]);
+        let project_share = vec![("project".to_string(), "g1".to_string())];
+        assert_eq!(
+            readers_of("u1", &project_share, &directory),
+            vec!["u1", "u3"]
+        );
         let org_share = vec![("org".to_string(), String::new())];
         assert_eq!(
             readers_of("u9", &org_share, &directory),
