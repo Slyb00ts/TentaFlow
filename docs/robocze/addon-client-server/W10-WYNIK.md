@@ -30,6 +30,11 @@ zajęła 19,3 ms pracy głównego wątku przy limicie 16 ms. Zapis treści zmie�
 się w limicie 600 ms (279,8 ms). Potwierdzenie serwera zajęło 279,5 ms przy
 informacyjnym celu 50 ms.
 
+**Decyzja z 21 grudnia 2026.** Przy odbiorze Notatek (`0aa1033b5`) zaakceptowano
+opisane wyżej odchylenia przy otwieraniu notatki, przełączaniu kart, wczytywaniu
+dokumentu 200 KiB i potwierdzaniu zapisu. Progi wydajności pozostają bez zmian,
+więc `addon-action-budget` nadal zgłasza przekroczenia obowiązujących limitów.
+
 ## Aktualizacja z 20 grudnia 2026
 
 Klient Notatek działa jako `client.wasm` w przeglądarce. Obserwacja pól, obsługa drzewa,
@@ -308,7 +313,7 @@ Uzupełniono `ADDON_BINARY_PROTOCOL_v1.md`, `ADDON_UI_COMPONENT_CATALOG_v1.md`, 
 
 ## Otwarte punkty z 19 grudnia
 
-- Przekroczone budżety: otwarcie i przełączanie kart w WebKit, `Hello` w WebKit, `Hello` 200 KB w obu przeglądarkach, dwa limity 20 ms w C.8 oraz niestabilne czynności lokalne. Dopóki nie zapadnie decyzja (dalsza praca czy inny limit), `addon-action-budget` będzie czerwony.
+- W pomiarach z 19 grudnia przekroczono limity otwierania i przełączania kart w WebKit, obsługi `Hello` w WebKit, `Hello` dla 200 KB w obu przeglądarkach oraz dwa limity 20 ms w C.8. Wyniki czynności lokalnych były niestabilne. Nowsze wyniki i decyzję opisuje [odbiór z 21 grudnia](#odbiór-z-21-grudnia-2026).
 - Lista folderów w prawym panelu wysyła wszystkie foldery przy każdej zmianie notatki (2000 folderów: 163 KB i 89 mln jednostek paliwa).
 - Przy zaległościach rozsyłania każda paczka 32 notatek niesie całą kolekcję folderów (2000 folderów: 442 KB).
 - Drobne w wyglądzie: bardzo długa etykieta grafu jest ucięta, tagi w wierszu metadanych zwijają się do „+2”, telefon pokazuje tytuł dwa razy.
