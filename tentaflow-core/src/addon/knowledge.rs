@@ -165,6 +165,36 @@ pub(super) fn panel_opened(state: &AddonState) {
     }
 }
 
+fn share_caller<'a>(
+    state: &'a AddonState,
+    source: &str,
+    documents: &[String],
+) -> Option<(&'a str, &'a str)> {
+    use crate::db::repository;
+    // A background meeting has no UI ticket. It can sign and index only
+    // the document selected by the host for that meeting.
+    if let Some(grant) = &state.call_provenance.meeting_grant {
+        if state.is_system_call
+            || state.user_id.as_deref() != Some(grant.owner.as_str())
+            || worker_org(state.org_id.as_deref()) != grant.org
+            || state.addon_id != grant.addon
+            || state.manifest.addon_id != grant.addon
+            || source != "notes"
+            || !state.manifest.knowledge_sources.iter().any(|id| id == source)
+            || documents != std::slice::from_ref(&grant.note)
+            || !check_permission(state, "knowledge.write", None)
+            || !repository::is_active_org_member(&state.db, &grant.org, &grant.owner).unwrap_or(false)
+            || !repository::is_addon_visible_to_user(&state.db, &grant.addon, &grant.owner)
+                .unwrap_or(false)
+            || repository::get_addon_enabled(&state.db, &grant.addon).ok().flatten() != Some(true)
+        {
+            return None;
+        }
+        return Some((&grant.org, &grant.owner));
+    }
+    panel_caller(state, source, "knowledge.write")
+}
+
 fn panel_caller<'a>(
     state: &'a AddonState,
     source: &str,
@@ -571,7 +601,7 @@ pub(super) fn knowledge_share_apply_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    let Some((org, user)) = panel_caller(state, &input.source, "knowledge.write") else {
+    let Some((org, user)) = share_caller(state, &input.source, &input.doc_ids) else {
         return AbiError::Permission.as_i32();
     };
     if !check_permission(state, "knowledge.read", None) {
@@ -794,35 +824,14 @@ pub(super) fn knowledge_share_grant_v1(
             Err(e) => return e.as_i32(),
         };
     let state = caller.data();
-    // A background meeting has no UI ticket. Limit its signing authority to
-    // individual attendees and the single document selected by the host.
-    let (org, owner) = if let Some(grant) = &state.call_provenance.meeting_grant {
-        if state.is_system_call
-            || state.user_id.as_deref() != Some(grant.owner.as_str())
-            || worker_org(state.org_id.as_deref()) != grant.org
-            || state.addon_id != grant.addon
-            || state.manifest.addon_id != grant.addon
-            || input.source != "notes"
-            || !state.manifest.knowledge_sources.contains(&input.source)
-            || input.collection
-            || input.doc_id != grant.note
-            || input.subject_kind != 1
-            || !grant.readers.contains(&input.subject_id)
-            || !check_permission(state, "knowledge.write", None)
-            || !repository::is_active_org_member(&state.db, &grant.org, &grant.owner).unwrap_or(false)
-            || !repository::is_addon_visible_to_user(&state.db, &grant.addon, &grant.owner)
-                .unwrap_or(false)
-            || repository::get_addon_enabled(&state.db, &grant.addon).ok().flatten() != Some(true)
-        {
+    let Some((org, owner)) = share_caller(state, &input.source, std::slice::from_ref(&input.doc_id)) else {
+        return AbiError::Permission.as_i32();
+    };
+    if let Some(grant) = &state.call_provenance.meeting_grant {
+        if input.collection || input.subject_kind != 1 || !grant.readers.contains(&input.subject_id) {
             return AbiError::Permission.as_i32();
         }
-        (grant.org.as_str(), grant.owner.as_str())
-    } else {
-        let Some(caller) = panel_caller(state, &input.source, "knowledge.write") else {
-            return AbiError::Permission.as_i32();
-        };
-        caller
-    };
+    }
     if !check_permission(state, "directory.read", None)
         || (input.collection && input.subject_kind == 5)
         || input.stamp_ms <= 0

@@ -197,6 +197,10 @@ fn handle_minutes(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
                     access: "read".into(),
                 }).collect();
                 db::save_shares(ctx, "note", id, &snapshot.revision, &entries, |_, _| {})?;
+            } else {
+                // A previous attempt can commit the ACL before indexing fails.
+                tentaflow_addon_sdk::knowledge_share_apply(crate::index::COLLAB_STORE, &[id.to_owned()])
+                    .map_err(|e| NotesError::from_host("index minutes", e))?;
             }
         }
         Ok(json!({"ok":true,"note_id":id}))
