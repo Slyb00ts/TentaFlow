@@ -788,12 +788,7 @@ pub(crate) fn stamp_local_write(
     resource_type: &str,
     resource_id: &str,
 ) -> rusqlite::Result<HybridLogicalTimestamp> {
-    let mut hlc = super::runtime::core_hlc_now();
-    if hlc.node_id == super::runtime::UNIDENTIFIED_NODE {
-        if let Some(node_id) = local_node_id(tx)? {
-            hlc.node_id = node_id;
-        }
-    }
+    let mut hlc = local_stamp(tx)?;
     // A write to a node's row may state the operator flag, which is ordered on
     // a slot of its own.
     let operator_slot = (resource_type
@@ -805,6 +800,20 @@ pub(crate) fn stamp_local_write(
         }
     }
     write_resource_version(tx, resource_type, resource_id, &hlc)?;
+    Ok(hlc)
+}
+
+/// The clock's stamp for a write of this node, not yet above any stored
+/// version, under the id the node's writes go out under (`stamp_local_write`).
+pub(crate) fn local_stamp(
+    tx: &rusqlite::Transaction<'_>,
+) -> rusqlite::Result<HybridLogicalTimestamp> {
+    let mut hlc = super::runtime::core_hlc_now();
+    if hlc.node_id == super::runtime::UNIDENTIFIED_NODE {
+        if let Some(node_id) = local_node_id(tx)? {
+            hlc.node_id = node_id;
+        }
+    }
     Ok(hlc)
 }
 
@@ -1642,12 +1651,9 @@ fn apply_user_account(
             .map_err(sql_error)
             .and_then(require_existing(operation))
         }
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM user_accounts WHERE id = ?1",
-                rusqlite::params![id],
-            )
-            .map_err(sql_error),
+        ActionType::Delete => {
+            delete_replicated_row(tx, CoreSyncResourceKind::UserAccount, id).map_err(sql_error)
+        }
     }
 }
 
@@ -2619,14 +2625,18 @@ fn is_system_flow(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<
 
 /// What a replicated deletion of one row removes, by the id the row has in
 /// `core_resource_versions`. A deletion reaches a node as an operation or inside
-/// a baseline (`core_baseline::remove_what_the_donor_deleted`) and has to do the
-/// same both ways, so the kinds a baseline deletes by are here.
+/// a baseline (`core_baseline::remove_what_the_donor_deleted`, an account in
+/// `core_baseline::remove_an_account_the_donor_deleted`) and has to do the same
+/// both ways, so the kinds a baseline deletes by are here.
 pub(crate) fn delete_replicated_row(
     tx: &rusqlite::Transaction<'_>,
     kind: CoreSyncResourceKind,
     id: &str,
 ) -> rusqlite::Result<usize> {
     match kind {
+        CoreSyncResourceKind::UserAccount => {
+            tx.execute("DELETE FROM user_accounts WHERE id = ?1", [id])
+        }
         // Seeded by every node for itself, see `apply_flow`.
         CoreSyncResourceKind::Flow if is_system_flow(tx, id)? => Ok(0),
         CoreSyncResourceKind::Flow => tx.execute("DELETE FROM flows WHERE id = ?1", [id]),
@@ -14046,6 +14056,45 @@ mod tests {
             account_on(&a, &id),
             (true, 1),
             "the membership stayed behind"
+        );
+    }
+
+    /// Review of N3, U1: the donor deleted the account that administers this
+    /// node and brings no active administrator of its own. The baseline is
+    /// refused rather than leave the node without one, and the node stays as
+    /// it was.
+    #[test]
+    fn a_baseline_that_would_leave_the_node_without_an_administrator_is_refused() {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let account = repository::NewUserAccount {
+            username: "leaver",
+            password_hash: "hash",
+            display_name: "Leaver",
+            email: "leaver@x.io",
+            role: "admin",
+        };
+        let id = repository::create_user_account_with_rights(&a, &account, &[]).unwrap();
+        deliver(sent_by(&a, "node-a"), &b);
+        assert_eq!(account_on(&b, &id), (true, 1));
+        repository::delete_user_account(&a, &id, None).unwrap();
+        sent_by(&a, "node-a");
+
+        let epoch = BaselineEpoch {
+            counter: 3,
+            origin_node: "node-a".into(),
+        };
+        let snapshot = capture_baseline_snapshot(&a, epoch).unwrap();
+        let imported = import_baseline(&b, &snapshot, "node-a", "node-b");
+        assert!(
+            imported.is_err(),
+            "the node was left without an administrator"
+        );
+        assert_eq!(
+            account_on(&b, &id),
+            (true, 1),
+            "the refused import was kept"
         );
     }
 
