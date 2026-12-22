@@ -116,7 +116,7 @@ w Flow Builderze) możliwy przez `FlowDispatcher`.
 2. **Vision-chat parse jako ścieżka Chat** - `vision_parse` → `execute_chat` z obrazem strony →
    markdown. `nemotron-parse.toml` = `["chat"]` (zgodne z NVIDIA `/v1/chat/completions`). Odblokowuje PDF.
 3. **Typed Documents `/v1/infer` + mesh-forward** - `DocumentInferRequest/Response`, sender
-   (`dispatch_documents_blocking` MeshForward) + receiver arm (wzorem rerank) dla detektorów.
+   (`dispatch_document_infer_blocking` MeshForward) + receiver arm (wzorem rerank) dla detektorów.
 4. **Model artefaktów flow** - blob/page artifacts (obrazy stron, crop regiony), FlowValue rozszerzenia.
 5. **Node-adaptery + `document_merge`** - document_router, pdf_rasterize, vision_parse, page_detect,
    table_structure, graphic_elements, ocr, excel/word/pptx_extract, chunk, store, graph_extract, document_merge.

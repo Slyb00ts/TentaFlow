@@ -1031,6 +1031,22 @@
   flex: 1;
 }
 
+.agents-tool-item > tf-tooltip { flex: 0 1 220px; }
+.agents-tool-item .tf-keyed-name { font-weight: 700; color: var(--text-1); }
+
+/* On a phone the name has the row to itself and the switch, and the description
+   goes under them. */
+@media (max-width: 640px) {
+  .agents-tool-item { flex-wrap: wrap; gap: 4px 12px; padding-left: 14px; }
+  .agents-tool-item > :is(.agents-tool-name, tf-tooltip) {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .agents-tool-item > .agents-tool-desc { order: 1; flex: 0 0 100%; }
+}
+
 .agents-skill-section {
   display: flex;
   flex-direction: column;
@@ -1249,6 +1265,7 @@
   bottom: 12px;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
@@ -1295,6 +1312,9 @@
   height: 14px;
   color: var(--accent-1);
 }
+
+/* An addon can carry a long name, and a phone has one narrow column. */
+.ag-tools-summary .tf-keyed-name .tf-chip { white-space: normal; }
 
 .ag-tools-layout {
   display: grid;
@@ -1446,6 +1466,13 @@
   align-items: flex-start;
 }
 
+/* A chip that does not fit beside the name goes under it whole, rather than
+   squeezing the name into a column of single words. */
+#agents-detail-view .tf-detail-header .d-name {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
 #agents-detail-view .tf-detail-header .d-actions {
   margin-top: 2px;
 }
@@ -1503,4 +1530,118 @@
    flex actions row lets it collapse to its placeholder. */
 #agents-page-header .actions #agents-search {
   width: 240px;
+}
+
+/* =============================================================================
+   Headers in a narrow column. The side menu takes its width off the page and
+   can be folded, so each header asks its own width, not the window's.
+   ========================================================================== */
+
+#agents-page-header {
+  container: agents-list-head / inline-size;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+#ag-detail-header-host {
+  container: agents-detail-head / inline-size;
+}
+
+.agents-pg-chat-head {
+  container: agents-chat-head / inline-size;
+}
+
+/* The actions leave the title row and the search takes what the buttons leave. */
+@container agents-list-head (max-width: 900px) {
+  #agents-page-header .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  #agents-page-header .actions #agents-search {
+    flex: 1 1 200px;
+    width: auto;
+  }
+}
+
+/* The search gets its own row and the buttons fill the rows under it. */
+@container agents-list-head (max-width: 680px) {
+  #agents-page-header .actions {
+    flex-wrap: wrap;
+  }
+
+  #agents-page-header .actions #agents-search {
+    flex-basis: 100%;
+  }
+
+  #agents-page-header .actions tf-button {
+    flex: 1 1 auto;
+  }
+
+  #agents-page-header .actions .tf-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* The actions stand under the agent's identity, which then has the whole width:
+   its slug and dates wrap here, as there is no action row left to run into. */
+@container agents-detail-head (max-width: 980px) {
+  #agents-detail-view .tf-detail-header {
+    flex-wrap: wrap;
+    gap: 14px 18px;
+  }
+
+  #agents-detail-view .tf-detail-header .d-meta {
+    flex: 1 1 calc(100% - 80px);
+  }
+
+  #agents-detail-view .tf-detail-header .d-sub {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #agents-detail-view .tf-detail-header .d-actions {
+    flex-wrap: wrap;
+    width: 100%;
+    margin-top: 0;
+  }
+
+  #agents-detail-view .tf-detail-header .d-actions:empty {
+    display: none;
+  }
+}
+
+@container agents-detail-head (max-width: 480px) {
+  #agents-detail-view .tf-detail-header .d-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  #agents-detail-view .tf-detail-header .d-actions .tf-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* The title and the button keep their words on one line; a long sandbox note
+   breaks inside its chip and, in a narrow panel, takes the row below them. */
+.agents-pg-chat-head .agents-pg-panel-title {
+  white-space: nowrap;
+}
+
+.agents-pg-chat-head .tf-chip {
+  white-space: normal;
+}
+
+@container agents-chat-head (max-width: 560px) {
+  .agents-pg-chat-head .agents-pg-panel-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .agents-pg-chat-head tf-chip {
+    order: 1;
+    flex: 0 0 100%;
+  }
 }

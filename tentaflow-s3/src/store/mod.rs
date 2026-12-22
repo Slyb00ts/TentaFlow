@@ -4,6 +4,7 @@ pub mod checksum;
 pub mod cors;
 pub mod engine;
 pub mod events;
+pub mod inventory;
 pub mod io;
 pub mod lifecycle;
 pub mod list;

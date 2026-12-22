@@ -8,13 +8,20 @@
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
-import { getNodeName, getNodeDisplayTitle, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
+import { loadOptions, loadedOptions, pickerRows, referenceName, refreshOptions } from '/js/modules/flows-builder/references.js';
+import { getNodeName, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
+import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
+import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
+import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
+import { consumerLabel } from '/js/modules/tentabus/format.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-select.js';
+import '/js/components/tf-combobox.js';
+import '/js/components/tf-multiselect.js';
 import '/js/components/tf-keyvalue-editor.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-person-picker.js';
@@ -23,7 +30,11 @@ import '/js/components/tf-table.js';
 import '/js/components/tf-alert.js';
 import { PROCESS_RETRY_LIMITS, CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processNodeKind, processAgentPreset, processAgentIterationLimit, processTimeoutCeiling, processTimeoutProblem, processRetryMode, processRetryChange, processRetryProblems, processSortedAgents, processBoundaryKind, processBoundaryHosts, processBody, processBlockTemplate, processBlockLabel, processNodeWarnings, processWarningText, processResultRouting, processRoutingTextKeys, processVerificationMode, processVerificationFor, processHandlerName, processBodyLabels, processDistinctLabels, processExplainError, processNodeLabels, processElementNames, processStartEntryLabels, processItemLabels } from './bpmn.js';
 import { openProcessCallPreview } from './process-monitor.js';
-import { ModelModalities } from './model-modalities.js';
+
+// How long a typed text rests before its block counts it, and before an autosave
+// may store it: every save of a changed flow keeps a version of it.
+const TYPING_PAUSE_MS = 500;
+const TYPING_REST_MS = 5000;
 
 const RETRY_POLICY_KEYS = ['retryAttempts', 'retryDelaySeconds', 'retryBackoff', 'retryFactorPercent', 'retryMaxDelaySeconds'];
 const PROCESS_RETRY_MAX_ATTEMPTS = PROCESS_RETRY_LIMITS.attempts;
@@ -49,15 +60,9 @@ const HARNESS_FIELDS = {
     { key: 'system_prompt', kind: 'textarea', rows: 5, defaultHint: true },
   ],
   spawn: [
-    { key: 'agent_id', kind: 'text' },
     { key: 'agent_name', kind: 'text' },
     { key: 'task', kind: 'textarea', rows: 3 },
     { key: 'output_variable', kind: 'text' },
-  ],
-  await_subagents: [
-    { key: 'run_ids_var', kind: 'text' },
-    { key: 'timeout_secs', kind: 'number', min: 1, step: 1, placeholder: '300' },
-    { key: 'mode', kind: 'enum', options: ['all', 'any'] },
   ],
   subagent_status: [
     { key: 'output_variable', kind: 'text' },
@@ -106,196 +111,6 @@ const VISION_ALIAS_FIELDS = {
   vision_ocr: { key: 'alias', defaultAlias: 'tentavision-ocr' },
 };
 
-// Seedowane aliasy CV (seed_camera_cv_aliases) - fallback dropdowna gdy
-// katalog jest chwilowo niedostepny albo pusty.
-const CV_SEED_ALIASES = [
-  'tentavision-detect',
-  'tentavision-stan',
-  'tentavision-ocr',
-  'tentavision-action',
-];
-
-// Cache dla dynamic_enum dropdown opcji. Klucz `<source>:<category>`. Wartosc
-// to Promise<Array<{value,label}>> - pojedynczy fetch na cala sesje GUI.
-// Inwalidacja po przeladowaniu strony (Ctrl+Shift+R) - zmiana modeli/aliasow
-// w sesji wymaga reload zeby builder zobaczyl nowe wpisy w dropdownie.
-const _dynamicEnumCache = new Map();
-
-async function loadDynamicEnumOptions(source, category) {
-  const key = `${source}:${category || '_all'}`;
-  if (_dynamicEnumCache.has(key)) return _dynamicEnumCache.get(key);
-  const promise = (async () => {
-    if (source === 'models') {
-      const [modelsRaw, aliasesRaw] = await Promise.all([
-        ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
-        ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' }).catch(() => []),
-      ]);
-      const models = Array.isArray(modelsRaw) ? modelsRaw : [];
-      const aliases = Array.isArray(aliasesRaw) ? aliasesRaw : [];
-      const modelByName = new Map();
-      for (const m of models) {
-        const name = m.modelName;
-        if (name) modelByName.set(name, m);
-      }
-      const cat = (category || '').toLowerCase();
-      const filtered = cat
-        ? models.filter((m) => (m.category || '').toLowerCase() === cat)
-        : models;
-      const opts = filtered.map((m) => {
-        const value = m.modelName || '';
-        const display = m.displayName || value;
-        const engine = m.engineId;
-        const label = engine ? `${display} (${engine})` : display;
-        return { value, label };
-      });
-      // Aliasy ktore kieruja do modelu z tej kategorii - uzytkownik widzi je
-      // pod prawdziwymi modelami z prefixem `↪`.
-      for (const a of aliases) {
-        if (a.isActive === false) continue;
-        const target = a.targetModel;
-        const targetModel = target ? modelByName.get(target) : null;
-        if (!targetModel) continue;
-        if (cat && (targetModel.category || '').toLowerCase() !== cat) continue;
-        opts.push({
-          value: a.alias,
-          label: `↪ ${a.alias} → ${target}`,
-        });
-      }
-      return opts;
-    }
-    if (source === 'cv_services') {
-      // Zunifikowany katalog (serwisy + aliasy + flow) zawezony klientowo do
-      // surface `camera_cv` - ten sam endpoint co zakladka Models w Services.
-      const entries = await ApiBinary.list('catalogListRequest', { arrayKey: 'entries' }).catch(() => []);
-      const cv = (Array.isArray(entries) ? entries : []).filter((e) => {
-        const surfaces = e?.serviceSurfaces || [];
-        return Array.isArray(surfaces) && surfaces.includes('camera_cv');
-      });
-      // Aliasy najpierw (z celem po strzalce, jak przy modelach), potem
-      // bezposrednie wpisy serwisow/flow.
-      const aliasOpts = [];
-      const directOpts = [];
-      for (const e of cv) {
-        if (!e?.id) continue;
-        const aliasKind = e.kind?.Alias;
-        if (aliasKind) {
-          const target = aliasKind.target || '';
-          aliasOpts.push({ value: e.id, label: target ? `↪ ${e.id} → ${target}` : e.id });
-        } else {
-          directOpts.push({ value: e.id, label: e.id });
-        }
-      }
-      const opts = [...aliasOpts, ...directOpts];
-      if (opts.length) return opts;
-      return CV_SEED_ALIASES.map((a) => ({ value: a, label: a }));
-    }
-    if (source === 'prompts') {
-      const list = await ApiBinary.list('promptListRequest', { arrayKey: 'prompts' }).catch(() => []);
-      return (Array.isArray(list) ? list : []).map((p) => ({
-        value: p.id || '',
-        label: p.name || p.id || '',
-      }));
-    }
-    if (source === 'flows') {
-      // Sub Flow picker (Harness §3.5 block 8): only active flows. The current
-      // flow id is not available to this loader yet, so self-reference is not
-      // filtered here - the subflow runtime guard rejects a self/cycle
-      // reference (UI gap noted in the adapter).
-      const list = await ApiBinary.list('flowListRequest', { arrayKey: 'flows' }).catch(() => []);
-      return (Array.isArray(list) ? list : [])
-        .filter((f) => f.enabled)
-        .map((f) => ({
-          value: f.id || '',
-          label: f.name || f.id || '',
-        }));
-    }
-    if (source === 'agents') {
-      // Agent picker (Harness §3.5 blocks 3/6/7): only enabled agents. Used by
-      // agent_context, agent and agent_router config. The agents list response
-      // carries a JSON string (agentsJson), not a structured array, so parse it
-      // here. The value is the agent id; the label prefers display_name.
-      const resp = await ApiBinary.one('agentsListRequest', {}).catch(() => null);
-      let rows = [];
-      try {
-        rows = JSON.parse(resp?.agentsJson ?? '[]');
-      } catch (_e) {
-        rows = [];
-      }
-      return (Array.isArray(rows) ? rows : [])
-        .filter((a) => a.is_enabled !== false)
-        .map((a) => ({
-          value: a.id || '',
-          label: a.display_name || a.name || a.id || '',
-        }));
-    }
-    if (source === 'document_purposes') {
-      // Document block: the purposes the editing user may generate with.
-      const resp = await ApiBinary.one('documentsPurposesListRequest', {}).catch(() => null);
-      return (Array.isArray(resp?.purposes) ? resp.purposes : [])
-        .filter((p) => p.enabled !== false)
-        .map((p) => ({ value: p.id, label: p.name || p.id }));
-    }
-    if (source === 'reasoning_levels') {
-      // What an `agent` block may ask of its agent: every level some model of
-      // the catalog declares, plus the explicit switch-off.
-      await ModelModalities.load();
-      return [...ModelModalities.allReasoningLevels(), 'none'].map((level) => ({ value: level, label: level }));
-    }
-    if (source === 'knowledge_sources') {
-      // Knowledge source picker (knowledge_search node): the value is the
-      // opaque handle the block takes (`project:<id>`). Projects are the only
-      // kind today; the response is already filtered server-side to projects
-      // the caller is a member of, so no client-side ACL is applied.
-      const resp = await ApiBinary.one('projectStudioProjectsListRequest', {
-        includeArchived: false,
-      }).catch(() => null);
-      const rows = Array.isArray(resp?.projects) ? resp.projects : [];
-      return rows
-        .filter((p) => p.projectId)
-        .map((p) => ({
-          value: `project:${p.projectId}`,
-          label: p.name || p.projectId,
-        }));
-    }
-    if (source === 'bus_instances') {
-      // TentaBus instance picker (`bus_publish`/`bus_consume`/`bus_transform`,
-      // SUM/tentabus/PLAN-APP-PLATFORM.md §3.3) - reuses the same unified
-      // `appsListRequest` roster the sidebar/apps-home tiles are built from
-      // (`app.js:426`), narrowed to this one package. Only ENABLED instances
-      // are offered: a disabled one is not addressable (`app_gate`'s
-      // `AppUnavailable`), and an already-saved reference to one that later
-      // got disabled or uninstalled surfaces through the generic "stale
-      // value" branch above (`flows_config.dynamic_stale`) instead of a
-      // bespoke error state here.
-      const apps = await ApiBinary.list('appsListRequest', { arrayKey: 'apps' }).catch(() => []);
-      return (Array.isArray(apps) ? apps : [])
-        .filter((a) => a.packageId === 'tentabus' && a.enabled !== false)
-        .map((a) => ({
-          value: String(a.addonId ?? ''),
-          label: String((a.titleKey && I18n.t(a.titleKey)) || a.title || a.addonId || ''),
-        }))
-        .filter((o) => o.value);
-    }
-    if (source === 'bus_service_accounts') {
-      // Service-account picker of a `bus_consume` node: the active general API
-      // keys, by uid and name (`ServiceAccountListRequest`, PowerUser - the full
-      // key list is Admin-only and carries far more than a picker needs). A
-      // failed call is NOT turned into an empty list: the field then says the
-      // accounts could not be loaded instead of "no keys". A saved uid that is
-      // no longer offered falls into the "stale value" branch above.
-      const accounts = await ApiBinary.list('serviceAccountListRequest', { arrayKey: 'accounts' });
-      return (Array.isArray(accounts) ? accounts : [])
-        .map((a) => ({ value: String(a.keyId ?? ''), label: String(a.name || a.keyId || '') }))
-        .filter((o) => o.value);
-    }
-    return [];
-  })();
-  _dynamicEnumCache.set(key, promise);
-  // A failed load must not stay cached for the whole session.
-  promise.catch(() => _dynamicEnumCache.delete(key));
-  return promise;
-}
-
 export class FlowConfig {
   constructor(rootEl, opts = {}) {
     this.root = rootEl;
@@ -313,6 +128,7 @@ export class FlowConfig {
     // draft load) or an undo that removes its node discards it without a prompt.
     this.processDrafts = new Map();
     this.pendingImpl = null;
+    this.typedAt = -Infinity;
     // What the inspector cut back for one node ({ nodeId, iterations, timeout }): the toast passes, the field hint stays.
     this.reduction = null;
     this.readOnly = !!opts.readOnly;
@@ -322,6 +138,9 @@ export class FlowConfig {
   }
 
   setTemplate(tpl) { this.template = tpl; }
+
+  /** Whether a text is still being typed: an autosave waits for it instead of storing half a sentence. */
+  get typing() { return performance.now() - this.typedAt < TYPING_REST_MS; }
 
   /** The draft of one field of a node, scoped by the body the canvas shows: ids are only unique within a body. */
   _draftScope(node, field) {
@@ -1894,22 +1713,24 @@ export class FlowConfig {
 
   _render() {
     const n = this.node;
+    if (n.type === 'data_protection' && this.activeTab === 'mapping') this.activeTab = 'config';
     const iconId = nodeIconId(n.type, this.template?.icon, this.template?.category);
     const varName = nodeColorVar(n.type, this.template?.category);
     const title = getNodeDisplayTitle(n, this.template);
-    const subtitle = I18n.t('flows_config.subtitle', { type: n.type, id: n.id });
+    // What a renamed block is; under its own name the title says it already.
+    const kind = getNodeName(n.type, this.template?.label);
 
     this.root.innerHTML = `
       <div class="fb-config-header">
         <div class="fb-node-badge" style="--node-color: var(${varName})"><svg><use href="#i-${iconId}"/></svg></div>
         <div class="fb-config-title-wrap">
           <div class="fb-config-title">${escapeHtml(title)}</div>
-          <div class="fb-config-subtitle">${escapeHtml(subtitle)}</div>
+          ${kind === title ? '' : `<div class="fb-config-subtitle">${escapeHtml(kind)}</div>`}
         </div>
       </div>
       <tf-tabs class="fb-config-tabs" value="${this.activeTab}" variant="underline">
         <tf-tab id="config" label="${escapeAttr(I18n.t('flows_config.tab_config'))}"></tf-tab>
-        <tf-tab id="mapping" label="${escapeAttr(I18n.t('flows_config.tab_mapping'))}"></tf-tab>
+        ${n.type === 'data_protection' ? '' : `<tf-tab id="mapping" label="${escapeAttr(I18n.t('flows_config.tab_mapping'))}"></tf-tab>`}
         <tf-tab id="ports" label="${escapeAttr(I18n.t('flows_config.tab_ports'))}"></tf-tab>
         <tf-tab id="advanced" label="${escapeAttr(I18n.t('flows_config.tab_advanced'))}"></tf-tab>
       </tf-tabs>
@@ -1950,7 +1771,7 @@ export class FlowConfig {
     if (this.activeTab === 'advanced') this._bindAdvancedInputs(body);
     if (this.activeTab === 'ports') this._bindPortsInputs(body);
     if (this.readOnly) {
-      body.querySelectorAll('input, select, textarea, button, tf-button, tf-input, tf-select, tf-textarea, tf-toggle, tf-checkbox, tf-combobox')
+      body.querySelectorAll('input, select, textarea, button, tf-button, tf-input, tf-select, tf-multiselect, tf-textarea, tf-toggle, tf-checkbox, tf-combobox')
         .forEach((el) => el.setAttribute('disabled', ''));
     }
   }
@@ -1993,6 +1814,44 @@ export class FlowConfig {
     });
   }
 
+  // The form follows the action, the format and the profile; a typed text never
+  // redraws it under the cursor.
+  _changeProtection(node, patch, edit) {
+    this.opts.onConfigChange?.(node.id, protectionPatch(node.config, patch), edit);
+    if (this.node !== node) return;
+    const field = ['mode', 'format', 'profile'].find((key) => key in patch);
+    if (!field) return;
+    this._renderBody();
+    this.root.querySelector(`[data-bind="${field}"], [data-release]`)?.focus();
+  }
+
+  // The block must not call a text missing that stands on the screen, so it is taken
+  // over at every pause and not only when the field is left. One visit to the field
+  // is one `edit`, a single step to undo.
+  _followTyping(el, commit) {
+    let edit = null;
+    let timer = 0;
+    const take = () => {
+      clearTimeout(timer);
+      timer = 0;
+      commit(edit);
+    };
+    el.addEventListener('input', () => {
+      edit ??= Symbol('typing');
+      this.typedAt = performance.now();
+      clearTimeout(timer);
+      // A form redrawn meanwhile (an undo, another block) no longer speaks for the block.
+      timer = setTimeout(() => { if (el.isConnected) take(); }, TYPING_PAUSE_MS);
+    });
+    el.addEventListener('change', take);
+    // A text changed back to what it was before fires no `change`.
+    el.addEventListener('focusout', () => {
+      if (timer) take();
+      edit = null;
+      this.typedAt = -Infinity;
+    });
+  }
+
   _renderConfigTab() {
     const n = this.node;
     const schema = this._paramsSchema();
@@ -2006,15 +1865,21 @@ export class FlowConfig {
       <div class="fb-field">
         <tf-input data-bind="label" data-type="string" label="${escapeAttr(I18n.t('flows_config.name'))}" value="${escapeAttr(labelVal)}" placeholder="${escapeAttr(getNodeName(n.type, this.template?.label))}"></tf-input>
       </div>
+      <div class="fb-route-warnings" data-role="route-warnings" hidden></div>
     `;
 
     // Schema-driven config keys already covered by HARNESS_FIELDS are skipped
     // here so each prompt/field renders exactly once (harness fields win, they
     // carry the "empty → default" hint the backend expects).
+    if (n.type === 'data_protection') {
+      return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
+    }
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
+    const isCondition = n.type === 'condition' && !!props.operator;
+    if (isCondition) html += conditionForm(n.config, schema, (key, needed) => this._renderField(key, props[key], n.config?.[key], needed));
 
-    for (const key of keys) {
+    for (const key of isCondition ? [] : keys) {
       if (harnessKeys.has(key)) continue;
       const def = props[key];
       if (!def) continue;
@@ -2056,10 +1921,12 @@ export class FlowConfig {
 
     // Preview input/output
     html += `
-      <div class="fb-field">
-        <label class="fb-label">${escapeHtml(I18n.t('flows_config.preview_label'))}</label>
-        <div class="fb-config-preview">${this._jsonPreview({ label: n.label, type: n.type, config: n.config })}</div>
-      </div>
+      <tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}">
+        <div class="fb-field">
+          <label class="fb-label">${escapeHtml(I18n.t('flows_config.preview_label'))}</label>
+          <div class="fb-config-preview">${this._jsonPreview({ label: n.label, type: n.type, config: n.config })}</div>
+        </div>
+      </tf-disclosure>
     `;
     return html;
   }
@@ -2067,21 +1934,31 @@ export class FlowConfig {
   // `bus_consume` runs as a service account: its consumer group is that key's
   // own `k:<uid>.<group>`, and the group a flow reads from is new whenever the
   // account is. The author types the plain group; both facts are shown here
-  // instead of left to be discovered in TentaBus.
-  _busEffectiveGroupText() {
-    const cfg = this.node?.config || {};
-    const uid = String(cfg.service_account || '').trim();
-    const group = String(cfg.group || '').trim();
-    if (group && busGroupProblem(group)) return I18n.t('flows_config.group_invalid');
+  // instead of left to be discovered in TentaBus. The group is named the way
+  // the TentaBus screens name it, by its account, never by the uid inside it.
+  _busEffectiveGroupText(typed) {
+    const uid = String(this.node?.config?.service_account || '').trim();
+    const group = String(typed || '').trim();
+    if (busGroupProblem(group)) return I18n.t('flows_config.group_invalid');
     if (!uid || !group) return I18n.t('flows_config.effective_group_pending');
-    return I18n.t('flows_config.effective_group', { group: `k:${uid}.${group}` });
+    const label = consumerLabel({ group: `k:${uid}.${group}`, keyName: referenceName('bus_service_accounts', uid) });
+    return I18n.t('flows_config.effective_group', { group: label });
+  }
+
+  /** Brings the group line in step with the typed group, the account and its name. */
+  _refreshBusGroupLine() {
+    const line = this.root.querySelector('[data-role="bus-effective-group"]');
+    if (!line) return;
+    const group = this.root.querySelector('[data-bind="group"]').value;
+    line.textContent = this._busEffectiveGroupText(group);
+    line.classList.toggle('fb-map-warn', !!busGroupProblem(group));
   }
 
   _renderBusConsumeNote(key) {
     if (this.node?.type !== 'bus_consume') return '';
     if (key === 'group') {
       const bad = busGroupProblem(this.node?.config?.group) ? ' fb-map-warn' : '';
-      return `<div class="fb-field-hint${bad}" data-role="bus-effective-group" aria-live="polite">${escapeHtml(this._busEffectiveGroupText())}</div>`;
+      return `<div class="fb-field-hint${bad}" data-role="bus-effective-group" aria-live="polite">${escapeHtml(this._busEffectiveGroupText(this.node.config?.group))}</div>`;
     }
     if (key === 'service_account') {
       // Shown while the account differs from the one in the last loaded or
@@ -2136,19 +2013,38 @@ export class FlowConfig {
         </div>`;
     }
 
+    if (def.suggest) {
+      // Names to pick from under a field that takes any other name as well
+      // (`_fillSuggestions`); the note under it says what is known of the typed one.
+      return `
+        <div class="fb-field">
+          <tf-combobox free-input keep-typed data-bind="${escapeAttr(key)}" data-type="string" label="${labelAttr}" value="${escapeAttr(String(curVal))}"
+            data-suggest-source="${escapeAttr(def.suggest.source)}" data-suggest-of="${escapeAttr(def.suggest.of)}"></tf-combobox>
+          <div class="fb-field-hint" data-role="suggest-note" aria-live="polite"></div>
+        </div>`;
+    }
+
     if (def.dynamic_enum && typeof def.dynamic_enum === 'object') {
-      // Renderujemy placeholder tf-select; opcje zaciagamy async po renderze
-      // (loadDynamicEnumOptions z cache). Aktualna wartosc trzymana jako
-      // jedyna opcja zeby preview JSON pokazywal poprawnie.
+      // The options arrive after the render (`_fillDynamicOptions`). Until then
+      // the current value is the only option, under its name - an id is never
+      // shown, not even for a moment.
       const source = String(def.dynamic_enum.source || '');
       const category = String(def.dynamic_enum.category || '');
-      const placeholder = curVal ? escapeHtml(String(curVal)) : escapeHtml(I18n.t('flows_config.select_placeholder'));
+      const dynamicAttrs = `data-dynamic-source="${escapeAttr(source)}" data-dynamic-category="${escapeAttr(category)}"`;
+      if (type === 'array') {
+        return `
+        <div class="fb-field">
+          <tf-multiselect data-bind="${escapeAttr(key)}" data-type="array" label="${labelAttr}" clearable
+                  placeholder="${escapeAttr(I18n.t('flows_config.select_placeholder'))}" ${dynamicAttrs}></tf-multiselect>
+          ${hint ? `<div class="fb-field-hint">${escapeHtml(hint)}</div>` : ''}
+        </div>`;
+      }
+      const placeholder = curVal ? referenceName(source, curVal) : I18n.t('flows_config.select_placeholder');
       return `
         <div class="fb-field">
           <tf-select data-bind="${escapeAttr(key)}" data-type="string" label="${labelAttr}"${hintAttr}
-                  data-dynamic-source="${escapeAttr(source)}"
-                  data-dynamic-category="${escapeAttr(category)}" value="${escapeAttr(curVal || '')}">
-            <option value="${escapeAttr(curVal || '')}" selected>${placeholder}</option>
+                  ${dynamicAttrs} value="${escapeAttr(curVal || '')}" wrap-selected>
+            <option value="${escapeAttr(curVal || '')}" selected>${escapeHtml(placeholder)}</option>
           </tf-select>
         </div>`;
     }
@@ -2179,6 +2075,11 @@ export class FlowConfig {
         </div>`;
     }
 
+    if (type === 'array' && def.format === 'lines') {
+      const lines = Array.isArray(curVal) ? curVal.join('\n') : '';
+      return `<div class="fb-field"><tf-textarea rows="3" data-bind="${escapeAttr(key)}" data-type="lines"
+        label="${labelAttr}" value="${escapeAttr(lines)}"></tf-textarea></div>`;
+    }
     if (def.format === 'textarea' || (typeof curVal === 'string' && curVal.length > 80)) {
       return `
         <div class="fb-field">
@@ -2218,16 +2119,6 @@ export class FlowConfig {
           <tf-input type="number" data-bind="${escapeAttr(f.key)}" data-type="number" label="${labelAttr}"${hint}${rangeAttrs} value="${escapeAttr(String(curVal))}" placeholder="${escapeAttr(f.placeholder || '')}"></tf-input>
         </div>`;
     }
-    if (f.kind === 'enum') {
-      const opts = (f.options || []).map((opt) => {
-        const sel = String(curVal) === String(opt) ? 'selected' : '';
-        return `<option value="${escapeAttr(opt)}" ${sel}>${escapeHtml(opt)}</option>`;
-      }).join('');
-      return `
-        <div class="fb-field">
-          <tf-select data-bind="${escapeAttr(f.key)}" data-type="string" label="${labelAttr}"${hint} value="${escapeAttr(String(curVal))}">${opts}</tf-select>
-        </div>`;
-    }
     if (f.kind === 'textarea') {
       return `
         <div class="fb-field">
@@ -2250,6 +2141,16 @@ export class FlowConfig {
     // edit onto the NEWLY selected node instead of the one this panel was
     // opened for.
     const node = this.node;
+    if (node.type === 'data_protection') {
+      bindProtection(body, node.config, {
+        change: (patch) => this._changeProtection(node, patch),
+        redraw: () => {
+          // The card on the canvas tells the state of the same profile.
+          this.opts.getCanvas?.()._refreshReferenceRows();
+          if (this.node === node && this.activeTab === 'config') this._renderBody();
+        },
+      });
+    }
     body.querySelectorAll('[data-bind]').forEach((el) => {
       const key = el.dataset.bind;
       if (key === 'label') {
@@ -2280,79 +2181,151 @@ export class FlowConfig {
         });
         return;
       }
+      if (el.tagName === 'TF-MULTISELECT') {
+        el.addEventListener('change', (e) => {
+          // The search field inside it fires a native `change` of its own.
+          if (e.target !== el) return;
+          this.opts.onConfigChange?.(node.id, { [key]: el.value });
+          this._refreshPreview();
+        });
+        return;
+      }
       const type = el.dataset.type;
       // tf-input/tf-textarea/tf-select all expose `.value` and emit `change`.
       // The group line and its check follow the typing, not only the blur.
       if (node.type === 'bus_consume' && key === 'group') {
-        el.addEventListener('input', () => {
-          const line = body.querySelector('[data-role="bus-effective-group"]');
-          if (!line) return;
-          const group = String(el.value || '').trim();
-          const cfg = this.node?.config || {};
-          const uid = String(cfg.service_account || '').trim();
-          line.textContent = busGroupProblem(group)
-            ? I18n.t('flows_config.group_invalid')
-            : (uid && group ? I18n.t('flows_config.effective_group', { group: `k:${uid}.${group}` }) : I18n.t('flows_config.effective_group_pending'));
-          line.classList.toggle('fb-map-warn', !!busGroupProblem(group));
-        });
+        el.addEventListener('input', () => this._refreshBusGroupLine());
       }
-      el.addEventListener('change', () => {
+      const commit = (edit) => {
         let v = el.value;
         if (type === 'number') v = v === '' ? undefined : parseFloat(v);
+        if (type === 'lines') v = v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        if (el.dataset.suggestSource) v = v.trim();
+        if (node.type === 'data_protection') {
+          this._changeProtection(node, { [key]: v }, edit);
+          return;
+        }
         this.opts.onConfigChange?.(node.id, { [key]: v });
         this._refreshPreview();
         if (node.type === 'bus_consume' && (key === 'group' || key === 'service_account')) {
-          const line = body.querySelector('[data-role="bus-effective-group"]');
-          if (line) {
-            line.textContent = this._busEffectiveGroupText();
-            line.classList.toggle('fb-map-warn', !!busGroupProblem(this.node?.config?.group));
-          }
+          this._refreshBusGroupLine();
           const warning = body.querySelector('[data-role="bus-new-group-warning"]');
           if (warning && key === 'service_account') {
             warning.hidden = String(v || '').trim() === warning.dataset.savedAccount;
           }
         }
-      });
+      };
+      const typed = node.type === 'data_protection' && type === 'string' && ['TF-INPUT', 'TF-TEXTAREA'].includes(el.tagName);
+      if (typed) this._followTyping(el, commit);
+      else el.addEventListener('change', () => commit());
     });
 
-    // Async populate dynamic_enum tf-select. Bierzemy aktualna wartosc z
-    // node.config zeby zachowac selekcje po refresh listy. Jak fetch
-    // failuje, zostawiamy single-option placeholder + log do konsoli.
-    body.querySelectorAll('tf-select[data-dynamic-source]').forEach(async (sel) => {
-      const source = sel.dataset.dynamicSource;
-      const category = sel.dataset.dynamicCategory || '';
-      const key = sel.dataset.bind;
-      const currentValue = (this.node.config && this.node.config[key]) || '';
-      try {
-        const opts = await loadDynamicEnumOptions(source, category);
-        if (!opts.length) {
-          const label = source === 'bus_service_accounts'
-            ? I18n.t('flows_config.service_account_none')
-            : I18n.t('flows_config.dynamic_empty', { source, category });
-          const rows = [{ value: '', label, disabled: true }];
-          // The bound key stays visible and selected even when the list is
-          // empty, so a hidden picker never reads as "no account".
-          if (currentValue) rows.push({ value: currentValue, label: I18n.t('flows_config.dynamic_stale', { value: currentValue }) });
-          sel.setOptions(rows, currentValue || '');
-          return;
-        }
-        const list = [{ value: '', label: I18n.t('flows_config.select_placeholder') }, ...opts];
-        // Jesli aktualna wartosc nie jest na liscie (np. usuniety alias),
-        // dodajemy ja jako "niedostepne" zeby user widzial ze cos przepadlo.
-        if (currentValue && !opts.some((o) => String(o.value) === String(currentValue))) {
-          list.push({ value: currentValue, label: I18n.t('flows_config.dynamic_stale', { value: currentValue }) });
-        }
-        sel.setOptions(list, currentValue || '');
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn(`[fb-config] dynamic_enum load failed for ${source}:${category}:`, err);
-        if (source === 'bus_service_accounts') {
-          const rows = [{ value: '', label: I18n.t('flows_config.service_account_load_failed'), disabled: true }];
-          if (currentValue) rows.push({ value: currentValue, label: I18n.t('flows_config.dynamic_stale', { value: currentValue }) });
-          sel.setOptions(rows, currentValue || '');
-        }
-      }
+    if (body.querySelector('[data-role="condition-compare"]')) {
+      bindCondition(body, node, this._paramsSchema(), {
+        change: (patch) => {
+          this.opts.onConfigChange?.(node.id, patch);
+          this._refreshPreview();
+        },
+        expressionProblem: (text) => this._expressionHint(text),
+      });
+    }
+
+    body.querySelectorAll('[data-dynamic-source]').forEach((el) => {
+      if (el.tagName === 'TF-MULTISELECT') this._showDynamicOptions(el, node, []);
+      this._fillDynamicOptions(el, node);
     });
+    this.refreshContext();
+  }
+
+  /** Brings what the form says about the rest of the flow in step with the canvas. */
+  refreshContext() {
+    const graph = this.opts.getCanvas?.();
+    if (!this.node || !graph || this.mode === 'bpmn') return;
+    this._refreshRouteWarnings(graph);
+    this.root.querySelectorAll('[data-suggest-source]').forEach((el) => this._fillSuggestions(el, this.node, graph));
+  }
+
+  // Protected data on its way to a model or a topic other than the approved one.
+  _refreshRouteWarnings(graph) {
+    const box = this.root.querySelector('[data-role="route-warnings"]');
+    if (!box) return;
+    const node = this.node;
+    const { found, pending } = protectionMismatches(node, graph, processNodeLabels(graph.nodes, graph.templates));
+    for (const source of pending) loadOptions(source).catch(() => {}).then(() => { if (box.isConnected) this.refreshContext(); });
+    const shown = JSON.stringify(found);
+    if (box.dataset.shown === shown) return;
+    box.dataset.shown = shown;
+    box.hidden = !found.length;
+    box.innerHTML = found.map(({ text, fix }, index) => `<tf-alert tone="warning" live message="${escapeAttr(text)}">${fix && !this.readOnly
+      ? `<div slot="actions"><tf-button variant="secondary" size="sm" data-route-fix="${index}">${escapeHtml(fix.label)}</tf-button></div>` : ''}</tf-alert>`).join('');
+    box.querySelectorAll('[data-route-fix]').forEach((button) => button.addEventListener('click', () => {
+      const { patch } = found[Number(button.dataset.routeFix)].fix;
+      this.opts.onConfigChange?.(node.id, patch);
+      if (this.node !== node) return;
+      this._renderBody();
+      this.root.querySelector(`[data-bind="${Object.keys(patch).at(-1)}"]`)?.focus();
+    }));
+  }
+
+  _fillSuggestions(el, node, graph) {
+    const { suggestSource: source, suggestOf, bind: key } = el.dataset;
+    const parent = fixedSetting(node.config, suggestOf);
+    // Every drawn field waits for the list itself: a click on a block draws its form twice, so the field that asked
+    // first may be gone when the answer comes. Asking once per field and instance also reads the list anew when the
+    // block is opened or the instance picked again, after a failure too, and never in a loop.
+    if ((el.dataset.asked ?? '') !== parent) {
+      el.dataset.asked = parent;
+      if (parent) refreshOptions(source, parent).catch(() => {}).then(() => { if (el.isConnected) this.refreshContext(); });
+    }
+    const options = topicSuggestions(node, graph, parent);
+    // The list is rebuilt only when it changed: it may be open under the cursor.
+    const listed = JSON.stringify(options);
+    if (el.dataset.listed !== listed) {
+      el.dataset.listed = listed;
+      el.options = options;
+    }
+    const note = el.parentElement.querySelector('[data-role="suggest-note"]');
+    const text = topicNote(node.config, key, suggestOf);
+    if (note.textContent !== text) note.textContent = text;
+  }
+
+  async _fillDynamicOptions(el, node) {
+    const { dynamicSource: source, dynamicCategory: category } = el.dataset;
+    const known = loadedOptions(source, category)?.options ?? null;
+    if (known) this._showDynamicOptions(el, node, known);
+    let options = null;
+    try {
+      options = await refreshOptions(source, category);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn(`[fb-config] options of ${source}:${category} not loaded:`, err);
+    }
+    // Another block, or another tab of this one, may be open by now.
+    if (!el.isConnected) return;
+    // The list is rebuilt only when it changed: it may be open under the cursor.
+    if (!known || JSON.stringify(options) !== JSON.stringify(known)) this._showDynamicOptions(el, node, options);
+    if (source === 'bus_service_accounts') this._refreshBusGroupLine();
+  }
+
+  /** Fills a picker with `options` (null: the list could not be loaded). */
+  _showDynamicOptions(el, node, options) {
+    const { dynamicSource: source, bind: key } = el.dataset;
+    // Read now, not when the list was asked for: the author may have picked
+    // something else in the meantime.
+    const current = node.config?.[key];
+    const values = (Array.isArray(current) ? current : [current]).filter(Boolean).map(String);
+    const rows = pickerRows(source, options, values);
+    if (el.tagName === 'TF-MULTISELECT') {
+      el.options = rows;
+      el.value = values;
+      return;
+    }
+    const accounts = source === 'bus_service_accounts';
+    const offered = !!options?.some((o) => !o.inactive);
+    let head = I18n.t('flows_config.select_placeholder');
+    if (!options) head = I18n.t(accounts ? 'flows_config.service_account_load_failed' : 'references.list_not_loaded');
+    else if (!offered) head = I18n.t(accounts ? 'flows_config.service_account_none' : 'flows_config.dynamic_empty');
+    el.setOptions([{ value: '', label: head, disabled: !offered }, ...rows], values[0] ?? '');
   }
 
   // Io-mapping editor (§3.12, phase 7): CEL expressions feeding node config
@@ -2586,7 +2559,11 @@ export class FlowConfig {
       }
       return `<ul class="fb-port-list">${list.map((p) => {
         const t = (p.type || 'any').toLowerCase();
-        return `<li><span class="fb-port-dot fb-port-type-${escapeAttr(t)}" aria-hidden="true" title="${escapeAttr(t)}"></span><code>${escapeHtml(p.name)}</code><span class="fb-port-type-tag">${escapeHtml(t)}</span></li>`;
+        const typeName = getPortName(t);
+        // The names an author gave to the ways out of a switch stay as typed.
+        const name = side === 'out' && n.type === 'data_protection' ? protectionPort(p.name)
+          : ['switch', 'router'].includes(n.type) ? p.name : getPortName(p.name);
+        return `<li><span class="fb-port-dot fb-port-type-${escapeAttr(t)}" aria-hidden="true" title="${escapeAttr(typeName)}"></span>${name === p.name ? '' : `<span>${escapeHtml(name)}</span>`}<code>${escapeHtml(p.name)}</code><span class="fb-port-type-tag">${escapeHtml(typeName)}</span></li>`;
       }).join('')}</ul>`;
     };
 

@@ -156,6 +156,14 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE versions RENAME COLUMN deleted_by TO written_by;
     "#,
+    // v9: the object a version belongs to, for the host's register of
+    // documents: the data id of the object's first write, handed on by every
+    // overwrite, so an overwrite differs from a deletion followed by a new
+    // object of that name. A version written before has none and counts as
+    // the first write of its object. NULL on a delete marker.
+    r#"
+    ALTER TABLE versions ADD COLUMN object_id TEXT;
+    "#,
 ];
 
 pub fn head() -> i64 {

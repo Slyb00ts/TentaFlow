@@ -19,7 +19,6 @@ full = [
     "vision",
     "tentaflow-core/inference-sherpa",
     "tentaflow-core/inference-supertonic",
-    "tentaflow-core/inference-diarization",
 ]
 # Whisper.cpp (STT), wlaczany przez `full`. Na Apple flaga jest no-opem:
 # `whisper-rs-sys` jest tam odciety targetem w tentaflow-wrappers, a modul

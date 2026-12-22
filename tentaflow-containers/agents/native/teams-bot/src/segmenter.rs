@@ -7,19 +7,18 @@
 //   - hard cap 15 s per segment (Whisper's sweet spot)
 //   - 1 s before speech and the full VAD pause to preserve word boundaries
 //   - minimum 1 s: shorter fragments make Whisper invent text; a fragment is
-//     held for the next speech of the same person, and dropped when nobody
-//     continues it within 2.5 s
+//     held for the speech that follows, and dropped when nobody continues it
+//     within 2.5 s
 //   - SNR >= 10 dB, below that it is noise
 //
 // Teams mixes every remote voice into one track, so the segmenter also cuts
-// where the browser reports a hand-off from one speaker to another; without
-// that one segment carried two people and got one name.
+// where one voice gives way to another. Whose voice it is comes from
+// `speakers.rs`; a segment that carries two voices gets no name.
 // =============================================================================
 
-use std::collections::HashMap;
-
-use crate::audio::{CapturedChunk, ChunkSpeaker};
+use crate::audio::CapturedChunk;
 use crate::audio_ring::PrepadRing;
+use crate::speakers::{voices, Speakers, Tick};
 use crate::vad::{VadDetector, VadResult};
 
 pub const SAMPLE_RATE: usize = 16_000;
@@ -29,16 +28,17 @@ const PREPAD_SAMPLES: usize = SAMPLE_RATE;
 const POSTPAD_SAMPLES: usize = SAMPLE_RATE / 4;
 const HELD_FRAGMENT_TTL_SAMPLES: usize = SAMPLE_RATE * 5 / 2;
 const MIN_SNR_DB: f32 = 10.0;
-/// Tracker samples (80 ms apart) a new name needs inside one chunk before it
-/// counts as a hand-off rather than a stray sample.
-const HANDOFF_MIN_TICKS: u32 = 2;
+/// Ticks (80 ms apart) a new voice needs inside one chunk before it counts as a
+/// hand-off rather than a stray sample.
+const HANDOFF_MIN_TICKS: usize = 2;
 
 /// One utterance ready for Core.
 pub struct Segment {
     pub transcript: Option<crate::nemotron::Transcript>,
     pub samples: Vec<i16>,
-    /// Speakers heard during the segment, most heard first.
-    pub speakers: Vec<ChunkSpeaker>,
+    /// Display name of the participant who spoke; `None` when Teams' signals do
+    /// not single one out.
+    pub speaker: Option<String>,
     pub snr_db: f32,
 }
 
@@ -47,7 +47,13 @@ pub struct Segmenter {
     vad: VadDetector,
     prepad: PrepadRing<PREPAD_SAMPLES>,
     speech: Vec<i16>,
-    speaker_ticks: HashMap<String, u32>,
+    speakers: Speakers,
+    /// Ticks of every chunk with speech in the current segment.
+    speech_ticks: Vec<Vec<Tick>>,
+    /// The source the current segment began with.
+    voice: Option<u32>,
+    /// Another voice took over before the segment was long enough to cut.
+    mixed: bool,
     collecting_tail: bool,
     tail_samples: usize,
     /// Silence after a held (too short) fragment.
@@ -61,7 +67,10 @@ impl Segmenter {
             decoder,
             prepad: PrepadRing::new(),
             speech: Vec::with_capacity(MAX_SPEECH_SAMPLES),
-            speaker_ticks: HashMap::new(),
+            speakers: Speakers::default(),
+            speech_ticks: Vec::new(),
+            voice: None,
+            mixed: false,
             collecting_tail: false,
             tail_samples: 0,
             held_silence_samples: 0,
@@ -71,6 +80,7 @@ impl Segmenter {
     pub fn reset(&mut self) {
         self.vad.reset();
         self.prepad = PrepadRing::new();
+        self.speakers = Speakers::default();
         self.clear_segment();
     }
 
@@ -80,22 +90,38 @@ impl Segmenter {
         !self.speech.is_empty() && self.held_silence_samples == 0
     }
 
+    /// Whether the voice activity model failed on the last chunk.
+    pub fn vad_failed(&self) -> bool {
+        self.vad.failed()
+    }
+
     /// Feeds one chunk; returns the segments it completed (a hand-off can end
     /// one segment and the cap the next within the same call).
     pub fn push(&mut self, chunk: CapturedChunk) -> Vec<Segment> {
         let mut out = Vec::new();
+        for tick in &chunk.ticks {
+            self.speakers.observe(tick);
+        }
         let vad_result = self.vad.process_chunk(&chunk.samples);
         match vad_result {
             VadResult::Speech => {
-                if self.is_handoff(&chunk.speakers) {
+                let voices = voices(&chunk.ticks);
+                let another = self.is_another_voice(&voices);
+                if another && self.speech.len() >= MIN_SEGMENT_SAMPLES {
                     self.finish_into(&mut out);
                     // The audio before this chunk belongs to the previous
                     // speaker, so the new segment starts without prepad.
                     self.clear_segment();
                 } else if self.speech.is_empty() {
                     self.prepad.drain_into(&mut self.speech);
+                } else {
+                    self.mixed |= another;
                 }
-                self.append(&chunk);
+                if self.voice.is_none() {
+                    self.voice = voices.into_iter().next().map(|(voice, _)| voice);
+                }
+                self.speech.extend_from_slice(&chunk.samples);
+                self.speech_ticks.push(chunk.ticks);
                 self.collecting_tail = false;
                 self.tail_samples = 0;
                 self.held_silence_samples = 0;
@@ -110,7 +136,7 @@ impl Segmenter {
             }
             VadResult::Transition => {
                 // The chunk may still hold the end of a word.
-                self.append(&chunk);
+                self.speech.extend_from_slice(&chunk.samples);
                 self.collecting_tail = true;
                 self.tail_samples = chunk.samples.len();
             }
@@ -151,36 +177,14 @@ impl Segmenter {
         out
     }
 
-    fn append(&mut self, chunk: &CapturedChunk) {
-        self.speech.extend_from_slice(&chunk.samples);
-        for s in &chunk.speakers {
-            *self.speaker_ticks.entry(s.name.clone()).or_insert(0) += s.ticks;
-        }
-    }
-
-    /// A hand-off is a chunk whose leading voice is someone the segment has
-    /// not heard so far while its current speaker is no longer heard at all.
-    /// A chunk naming both (overlap, or the outline's hold) is not one yet.
-    fn is_handoff(&self, chunk_speakers: &[ChunkSpeaker]) -> bool {
-        if self.speech.len() < MIN_SEGMENT_SAMPLES {
-            return false;
-        }
-        let Some(current) = self.dominant() else {
+    /// Whether the chunk is led by another voice while the one the segment began
+    /// with is no longer heard at all. A chunk with both does not change speakers
+    /// yet: they overlap, or the first one has only just gone quiet.
+    fn is_another_voice(&self, voices: &[(u32, usize)]) -> bool {
+        let (Some(current), Some((_, ticks))) = (self.voice, voices.first()) else {
             return false;
         };
-        let Some(lead) = chunk_speakers.first() else {
-            return false;
-        };
-        lead.ticks >= HANDOFF_MIN_TICKS
-            && lead.name != current
-            && !chunk_speakers.iter().any(|s| s.name == current)
-    }
-
-    fn dominant(&self) -> Option<&str> {
-        self.speaker_ticks
-            .iter()
-            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-            .map(|(name, _)| name.as_str())
+        *ticks >= HANDOFF_MIN_TICKS && voices.iter().all(|(voice, _)| *voice != current)
     }
 
     /// Emits the current segment if it passes the gates. A too-short one is
@@ -204,16 +208,15 @@ impl Segmenter {
             self.clear_segment();
             return;
         }
-        let mut speakers: Vec<ChunkSpeaker> = self
-            .speaker_ticks
-            .drain()
-            .map(|(name, ticks)| ChunkSpeaker { name, ticks })
-            .collect();
-        speakers.sort_by(|a, b| b.ticks.cmp(&a.ticks).then_with(|| a.name.cmp(&b.name)));
+        let speaker = if self.mixed {
+            None
+        } else {
+            self.speakers.speaker(&self.speech_ticks)
+        };
         out.push(Segment {
             transcript: self.decoder.as_mut().and_then(|d| d.feed(&self.speech, true)),
             samples: std::mem::take(&mut self.speech),
-            speakers,
+            speaker,
             snr_db,
         });
         self.clear_segment();
@@ -224,7 +227,9 @@ impl Segmenter {
             decoder.reset();
         }
         self.speech.clear();
-        self.speaker_ticks.clear();
+        self.speech_ticks.clear();
+        self.voice = None;
+        self.mixed = false;
         self.collecting_tail = false;
         self.tail_samples = 0;
         self.held_silence_samples = 0;
@@ -257,12 +262,12 @@ mod tests {
 
     #[test]
     fn late_voice_detection_keeps_quiet_onset_without_replaying_previous_turn() {
-        let mut segmenter = Segmenter::new(VadDetector::new(None, 250, 750, 100.0).unwrap(), None);
+        let mut segmenter = Segmenter::new(VadDetector::by_loudness(250, 750), None);
         let mut segments = Vec::new();
         for level in [1200, 1200, 0, 0, 0, 0, 70, 60, 50, 1300, 1300, 0, 0, 0, 0] {
             segments.extend(segmenter.push(CapturedChunk {
                 samples: vec![level; SAMPLE_RATE / 4],
-                speakers: Vec::new(),
+                ticks: Vec::new(),
             }));
         }
         assert_eq!(segments.len(), 2);
@@ -274,17 +279,65 @@ mod tests {
 
     #[test]
     fn short_pause_keeps_wake_word_and_request_together() {
-        let mut segmenter = Segmenter::new(VadDetector::new(None, 250, 750, 100.0).unwrap(), None);
+        let mut segmenter = Segmenter::new(VadDetector::by_loudness(250, 750), None);
         let mut segments = Vec::new();
         for level in [0, 1200, 1200, 50, 0, 1300, 1300, 0, 0, 0, 0] {
             segments.extend(segmenter.push(CapturedChunk {
                 samples: vec![level; SAMPLE_RATE / 4],
-                speakers: Vec::new(),
+                ticks: Vec::new(),
             }));
         }
         assert_eq!(segments.len(), 1);
         let pcm = &segments[0].samples;
         assert_eq!(pcm[3 * SAMPLE_RATE / 4], 50);
         assert_eq!(pcm[5 * SAMPLE_RATE / 4], 1300);
+    }
+
+    #[test]
+    fn a_segment_ends_where_the_voice_changes_and_never_borrows_a_name() {
+        const QUIET: (&[u32], &str) = (&[], "");
+        const ALA: (&[u32], &str) = (&[1], "Ala");
+        const JAN: (&[u32], &str) = (&[2], "Jan");
+        // Somebody Teams shows no tile for, under the light Jan left on.
+        const GUEST: (&[u32], &str) = (&[3], "Jan");
+        // In chunks. Ala's last word is too short to be a segment of its own.
+        let call = [
+            (4, QUIET),
+            (12, ALA),
+            (12, JAN),
+            (4, GUEST),
+            (6, QUIET),
+            (8, JAN),
+            (1, ALA),
+            (8, JAN),
+            (6, QUIET),
+        ];
+        let mut segmenter = Segmenter::new(VadDetector::by_loudness(250, 750), None);
+        let mut speakers = Vec::new();
+        let mut at = 0;
+        for (chunks, (sources, lit)) in call {
+            for _ in 0..chunks {
+                let mut samples = vec![0; SAMPLE_RATE / 4];
+                if !sources.is_empty() {
+                    samples[SAMPLE_RATE / 5..].fill(1200);
+                }
+                let ticks = (0..3)
+                    .map(|_| {
+                        at += 80;
+                        Tick {
+                            at,
+                            sources: sources.to_vec(),
+                            lit: lit.split_whitespace().map(str::to_owned).collect(),
+                        }
+                    })
+                    .collect();
+                for segment in segmenter.push(CapturedChunk { samples, ticks }) {
+                    speakers.push(segment.speaker);
+                }
+            }
+        }
+        let speakers: Vec<Option<&str>> = speakers.iter().map(Option::as_deref).collect();
+        let (ala, jan) = (Some("Ala"), Some("Jan"));
+        assert_eq!(speakers, [ala, jan, None, jan, None, jan]);
     }
 }

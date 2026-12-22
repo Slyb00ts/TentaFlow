@@ -278,7 +278,7 @@ struct Decorations {
 impl Decorations {
     /// The nodes one account is materialized on, named. A node whose name this
     /// installation does not know is still listed - it holds the credential
-    /// whether or not its row reached us - under its id.
+    /// whether or not its row reached us - with an empty name.
     fn used_on(&self, account_id: &str) -> Vec<AccountUsageNode> {
         self.used_on
             .get(account_id)
@@ -290,7 +290,7 @@ impl Decorations {
                     .get(node_id)
                     .cloned()
                     .flatten()
-                    .unwrap_or_else(|| node_id.clone()),
+                    .unwrap_or_default(),
                 node_id: node_id.clone(),
             })
             .collect()
@@ -350,8 +350,8 @@ fn unique(ids: impl Iterator<Item = String>) -> Vec<String> {
 }
 
 /// `node_id -> display name`, `None` when the node is unknown to `sync_nodes`.
-/// The caller decides what to render then; this layer does not invent a name
-/// out of the id.
+/// Such a node travels with an empty name: the id is no name, and the client
+/// words the missing one in the reader's language.
 fn node_names(
     ctx: &HandlerContext,
     ids: &[String],
@@ -391,7 +391,7 @@ fn account_info(account: &AccountRecord, dec: &Decorations) -> ProviderAccountIn
         home_node_id: account.home_node_id.clone(),
         // Sent raw, with no name beside it: the node named here is gone from the
         // registry, so `node_names` has nothing to resolve and a name field would
-        // be NULL in every answer that matters. The client shortens the id.
+        // be NULL in every answer that matters.
         home_lost_node_id: account.home_lost_node_id.clone(),
         credential_revision,
         expires_at,
@@ -818,25 +818,25 @@ fn grant_entries(
     Ok(records
         .into_iter()
         .map(|grant| {
+            // A subject this node cannot name goes out without one: the column
+            // reads as a person or a group, which an id is not, and the words
+            // for it belong to the screen. `subject_id` still says who it is.
             let (display_name, member_count) = match grant.subject_type.as_str() {
                 "user" => (
                     users
                         .get(&grant.subject_id)
                         .map(|row| super::model_metrics::user_presentation(row).0)
-                        .unwrap_or_else(|| grant.subject_id.clone()),
+                        .unwrap_or_default(),
                     None,
                 ),
                 "group" => (
                     groups
                         .get(&grant.subject_id)
                         .map(|(name, _)| name.clone())
-                        .unwrap_or_else(|| grant.subject_id.clone()),
+                        .unwrap_or_default(),
                     Some(members.get(&grant.subject_id).copied().unwrap_or(0)),
                 ),
-                _ => (
-                    org_name.clone().unwrap_or_else(|| account.org_id.clone()),
-                    None,
-                ),
+                _ => (org_name.clone().unwrap_or_default(), None),
             };
             GrantEntry {
                 subject_type: grant.subject_type,
@@ -855,10 +855,7 @@ fn grant_entries(
 fn org_display_name(ctx: &HandlerContext, org_id: &str) -> Result<String, ProtocolError> {
     let org = crate::services::org::get_organization(&ctx.state.db, org_id)
         .map_err(|e| internal("organisation name", e))?;
-    Ok(org
-        .map(|org| org.name)
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| org_id.to_string()))
+    Ok(org.map(|org| org.name).unwrap_or_default())
 }
 
 fn grants_set(
@@ -919,7 +916,7 @@ fn session_entries(
             user_display_name: users
                 .get(&session.user_id)
                 .map(|row| super::model_metrics::user_presentation(row).0)
-                .unwrap_or_else(|| session.user_id.clone()),
+                .unwrap_or_default(),
             agent_name: session
                 .agent_id
                 .as_deref()
@@ -932,7 +929,7 @@ fn session_entries(
                 .get(&session.node_id)
                 .cloned()
                 .flatten()
-                .unwrap_or_else(|| session.node_id.clone()),
+                .unwrap_or_default(),
             session_id: session.session_id,
             user_id: session.user_id,
             agent_id: session.agent_id,
@@ -973,7 +970,7 @@ fn node_entries(
                 .get(&state.node_id)
                 .cloned()
                 .flatten()
-                .unwrap_or_else(|| state.node_id.clone()),
+                .unwrap_or_default(),
             receives_accounts: runtime.get(&state.node_id).copied().unwrap_or(false),
             node_id: state.node_id,
             applied_revision: state.applied_revision,
@@ -1114,7 +1111,7 @@ fn runtime_list(ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
                     .cloned()
                     .flatten()
                     .or_else(|| hostnames.get(node_id).cloned())
-                    .unwrap_or_else(|| node_id.clone()),
+                    .unwrap_or_default(),
                 // Only a node can probe its own process isolation, so a remote
                 // one stays unknown until it reports - the same rule the Code
                 // Studio node picker already applies.
@@ -1872,6 +1869,98 @@ mod tests {
         let mut all = listed(&provider_account_dispatch(&request, &admin).await.unwrap());
         all.sort();
         assert_eq!(all, vec!["acc-mine", "acc-secret", "acc-shared"]);
+    }
+
+    /// A peer's grant can name a user or a group that never replicated here, and
+    /// a session or a stored credential a person or a node nobody described. The
+    /// administrator still has to see each of them, but under no name rather than
+    /// under an id, the grantor's included.
+    #[tokio::test]
+    async fn an_account_carries_no_id_as_a_name() {
+        let admin = ctx_for(Some("admin"), BOB);
+        seed_user(&admin, ALICE, "Alice");
+        seed_account(&admin, "acc-shared", "global", None);
+        for (subject_type, subject_id) in [
+            ("group", "missing-group"),
+            ("org", ""),
+            ("user", ALICE),
+            ("user", "missing-user"),
+        ] {
+            admin
+                .state
+                .db
+                .write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO provider_account_grants \
+                     (account_id, subject_type, subject_id, granted_by) \
+                     VALUES ('acc-shared', ?1, ?2, 'missing-admin')",
+                    rusqlite::params![subject_type, subject_id],
+                )
+                .unwrap();
+        }
+        store::upsert_session(
+            &admin.state.db,
+            &crate::provider_accounts::SessionRecord {
+                account_id: "acc-shared".to_string(),
+                session_id: "session-1".to_string(),
+                user_id: "missing-user".to_string(),
+                agent_id: None,
+                workspace_id: None,
+                node_id: "missing-node".to_string(),
+                vendor_session_id: None,
+                started_at: String::new(),
+                last_used_at: None,
+            },
+        )
+        .unwrap();
+        store::set_node_state(
+            &admin.state.db,
+            "acc-shared",
+            "missing-node",
+            1,
+            "ready",
+            None,
+        )
+        .unwrap();
+
+        let body = provider_account_dispatch(
+            &pa(P::AccountGetRequest {
+                account_id: "acc-shared".to_string(),
+            }),
+            &admin,
+        )
+        .await
+        .unwrap();
+        let MessageBody::ProviderAccountBody(P::AccountGetResponse {
+            account,
+            grants,
+            sessions,
+            nodes,
+            ..
+        }) = body
+        else {
+            panic!("expected the account");
+        };
+        assert_eq!(sessions[0].user_display_name, "");
+        for (node_id, node_name) in [
+            (&sessions[0].node_id, &sessions[0].node_name),
+            (&nodes[0].node_id, &nodes[0].node_name),
+            (&account.used_on[0].node_id, &account.used_on[0].node_name),
+        ] {
+            assert_eq!((node_id.as_str(), node_name.as_str()), ("missing-node", ""));
+        }
+        let name_of = |subject_type: &str, subject_id: &str| {
+            grants
+                .iter()
+                .find(|g| g.subject_type == subject_type && g.subject_id == subject_id)
+                .map(|g| g.display_name.as_str())
+        };
+        assert_eq!(name_of("user", "missing-user"), Some(""));
+        assert_eq!(name_of("group", "missing-group"), Some(""));
+        assert_eq!(name_of("user", ALICE), Some("Alice"));
+        assert!(name_of("org", "").is_some_and(|name| !name.is_empty() && name != ORG));
+        assert!(grants.iter().all(|g| g.granted_by_name.is_none()));
     }
 
     /// An administrator administers THEIR organisation. Another org's account is

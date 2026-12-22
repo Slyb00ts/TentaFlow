@@ -16024,6 +16024,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "indexmap",
  "inventory",
  "iroh",
  "iroh-mainline-address-lookup",
@@ -16090,6 +16091,7 @@ dependencies = [
  "tentaflow-bus",
  "tentaflow-hardware",
  "tentaflow-macros",
+ "tentaflow-privacy",
  "tentaflow-protocol",
  "tentaflow-quantum",
  "tentaflow-richdoc",
@@ -16098,7 +16100,6 @@ dependencies = [
  "tentaflow-slam",
  "tentaflow-transport",
  "tentaflow-ui-validate-wasm",
- "tentaflow-voice",
  "tentaflow-wrappers",
  "tentaflow-zvec",
  "tentanas-helper",
@@ -16240,6 +16241,24 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tentaflow-privacy"
+version = "0.6.0-beta"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac 0.13.0",
+ "ort",
+ "regex",
+ "roxmltree",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokenizers 0.23.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -16431,6 +16450,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tentaflow-protocol",
  "tentaflow-transport",
  "tentaflow-voice",
@@ -16494,7 +16514,6 @@ dependencies = [
  "prost-build 0.14.4",
  "protobuf-src",
  "rayon",
- "rustfft",
  "thiserror 2.0.18",
  "tracing",
  "wide",

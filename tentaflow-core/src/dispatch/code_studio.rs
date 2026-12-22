@@ -6827,7 +6827,7 @@ async fn start_session_run(
                 (tools::SESSION_META_KEY, binding),
                 (
                     crate::flow_engine::node_adapters::conversation_history::CONVERSATION_META_KEY,
-                    serde_json::Value::String(format!("code-session:{}", scope.session.id)),
+                    serde_json::Value::String(session::conversation_key(&scope.session.id)),
                 ),
             ],
             None,

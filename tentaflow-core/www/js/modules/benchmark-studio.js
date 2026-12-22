@@ -632,6 +632,7 @@ function meshTargetRowHtml(s) {
         <div class="t-name">${escapeHtml(name)}</div>
         <div class="t-sub">${escapeHtml(sub)}</div>
         ${modelBlock}
+        ${modelPinHint({ apiType, host: s.endpointUrl, port: 0 })}
         ${warn}
       </div>
       <span class="status-pill ${online ? 'online' : 'offline'}">${escapeHtml(online ? T('online') : T('offline'))}</span>
@@ -665,6 +666,13 @@ function toggleMeshTarget(s, checked) {
   }
 }
 
+function modelPinHint({ apiType, host, port }) {
+  if (apiType === 'local' || !host) return '';
+  const base = host.includes('://') ? host.replace(/\/+$/, '') : `${port === 443 ? 'https' : 'http'}://${host}:${port}`;
+  const service = `benchmark/${apiType}/${base}`;
+  return `<div class="t-sub">${escapeHtml(T('pin_service'))} <code>${escapeHtml(service)}</code></div>`;
+}
+
 function extCardHtml(t) {
   const keyNote = t.hasKey ? '•••••••' : T('no_key');
   const sub = t.apiType === 'local'
@@ -675,6 +683,7 @@ function extCardHtml(t) {
       <div style="flex:1;">
         <div class="t-name">${escapeHtml(t.model || t.label)}</div>
         <div class="t-sub">${escapeHtml(sub)}</div>
+        ${modelPinHint(t)}
       </div>
       <span class="chip info">${escapeHtml(T('external'))}</span>
       <tf-button variant="ghost" size="sm" icon="trash" data-ext-remove="${escapeAttr(t.id)}"></tf-button>

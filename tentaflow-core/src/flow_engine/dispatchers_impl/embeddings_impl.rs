@@ -15,16 +15,17 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
 use super::{build_user_context, gateway_node_id, is_quota_refusal, ModelRuntimeSlot};
-use crate::api::openai::types::{EmbeddingInput, EmbeddingRequest};
+use crate::api::openai::types::{EmbeddingInput, EmbeddingRequest, EmbeddingResponse};
 use crate::flow_engine::dispatchers::{
     EmbeddingsDispatcher, EmbeddingsRequest, EmbeddingsResponse,
 };
 use crate::auth::acl::UserContext;
-use crate::compliance::ai_gateway::{AiGateway, AiGatewayContext};
+use crate::compliance::ai_gateway::{AiEventHandle, AiGateway, AiGatewayContext};
 use crate::db::DbPool;
 use crate::flow_engine::dispatcher::FlowOrigin;
 use crate::flow_engine::envelope::TokenUsage;
 use crate::services::runtime::context::ExecutionContext as RuntimeContext;
+use crate::services::runtime::executor::ExecutorError;
 use crate::services::runtime::resolver::LocalNodeIdProvider;
 
 pub struct EmbeddingsDispatcherImpl {
@@ -53,10 +54,7 @@ impl EmbeddingsDispatcherImpl {
     /// first. A spent quota refuses the call for every origin. A BPMN process
     /// step also refuses on an unreadable quota or a failed audit start; for any
     /// other origin that failure is logged and the call goes on without an event.
-    fn start_audit_event(
-        &self,
-        req: &EmbeddingsRequest,
-    ) -> Result<Option<crate::compliance::ai_gateway::AiEventHandle>> {
+    fn start_audit_event(&self, req: &EmbeddingsRequest) -> Result<Option<AiEventHandle>> {
         let Some(db) = self.db.as_ref() else {
             return Ok(None);
         };
@@ -88,6 +86,39 @@ impl EmbeddingsDispatcherImpl {
             }
         }
     }
+}
+
+/// Closes the audit event of a call with its outcome, which is what books the call: a served one
+/// once, as embedding tokens, a failed or refused one not at all.
+fn settle(
+    event: Option<&AiEventHandle>,
+    outcome: std::result::Result<EmbeddingResponse, ExecutorError>,
+) -> Result<EmbeddingResponse> {
+    let response = match outcome {
+        Ok(response) => response,
+        Err(e) => {
+            let message = format!("EmbeddingsDispatcher: {e}");
+            if let Some(event) = event {
+                let _ = event.finish_failed(&message);
+            }
+            return Err(super::dispatcher_failure(
+                "EmbeddingsDispatcher",
+                e.into_anyhow(),
+            ));
+        }
+    };
+    if let Some(event) = event {
+        // Same fallback the edge always used: embeddings have no completion
+        // tokens, so a backend that reports only a total still gets counted.
+        let tokens = if response.usage.prompt_tokens > 0 {
+            response.usage.prompt_tokens
+        } else {
+            response.usage.total_tokens
+        };
+        let summary = format!("{} embedding vectors", response.data.len());
+        let _ = event.finish_embeddings_success(&summary, i64::from(tokens));
+    }
+    Ok(response)
 }
 
 #[async_trait]
@@ -126,6 +157,8 @@ impl EmbeddingsDispatcher for EmbeddingsDispatcherImpl {
         );
         rctx.nested_in_run = provenance.nested_in_run;
         rctx.exact_model = provenance.exact_model;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
         rctx.private_documents = provenance.private_documents;
         let runtime = match self.runtime.read().as_ref().cloned() {
             Some(runtime) => runtime,
@@ -137,30 +170,8 @@ impl EmbeddingsDispatcher for EmbeddingsDispatcherImpl {
                 return Err(anyhow!(message));
             }
         };
-        let response = match runtime.execute_embeddings(api_req, &mut rctx).await {
-            Ok(response) => response,
-            Err(e) => {
-                let message = format!("EmbeddingsDispatcher: {e}");
-                if let Some(event) = audit_event.as_ref() {
-                    let _ = event.finish_failed(&message);
-                }
-                return Err(super::dispatcher_failure(
-                    "EmbeddingsDispatcher",
-                    e.into_anyhow(),
-                ));
-            }
-        };
-        if let Some(event) = audit_event.as_ref() {
-            // Same fallback the edge always used: embeddings have no completion
-            // tokens, so a backend that reports only a total still gets counted.
-            let tokens = if response.usage.prompt_tokens > 0 {
-                response.usage.prompt_tokens
-            } else {
-                response.usage.total_tokens
-            };
-            let summary = format!("{} embedding vectors", response.data.len());
-            let _ = event.finish_embeddings_success(&summary, i64::from(tokens));
-        }
+        let outcome = runtime.execute_embeddings(api_req, &mut rctx).await;
+        let response = settle(audit_event.as_ref(), outcome)?;
 
         // Cardinality 1:1 z input - sortujemy po `index` żeby kolejność była
         // deterministyczna nawet jeśli backend zwrócił out-of-order.
@@ -233,6 +244,9 @@ mod tests {
         )
         .unwrap()
         .org_id;
+        // The gateway serves a person only inside an organization they belong to.
+        crate::services::org::repo::add_membership(&db, &org, "u-proc", "role-org-viewer", "test")
+            .unwrap();
         let runtime: ModelRuntimeSlot = Arc::new(parking_lot::RwLock::new(None));
         let dispatcher = EmbeddingsDispatcherImpl::new(
             runtime,
@@ -268,4 +282,65 @@ mod tests {
         assert!(events(&db).is_empty(), "a refused call opens no event");
     }
 
+    /// The whole path is tested in `routing::embeddings`, but it needs the classifier to reach a
+    /// model. The booking itself does not.
+    #[test]
+    fn a_served_call_is_booked_once_as_embedding_tokens_and_a_refused_one_never() {
+        use crate::api::openai::types::{EmbeddingData, EmbeddingUsage};
+        const MODEL: &str = "settle-once-embed";
+        let (db, _org, dispatcher) = setup();
+        let mut call = request(CallProvenance::system());
+        call.model = MODEL.into();
+        call.user_id = None;
+        call.user_role = None;
+        let served = EmbeddingResponse {
+            object: "list".into(),
+            data: vec![EmbeddingData {
+                object: "embedding".into(),
+                index: 0,
+                embedding: vec![0.1, 0.2, 0.3],
+            }],
+            model: MODEL.into(),
+            usage: EmbeddingUsage {
+                prompt_tokens: 1,
+                total_tokens: 1,
+            },
+        };
+        let event = dispatcher.start_audit_event(&call).unwrap();
+        settle(event.as_ref(), Ok(served)).unwrap();
+        let event = dispatcher.start_audit_event(&call).unwrap();
+        let refusal = settle(
+            event.as_ref(),
+            Err(ExecutorError::Protection("classifier_unavailable")),
+        )
+        .unwrap_err();
+        assert_eq!(
+            super::super::protection_reason(&refusal),
+            Some("classifier_unavailable")
+        );
+
+        let mut statuses: Vec<_> = events(&db)
+            .into_iter()
+            .map(|(_, _, status)| status)
+            .collect();
+        statuses.sort();
+        assert_eq!(statuses, ["failed", "success"]);
+        let rows: Vec<_> = crate::services::runtime::token_usage_cache::global()
+            .pending_deltas_snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.model_id == MODEL)
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let totals = &rows[0].1;
+        assert_eq!(
+            (
+                totals.embedding_tokens,
+                totals.prompt_tokens,
+                totals.completion_tokens,
+                totals.request_count
+            ),
+            (1, 0, 0, 1),
+            "{totals:?}"
+        );
+    }
 }

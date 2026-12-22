@@ -10,6 +10,7 @@
 // nothing blinks and a selection or scroll position survives.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { I18n } from '/js/i18n.js';
 import { readFlowList } from './flow-list.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { setAttr, setText } from '/js/lib/dom-patch.js';
@@ -20,7 +21,6 @@ const POLL_MS = 5000;
 const BREACH_PAGE = 20;
 const NODE_DEADLINE_MS = 4000;
 const MUTED = 'font-size:12px;color:var(--text-3)';
-const NODE_ID_SHORT = 8;
 
 const defaultDeps = {
   call: (kind, payload, options) => ApiBinary.action(kind, payload, options),
@@ -28,8 +28,6 @@ const defaultDeps = {
   nodes: async () => (await ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' })),
   now: () => Date.now(),
 };
-
-const shortNode = (id) => String(id).slice(0, NODE_ID_SHORT);
 
 const cellHtml = (name) => `<span data-v="${name}"></span><div data-v="${name}-sub" style="${MUTED}"></div>`;
 
@@ -157,7 +155,7 @@ export function startSlaState({ host, flow, onOpenPolicies = () => {}, deps = {}
   async function loadNodes() {
     const nodes = (await bounded(api.nodes(), nodeDeadlineMs)) ?? [];
     const list = nodes.length ? nodes : [{ nodeId: '', hostname: T('node_this'), isLocal: true }];
-    return list.map((node) => ({ nodeId: node.nodeId, name: node.hostname || shortNode(node.nodeId), isLocal: Boolean(node.isLocal) }));
+    return list.map((node) => ({ nodeId: node.nodeId, name: node.hostname || I18n.t('references.unnamed'), isLocal: Boolean(node.isLocal) }));
   }
 
   async function readNode(node) {
@@ -262,7 +260,7 @@ export function startSlaState({ host, flow, onOpenPolicies = () => {}, deps = {}
     setText(host.querySelector('[data-v="breach-shown"]'), T('breaches_shown', { shown: breaches.length, total }));
     syncRows(host.querySelector('[data-v="breaches"]'), breaches.map((breach) => ({
       key: breach.id,
-      html: breachRowHtml(breach, { nodeName: names.get(breach.nodeId) ?? shortNode(breach.nodeId), cells: breachCells(breach) }),
+      html: breachRowHtml(breach, { nodeName: names.get(breach.nodeId) ?? I18n.t('references.unavailable.nodes'), cells: breachCells(breach) }),
     })));
   }
 

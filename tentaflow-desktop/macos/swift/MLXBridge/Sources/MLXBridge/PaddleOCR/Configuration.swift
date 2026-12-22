@@ -74,6 +74,19 @@ public struct PaddleOCRVLVisionConfig: Codable, Sendable {
     }
 }
 
+/// How the frequencies of the rotary positions are shared between the time, row and column axes.
+public struct PaddleOCRVLRopeScaling: Codable, Sendable {
+    public var mropeSection: [Int]
+
+    enum CodingKeys: String, CodingKey {
+        case mropeSection = "mrope_section"
+    }
+
+    public init(mropeSection: [Int] = [16, 24, 24]) {
+        self.mropeSection = mropeSection
+    }
+}
+
 public struct PaddleOCRVLTextConfig: Codable, Sendable {
     public var vocabSize: Int
     public var hiddenSize: Int
@@ -86,6 +99,7 @@ public struct PaddleOCRVLTextConfig: Codable, Sendable {
     public var maxPositionEmbeddings: Int
     public var rmsNormEps: Float
     public var ropeTheta: Float
+    public var ropeScaling: PaddleOCRVLRopeScaling
     public var tieWordEmbeddings: Bool
 
     enum CodingKeys: String, CodingKey {
@@ -100,6 +114,7 @@ public struct PaddleOCRVLTextConfig: Codable, Sendable {
         case maxPositionEmbeddings = "max_position_embeddings"
         case rmsNormEps = "rms_norm_eps"
         case ropeTheta = "rope_theta"
+        case ropeScaling = "rope_scaling"
         case tieWordEmbeddings = "tie_word_embeddings"
     }
 
@@ -115,6 +130,7 @@ public struct PaddleOCRVLTextConfig: Codable, Sendable {
         maxPositionEmbeddings: Int = 32768,
         rmsNormEps: Float = 1e-6,
         ropeTheta: Float = 10_000,
+        ropeScaling: PaddleOCRVLRopeScaling = PaddleOCRVLRopeScaling(),
         tieWordEmbeddings: Bool = false
     ) {
         self.vocabSize = vocabSize
@@ -128,6 +144,7 @@ public struct PaddleOCRVLTextConfig: Codable, Sendable {
         self.maxPositionEmbeddings = maxPositionEmbeddings
         self.rmsNormEps = rmsNormEps
         self.ropeTheta = ropeTheta
+        self.ropeScaling = ropeScaling
         self.tieWordEmbeddings = tieWordEmbeddings
     }
 
@@ -144,6 +161,7 @@ public struct PaddleOCRVLTextConfig: Codable, Sendable {
         self.maxPositionEmbeddings = try container.decodeIfPresent(Int.self, forKey: .maxPositionEmbeddings) ?? 32768
         self.rmsNormEps = try container.decodeIfPresent(Float.self, forKey: .rmsNormEps) ?? 1e-6
         self.ropeTheta = try container.decodeIfPresent(Float.self, forKey: .ropeTheta) ?? 10_000
+        self.ropeScaling = try container.decodeIfPresent(PaddleOCRVLRopeScaling.self, forKey: .ropeScaling) ?? PaddleOCRVLRopeScaling()
         self.tieWordEmbeddings = try container.decodeIfPresent(Bool.self, forKey: .tieWordEmbeddings) ?? false
     }
 }
@@ -230,6 +248,53 @@ public struct PaddleOCRVLConfig: Codable, Sendable {
             visionEndTokenId: visionEndTokenId,
             visionTokenId: visionTokenId
         )
+    }
+}
+
+/// `preprocessor_config.json` of the model. The defaults are the values published with
+/// PaddleOCR-VL, for a conversion that ships its weights without the file.
+public struct PaddleOCRVLPreprocessorConfig: Codable, Sendable {
+    public var imageMean: [Float]
+    public var imageStd: [Float]
+    public var minPixels: Int
+    public var maxPixels: Int
+
+    enum CodingKeys: String, CodingKey {
+        case imageMean = "image_mean"
+        case imageStd = "image_std"
+        case minPixels = "min_pixels"
+        case maxPixels = "max_pixels"
+    }
+
+    public init(
+        imageMean: [Float] = [0.5, 0.5, 0.5],
+        imageStd: [Float] = [0.5, 0.5, 0.5],
+        minPixels: Int = 147_384,
+        maxPixels: Int = 2_822_400
+    ) {
+        self.imageMean = imageMean
+        self.imageStd = imageStd
+        self.minPixels = minPixels
+        self.maxPixels = maxPixels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let published = Self()
+        self.imageMean = try container.decodeIfPresent([Float].self, forKey: .imageMean) ?? published.imageMean
+        self.imageStd = try container.decodeIfPresent([Float].self, forKey: .imageStd) ?? published.imageStd
+        self.minPixels = try container.decodeIfPresent(Int.self, forKey: .minPixels) ?? published.minPixels
+        self.maxPixels = try container.decodeIfPresent(Int.self, forKey: .maxPixels) ?? published.maxPixels
+    }
+
+    public static func load(from directory: URL) throws -> PaddleOCRVLPreprocessorConfig {
+        let url = directory.appendingPathComponent("preprocessor_config.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
+        let config = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        guard config.imageMean.count == 3, config.imageStd.count == 3 else {
+            throw PaddleOCRVLError.configurationError("image_mean and image_std need three channels")
+        }
+        return config
     }
 }
 

@@ -5,6 +5,8 @@
 
 pub mod ai_gateway;
 pub mod audit_worker;
+pub mod governance;
+pub(crate) mod privacy;
 pub mod models;
 pub mod repository;
 

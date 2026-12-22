@@ -23,7 +23,17 @@ import { TfWindow } from '/js/components/tf-window.js';
 import { I18n } from '/js/i18n.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import '/js/components/tf-alert.js';
-import { AgentAccounts, T, describeError, engineName, osLabel } from '/js/modules/agent-accounts.js';
+import {
+  AgentAccounts,
+  T,
+  describeError,
+  engineName,
+  nodeTitle,
+  osLabel,
+  problemHtml,
+  providerIdentity,
+} from '/js/modules/agent-accounts.js';
+import { distinctOptions } from '/js/modules/flows-builder/references.js';
 import { repairProcessSandbox, sandboxRepairable, sandboxRepairProblem } from '/js/lib/sandbox-repair.js';
 
 /** How often a started sign-in is polled. The person is at the provider for most of it. */
@@ -52,9 +62,8 @@ export class LoginFlow {
     this.providerSubject = null;
     this.planLabel = null;
     this.message = '';
-    // The node's own English sentence when `message` is its translation, so the
-    // window can show both - a mapped message must not be all that is left of
-    // what the node said.
+    // The node's own sentence when `message` stands in for it; the window keeps
+    // it in the technical details.
     this.detail = '';
     this.busy = false;
     this.listener = null;
@@ -332,10 +341,7 @@ export function openLoginWizard({
         </div>
       </li>
     </ol>
-    <div class="aa-error" role="alert" data-error hidden>
-      <p data-error-text></p>
-      <p class="aa-error-detail" data-error-detail hidden></p>
-    </div>`;
+    <div class="aa-error" role="alert" data-error hidden></div>`;
 
   const footer = document.createElement('div');
   footer.innerHTML = `
@@ -365,10 +371,10 @@ export function openLoginWizard({
       ? homeNodeId
       : (eligible[0].nodeId);
     picker.setOptions(
-      eligible.map((node) => {
-        const id = node.nodeId;
-        return { value: id, label: `${node.nodeName ?? id} · ${osLabel(node.os)}` };
-      }),
+      distinctOptions(eligible.map((node) => ({
+        value: node.nodeId,
+        label: `${nodeTitle(node)} · ${osLabel(node.os)}`,
+      }))),
       preferred,
     );
   }
@@ -396,6 +402,7 @@ export function openLoginWizard({
     };
   };
 
+  let shownProblem = '';
   const paint = () => {
     const steps = stepState();
     for (const [name, mark] of Object.entries(steps)) {
@@ -417,8 +424,7 @@ export function openLoginWizard({
     const sandboxAlert = body.querySelector('[data-sandbox]');
     sandboxAlert.hidden = !blocked;
     if (blocked) {
-      const node = targetNode();
-      sandboxAlert.setAttribute('message', sandboxRepairProblem(node.nodeName ?? node.nodeId ?? ''));
+      sandboxAlert.setAttribute('message', sandboxRepairProblem(nodeTitle(targetNode())));
     }
     act('start').hidden = Boolean(flow.loginId);
     act('start').toggleAttribute('disabled', flow.busy || blocked);
@@ -434,13 +440,14 @@ export function openLoginWizard({
 
     const result = body.querySelector('[data-result]');
     if (flow.state === 'succeeded') {
-      const identity = [flow.providerSubject, flow.planLabel].filter(Boolean).join(' · ');
-      result.textContent = identity ? T('login.result_ok_as', { who: identity }) : T('login.result_ok');
+      const who = providerIdentity(flow);
+      result.textContent = who
+        ? T('login.result_ok_as', { who: [who, flow.planLabel].filter(Boolean).join(' · ') })
+        : T('login.result_ok');
     } else if (flow.state === 'failed') {
       // The step states the outcome and nothing more: WHAT went wrong is the
-      // error band's line below, which is the only place the node's own
-      // sentence can sit under it. Repeating `flow.message` here printed the
-      // same refusal twice on one pane.
+      // error band's line below. Repeating `flow.message` here printed the same
+      // refusal twice on one pane.
       result.textContent = T('login.result_failed');
     } else if (flow.state === 'cancelled') {
       result.textContent = T('login.result_cancelled');
@@ -455,14 +462,15 @@ export function openLoginWizard({
     }
 
     // One line for everything that went wrong: a refused start, a code the
-    // terminal would not take, and the outcome of a sign-in that failed - with
-    // the node's own sentence under it whenever the line above is a translation.
+    // terminal would not take, and the outcome of a sign-in that failed. Written
+    // only when it changes, so a repaint does not fold details being read.
     const problem = flow.state === 'failed' ? (flow.message || T('login.result_failed')) : flow.message;
-    body.querySelector('[data-error-text]').textContent = problem;
-    const detail = body.querySelector('[data-error-detail]');
-    detail.textContent = problem ? flow.detail : '';
-    detail.hidden = !problem || !flow.detail;
-    error.hidden = !problem;
+    const html = problem ? problemHtml({ message: problem, detail: flow.detail }) : '';
+    if (html !== shownProblem) {
+      shownProblem = html;
+      error.innerHTML = html;
+      error.hidden = !html;
+    }
   };
 
   flow.onChange(paint);
@@ -473,7 +481,7 @@ export function openLoginWizard({
     if (!node) return;
     const outcome = await repairProcessSandbox({
       nodeId: node.nodeId,
-      nodeName: node.nodeName ?? '',
+      nodeName: nodeTitle(node),
       isLocal: node.isLocal === true,
     });
     if (!outcome) return;

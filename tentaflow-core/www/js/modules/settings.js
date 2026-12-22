@@ -44,6 +44,7 @@ const DEDICATED_KEYS = new Set([
   'tls_cert_pem',
   'tls_key_pem',
   'ngc_api_key',
+  'node_environment',
 ]);
 
 // Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB

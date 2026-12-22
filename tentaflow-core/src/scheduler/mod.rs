@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use tracing::warn;
 
 use crate::addon::AddonManager;
+use crate::compliance::governance::jobs::Behalf;
 use crate::db::{repository, DbPool};
 
 const DEFAULT_POLL_SECONDS: u64 = 30;
@@ -372,7 +373,8 @@ async fn execute_job(
         .clone()
         .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
     let timeout_seconds = job.max_runtime_seconds.max(1) as u64;
-    let actor_user_id = if !user_id.is_empty() {
+    let started_by_hand = !user_id.is_empty();
+    let actor_user_id = if started_by_hand {
         user_id.to_string()
     } else {
         job.created_by_user_id.clone().unwrap_or_default()
@@ -401,12 +403,18 @@ async fn execute_job(
             // is reported as `scheduler` with THIS job as the actor. Calling
             // `call_tool` / `call_tool_system` here would stamp `addon`, which
             // says an addon decided to act - nobody did; a schedule fired.
-            let scheduled_user = (actor_user_id != "system").then_some(actor_user_id.as_str());
+            let behalf = (actor_user_id != "system").then(|| {
+                if started_by_hand {
+                    Behalf::Request(actor_user_id)
+                } else {
+                    Behalf::Schedule(actor_user_id)
+                }
+            });
             addon_manager.call_tool_scheduled(
                 &addon_id,
                 &action_id,
                 params,
-                scheduled_user,
+                behalf,
                 &job_id,
                 &job_org_id,
             )

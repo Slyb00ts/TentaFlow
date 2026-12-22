@@ -35,7 +35,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
 
-use crate::flow_engine::dispatchers::ProgressEvent;
+use crate::flow_engine::dispatchers::progress::ProgressTurn;
+use crate::flow_engine::dispatchers_impl::step_failure;
 use crate::flow_engine::envelope::{
     ChatMessage, ChatRole, EnvelopeDelta, FlowEnvelope, FlowValue, NodeInput,
 };
@@ -426,27 +427,12 @@ impl LoopNodeAdapter {
                 break "max_iterations";
             }
 
-            ctx.progress.emit(
-                &ctx.progress_scope,
-                ProgressEvent::IterationStarted {
-                    node_id: node.id.clone(),
-                    n: iterations + 1,
-                    max: plan.max_iterations,
-                },
-            );
-            let next = runner
-                .run(&plan.body_flow_id, current, ctx, 1, true)
+            let turn = ProgressTurn::start(ctx, &node.id, iterations + 1, plan.max_iterations);
+            let next = turn.run(runner.run(&plan.body_flow_id, current, ctx, 1, true))
                 .await
-                .map_err(|e| anyhow!("loop iteration {}: {e:#}", iterations + 1))?;
+                .map_err(|e| step_failure(&format!("loop iteration {}", iterations + 1), e))?;
             current = next;
             iterations += 1;
-            ctx.progress.emit(
-                &ctx.progress_scope,
-                ProgressEvent::IterationFinished {
-                    node_id: node.id.clone(),
-                    n: iterations,
-                },
-            );
 
             // Continuation nudges (§1.1): if the body declared the run done,
             // guard against a false completion. A fired nudge clears the done
@@ -521,28 +507,13 @@ impl NodeAdapter for LoopNodeAdapter {
             current
                 .meta
                 .insert("loop_final_pass".into(), Value::Bool(true));
-            ctx.progress.emit(
-                &ctx.progress_scope,
-                ProgressEvent::IterationStarted {
-                    node_id: node.id.clone(),
-                    n: iterations + 1,
-                    max: plan.max_iterations,
-                },
-            );
-            current = runner
-                .run(&plan.body_flow_id, current, ctx, 1, true)
+            let turn = ProgressTurn::start(ctx, &node.id, iterations + 1, plan.max_iterations);
+            current = turn.run(runner.run(&plan.body_flow_id, current, ctx, 1, true))
                 .await
-                .map_err(|e| anyhow!("loop final pass: {e:#}"))?;
+                .map_err(|e| step_failure("loop final pass", e))?;
             iterations += 1;
             // Clear the signal so it does not leak into the parent envelope.
             current.meta.remove("loop_final_pass");
-            ctx.progress.emit(
-                &ctx.progress_scope,
-                ProgressEvent::IterationFinished {
-                    node_id: node.id.clone(),
-                    n: iterations,
-                },
-            );
             // A cancel/deadline that fired DURING the grace pass must still
             // surface - the loop chose "max_iterations" before the pass, so
             // re-check here and convert to the cancelled error path below.
@@ -668,19 +639,8 @@ impl StreamProducerAdapter for LoopNodeAdapter {
         current
             .meta
             .insert("loop_final_pass".into(), Value::Bool(true));
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            ProgressEvent::IterationStarted {
-                node_id: node.id.clone(),
-                n: iterations + 1,
-                max: plan.max_iterations,
-            },
-        );
-        let exec = runner
-            .run_streaming(&plan.body_flow_id, current, ctx, 1, true)
-            .await
-            .map_err(|e| anyhow!("loop final stream pass: {e:#}"))?;
-        Ok(exec.stream)
+        let turn = ProgressTurn::start(ctx, &node.id, iterations + 1, plan.max_iterations);
+        turn.stream(runner.run_streaming(&plan.body_flow_id, current, ctx, 1, true)).await.map_err(|e| step_failure("loop final stream pass", e))
     }
 }
 

@@ -112,9 +112,8 @@ pub enum CoreError {
         timeout_ms: u64,
     },
 
-    /// Blad middleware (request lub response middleware zablokowal request)
-    #[error("Request zablokowany przez middleware: {reason}")]
-    MiddlewareBlocked { reason: String },
+    #[error("data_protection.{reason}")]
+    DataProtection { reason: &'static str },
 
     /// Blad wewnetrzny (bug - nie powinien sie zdarzyc w normalnej operacji)
     #[error("Wewnętrzny błąd: {message}")]
@@ -175,6 +174,16 @@ impl CoreError {
     pub fn status_code(&self) -> u16 {
         match self {
             // 400 Bad Request - blad po stronie klienta
+            CoreError::DataProtection { reason } => match *reason {
+                "classifier_unavailable" | "evidence_unavailable" | "speech_model_unavailable"
+                | "speech_rules_unavailable" | "answer_unavailable" | "inspection_unavailable" => 503,
+                "service_failed" | "unsupported_answer" | "invalid_response" => 502,
+                "evidence_conflict" | "model_changed" | "model_version_conflict" => 409,
+                "access_denied" | "unapproved_binary" | "local_only" | "unbound_service"
+                | "model_version_required" | "ambiguous_model" | "unverified_peer" | "uncontrolled_provider"
+                | "release_not_approved" | "release_target_mismatch" => 403,
+                _ => 422,
+            },
             CoreError::InvalidRequest { .. } => 400,
 
             // 404 Not Found - model nie istnieje

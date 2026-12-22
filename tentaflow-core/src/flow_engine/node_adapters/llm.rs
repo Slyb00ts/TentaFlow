@@ -612,10 +612,11 @@ impl LlmNodeAdapter {
         let frequency_penalty = Self::pick_optional_f32(node, envelope, "frequency_penalty");
         let presence_penalty = Self::pick_optional_f32(node, envelope, "presence_penalty");
         let stop = Self::pick_stop(node);
-        if ctx.progress.wants_io() {
+        if let (true, Some(call_id)) = (ctx.progress.wants_io(), crate::flow_engine::dispatchers::progress::StepInvocation::current()) {
             ctx.progress.emit(
                 &ctx.progress_scope,
                 crate::flow_engine::dispatchers::ProgressEvent::NodeModel {
+                    call_id: call_id.clone(),
                     node_id: node.id.clone(),
                     requested: Some(model.clone()),
                     served: None,
@@ -629,6 +630,7 @@ impl LlmNodeAdapter {
             ctx.progress.emit(
                 &ctx.progress_scope,
                 crate::flow_engine::dispatchers::ProgressEvent::NodeIo {
+                    call_id: call_id.clone(),
                     node_id: node.id.clone(),
                     input: serde_json::to_string_pretty(&serde_json::json!({
                         "model": model,
@@ -901,10 +903,11 @@ impl NodeAdapter for LlmNodeAdapter {
         }
 
         ctx.usage_sink.record(&node.id, response.usage);
-        if ctx.progress.wants_io() {
+        if let (true, Some(call_id)) = (ctx.progress.wants_io(), crate::flow_engine::dispatchers::progress::StepInvocation::current()) {
             ctx.progress.emit(
                 &ctx.progress_scope,
                 crate::flow_engine::dispatchers::ProgressEvent::NodeModel {
+                    call_id: call_id.clone(),
                     node_id: node.id.clone(),
                     requested: None,
                     served: response.model.clone(),

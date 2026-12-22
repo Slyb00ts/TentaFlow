@@ -33,7 +33,7 @@ Pierwszy zapis twórcy do topiku prowadzonego zdalnie nie kończy się błędem:
 
 ## Przekazywanie zapisu i odczytu (K2–K3, bramka funkcji)
 
-Żądanie, które trafi na node nieprowadzący partycji, jest przekazywane do lidera zamiast odrzucane. Dzieje się to w ramkach replikacji na ALPN `tentaflow-bus/v1`, po jednym strumieniu na żądanie.
+Żądanie, które trafi na node nieprowadzący partycji, jest przekazywane do lidera zamiast odrzucane. Dzieje się to w ramkach replikacji na ALPN `tentaflow-bus/v<SCHEMA_VERSION>`, po jednym strumieniu na żądanie.
 
 | Co | Przekazywane? |
 | --- | --- |

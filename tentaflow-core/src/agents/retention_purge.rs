@@ -236,7 +236,7 @@ mod tests {
         assert!(old.run_log.is_none());
         assert_eq!(old.status, "completed", "the statistical row survives");
         assert!(
-            repository::list_undelivered_mailbox_for_session(&pool, "sess-1")
+            repository::list_undelivered_mailbox_for_session(&pool, "sess-1", None)
                 .expect("mailbox")
                 .iter()
                 .all(|e| e.run_id != "old-run"),
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(fresh.result.as_deref(), Some("secret result"));
         assert!(fresh.run_log.is_some());
         assert!(
-            repository::list_undelivered_mailbox_for_session(&pool, "sess-1")
+            repository::list_undelivered_mailbox_for_session(&pool, "sess-1", None)
                 .expect("mailbox")
                 .iter()
                 .any(|e| e.run_id == "fresh-run"),

@@ -12,6 +12,7 @@ use async_trait::async_trait;
 
 use crate::flow_engine::blob_store::BlobRef;
 use crate::flow_engine::dispatchers::LlmRequest;
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{
     ChatMessage, ChatMessageContent, ChatRole, FlowEnvelope, FlowValue, MessagePart, NodeInput,
 };
@@ -238,7 +239,7 @@ impl NodeAdapter for VisionNodeAdapter {
             .llm
             .execute_chat(req)
             .await
-            .map_err(|e| anyhow!("vision adapter: dispatcher failed: {e}"))?;
+            .map_err(|e| dispatcher_failure("vision adapter: dispatcher failed", e))?;
 
         ctx.usage_sink.record(&node.id, response.usage);
 

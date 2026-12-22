@@ -718,18 +718,20 @@ async function savedAnswers(page, node, projectId, docId, title, text) {
   const { api } = require('./code-studio');
   const { chat } = await api(page, 'projectStudioChatCreateRequest', { projectId, title: 'Private thread' });
   const home = homeForPort(node.port);
-  const session = sqlite(path.join(home, 'data', 'projects.db'),
-    `.timeout 5000\nSELECT session_id FROM project_chats WHERE chat_id=${q(chat.chatId)};`).trim();
-  expect(session).toBeTruthy();
+  const [session, org, user] = sqlite(path.join(home, 'data', 'projects.db'),
+    `.timeout 5000\nSELECT c.session_id, p.org_id, c.user_id FROM project_chats c
+     JOIN projects p ON p.project_id=c.project_id WHERE c.chat_id=${q(chat.chatId)};`).trim().split('|');
+  expect(session && org && user).toBeTruthy();
+  const owner = `${q(org)}, ${q(`user:${user}`)}`;
   const handle = `addon:${node.addonId}/notes`;
   const references = q(JSON.stringify([[handle, docId]]));
   const citations = q(JSON.stringify([{
     n: 1, handle, source_kind: 'addon', doc_id: docId, path: title, text,
   }]));
   sqlite(node.db, `.timeout 5000
-    INSERT INTO conversation_messages(session_id, seq, role, content, payload_kind, payload_ref, citations_json)
-    VALUES (${q(session)}, 0, 'assistant', 'Cited answer', 'project_chat', ${references}, ${citations}),
-           (${q(session)}, 1, 'assistant', 'Uncited answer', 'project_chat', ${references}, NULL);`);
+    INSERT INTO conversation_messages(org_id, owner, session_id, seq, role, content, payload_kind, payload_ref, citations_json)
+    VALUES (${owner}, ${q(session)}, 0, 'assistant', 'Cited answer', 'project_chat', ${references}, ${citations}),
+           (${owner}, ${q(session)}, 1, 'assistant', 'Uncited answer', 'project_chat', ${references}, NULL);`);
   const history = async viewer => (await api(viewer, 'projectStudioChatHistoryRequest', {
     projectId, chatId: chat.chatId, limit: 10,
   })).messages.map(m => m.content);

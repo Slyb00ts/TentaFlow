@@ -299,6 +299,7 @@ pub fn llm_generate(
                 call_provenance.actor_for(&addon_id),
                 Some(crate::compliance::ai_gateway::AiGatewayContext {
                     parent_run: call_provenance.parent.clone(),
+                    caller: Some(call_provenance.caller(&addon_id)),
                     org_id: caller.data().org_id.clone(),
                     ..Default::default()
                 }),
@@ -387,6 +388,7 @@ pub fn llm_generate(
 
     let compliance_context = crate::compliance::ai_gateway::AiGatewayContext {
         parent_run: call_provenance.parent.clone(),
+        caller: Some(call_provenance.caller(&addon_id)),
         org_id: caller.data().org_id.clone(),
         addon_id: Some(addon_id.clone()),
         instance_id: Some(caller.data().instance_id.clone()),
@@ -400,6 +402,9 @@ pub fn llm_generate(
         flow_meta,
         flow_citations: None,
         flow_steps: None,
+        run_recorded: None,
+        attachments: Default::default(),
+        turn: None,
     };
     let result = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(router.route_chat_completion(
@@ -960,6 +965,7 @@ pub fn llm_generate_stream_start(
     });
     let compliance_context = crate::compliance::ai_gateway::AiGatewayContext {
         parent_run: call_provenance.parent.clone(),
+        caller: Some(call_provenance.caller(&addon_id)),
         org_id: caller.data().org_id.clone(),
         addon_id: Some(addon_id.clone()),
         instance_id: Some(caller.data().instance_id.clone()),
@@ -973,6 +979,9 @@ pub fn llm_generate_stream_start(
         // seen the end, so `Done` carries the run's citations.
         flow_citations: Some(citations.clone()),
         flow_steps: Some(steps),
+        run_recorded: None,
+        attachments: Default::default(),
+        turn: None,
     };
 
     let pump_addon = addon_id.clone();

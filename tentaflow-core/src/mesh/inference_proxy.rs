@@ -7,6 +7,7 @@
 
 use crate::routing::Router;
 use crate::services::runtime::context::ExecutionContext;
+use crate::services::runtime::protection::forward;
 
 use dashmap::DashMap;
 use std::sync::OnceLock;
@@ -36,24 +37,17 @@ pub fn invalidate_meeting_session(meeting_key: &str) {
     meeting_session_cache().remove(meeting_key);
 }
 
-/// Sidecar payload policy for the unary reverse path.
-///
-/// A mesh peer (`caller = None`) goes through `authorize_mesh_peer_request`.
-/// A sidecar (`caller = Some`) is a container Core spawned: it may only drive
-/// the meeting it was spawned for, so every payload that names a meeting goes
-/// through `lookup_owned_session`, and every payload that would turn Core into
-/// an anonymous inference proxy (embeddings, vision, rerank, camera-cv, …) is
-/// refused outright - the bot has no use for them and they would run without a
-/// user context, model ACL or quota.
-///
-/// `Completion` and `PromptFetch` stay reachable because the meeting
-/// summarizer runs inside the sidecar, but both are bound to an owned meeting
-/// through the `meeting_id` request metadata.
+pub(crate) enum ReverseSource<'a> {
+    Sidecar(&'a ReverseCaller),
+    Mesh(Box<ExecutionContext>),
+}
+
+/// A bot can only act for its own meeting. Resolve the initiator from storage.
 fn authorize_sidecar_request(
     router: &Router,
     request: &tentaflow_protocol::ModelRequest,
     caller: &ReverseCaller,
-) -> Result<(), String> {
+) -> Result<ExecutionContext, String> {
     use tentaflow_protocol::ModelPayload;
 
     let Some(ref db) = router.db else {
@@ -65,28 +59,42 @@ fn authorize_sidecar_request(
                 (k == "meeting_id" && !v.trim().is_empty()).then_some(v.as_str())
             })
         };
-    let owned = |meeting_id: Option<&str>| -> Result<(), String> {
+    let owned = |meeting_id: Option<&str>| -> Result<ExecutionContext, String> {
         let meeting_id = meeting_id.ok_or_else(|| {
             "reverse request from a sidecar must carry the meeting_id it owns".to_string()
         })?;
         use tentaflow_protocol::MeetingEventPayload;
         let allow_final_notes = match &request.payload {
-            ModelPayload::Completion(_) => true,
+            // The last words are still being recognized while the bot leaves.
+            ModelPayload::Completion(_) | ModelPayload::Hearing(_) => true,
             ModelPayload::MeetingEvent(event) => matches!(
                 &event.payload,
                 MeetingEventPayload::SummaryUpdate { .. }
             ),
             _ => false,
         };
-        crate::meeting::flow_turn::lookup_owned_session(db, meeting_id, caller, allow_final_notes)
-            .map(|_| ())
+        let session = crate::meeting::flow_turn::lookup_owned_session(
+            db, meeting_id, caller, allow_final_notes,
+        )?;
+        let who = crate::meeting::Identity::of(db, meeting_id).map_err(|e| {
+            warn!(service = %caller.service_name, "meeting identity: {e}");
+            "nobody answers for this meeting".to_string()
+        })?;
+        let mut ctx = ExecutionContext::mesh_reverse(None);
+        ctx.origin = crate::flow_engine::dispatcher::FlowOrigin::Meeting;
+        ctx.actor = crate::flow_engine::dispatcher::FlowActor::system_component(
+            format!("meeting/{}", session.id)
+        );
+        ctx.org_id = Some(who.org);
+        ctx.lineage.initiator = Some(crate::flow_engine::dispatcher::FlowActor::user(who.owner));
+        ctx.lineage.session = Some(meeting_id.to_owned());
+        Ok(ctx)
     };
 
     match &request.payload {
-        ModelPayload::Audio(_) | ModelPayload::Completion(_) | ModelPayload::PromptFetch(_) => {
-            owned(meta_meeting_id())
-        }
+        ModelPayload::Completion(_) | ModelPayload::PromptFetch(_) => owned(meta_meeting_id()),
         ModelPayload::MeetingEvent(event) => owned(Some(event.meeting_key.as_str())),
+        ModelPayload::Hearing(request) => owned(Some(request.meeting_id.as_str())),
         other => Err(format!(
             "payload {:?} is not accepted from service '{}'",
             std::mem::discriminant(other),
@@ -107,52 +115,44 @@ fn authorize_mesh_peer_request(request: &tentaflow_protocol::ModelRequest) -> Re
     use tentaflow_protocol::ModelPayload;
 
     match &request.payload {
-        ModelPayload::MeetingEvent(_) | ModelPayload::PromptFetch(_) => Err(
-            "meeting payloads are accepted only from the sidecar that owns the meeting"
-                .to_string(),
-        ),
+        ModelPayload::MeetingEvent(_) | ModelPayload::PromptFetch(_) | ModelPayload::Hearing(_) => {
+            Err(
+                "meeting payloads are accepted only from the sidecar that owns the meeting"
+                    .to_string(),
+            )
+        }
         _ => Ok(()),
     }
 }
 
-/// Dispatchuje odwrotny request przez odpowiednia metode Routera. Dostepne
-/// publicznie zeby forward handler mesh mogl uzyc tej samej sciezki.
-/// `caller` identifies a sidecar that opened the stream back to Core; mesh
-/// forwarding passes `None` (trust-paired peer, mesh peer policy).
-pub async fn dispatch_reverse_request(
+pub(crate) async fn dispatch_reverse_request(
     router: &Router,
     request: tentaflow_protocol::ModelRequest,
-    caller: Option<&ReverseCaller>,
+    source: ReverseSource<'_>,
 ) -> tentaflow_protocol::ModelResponse {
     use tentaflow_protocol::*;
 
     let request_id = request.request_id.clone();
 
-    let authorized = match caller {
-        Some(caller) => authorize_sidecar_request(router, &request, caller),
-        None => authorize_mesh_peer_request(&request),
+    let (caller, authorized) = match source {
+        ReverseSource::Sidecar(caller) => (Some(caller), authorize_sidecar_request(router, &request, caller)),
+        ReverseSource::Mesh(ctx) => (None, authorize_mesh_peer_request(&request).map(|()| *ctx)),
     };
-    if let Err(message) = authorized {
-        warn!(
-            request_id = %request_id,
-            service = caller.map(|c| c.service_name.as_str()).unwrap_or("mesh peer"),
-            "reverse request refused: {message}"
-        );
-        return ModelResponse {
-            request_id,
-            result: ModelResult::Error(ErrorInfo {
-                error_type: ErrorType::Unauthorized,
-                message,
-                details: None,
-            }),
-            metrics: None,
-        };
-    }
-
-    // Codex R3b.7 H2: anti-loop. Forwarding peer carries hop count in
-    // metadata (key `x-tentaflow-mesh-hop`). Refuse when we are at or
-    // past `MAX_HOP_COUNT` - A→B→A cycles would otherwise reset hop
-    // tracking on each node and run forever.
+    let mut exec_ctx = match authorized {
+        Ok(ctx) => ctx,
+        Err(message) => {
+            warn!(request_id = %request_id, "reverse request refused: {message}");
+            return ModelResponse {
+                request_id,
+                result: ModelResult::Error(ErrorInfo {
+                    error_type: ErrorType::Unauthorized,
+                    message,
+                    details: None,
+                }),
+                metrics: None,
+            };
+        }
+    };
     if let Some(meta) = request.metadata.as_ref() {
         for (k, v) in meta {
             if k == crate::services::runtime::context::MESH_HOP_HEADER {
@@ -185,71 +185,25 @@ pub async fn dispatch_reverse_request(
 
     match request.payload {
         ModelPayload::Audio(audio_payload) => {
-            // Meeting context - bot dopisuje "meeting_id" do ModelRequest.metadata
-            // przy kazdym STT requescie. Router uzywa go jako klucza do
-            // voice_temp_speakers i transcript_store.
-            let meeting_id: Option<String> = request.metadata.as_ref().and_then(|kv| {
-                kv.iter()
-                    .find(|(k, _)| k == "meeting_id")
-                    .map(|(_, v)| v.clone())
-            });
-
-            // Diarization runs concurrently with STT (both read the same
-            // segment); the join happens once the transcript is known.
-            let started = std::time::Instant::now();
-            let diarization = match (&audio_payload.operation, meeting_id.as_deref()) {
-                (AudioOperation::STT { audio_data, .. }, Some(mid)) => {
-                    crate::meeting::flow_turn::spawn_diarization(
-                        router.db.clone(),
-                        Some(audio_data.as_slice()),
-                        mid,
-                    )
-                }
-                _ => crate::meeting::flow_turn::spawn_diarization(None, None, ""),
-            };
-
+            // Only a peer comes here, and it gets its answer. What its users said is not kept.
             match router
-                .route_audio_via_protocol(&audio_payload.operation)
+                .route_audio_via_protocol(&audio_payload.operation, exec_ctx)
                 .await
             {
-                Ok(response) => {
-                    // Jesli to STT (Text result), zapisz do transcript_store dla GUI Bot Status
-                    if let ModelResult::Audio(ref audio_result) = response.result {
-                        if let AudioResultData::Text(ref text) = audio_result.data {
-                            if let Some(ref mid) = meeting_id {
-                                crate::meeting::flow_turn::record_transcript(
-                                    mid,
-                                    text,
-                                    &audio_result.model,
-                                    crate::meeting::flow_turn::TranscriptSource {
-                                        timestamp_ms: None,
-                                        browser_speaker: None,
-                                        language: None,
-                                        started,
-                                    },
-                                    diarization,
-                                )
-                                .await;
-                            } else if !text.trim().is_empty() {
-                                crate::routing::transcript_store::push(
-                                    crate::routing::transcript_store::TranscriptBuilder::new(
-                                        text.clone(),
-                                        audio_result.model.clone(),
-                                    ),
-                                );
-                                // Metrics only - a transcript is participant
-                                // speech and must not land in the log.
-                                info!(
-                                    model = %audio_result.model,
-                                    chars = text.chars().count(),
-                                    "transcript recorded without meeting context"
-                                );
-                            }
-                        }
-                    }
-                    response
-                }
+                Ok(response) => response,
                 Err(e) => make_error_response(request_id, &format!("Błąd routingu audio: {}", e)),
+            }
+        }
+
+        ModelPayload::Hearing(HearingRequest { meeting_id, step }) => {
+            let Some(ref pool) = router.db else {
+                return make_error_response(request_id, "Hearing: router without DB");
+            };
+            let reply = crate::meeting::hearing::step(pool, &meeting_id, step).await;
+            ModelResponse {
+                request_id,
+                result: ModelResult::Hearing(reply),
+                metrics: None,
             }
         }
 
@@ -260,6 +214,8 @@ pub async fn dispatch_reverse_request(
                     // so live notes and final minutes receive the same reasoning policy.
                     if caller.is_some() {
                         chat_request.reasoning_effort = Some("low".into());
+                        // The bot's summarizer is the only sidecar that asks for a completion.
+                        exec_ctx.task_kind = Some(crate::services::document::SUMMARY);
                     }
                     // Codex R3b.8 round 2 H1: dispatch through executor
                     // directly with `hop_count = MAX_HOP_COUNT` so a peer
@@ -273,7 +229,6 @@ pub async fn dispatch_reverse_request(
                             "router executor not wired for mesh-reverse chat",
                         );
                     };
-                    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
                     // EXEMPT-MESH-INBOUND (stage 3d v1.5): mesh reverse chat -
                     // peer forwarduje request, my wykonujemy direct executor
                     // żeby zachować ultra-low latency LAN budżet. Flow żyje
@@ -286,9 +241,9 @@ pub async fn dispatch_reverse_request(
                         match executor.execute_chat(chat_request, &mut exec_ctx).await {
                             Ok(r) => r,
                             Err(e) => {
-                                return make_error_response(
+                                return error_response(
                                     request_id,
-                                    &format!("Błąd chat completion: {}", e),
+                                    forward::failure("Błąd chat completion", &e.into_anyhow()),
                                 );
                             }
                         };
@@ -350,12 +305,12 @@ pub async fn dispatch_reverse_request(
                 .route_embeddings_via_quic(
                     &emb_payload.model,
                     emb_payload.input.clone(),
-                    ExecutionContext::mesh_reverse(request.metadata.as_deref()),
+                    exec_ctx,
                 )
                 .await
             {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Błąd embeddings: {}", e)),
+                Err(e) => error_response(request_id, forward::failure("Błąd embeddings", &e)),
             }
         }
 
@@ -411,6 +366,10 @@ pub async fn dispatch_reverse_request(
                     if let tentaflow_protocol::MeetingEventPayload::RosterSnapshot { entries } = &mut live_event.payload {
                         for entry in entries {
                             entry.email = None;
+                            entry.speaker_name = entry
+                                .speaker_name
+                                .take()
+                                .and_then(|name| crate::meeting::display_name(&name));
                         }
                     }
                     crate::dispatch::meeting_live_broadcast::publish(live_event);
@@ -436,9 +395,9 @@ pub async fn dispatch_reverse_request(
         }
 
         ModelPayload::Rerank(ref rerank_payload) => {
-            match router.route_rerank_via_quic(rerank_payload).await {
+            match router.route_rerank_via_quic(rerank_payload, exec_ctx).await {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Błąd rerank: {}", e)),
+                Err(e) => error_response(request_id, forward::failure("Błąd rerank", &e)),
             }
         }
 
@@ -691,11 +650,11 @@ fn decode_cv_frame(
 /// stream (set by the per-service reverse listener); mesh forward handlers
 /// pass `None`, which keeps `FlowInvoke` - a meeting-bot-only payload -
 /// unreachable from a peer node.
-pub async fn dispatch_reverse_stream_request(
+pub(crate) async fn dispatch_reverse_stream_request(
     router: &Router,
     request: tentaflow_protocol::ModelRequest,
     tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
-    caller: Option<&ReverseCaller>,
+    source: ReverseSource<'_>,
 ) {
     use futures::StreamExt;
     use tentaflow_protocol::{
@@ -706,6 +665,10 @@ pub async fn dispatch_reverse_stream_request(
     // A sidecar streams exactly one thing: a flow turn for its own meeting.
     // Streaming a raw completion would make Core a free inference proxy with
     // no user context, model ACL or quota behind it.
+    let (caller, context) = match source {
+        ReverseSource::Mesh(ctx) => (None, Some(ctx)),
+        ReverseSource::Sidecar(caller) => (Some(caller), None),
+    };
     if let (Some(caller), false) = (
         caller,
         matches!(request.payload, ModelPayload::FlowInvoke(_)),
@@ -728,7 +691,7 @@ pub async fn dispatch_reverse_stream_request(
     }
     let completion_payload = match &request.payload {
         ModelPayload::Completion(p) => p,
-        ModelPayload::FlowInvoke(payload) => {
+        ModelPayload::FlowInvoke(payload) if caller.is_some() => {
             crate::meeting::flow_turn::run_flow_turn(
                 router,
                 request_id,
@@ -795,50 +758,8 @@ pub async fn dispatch_reverse_stream_request(
     // entry, never for the is_default fallback, so it is the exact raw-vs-flow
     // discriminator. Mirrors the direct-executor rule of the non-streaming
     // Completion branch (`executor.execute_chat`).
-    let model_name = chat_request.model.clone();
-    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
-    let mut stream: std::pin::Pin<
-        Box<
-            dyn futures::Stream<
-                    Item = crate::error::Result<crate::api::openai::types::ChatCompletionChunk>,
-                > + Send,
-        >,
-    > = if !exec_ctx.exact_model
-        && crate::routing::chat::model_resolves_to_flow(&router.catalog_snapshot(), &model_name)
-    {
-        // Published flow-as-model: execute THAT flow on this node.
-        match router
-            .route_chat_completion_stream(
-                chat_request,
-                None,
-                // A peer node forwarded this request over the mesh; there is no
-                // local session behind it.
-                crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-                crate::flow_engine::dispatcher::FlowActor::system(),
-                None,
-                crate::routing::streaming::ChatFlowSelector::Auto,
-            )
-            .await
-        {
-            Ok(result) => result.response,
-            Err(e) => {
-                send_stream_chunk_bytes(
-                    &tx,
-                    ModelStreamChunk {
-                        request_id,
-                        chunk: StreamChunkType::Error(ErrorInfo {
-                            error_type: ErrorType::InternalError,
-                            message: format!("route_chat_completion_stream: {}", e),
-                            details: None,
-                        }),
-                    },
-                );
-                return;
-            }
-        }
-    } else {
-        // Raw model: direct executor stream. `hop_count = MAX_HOP_COUNT` is the
-        // same A→B→A re-forward guard the non-streaming branch applies.
+    let Some(mut exec_ctx) = context else { return };
+    let mut stream = {
         let Some(executor) = router.executor() else {
             send_stream_chunk_bytes(
                 &tx,
@@ -861,11 +782,10 @@ pub async fn dispatch_reverse_stream_request(
                     &tx,
                     ModelStreamChunk {
                         request_id,
-                        chunk: StreamChunkType::Error(ErrorInfo {
-                            error_type: ErrorType::InternalError,
-                            message: format!("mesh reverse direct stream: {}", e),
-                            details: None,
-                        }),
+                        chunk: StreamChunkType::Error(forward::failure(
+                            "mesh reverse direct stream",
+                            &e.into_anyhow(),
+                        )),
                     },
                 );
                 return;
@@ -887,11 +807,10 @@ pub async fn dispatch_reverse_stream_request(
                     &tx,
                     ModelStreamChunk {
                         request_id: request_id.clone(),
-                        chunk: StreamChunkType::Error(ErrorInfo {
-                            error_type: ErrorType::InternalError,
-                            message: format!("Completion stream błąd: {}", e),
-                            details: None,
-                        }),
+                        chunk: StreamChunkType::Error(forward::failure(
+                            "Completion stream błąd",
+                            &e,
+                        )),
                     },
                 );
                 break;
@@ -963,14 +882,24 @@ fn send_stream_chunk_bytes(
 /// Tworzy ModelResponse z bledem.
 fn make_error_response(request_id: String, message: &str) -> tentaflow_protocol::ModelResponse {
     use tentaflow_protocol::*;
-    error!("Reverse request error: {}", message);
-    ModelResponse {
+    error_response(
         request_id,
-        result: ModelResult::Error(ErrorInfo {
+        ErrorInfo {
             error_type: ErrorType::InternalError,
             message: message.to_string(),
             details: None,
-        }),
+        },
+    )
+}
+
+fn error_response(
+    request_id: String,
+    error: tentaflow_protocol::ErrorInfo,
+) -> tentaflow_protocol::ModelResponse {
+    error!("Reverse request error: {}", error.message);
+    tentaflow_protocol::ModelResponse {
+        request_id,
+        result: tentaflow_protocol::ModelResult::Error(error),
         metrics: None,
     }
 }
@@ -1109,9 +1038,7 @@ fn persist_meeting_event(
             stt_model,
             tts_model,
             summarization_model,
-            diarization_model,
             streaming_latency_ms,
-            enrolled_speakers,
             total_participants,
         } => {
             let session_id = resolve_session_id_cached(pool, &event.meeting_key)?;
@@ -1149,16 +1076,14 @@ fn persist_meeting_event(
                 &stt_model,
                 &tts_model,
                 &summarization_model,
-                &diarization_model,
                 streaming_latency_ms.map(|v| v as i64),
-                enrolled_speakers.map(|v| v as i64),
                 total_participants.map(|v| v as i64),
             ) {
                 warn!("update_session_backend failed: {}", e);
             }
             info!(
-                "MeetingEvent BackendUpdate: session_id={} stt={} tts={} sum={} diar={}",
-                session_id, stt_model, tts_model, summarization_model, diarization_model
+                "MeetingEvent BackendUpdate: session_id={} stt={} tts={} sum={}",
+                session_id, stt_model, tts_model, summarization_model
             );
         }
         // Lifecycle stage z bota - persistuje do meeting_sessions.lifecycle_stage
@@ -1170,19 +1095,12 @@ fn persist_meeting_event(
         // przez ten sam kanał co pozostałe MeetingEventPayload (publish() w
         // callerze). Trzymanie histori klatek w SQLite zalałoby bazę
         // (1 fps × 320x180 JPEG q=0.6 ≈ 15 KB → 54 MB / godzinę / uczestnika).
-        MeetingEventPayload::VideoFrame {
-            participant_id,
-            name,
-            ts_ms,
-            jpeg,
-        } => {
+        MeetingEventPayload::VideoFrame { ts_ms, jpeg, .. } => {
             // VideoFrame leci 1 fps per uczestnik - info-level spamowal logi.
             // Debug zostawiony zeby diagnozowac pipeline gdy potrzeba.
             tracing::debug!(
-                "MeetingEvent VideoFrame: meeting_key={} participant={} name={:?} ts_ms={} bytes={}",
+                "MeetingEvent VideoFrame: meeting_key={} ts_ms={} bytes={}",
                 event.meeting_key,
-                participant_id,
-                name,
                 ts_ms,
                 jpeg.len()
             );
@@ -1192,10 +1110,10 @@ fn persist_meeting_event(
         // nie wpada tutaj jako reverse request od bota. Branch zachowany
         // wyłącznie dla wyczerpania match'a - bot nie pcha takich eventów,
         // a debug log byłby logiem-fantomem.
-        MeetingEventPayload::ParticipantAttributes { participant_id, .. } => {
+        MeetingEventPayload::ParticipantAttributes { .. } => {
             debug!(
-                "MeetingEvent ParticipantAttributes (nieoczekiwany od bota): meeting_key={} participant={}",
-                event.meeting_key, participant_id
+                "MeetingEvent ParticipantAttributes (nieoczekiwany od bota): meeting_key={}",
+                event.meeting_key
             );
         }
         MeetingEventPayload::LifecycleUpdate { stage, details } => {
@@ -1311,7 +1229,7 @@ mod tests {
         let response = dispatch_reverse_request(
             &router,
             meeting_event_request("mtg-other"),
-            Some(&bot_caller()),
+            ReverseSource::Sidecar(&bot_caller()),
         )
         .await;
         let err = error_of(&response);
@@ -1328,11 +1246,59 @@ mod tests {
         );
     }
 
+    // The bot's models listen under a permission tied to its meeting. Sound sent for inference
+    // would go around it.
+    #[tokio::test]
+    async fn only_the_bot_of_a_meeting_asks_to_listen_and_it_sends_no_sound_for_inference() {
+        let (router, _db) = policy_router();
+        let request = |payload| ModelRequest {
+            request_id: "listen".into(),
+            payload,
+            stream: false,
+            metadata: Some(vec![("meeting_id".into(), "mtg-owned".into())]),
+            session_id: None,
+        };
+        let listen = |meeting: &str| {
+            request(ModelPayload::Hearing(HearingRequest {
+                meeting_id: meeting.into(),
+                step: HearingStep::Begin {
+                    model: HearingModel::VoiceActivity,
+                },
+            }))
+        };
+        let sound = request(ModelPayload::Audio(AudioPayload {
+            operation: AudioOperation::TTS {
+                model: "tts".into(),
+                input: "x".into(),
+                voice: "v".into(),
+                format: None,
+                speed: None,
+                language: None,
+            },
+        }));
+        let bot = bot_caller();
+        let peer = || ReverseSource::Mesh(Box::new(ExecutionContext::mesh_reverse(None)));
+        for (request, source) in [
+            (listen("mtg-owned"), peer()),
+            (listen("mtg-other"), ReverseSource::Sidecar(&bot)),
+            (sound, ReverseSource::Sidecar(&bot)),
+        ] {
+            let response = dispatch_reverse_request(&router, request, source).await;
+            assert!(matches!(
+                error_of(&response).error_type,
+                ErrorType::Unauthorized
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn a_mesh_peer_cannot_write_into_a_meeting() {
         let (router, db) = policy_router();
         let response =
-            dispatch_reverse_request(&router, meeting_event_request("mtg-from-peer"), None).await;
+            dispatch_reverse_request(
+                &router, meeting_event_request("mtg-from-peer"),
+                ReverseSource::Mesh(Box::new(ExecutionContext::mesh_reverse(None))),
+            ).await;
         assert!(matches!(
             error_of(&response).error_type,
             ErrorType::Unauthorized

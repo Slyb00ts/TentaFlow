@@ -1116,6 +1116,18 @@ pub(crate) fn get_version(
         .map_err(Error::from)
 }
 
+/// The object `key` names now. A write of an existing key continues it; after
+/// a deletion the name is free and the next write begins another object.
+pub(crate) fn object_id(c: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(c.prepare_cached(
+        "SELECT COALESCE(v.object_id, v.data_id) FROM current c \
+         JOIN versions v ON v.key = c.key AND v.seq = c.seq WHERE c.key = ?1",
+    )?
+    .query_row([key], |r| r.get(0))
+    .optional()?
+    .flatten())
+}
+
 /// The bucket settings. An unreadable row is an error, so a write that would
 /// depend on it (versioning, locks) is refused rather than guessed.
 /// Only the bucket's Public Access Block (a policy change checks it without

@@ -1,12 +1,4 @@
-// =============================================================================
-// Plik: flow_engine/dispatchers_impl/vision_impl.rs
-// Opis: VisionDispatcherImpl - backuje węzły vision flow przez
-//       `ModelRuntimeExecutor::execute_camera_cv` (FAZA 4): alias z requestu
-//       jest resolvowany przez katalog (`ServiceSurface::CameraCv`) z pełnym
-//       failover/mesh-forward. Gdy slot executora jest pusty (bootstrap/testy),
-//       spada na bezpośrednią ścieżkę do procesowych singletonów Burn (te same
-//       modele co zawsze-włączony silnik kamer - brak drugiej kopii na GPU).
-// =============================================================================
+// ============ File: vision_impl.rs - Route vision work through the authorized model executor. ============
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -57,6 +49,8 @@ fn frame_from(rgb: Vec<u8>, width: u32, height: u32) -> CvFrameLocal {
 fn runtime_ctx(caller_addon_id: Option<String>, provenance: CallProvenance) -> RuntimeContext {
     let mut ctx = RuntimeContext::new(None, provenance.origin, provenance.actor);
     ctx.nested_in_run = provenance.nested_in_run;
+    ctx.org_id = provenance.org_id;
+    ctx.lineage = provenance.lineage.unwrap_or_default();
     ctx.private_documents = provenance.private_documents;
     ctx.addon_id = caller_addon_id;
     ctx
@@ -134,99 +128,15 @@ async fn classify_via_executor(
     }
 }
 
-/// Próbuje rozpoznac tekst przez nadpisany in-process OCR runner (np.
-/// `apple-ocr`). Zwraca `Some(result)` gdy runner jest ustawiony (i jego wynik),
-/// `None` gdy zaden override nie jest zarejestrowany - caller spada wtedy na
-/// wbudowany Burn `PlateOcr`. Dziala niezaleznie od `inference-vision-gpu`.
-async fn try_override_ocr(req: &VisionOcrRequest) -> Option<Result<Option<String>>> {
-    let runner = crate::vision::get_ocr_runner()?;
-    let rgb = req.rgb.clone();
-    let (width, height) = (req.width, req.height);
-    let out = tokio::task::spawn_blocking(move || runner.read(&rgb, width, height))
-        .await
-        .map_err(|e| anyhow::anyhow!("vision ocr task: {e}"))
-        .and_then(|r| r);
-    Some(out)
-}
-
-/// Bezpośrednia ścieżka OCR (fallback gdy slot executora pusty): nadpisany
-/// runner ma pierwszeństwo, potem wbudowany Burn `PlateOcr`.
-#[cfg(feature = "inference-vision-gpu")]
-async fn ocr_direct(req: VisionOcrRequest) -> Result<Option<String>> {
-    if let Some(out) = try_override_ocr(&req).await {
-        return out;
-    }
-    let Some(runner) = crate::vision::runners::get_ocr().await else {
-        return Ok(None); // runner niedostępny → brak tekstu, nigdy błąd
-    };
-    let VisionOcrRequest {
-        rgb, width, height, ..
-    } = req;
-    // ort: pulowany `&self` runner (spawn_blocking, poza wątkiem Burn/wgpu);
-    // Burn: `Arc<Mutex<_>>` - zablokuj przed forwardem.
-    #[cfg(feature = "vision-ort")]
-    let out = tokio::task::spawn_blocking(move || runner.read(&rgb, width, height))
-        .await
-        .map_err(|e| anyhow::anyhow!("vision ocr task: {e}"))??;
-    #[cfg(not(feature = "vision-ort"))]
-    let out = tokio::task::spawn_blocking(move || runner.lock().unwrap().read(&rgb, width, height))
-        .await
-        .map_err(|e| anyhow::anyhow!("vision ocr task: {e}"))??;
-    Ok(out)
-}
-
-/// Bez Burn `PlateOcr` (brak `inference-vision-gpu`) jedyna sciezka OCR to
-/// nadpisany in-process runner, np. `apple-ocr` na macOS/iOS.
-#[cfg(not(feature = "inference-vision-gpu"))]
-async fn ocr_direct(req: VisionOcrRequest) -> Result<Option<String>> {
-    if let Some(out) = try_override_ocr(&req).await {
-        return out;
-    }
-    Ok(None)
-}
-
-/// Bezpośrednia ścieżka klasyfikacji stanu (fallback gdy slot executora pusty).
-#[cfg(feature = "inference-vision-gpu")]
-async fn classify_direct(req: VisionClassifyRequest) -> Result<Vec<String>> {
-    let Some(runner) = crate::vision::runners::get_classifier().await
-    else {
-        return Ok(Vec::new());
-    };
-    let VisionClassifyRequest {
-        rgb, width, height, ..
-    } = req;
-    // ort: pulowany `&self` runner (spawn_blocking, poza wątkiem Burn/wgpu);
-    // Burn: `Arc<Mutex<_>>` - zablokuj przed forwardem.
-    #[cfg(feature = "vision-ort")]
-    let out = tokio::task::spawn_blocking(move || runner.classify(&rgb, width, height))
-        .await
-        .map_err(|e| anyhow::anyhow!("vision classify task: {e}"))??;
-    #[cfg(not(feature = "vision-ort"))]
-    let out =
-        tokio::task::spawn_blocking(move || runner.lock().unwrap().classify(&rgb, width, height))
-            .await
-            .map_err(|e| anyhow::anyhow!("vision classify task: {e}"))??;
-    Ok(out)
-}
-
-#[cfg(not(feature = "inference-vision-gpu"))]
-async fn classify_direct(_req: VisionClassifyRequest) -> Result<Vec<String>> {
-    Ok(Vec::new())
-}
-
 #[async_trait]
 impl VisionDispatcher for VisionDispatcherImpl {
     async fn ocr(&self, req: VisionOcrRequest) -> Result<Option<String>> {
-        if let Some(executor) = self.runtime() {
-            return ocr_via_executor(executor, req).await;
-        }
-        ocr_direct(req).await
+        let executor = self.runtime().ok_or_else(|| anyhow!("vision runtime unavailable"))?;
+        ocr_via_executor(executor, req).await
     }
 
     async fn classify(&self, req: VisionClassifyRequest) -> Result<Vec<String>> {
-        if let Some(executor) = self.runtime() {
-            return classify_via_executor(executor, req).await;
-        }
-        classify_direct(req).await
+        let executor = self.runtime().ok_or_else(|| anyhow!("vision runtime unavailable"))?;
+        classify_via_executor(executor, req).await
     }
 }

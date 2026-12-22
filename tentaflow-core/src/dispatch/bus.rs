@@ -2592,6 +2592,19 @@ async fn topic_detail_v1(
         });
     }
 
+    // This node reads nothing of a topic of another environment, so there are
+    // no partitions or groups to describe. Its settings and rules belong to
+    // the organization and stay open to whoever may change them.
+    if g.svc.check_environment(&cfg).is_err() {
+        return Ok(BusPayload::TopicDetailResponse {
+            topic: topic_wire,
+            partitions: Vec::new(),
+            groups: Vec::new(),
+            access: Some(access),
+            admin_labels,
+        });
+    }
+
     let local_db = g.svc.local_db().clone();
     let org_id2 = g.org_id.clone();
     let name2 = name.clone();
@@ -8575,6 +8588,60 @@ mod tests {
         );
     }
 
+    /// Puts the node's environment back however the test ends.
+    struct RestoreEnvironment(DbPool, tentaflow_protocol::environment::NodeEnvironment);
+    impl Drop for RestoreEnvironment {
+        fn drop(&mut self) {
+            let _ = crate::services::environment::set_node_environment(&self.0, self.1);
+            if let Some(svc) = bus::instance(&fixture_instance_id()) {
+                svc.invalidate_environment_cache();
+            }
+        }
+    }
+
+    /// The page of a topic of another environment opens for its administrator,
+    /// who manages its settings and rules from any node of the organization:
+    /// only the partitions and groups, which this node may not read, are left
+    /// out. A refusal of the whole page reads as a missing right.
+    #[tokio::test]
+    async fn a_topic_of_another_environment_opens_without_its_partitions() {
+        use tentaflow_protocol::environment::NodeEnvironment;
+
+        let (_guard, db) = bus_fixture();
+        let inst_id = fixture_instance_id();
+        let svc = bus::instance(&inst_id).expect("engine");
+        let own = svc.node_environment();
+        let _restore = RestoreEnvironment(db.clone(), own);
+        let (admin, _org, _user) = bridge_session(&db);
+        let topic = format!("t.{}", uuid::Uuid::new_v4().simple());
+        make_topic(&admin, &topic).await;
+
+        let other = match own {
+            NodeEnvironment::Test => NodeEnvironment::Prod,
+            _ => NodeEnvironment::Test,
+        };
+        crate::services::environment::set_node_environment(&db, other).expect("node env");
+        svc.invalidate_environment_cache();
+
+        let page = topic_detail_v1(&admin, inst_id.as_str(), topic.clone())
+            .await
+            .expect("the page opens");
+        let BusPayload::TopicDetailResponse {
+            topic: shown,
+            partitions,
+            groups,
+            access,
+            ..
+        } = page
+        else {
+            panic!("unexpected response");
+        };
+        assert_eq!(shown.name, topic);
+        assert_eq!(shown.environment, own.as_str());
+        assert!(partitions.is_empty() && groups.is_empty());
+        assert!(access.expect("access").can_admin);
+    }
+
     /// A journal of another environment than the node's is refused before its
     /// secret, file or connection is touched, in both directions, on the node
     /// asked and on a node browsing on behalf of another (as the supervisor
@@ -8584,22 +8651,11 @@ mod tests {
     async fn the_journal_browser_refuses_a_bridge_of_another_environment_before_connecting() {
         use tentaflow_protocol::environment::NodeEnvironment;
 
-        /// Puts the node's environment back however the test ends.
-        struct Restore(DbPool, NodeEnvironment);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let _ = crate::services::environment::set_node_environment(&self.0, self.1);
-                if let Some(svc) = bus::instance(&fixture_instance_id()) {
-                    svc.invalidate_environment_cache();
-                }
-            }
-        }
-
         let (_guard, db) = bus_fixture();
         let inst_id = fixture_instance_id();
         let svc = bus::instance(&inst_id).expect("engine");
         let inst = inst_id.as_str();
-        let _restore = Restore(db.clone(), svc.node_environment());
+        let _restore = RestoreEnvironment(db.clone(), svc.node_environment());
         let (admin, org, _user) = bridge_session(&db);
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let topic = format!("t.{tag}");

@@ -12,22 +12,13 @@ use crate::services::runtime::executor::ModelRuntimeExecutor;
 
 use super::client::StreamObservation;
 
-/// Runs benchmark requests through the runtime executor instead of a socket.
-/// Cloning is cheap (one `Arc`), which the concurrency scenarios rely on the
-/// same way they rely on a cloneable `reqwest::Client`.
-///
-/// Every backend the catalog can reach becomes measurable: embedded llama.cpp /
-/// MLX (no endpoint at all), QUIC sidecars, coding-agent bridges (custom RPC),
-/// HTTP services, external cloud providers and models owned by another mesh
-/// node. Timing is stamped identically to the HTTP client - at chunk ARRIVAL in
-/// the drain loop - so numbers from both paths sit in the same result table.
+/// One authenticated operator for every sample of this run, including HTTP-only targets.
 #[derive(Clone)]
-pub struct LocalRunner {
-    executor: Arc<ModelRuntimeExecutor>,
-    /// Identity of the operator who started the run. Model-level ACL is
-    /// enforced by the resolver against this context, so a benchmark cannot
-    /// reach a model its author may not use.
-    user: Option<UserContext>,
+pub struct BenchmarkRuntime {
+    executor: Option<Arc<ModelRuntimeExecutor>>,
+    pub(super) db: crate::db::DbPool,
+    user: UserContext,
+    run_id: String,
 }
 
 /// Which backend actually served an in-process request. The executor resolves
@@ -40,9 +31,17 @@ pub struct RouteNote {
     pub node: Option<String>,
 }
 
-impl LocalRunner {
-    pub fn new(executor: Arc<ModelRuntimeExecutor>, user: Option<UserContext>) -> Self {
-        Self { executor, user }
+impl BenchmarkRuntime {
+    pub fn new(db: crate::db::DbPool, executor: Option<Arc<ModelRuntimeExecutor>>, user: UserContext, run_id: String) -> Self {
+        Self { db, executor, user, run_id }
+    }
+
+    pub(super) fn context(&self) -> ExecutionContext {
+        let actor=crate::flow_engine::dispatcher::FlowActor::user(self.user.user_id.clone());
+        let mut ctx=ExecutionContext::new(Some(self.user.clone()),crate::flow_engine::dispatcher::FlowOrigin::System,actor);
+        ctx.lineage.task_id = self.run_id.clone();
+        ctx.task_kind = Some("benchmark");
+        ctx
     }
 
     /// Executes one streamed generation and returns the raw observation plus
@@ -85,19 +84,8 @@ impl LocalRunner {
             extra: Default::default(),
         };
 
-        // §2.5 - a benchmark run is core measurement work; the operator who
-        // started it (when there is one) stays the actor for attribution.
-        let actor = match self.user.as_ref() {
-            Some(u) => crate::flow_engine::dispatcher::FlowActor::user(u.user_id.clone()),
-            None => crate::flow_engine::dispatcher::FlowActor::system_component("benchmark"),
-        };
-        let mut exec_ctx = ExecutionContext::new(
-            self.user.clone(),
-            crate::flow_engine::dispatcher::FlowOrigin::System,
-            actor,
-        );
-        let mut stream = self
-            .executor
+        let mut exec_ctx = self.context();
+        let mut stream = self.executor.as_ref().ok_or_else(||anyhow::anyhow!("in-process model runtime unavailable"))?
             .stream_chat(request, &mut exec_ctx)
             .await
             .map_err(|e| anyhow::anyhow!("{}", e))?;

@@ -971,6 +971,7 @@ fn workspace_enforcement(bound: &Bound) -> Result<EgressEnforcement> {
 
 async fn start_adapter_for(
     main_db: &DbPool,
+    ctx: &ExecutionContext,
     bound: &Bound,
     account: &ResolvedAccount,
     material: String,
@@ -986,6 +987,7 @@ async fn start_adapter_for(
     cli_adapter::start_adapter(
         main_db,
         AdapterConfig {
+            caller: ctx.provenance().with_org(Some(bound.workspace.org_id.clone())),
             // Loopback: the bridge service is itself loopback-only
             // (`services::coding_agent`), so the CLI it spawns lives on this
             // host. On a shared loopback the TICKET is the peer check (§7.6) -
@@ -1131,6 +1133,15 @@ impl NodeAdapter for DelegateCliNodeAdapter {
 
         let account = account_with_login_ask(&call_ctx, &bound, &main_db, &agent, &principal).await?;
         let target = DelegationTarget::of(&agent)?;
+        if ctx.org_id.as_ref().is_some_and(|org| org != &bound.workspace.org_id) {
+            return Err(anyhow!("data_protection.tenant_mismatch"));
+        }
+        crate::services::runtime::protection::delegated::check_route(
+            &main_db,
+            &bound.workspace.org_id,
+            &user_id,
+            matches!(DelegationAuth::for_credential(account.credential_kind), DelegationAuth::OrgCredential),
+        )?;
 
         let bridge = resolve_bridge(&main_db, &account, &user_id).await?;
         let worktree = tools::session_worktree(&bound.workspace.id, &bound.session.id)?;
@@ -1646,6 +1657,7 @@ async fn delegate(
             Some(Arc::new(
                 start_adapter_for(
                     call_ctx.main_db,
+                    ctx,
                     bound,
                     account,
                     material,

@@ -282,3 +282,25 @@ pub(crate) async fn get_ocr() -> Option<OcrHandle> {
         .await
         .clone()
 }
+
+pub(crate) async fn model_version(engine: &str) -> Option<crate::inference::artifact::Version> {
+    macro_rules! loaded {
+        ($runner:expr) => {{
+            let handle = $runner.await?;
+            #[cfg(feature = "vision-ort")]
+            let version = handle.version.clone();
+            #[cfg(not(feature = "vision-ort"))]
+            let version = handle.lock().ok()?.version.clone();
+            Some(version)
+        }};
+    }
+    match engine {
+        "rfdetr-adr" => loaded!(get_detector()),
+        "nalepka-stan" => loaded!(get_classifier()),
+        "plate-ocr" => loaded!(get_ocr()),
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        "adr-ocr" => tokio::task::spawn_blocking(crate::vision::adr_ocr::get).await.ok()
+            .flatten().map(|engine| engine.version.clone()),
+        _ => None,
+    }
+}

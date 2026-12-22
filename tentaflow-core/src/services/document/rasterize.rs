@@ -7,23 +7,25 @@
 //       `rasterize_pdf_streaming`). Cap-y anti-DoS: liczba stron, rozmiar
 //       wejścia, piksele/stronę.
 // Przykład:
-//     rasterize_pdf_streaming(&pdf_bytes, 150.0, 200, |page| {
+//     rasterize_pdf_streaming(&pdf_bytes, 150.0, 0.., |page| {
 //         // `page.png` to gotowy bufor PNG jednej strony
 //         tx.blocking_send(page).map_err(|_| SinkClosed)
 //     })?;
 // =============================================================================
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::time::Duration;
 
+use parking_lot::{Mutex, MutexGuard};
 use pdfium_render::prelude::*;
 
-use super::{MAX_PAGE_PIXELS, MAX_PDF_INPUT_BYTES, PDF_POINTS_PER_INCH};
+use super::{MAX_PAGE_PIXELS, MAX_PDF_INPUT_BYTES, MAX_PDF_PAGES, PDF_POINTS_PER_INCH};
 
-/// Globalny, leniwie inicjalizowany uchwyt pdfium. `pdfium-render` z feature
-/// `thread_safe` serializuje wszystkie wywołania FFI wewnętrznym mutexem, więc
-/// jeden współdzielony `Pdfium` jest bezpieczny dla wielu wątków tokio. Wynik
-/// `bind_to_library` cache'ujemy: ponowne dlopen tego samego .so przy każdej
+/// The pdfium of the process, bound on first use. The `thread_safe` feature of `pdfium-render`
+/// makes its types `Send` and `Sync` and serializes nothing: that is up to [`PDFIUM_TURN`].
+///
+/// Wynik `bind_to_library` cache'ujemy: ponowne dlopen tego samego .so przy każdej
 /// stronie byłoby marnotrawstwem. `Result` przechowuje błąd jako `String`, bo
 /// `PdfiumError` nie jest `Clone`/`Send`-friendly do trzymania w `OnceLock`.
 ///
@@ -35,10 +37,48 @@ use super::{MAX_PAGE_PIXELS, MAX_PDF_INPUT_BYTES, PDF_POINTS_PER_INCH};
 /// rezygnujemy z destroy - to poprawne zachowanie produkcyjne, nie obejście.
 static PDFIUM: OnceLock<Result<&'static Pdfium, String>> = OnceLock::new();
 
-/// Procesowy mutex serializujący pracę pdfium (patrz `rasterize_pdf_streaming`).
-fn render_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+/// pdfium allows many open documents but one call at a time in the whole process, whichever of
+/// them it is about (`fpdfview.h`). Loading, drawing, reading text and closing are such calls;
+/// two at once corrupt the heap. The lock has to hand turns over fairly, as this one does: a
+/// person who opens a page would otherwise lose to documents that draw one page after another.
+static PDFIUM_TURN: Mutex<()> = Mutex::new(());
+
+/// A document that stays open while other documents have their turns at pdfium. Opening it, each
+/// drawing and closing it take a turn of their own, so a thread that holds pdfium must neither
+/// call its methods nor drop it.
+struct OpenDocument<'a> {
+    document: PdfDocument<'a>,
+    pages: u32,
+    /// Taken in `drop`. Fields are dropped in the order they are declared in, so `document` is
+    /// closed before pdfium is let go, also when a panic ends the reading.
+    closing: Option<MutexGuard<'static, ()>>,
+}
+
+impl<'a> OpenDocument<'a> {
+    fn open(bytes: &'a [u8]) -> Result<Self, RasterizeError> {
+        let _turn = PDFIUM_TURN.lock();
+        let document = pdfium()?.load_pdf_from_byte_slice(bytes, None)?;
+        let pages = u32::try_from(document.pages().len()).unwrap_or(0);
+        if pages == 0 {
+            return Err(RasterizeError::EmptyDocument);
+        }
+        Ok(Self {
+            document,
+            pages,
+            closing: None,
+        })
+    }
+
+    fn draw(&self, index: u32, dpi: f32) -> Result<image::RgbImage, RasterizeError> {
+        let _turn = PDFIUM_TURN.lock();
+        draw_page(&self.document, index, dpi, MAX_PAGE_PIXELS)
+    }
+}
+
+impl Drop for OpenDocument<'_> {
+    fn drop(&mut self) {
+        self.closing = Some(PDFIUM_TURN.lock());
+    }
 }
 
 fn pdfium() -> Result<&'static Pdfium, RasterizeError> {
@@ -172,6 +212,12 @@ pub enum RasterizeError {
     InputTooLarge(usize, usize),
     #[error("PDF nie ma stron")]
     EmptyDocument,
+    /// The whole document was asked for and does not fit [`MAX_PDF_PAGES`].
+    #[error("PDF ma więcej stron niż limit {MAX_PDF_PAGES}")]
+    TooManyPages,
+    /// Other documents kept pdfium for longer than a person should wait for one page.
+    #[error("pdfium jest zajęty innym dokumentem")]
+    Busy,
     #[error("błąd pdfium: {0}")]
     Pdfium(String),
 }
@@ -194,7 +240,7 @@ pub struct PageRender {
 }
 
 /// Sygnał, że konsument zamknął odbiornik (kanał `Closed`). Producent przerywa
-/// pętlę renderu i porzuca pdfium-lock - nie ma sensu renderować dalej, skoro
+/// pętlę renderu i zamyka dokument - nie ma sensu renderować dalej, skoro
 /// nikt nie odbiera. To NIE jest błąd rasteryzacji, tylko żądanie zatrzymania.
 #[derive(Debug)]
 pub struct SinkClosed;
@@ -205,8 +251,11 @@ pub struct SinkClosed;
 /// pamięci to JEDNA strona (RGB + PNG), niezależnie od liczby stron w PDF -
 /// w przeciwieństwie do materializacji wszystkich stron w `Vec` przed parse.
 ///
-/// `dpi` to docelowa rozdzielczość renderu (PDF 72 pt = 1 cal); `max_pages`
-/// ogranicza liczbę renderowanych stron (cap nadrzędny to [`super::MAX_PDF_PAGES`]).
+/// `dpi` to docelowa rozdzielczość renderu (PDF 72 pt = 1 cal); `pages` to
+/// rosnące indeksy stron do renderu - pierwszy spoza dokumentu kończy render, więc
+/// `0..` to cały dokument, a krótka lista pozwala wołającemu renderować porcjami.
+/// Więcej stron niż [`MAX_PDF_PAGES`] to błąd przed
+/// pierwszą stroną: ucięty dokument wyglądałby jak cały.
 /// Anti-DoS: rozmiar wejścia, liczba stron i piksele/stronę są limitowane (przy
 /// przekroczeniu strona jest skalowana w dół do [`super::MAX_PAGE_PIXELS`]).
 ///
@@ -216,13 +265,14 @@ pub struct SinkClosed;
 /// robi `tx.blocking_send(...)`, by backpressure kanału ograniczał liczbę stron
 /// trzymanych jednocześnie w pamięci.
 ///
-/// Zwraca liczbę wyemitowanych stron (`page_count`). Cały load+render trzymany
-/// jest pod procesowym mutexem (serializacja pdfium), ale konsument parsuje
-/// strony POZA tym lockiem - backpressure dzieje się na `blocking_send`.
+/// Returns the number of pages handed over. The document is loaded once and stays open to the
+/// end, but pdfium is held only to load it, to draw each page and to close it: `sink` waits for a
+/// model that may need minutes for a page, and other documents have to be read and looked at
+/// meanwhile.
 pub fn rasterize_pdf_streaming(
     bytes: &[u8],
     dpi: f32,
-    max_pages: u32,
+    pages: impl IntoIterator<Item = u32>,
     mut sink: impl FnMut(PageRender) -> Result<(), SinkClosed>,
 ) -> Result<u32, RasterizeError> {
     if bytes.len() > MAX_PDF_INPUT_BYTES {
@@ -232,49 +282,16 @@ pub fn rasterize_pdf_streaming(
         ));
     }
 
-    // Bug 2: lock PRZED `pdfium()?`, żeby init biblioteki, load dokumentu,
-    // render i drop działy się pod jednym mutexem (inwariant „cała praca pdfium
-    // serializowana"). `OnceLock` i tak serializuje init, ale kod ma spełniać
-    // claim - nie polegać na implementacji `OnceLock`.
-    //
-    // Serializujemy CAŁĄ pracę pdfium jednym procesowym mutexem: feature
-    // `thread_safe` chroni pojedyncze wywołania FFI, ale równoległy `load`+
-    // `render` dwóch dokumentów i tak rozjeżdża globalny stan libpdfium
-    // (statycznie zbundlowany libc++ allocator) → „double free".
-    let _guard = render_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let pdfium = pdfium()?;
-    let document = pdfium.load_pdf_from_byte_slice(bytes, None)?;
-    // `PdfPages::len()` i `get()` używają `PdfPageIndex` = `c_int` (i32).
-    // Pusty / ujemny → traktujemy jako brak stron.
-    let total: i32 = document.pages().len();
-    if total <= 0 {
-        return Err(RasterizeError::EmptyDocument);
-    }
-
+    let document = OpenDocument::open(bytes)?;
     let dpi = if dpi.is_finite() && dpi > 0.0 {
         dpi
     } else {
         150.0
     };
-    // Cap stron: min(żądane, faktyczne). `max_pages` klampujemy do i32.
-    let limit: i32 = max_pages.min(i32::MAX as u32) as i32;
-    let limit = limit.min(total);
 
     let mut emitted: u32 = 0;
-    for index in 0..limit {
-        let page = document.pages().get(index)?;
-        let width_pt = page.width().value;
-        let height_pt = page.height().value;
-
-        let (target_w, target_h) = target_dimensions(width_pt, height_pt, dpi);
-
-        let config = PdfRenderConfig::new()
-            .set_target_width(target_w)
-            .set_target_height(target_h);
-        let bitmap = page.render_with_config(&config)?;
-        let rgb_image = bitmap.as_image()?.to_rgb8();
+    for index in pages_to_render(pages, document.pages)? {
+        let rgb_image = document.draw(index, dpi)?;
         let (w, h) = (rgb_image.width(), rgb_image.height());
         // Koduj do PNG i porzuć RGB w tej samej iteracji - surowy bufor strony
         // (potencjalnie dziesiątki MPix×3) nie przeżywa iteracji.
@@ -282,13 +299,8 @@ pub fn rasterize_pdf_streaming(
             .map_err(|e| RasterizeError::Pdfium(format!("PNG encode: {e}")))?;
         // `blocking_send` w sink'u wprowadza backpressure: jeśli kanał pełny,
         // producent czeka aż konsument odbierze - nie renderuje stron na zapas.
-        if sink(PageRender {
-            index: index as u32,
-            png,
-        })
-        .is_err()
-        {
-            // Konsument odszedł (Closed) - zatrzymaj render, zwolnij lock.
+        if sink(PageRender { index, png }).is_err() {
+            // Konsument odszedł (Closed) - zatrzymaj render.
             break;
         }
         emitted += 1;
@@ -297,11 +309,79 @@ pub fn rasterize_pdf_streaming(
     Ok(emitted)
 }
 
+fn draw_page(
+    document: &PdfDocument<'_>,
+    index: u32,
+    dpi: f32,
+    max_pixels: u64,
+) -> Result<image::RgbImage, RasterizeError> {
+    let page = document.pages().get(index as i32)?;
+    let (width, height) =
+        target_dimensions(page.width().value, page.height().value, dpi, max_pixels);
+    let config = PdfRenderConfig::new()
+        .set_target_width(width)
+        .set_target_height(height);
+    let bitmap = page.render_with_config(&config)?;
+    let image = bitmap.as_image()?.to_rgb8();
+    Ok(image)
+}
+
+/// Draws the page numbered `index`, for a person who looks at one page at a time, and says how
+/// many pages the document has; there is no picture when it has no such page. Unlike a reading of
+/// the whole document, this takes a document of any length and does not wait for as long as the
+/// indexing of another one may take.
+pub fn rasterize_pdf_page(
+    bytes: &[u8],
+    dpi: f32,
+    max_pixels: u64,
+    index: u32,
+) -> Result<(Option<image::RgbImage>, u32), RasterizeError> {
+    if bytes.len() > MAX_PDF_INPUT_BYTES {
+        return Err(RasterizeError::InputTooLarge(
+            bytes.len(),
+            MAX_PDF_INPUT_BYTES,
+        ));
+    }
+    let _turn = PDFIUM_TURN
+        .try_lock_for(Duration::from_secs(15))
+        .ok_or(RasterizeError::Busy)?;
+    let document = pdfium()?.load_pdf_from_byte_slice(bytes, None)?;
+    let total = u32::try_from(document.pages().len()).unwrap_or(0);
+    if total == 0 {
+        return Err(RasterizeError::EmptyDocument);
+    }
+    let picture = (index < total)
+        .then(|| draw_page(&document, index, dpi, max_pixels))
+        .transpose()?;
+    Ok((picture, total))
+}
+
+/// The asked pages that a document of `total` pages has.
+fn pages_to_render(
+    pages: impl IntoIterator<Item = u32>,
+    total: u32,
+) -> Result<Vec<u32>, RasterizeError> {
+    let limit = MAX_PDF_PAGES as usize;
+    let wanted: Vec<u32> = pages
+        .into_iter()
+        .take_while(|index| *index < total)
+        .take(limit + 1)
+        .collect();
+    if wanted.len() > limit {
+        return Err(RasterizeError::TooManyPages);
+    }
+    Ok(wanted)
+}
+
 /// Wynik szybkiej ekstrakcji warstwy tekstowej PDF (FPDFText). `markdown` to
 /// treść wszystkich stron złączona separatorem stron; `total_chars` służy do
 /// heurystyki "czy ten PDF ma użyteczną warstwę tekstową" (skan → ~0).
 #[derive(Debug, Clone)]
 pub struct PdfTextResult {
+    pub image_pages: Vec<u32>,
+    /// The document has more pages than were read or, with `inspect`, parts that are not in
+    /// its text layer.
+    pub incomplete: bool,
     /// Tekst wszystkich (do `max_pages`) stron złączony separatorem stron.
     pub markdown: String,
     /// Liczba stron, z których faktycznie wyciągnięto tekst (≤ `max_pages`).
@@ -326,7 +406,7 @@ const PDF_TEXT_PAGE_SEPARATOR: &str = "\n\n";
 /// co rasteryzacja (cała praca pdfium serializowana - inwariant z
 /// `rasterize_pdf_streaming`). Respektuje te same cap-y co render: rozmiar
 /// wejścia (`MAX_PDF_INPUT_BYTES`) i `max_pages`.
-pub fn extract_pdf_text(bytes: &[u8], max_pages: usize) -> Result<PdfTextResult, RasterizeError> {
+pub fn extract_pdf_text(bytes: &[u8], max_pages: usize, inspect: bool) -> Result<PdfTextResult, RasterizeError> {
     if bytes.len() > MAX_PDF_INPUT_BYTES {
         return Err(RasterizeError::InputTooLarge(
             bytes.len(),
@@ -334,11 +414,8 @@ pub fn extract_pdf_text(bytes: &[u8], max_pages: usize) -> Result<PdfTextResult,
         ));
     }
 
-    // Ten sam mutex co render: feature `thread_safe` chroni pojedyncze wywołania
-    // FFI, ale równoległy load dwóch dokumentów rozjeżdża globalny stan libpdfium.
-    let _guard = render_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // One turn for the whole text: nothing in here waits for a model.
+    let _turn = PDFIUM_TURN.lock();
     let pdfium = pdfium()?;
     let document = pdfium.load_pdf_from_byte_slice(bytes, None)?;
 
@@ -351,19 +428,34 @@ pub fn extract_pdf_text(bytes: &[u8], max_pages: usize) -> Result<PdfTextResult,
     let limit = limit.min(total);
 
     let mut pages: Vec<String> = Vec::with_capacity(limit as usize);
+    let mut image_pages = Vec::new();
+    let mut incomplete = limit < total || (inspect && !document.attachments().is_empty());
     for index in 0..limit {
         let page = document.pages().get(index)?;
         // FPDFText: treść warstwy tekstowej tej strony (pusta dla skanu/obrazu).
         // U+0002 is what pdfium leaves where a word was hyphenated across a
         // line; kept, it splits the word in two for every search.
         pages.push(page_text_with_tables(&page.text()?).replace('\u{2}', ""));
+        if inspect {
+            incomplete |= !page.annotations().is_empty();
+            if pages.last().is_none_or(|text| text.trim().is_empty())
+                || page.objects().iter().any(|obj| !matches!(obj.object_type(), PdfPageObjectType::Text | PdfPageObjectType::Path))
+            {
+                image_pages.push(index as u32);
+            }
+        }
     }
-    strip_running_lines(&mut pages);
+    // A repeating footer can be the only place that contains a contact address.
+    if !inspect {
+        strip_running_lines(&mut pages);
+    }
     let page_count = pages.len();
     let total_chars = pages.iter().map(|page| page.chars().count()).sum();
     let markdown = pages.join(PDF_TEXT_PAGE_SEPARATOR);
 
     Ok(PdfTextResult {
+        image_pages,
+        incomplete,
         markdown,
         page_count,
         total_chars,
@@ -587,16 +679,16 @@ fn encode_rgb_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, image:
 }
 
 /// Liczy docelowe wymiary renderu z wymiarów strony (w punktach) i DPI,
-/// skalując w dół gdy `w*h` przekroczyłoby [`super::MAX_PAGE_PIXELS`]
+/// skalując w dół gdy `w*h` przekroczyłoby `max_pixels`
 /// (anti-DoS: wielka strona × wysokie DPI = OOM). Zwraca co najmniej 1×1.
-fn target_dimensions(width_pt: f32, height_pt: f32, dpi: f32) -> (i32, i32) {
+fn target_dimensions(width_pt: f32, height_pt: f32, dpi: f32, max_pixels: u64) -> (i32, i32) {
     let scale = dpi / PDF_POINTS_PER_INCH;
     let mut w = (width_pt.max(1.0) * scale).round().max(1.0) as f64;
     let mut h = (height_pt.max(1.0) * scale).round().max(1.0) as f64;
 
     let pixels = w * h;
-    if pixels > MAX_PAGE_PIXELS as f64 {
-        let shrink = (MAX_PAGE_PIXELS as f64 / pixels).sqrt();
+    if pixels > max_pixels as f64 {
+        let shrink = (max_pixels as f64 / pixels).sqrt();
         w = (w * shrink).floor().max(1.0);
         h = (h * shrink).floor().max(1.0);
     }
@@ -607,15 +699,100 @@ fn target_dimensions(width_pt: f32, height_pt: f32, dpi: f32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+
+    /// A document whose page `n` is `72 + n` points wide, or nothing on a checkout without pdfium.
+    fn pdf(pages: usize) -> Option<Vec<u8>> {
+        if !pdfium_available() {
+            eprintln!("skipped: no libpdfium (build scripts/native-libs/build-all.sh)");
+            return None;
+        }
+        let kids: String = (0..pages).map(|n| format!("{} 0 R ", n + 3)).collect();
+        let mut pdf = format!(
+            "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+             2 0 obj<</Type/Pages/Count {pages}/Kids[{kids}]>>endobj\n"
+        );
+        for n in 0..pages {
+            let (object, width) = (n + 3, n + 72);
+            pdf += &format!(
+                "{object} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} 72]>>endobj\n"
+            );
+        }
+        pdf += "trailer<</Root 1 0 R>>\n%%EOF";
+        Some(pdf.into_bytes())
+    }
+
+    /// The receiver of a scan waits for a model. With pdfium held all that time, an original of
+    /// another file could not be opened in the project.
+    #[test]
+    fn another_document_is_drawn_while_the_receiver_of_a_page_is_busy() {
+        let (Some(scan), Some(other)) = (pdf(3), pdf(5)) else {
+            return;
+        };
+        let mut received = Vec::new();
+        let emitted = rasterize_pdf_streaming(&scan, 72.0, 0.., |page| {
+            let (picture, pages) = rasterize_pdf_page(&other, 72.0, MAX_PAGE_PIXELS, 4)
+                .expect("a page of another document");
+            assert_eq!((picture.unwrap().width(), pages), (76, 5));
+            received.push(page.index);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((emitted, received), (3, vec![0, 1, 2]));
+    }
+
+    /// Closing is a call into pdfium too: beside a call about another document it corrupts the
+    /// heap, so it has to wait for its turn even when a panic ends the reading.
+    #[test]
+    fn a_document_left_by_a_panic_is_closed_in_its_turn() {
+        let Some(scan) = pdf(2) else {
+            return;
+        };
+        let over = Arc::new(AtomicBool::new(false));
+        let (started, other_turn) = mpsc::channel();
+        let reading = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rasterize_pdf_streaming(&scan, 72.0, 0.., |_| {
+                let (started, over) = (started.clone(), over.clone());
+                std::thread::spawn(move || {
+                    let _turn = PDFIUM_TURN.lock();
+                    let _ = started.send(());
+                    std::thread::sleep(Duration::from_millis(100));
+                    over.store(true, Ordering::SeqCst);
+                });
+                let _ = other_turn.recv_timeout(Duration::from_secs(10));
+                panic!("the receiver failed");
+            })
+        }));
+        assert!(reading.is_err());
+        assert!(
+            over.load(Ordering::SeqCst),
+            "closed during another turn at pdfium"
+        );
+    }
 
     #[test]
     fn input_too_large_is_rejected_before_pdfium() {
         // Bufor większy od limitu, ale to byle-co - odrzucamy zanim pdfium go
         // dotknie (nie potrzeba biblioteki, by ten cap zadziałał).
         let big = vec![0u8; MAX_PDF_INPUT_BYTES + 1];
-        let err = rasterize_pdf_streaming(&big, 150.0, 10, |_| Ok(()))
+        let err = rasterize_pdf_streaming(&big, 150.0, 0..10, |_| Ok(()))
             .expect_err("za duży PDF odrzucony");
         assert!(matches!(err, RasterizeError::InputTooLarge(_, _)));
+    }
+
+    #[test]
+    fn a_whole_document_over_the_page_limit_is_refused_and_a_chosen_range_is_not() {
+        assert_eq!(
+            pages_to_render(0.., MAX_PDF_PAGES).unwrap().len(),
+            MAX_PDF_PAGES as usize
+        );
+        assert!(matches!(
+            pages_to_render(0.., MAX_PDF_PAGES + 1),
+            Err(RasterizeError::TooManyPages)
+        ));
+        assert_eq!(pages_to_render(0..3, 5000).unwrap(), [0, 1, 2]);
+        assert_eq!(pages_to_render([1, 4, 9], 5).unwrap(), [1, 4]);
     }
 
     #[test]
@@ -629,7 +806,7 @@ mod tests {
         }
         // Sztucznie ogromna strona (2000×2000 pt) przy 300 DPI dałaby
         // ~69 MPix; cap MAX_PAGE_PIXELS musi to przeskalować w dół.
-        let (w, h) = target_dimensions(2000.0, 2000.0, 300.0);
+        let (w, h) = target_dimensions(2000.0, 2000.0, 300.0, MAX_PAGE_PIXELS);
         assert!(
             (w as u64) * (h as u64) <= MAX_PAGE_PIXELS,
             "piksele po skalowaniu {}×{} <= {}",

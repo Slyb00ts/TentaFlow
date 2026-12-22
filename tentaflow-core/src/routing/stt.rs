@@ -27,6 +27,21 @@ impl Router {
         actor: crate::flow_engine::dispatcher::FlowActor,
         dictation: bool,
     ) -> Result<crate::routing::RouteResult<TranscriptionResponse>> {
+        self.route_audio_transcription_in_context(request, user, origin, actor, dictation, None)
+            .await
+    }
+
+    /// [`Self::route_audio_transcription_for_user`] with the gateway context of
+    /// the caller (the organisation an addon acts in, the run it is nested in).
+    pub async fn route_audio_transcription_in_context(
+        &self,
+        request: TranscriptionRequest,
+        user: Option<crate::auth::acl::UserContext>,
+        origin: crate::flow_engine::dispatcher::FlowOrigin,
+        actor: crate::flow_engine::dispatcher::FlowActor,
+        dictation: bool,
+        context: Option<crate::compliance::ai_gateway::AiGatewayContext>,
+    ) -> Result<crate::routing::RouteResult<TranscriptionResponse>> {
         if let Some(ref u) = user {
             if let Some(ref db) = self.db {
                 if !crate::auth::acl::check_access_safe(
@@ -70,10 +85,12 @@ impl Router {
             )
             .await
             {
-                Ok((initial, mut meta)) => {
+                Ok((mut initial, mut meta)) => {
                     // Dictation names the addon's alias: served by its own
                     // targets or refused, never by another local STT service.
                     meta.exact_model = dictation;
+                    meta.nested_in_run = crate::routing::made_inside_a_run(context.as_ref());
+                    crate::routing::apply_caller_scope(&mut initial, &mut meta, context.as_ref());
                     let ephemeral_ref = match &initial.payload {
                         crate::flow_engine::envelope::FlowValue::Audio { blob_ref, .. }
                             if dictation =>
@@ -184,9 +201,10 @@ impl Router {
     ///
     /// Obsluguje wszystkie AudioOperation: TTS, STT (z filtrowaniem segmentow),
     /// Speaker operations, Wake Word, Conversation sessions.
-    pub async fn route_audio_via_protocol(
+    pub(crate) async fn route_audio_via_protocol(
         &self,
         operation: &tentaflow_protocol::AudioOperation,
+        mut exec_ctx: crate::services::runtime::context::ExecutionContext,
     ) -> Result<tentaflow_protocol::ModelResponse> {
         use tentaflow_protocol::*;
 
@@ -215,17 +233,20 @@ impl Router {
 
                 // route_audio_via_protocol jest wywoływane przez reverse-mesh
                 // path bez user context (internal caller, ACL fail-open).
-                match self
-                    .synthesize_speech(
-                        &tts_request,
-                        None,
-                        crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-                        crate::flow_engine::dispatcher::FlowActor::system(),
-                    )
-                    .await
-                {
-                    Ok(tts_result) => {
-                        let audio_bytes = tts_result.response.bytes;
+                let audio = if exec_ctx.forwarded.is_some() {
+                    use crate::services::runtime::executor::TtsOutput;
+                    let executor = self.executor().ok_or_else(|| anyhow::anyhow!("TTS unavailable"))?;
+                    match executor.execute_tts(tts_request, &mut exec_ctx, false).await {
+                        Ok(TtsOutput::Complete(result)) => Ok(result.bytes),
+                        Ok(TtsOutput::Pcm(_)) => Err(anyhow::anyhow!("unexpected TTS stream")),
+                        Err(error) => Err(error.into_anyhow()),
+                    }
+                } else {
+                    self.synthesize_speech(&tts_request, None, exec_ctx.origin, exec_ctx.actor)
+                        .await.map(|result| result.response.bytes)
+                };
+                match audio {
+                    Ok(audio_bytes) => {
                         let response = ModelResponse {
                             request_id,
                             result: ModelResult::Audio(AudioResult {
@@ -240,11 +261,12 @@ impl Router {
                         error!("Blad TTS: {}", e);
                         Ok(ModelResponse {
                             request_id,
-                            result: ModelResult::Error(ErrorInfo {
-                                error_type: ErrorType::InternalError,
-                                message: format!("Błąd syntezy mowy: {}", e),
-                                details: None,
-                            }),
+                            result: ModelResult::Error(
+                                crate::services::runtime::protection::forward::failure(
+                                    "Błąd syntezy mowy",
+                                    &e,
+                                ),
+                            ),
                             metrics: None,
                         })
                     }
@@ -311,18 +333,7 @@ impl Router {
                 let executor_snapshot = self.executor.read().clone();
                 let stt_dispatch = match executor_snapshot {
                     Some(executor) => {
-                        use crate::services::runtime::context::ExecutionContext;
                         use crate::services::runtime::executor::ExecutorError;
-                        // §2.5 - a peer node forwarded this call; the
-                        // originating user stays on the initiator's node, so
-                        // the acting identity here is the mesh peer.
-                        let mut exec_ctx = ExecutionContext::new(
-                            None,
-                            crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-                            crate::flow_engine::dispatcher::FlowActor::system_component(
-                                "mesh_peer",
-                            ),
-                        );
                         exec_ctx.exact_model = *exact_model;
                         match executor.execute_stt(request.clone(), &mut exec_ctx).await {
                             Ok(response) => Ok(crate::routing::RouteResult {

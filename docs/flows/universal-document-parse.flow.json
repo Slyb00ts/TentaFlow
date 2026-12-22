@@ -1,13 +1,13 @@
 {
   "id": "universal-document-parse",
   "name": "Uniwersalny parsing dokumentu (per-urządzenie)",
-  "description": "W PEŁNI JAWNY flow ingestu obrazu dokumentu, działający na każdym urządzeniu. trigger podaje obraz strony do platform_switch (jedno uniwersalne wejście). Switch aktywuje DOKŁADNIE jedną gałąź = bieżący target_os; każda gałąź to widoczny blok document_parse z JAWNYM modelem (paddle-ocr-mlx na Apple, nemotron-parse na NVIDIA/Linux/Windows, rag-parse/mesh na Android). Gałęzie rekonwergują w combine (fan-in) -> chunk -> embed_chunks -> store. Wybór silnika i urządzenia jest na diagramie, nic nie jest ukryte w resolverze.",
+  "description": "W PEŁNI JAWNY flow ingestu obrazu dokumentu, działający na każdym urządzeniu. trigger podaje obraz strony do platform_switch (jedno uniwersalne wejście). Switch aktywuje DOKŁADNIE jedną gałąź = bieżący target_os; każda gałąź to widoczny blok document_parse z JAWNYM modelem (paddleocr-vl-mlx, czyli silnik paddle-ocr-mlx, na macOS, nemotron-parse na NVIDIA/Linux/Windows, alias rag-parse na iOS i Android). Gałęzie rekonwergują w combine (fan-in) -> chunk -> embed_chunks -> store. Wybór silnika i urządzenia jest na diagramie, nic nie jest ukryte w resolverze.",
   "nodes": [
     { "id": "trigger", "type": "trigger", "config": {}, "position": { "x": 0, "y": 0 } },
     { "id": "platform_switch", "type": "platform_switch", "config": {}, "position": { "x": 260, "y": 0 } },
 
-    { "id": "parse_macos",   "type": "document_parse", "config": { "model": "paddle-ocr-mlx" }, "position": { "x": 560, "y": -260 } },
-    { "id": "parse_ios",     "type": "document_parse", "config": { "model": "paddle-ocr-mlx" }, "position": { "x": 560, "y": -130 } },
+    { "id": "parse_macos",   "type": "document_parse", "config": { "model": "paddleocr-vl-mlx" }, "position": { "x": 560, "y": -260 } },
+    { "id": "parse_ios",     "type": "document_parse", "config": { "model": "rag-parse" },      "position": { "x": 560, "y": -130 } },
     { "id": "parse_linux",   "type": "document_parse", "config": { "model": "nemotron-parse" }, "position": { "x": 560, "y": 0 } },
     { "id": "parse_windows", "type": "document_parse", "config": { "model": "nemotron-parse" }, "position": { "x": 560, "y": 130 } },
     { "id": "parse_android", "type": "document_parse", "config": { "model": "rag-parse" },      "position": { "x": 560, "y": 260 } },

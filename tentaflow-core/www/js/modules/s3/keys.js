@@ -77,7 +77,7 @@ export function keysPage(ctx) {
     if (readings.open) draw();
   }
 
-  const load = (fresh = false) => readings.read(() => Promise.all([ctx.api.keys(), known || knownOf(ctx)]), ([next, who]) => {
+  const load = (fresh = false) => readings.read(() => Promise.all([ctx.api.keys(), knownOf(ctx)]), ([next, who]) => {
     if (fresh || unsure) { asked.clear(); unsure = false; }
     keys = next;
     known = who;
@@ -97,7 +97,7 @@ export function keysPage(ctx) {
     },
     async refresh() {
       if (!keys) return;
-      try { if (await load()) ctx.notice(''); } catch (err) { ctx.refused(err); }
+      try { if (await load()) ctx.notice(''); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
     },
     stop() {
       readings.stop();

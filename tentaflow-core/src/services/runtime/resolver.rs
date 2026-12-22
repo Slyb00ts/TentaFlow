@@ -21,9 +21,11 @@ use crate::services::catalog::{
     CatalogEntry, CatalogEntryKind, CatalogSnapshot, InputModality, ModelInstance, OutputModality,
     ServiceSurface, Strategy,
 };
+use crate::services::document::READING;
 use crate::services::handles_cache::LiveHandlesCache;
 use crate::services::runtime::context::{ContextLimitError, ExecutionContext};
 use crate::services::runtime::target::ResolvedExecutionTarget;
+use crate::vision::DOCUMENT_PARSER_ENGINE;
 
 /// What the caller wants. Modalities are required-set semantics - the
 /// candidate must declare every requested modality (empty modalities on
@@ -169,11 +171,12 @@ impl AliasResolver {
 
         // A model authorized before a catalog refresh must not resolve
         // into a new alias or a published flow under the same name.
-        if ctx.exact_model
-            && matches!(
-                req.required_surface,
-                ServiceSurface::Chat | ServiceSurface::Embeddings
-            )
+        if (ctx.forwarded.is_some()
+            || (ctx.exact_model
+                && matches!(
+                    req.required_surface,
+                    ServiceSurface::Chat | ServiceSurface::Embeddings
+                )))
             && !matches!(entry.kind, CatalogEntryKind::ServiceModel { .. })
         {
             return Err(ResolveError::UnknownModel(req.requested_model.to_owned()));
@@ -200,6 +203,10 @@ impl AliasResolver {
             &mut dropped_no_live,
             &mut dropped_cross_env,
         )?;
+
+        if let Some(permit) = &ctx.forwarded {
+            candidates.retain(|candidate| permit.targets(candidate));
+        }
 
         if candidates.is_empty() {
             // Cross-env candidates were silently filtered (no per-candidate
@@ -284,12 +291,26 @@ impl AliasResolver {
                 result
             }
             CatalogEntryKind::ServiceModel { instances } => {
-                if !satisfies(entry, req) {
+                let serves = satisfies(entry, req);
+                let local = (self.local_node_id)();
+                let admits = |inst: &ModelInstance| {
+                    if req.required_surface == ServiceSurface::Chat
+                        && inst.backend.as_deref() == Some(DOCUMENT_PARSER_ENGINE)
+                    {
+                        // The document parser is no chat model and advertises none of it. It
+                        // reads a page, and only in the process that was given the page.
+                        ctx.task_kind == Some(READING) && !local.is_empty() && inst.node_id == local
+                    } else {
+                        serves
+                    }
+                };
+                let admitted: Vec<_> = instances.iter().filter(|inst| admits(inst)).collect();
+                if !serves && admitted.is_empty() {
                     return Ok(());
                 }
                 let before = out.len();
                 let cross_env_before = *dropped_cross_env;
-                self.emit_service_model(&entry.id, instances, out, dropped_cross_env);
+                self.emit_service_model(&entry.id, &admitted, out, dropped_cross_env);
                 // Nothing emitted for this entry. If the cross-env flag did
                 // NOT change during this call, the emptiness has nothing to
                 // do with environment fencing (e.g. a deploy-in-flight local
@@ -420,7 +441,7 @@ impl AliasResolver {
     fn emit_service_model(
         &self,
         model_name: &str,
-        instances: &[ModelInstance],
+        instances: &[&ModelInstance],
         out: &mut Vec<ResolvedExecutionTarget>,
         dropped_cross_env: &mut bool,
     ) {
@@ -767,6 +788,57 @@ mod tests {
             .expect_err("cross-env-only candidate must not resolve");
 
         assert!(matches!(err, ResolveError::CrossEnvironmentDenied(_)));
+    }
+
+    /// The document parser is handed the original page and does nothing but transcribe it, so an
+    /// ordinary chat and a page of another node must not reach it, whatever alias names it.
+    #[test]
+    fn only_a_page_on_this_node_reaches_the_document_parser() {
+        let _env_lock = locked_prod_environment();
+        let handles = Arc::new(LiveHandlesCache::new());
+        handles.insert(
+            "local".into(),
+            1,
+            crate::services::handles_cache::BackendHandle::Embedded {
+                model_name: "parser".into(),
+                node_id: "local".into(),
+                engine_id: DOCUMENT_PARSER_ENGINE.into(),
+            },
+        );
+        let resolver = AliasResolver::new_with_static_id(handles, "local".into());
+        let reached = |node: &str, task_kind| {
+            let mut parser = service_entry_with_environment(
+                "parser",
+                node,
+                vec![ServiceSurface::Documents],
+                tentaflow_protocol::environment::NodeEnvironment::Prod,
+            );
+            if let CatalogEntryKind::ServiceModel { instances } = &mut parser.kind {
+                instances[0].backend = Some(DOCUMENT_PARSER_ENGINE.into());
+            }
+            let snap = snapshot(vec![
+                parser,
+                alias("rag-parse", "parser", &[], Strategy::FirstAvailable),
+            ]);
+            let mut ctx = ExecutionContext::new(
+                None,
+                crate::flow_engine::dispatcher::FlowOrigin::System,
+                crate::flow_engine::dispatcher::FlowActor::system(),
+            );
+            ctx.task_kind = task_kind;
+            resolver
+                .resolve(&chat_request("rag-parse"), &snap, &mut ctx)
+                .ok()
+                .map(|outcome| {
+                    matches!(
+                        outcome.candidates.as_slice(),
+                        [ResolvedExecutionTarget::Local { .. }]
+                    )
+                })
+        };
+        assert_eq!(reached("local", Some(READING)), Some(true));
+        assert_eq!(reached("local", None), None);
+        assert_eq!(reached("peer", Some(READING)), None);
     }
 
     /// Alias cycle - two aliases pointing at each other. Resolver must

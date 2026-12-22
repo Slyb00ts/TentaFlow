@@ -337,6 +337,12 @@ impl std::fmt::Display for FinishReason {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowEnvelope {
+    // Clients and flow expressions must not assert or rewrite provenance.
+    #[serde(skip)]
+    pub(crate) passages: crate::compliance::governance::passages::Passages,
+    /// The destinations this content was anonymized for, kept here for the same reason.
+    #[serde(skip)]
+    pub(crate) releases: crate::flow_engine::node_adapters::data_protection::Releases,
     pub schema_version: u16,
     pub payload: FlowValue,
     #[serde(default)]
@@ -417,6 +423,8 @@ impl FlowEnvelope {
 
     pub fn empty() -> Self {
         Self {
+            passages: Default::default(),
+            releases: Default::default(),
             schema_version: Self::SCHEMA_VERSION,
             payload: FlowValue::Empty,
             artifacts: HashMap::new(),

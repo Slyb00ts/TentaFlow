@@ -116,9 +116,7 @@ fn desc_to_proto(d: crate::meeting::SessionDescriptor) -> MeetingSessionDescript
         backend_stt_model: d.backend_stt_model.unwrap_or_default(),
         backend_tts_model: d.backend_tts_model.unwrap_or_default(),
         backend_summarization_model: d.backend_summarization_model.unwrap_or_default(),
-        backend_diarization_model: d.backend_diarization_model.unwrap_or_default(),
         backend_streaming_latency_ms: d.backend_streaming_latency_ms.unwrap_or(-1),
-        backend_enrolled_speakers: d.backend_enrolled_speakers.unwrap_or(-1),
         backend_total_participants: d.backend_total_participants.unwrap_or(-1),
     }
 }
@@ -146,9 +144,7 @@ fn empty_desc() -> MeetingSessionDescriptor {
         backend_stt_model: String::new(),
         backend_tts_model: String::new(),
         backend_summarization_model: String::new(),
-        backend_diarization_model: String::new(),
         backend_streaming_latency_ms: -1,
-        backend_enrolled_speakers: -1,
         backend_total_participants: -1,
     }
 }
@@ -158,10 +154,7 @@ fn row_to_entry(r: repository::transcripts::TranscriptRow) -> MeetingTranscriptE
         id: r.id,
         session_id: r.session_id,
         timestamp_ms: r.timestamp_ms,
-        speaker: r.speaker,
-        profile_id: r.profile_id.unwrap_or(0),
-        confidence: r.confidence.unwrap_or(0.0),
-        is_enrolled: r.is_enrolled,
+        speaker: crate::meeting::display_name(&r.speaker).unwrap_or_default(),
         text: r.text,
         model: r.model,
     }
@@ -190,25 +183,23 @@ pub async fn meeting_session_start(
         return Err(bad_request("meeting_url za długi"));
     }
     validate_meeting_url(&r.meeting_url)?;
-    let owner = current_user_id(ctx);
+    let owner = current_user_id(ctx).ok_or_else(|| bad_request("user session required"))?;
     // The per-user Meeting Bot setting `flow_id` picks the flow of every turn;
     // an unset or dangling id falls back to the factory Meeting Bot flow in
     // `resolve_aliases`, so a deleted flow never breaks the next session.
-    let configured_flow = owner
-        .as_deref()
-        .and_then(|uid| {
-            crate::db::repository::transcripts::get_user_setting(&ctx.state.db, uid, "flow_id")
-                .ok()
-                .flatten()
-        })
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .filter(|id| {
-            crate::db::repository::get_flow(&ctx.state.db, id)
-                .ok()
-                .flatten()
-                .is_some()
-        });
+    let db = &ctx.state.db;
+    let configured_flow =
+        crate::db::repository::transcripts::get_user_setting(db, &owner, "flow_id")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .filter(|id| {
+                crate::db::repository::get_flow(db, id)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            });
     let start = StartSessionRequest {
         org_id: ctx.org_context.as_ref().ok_or_else(|| bad_request("org context required"))?.org_id.clone(),
         meeting_url: r.meeting_url.clone(),
@@ -752,26 +743,25 @@ pub fn meeting_transcript_export(
     let entries =
         repository::transcripts::list_transcripts(&ctx.state.db, session_id).map_err(internal)?;
 
-    // Naglowek: tytul (fallback na meeting_key), start, unikalni uczestnicy.
+    // Naglowek: tytul (jesli jest), start, unikalni uczestnicy.
     let title = session
         .title
-        .clone()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| session.meeting_key.clone());
-    let mut participants: Vec<String> = {
-        let mut seen = std::collections::BTreeSet::new();
-        for e in &entries {
-            seen.insert(e.speaker.clone());
-        }
-        seen.into_iter().collect()
-    };
+        .map(|s| format!(": {s}"))
+        .unwrap_or_default();
+    let mut participants: Vec<String> = entries
+        .iter()
+        .filter_map(|e| crate::meeting::display_name(&e.speaker))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     // Deterministyczna kolejnosc juz z BTreeSet; na pustke zostaw "-".
     if participants.is_empty() {
         participants.push("-".into());
     }
 
     let mut out = String::with_capacity(256 + entries.len() * 80);
-    out.push_str(&format!("Transkrypt spotkania: {}\n", title));
+    out.push_str(&format!("Transkrypt spotkania{title}\n"));
     out.push_str(&format!("Rozpoczęcie: {}\n", session.started_at));
     out.push_str(&format!("Uczestnicy: {}\n", participants.join(", ")));
     out.push_str("================================\n\n");
@@ -779,7 +769,9 @@ pub fn meeting_transcript_export(
         out.push_str(&format!(
             "[{}] {}: {}\n",
             format_ts_ms(e.timestamp_ms),
-            e.speaker,
+            crate::meeting::display_name(&e.speaker)
+                .as_deref()
+                .unwrap_or("Nieustalony mówca"),
             e.text
         ));
     }

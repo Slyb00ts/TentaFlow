@@ -14,6 +14,7 @@ import { setAttr, patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes, fmtRetention, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { isLagging, isPausedWithBacklog } from '/js/modules/tentabus/alerts.js';
 import { userTopics } from '/js/modules/tentabus/model.js';
+import { otherEnvironment } from '/js/modules/tentabus/topic-environment.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-searchbox.js';
@@ -31,9 +32,11 @@ export const TOPIC_FILTERS = ['all', 'delayed', 'dlq'];
 /**
  * The list rows: each topic of the reader's with its stats. A topic the
  * snapshot does not list yet (created a moment ago) shows zeros, not dashes -
- * a new topic has no traffic, nothing waiting and nothing on disk.
+ * a new topic has no traffic, nothing waiting and nothing on disk. A topic of
+ * another environment names it in `elsewhere`: this node reads nothing of it,
+ * so its numbers are not known here.
  */
-export function topicRows({ topics, stats, nowMs = Date.now() }) {
+export function topicRows({ topics, stats, nodeEnvironment = '', nowMs = Date.now() }) {
   const statsByTopic = new Map((stats?.topics || []).map((t) => [t.topic, t]));
   const groups = stats?.groups || [];
   return userTopics(topics).map((t) => {
@@ -41,6 +44,7 @@ export function topicRows({ topics, stats, nowMs = Date.now() }) {
     const readers = groups.filter((g) => g.topic === t.name);
     return {
       name: t.name,
+      elsewhere: otherEnvironment(t, nodeEnvironment)?.topic || '',
       contentLabel: contentTypeLabel(t.contentType),
       schemaId: t.schemaId || '',
       rate: Number(s?.msgsInPerSec) || 0,
@@ -89,6 +93,8 @@ export function topicSubline(row) {
 
 // Cell markup lives in the tf-table shadow root: only controls.css classes apply there.
 function tableRow(r) {
+  const known = (text) => (r.elsewhere ? T('na') : text);
+  const environment = r.elsewhere ? ` <span class="tf-chip tf-chip--outline warn">${escapeHtml(r.elsewhere)}</span>` : '';
   const waiting = r.delayed && r.waiting > 0
     ? `<span class="tf-chip tf-chip--outline warn">${escapeHtml(T('topics.waiting_chip', { count: fmtCount(r.waiting) }))}</span>`
     : escapeHtml(fmtCount(r.waiting));
@@ -96,16 +102,17 @@ function tableRow(r) {
     ? `<span class="tf-chip tf-chip--outline warn">${sprite('inbox')} ${escapeHtml(fmtCount(r.dlq))}</span>`
     : escapeHtml(fmtCount(0));
   return {
-    name: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(r.name)}</span></span><div class="tf-table__cell-sub">${escapeHtml(topicSubline(r))}</div>`,
-    rate: fmtCount(Math.round(r.rate)),
-    waiting,
-    dlq,
-    bytes: fmtBytes(r.bytes),
+    name: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(r.name)}</span></span>${environment}<div class="tf-table__cell-sub">${escapeHtml(topicSubline(r))}</div>`,
+    rate: known(fmtCount(Math.round(r.rate))),
+    waiting: known(waiting),
+    dlq: known(dlq),
+    bytes: known(fmtBytes(r.bytes)),
     partitions: fmtCount(r.partitions),
     replicas: fmtCount(r.replicas),
     retention: fmtRetention(r.retentionMs),
     _key: r.name,
     _topic: r.name,
+    _elsewhere: Boolean(r.elsewhere),
   };
 }
 
@@ -138,6 +145,7 @@ function listHtml(canAdmin) {
       <span class="tf-toolbar-spacer"></span>
       ${canAdmin ? `<tf-button variant="primary" icon="plus" data-go="create">${escapeHtml(T('topics.create'))}</tf-button>` : ''}
     </div>
+    <div data-role="environment" hidden></div>
     <div class="section-card">
       <div class="section-card-head">
         <div class="title">${sprite('share')} ${escapeHtml(T('topics.title'))} <tf-chip size="sm" variant="outline" status="neutral" data-role="count"></tf-chip></div>
@@ -166,7 +174,7 @@ function rowActions(ctx, canAdmin) {
     const live = () => currentRow?.() ?? row;
     const wrap = document.createElement('div');
     wrap.className = 'tf-table__row-actions';
-    const add = (icon, label, kind) => {
+    const add = (icon, label, kind, disabled = false) => {
       const b = document.createElement('tf-button');
       b.setAttribute('variant', 'ghost');
       b.setAttribute('size', 'sm');
@@ -174,10 +182,11 @@ function rowActions(ctx, canAdmin) {
       b.setAttribute('aria-label', label);
       b.title = label;
       b.dataset.act = kind;
+      b.toggleAttribute('disabled', disabled);
       b.addEventListener('click', (e) => { e.stopPropagation(); ctx.go({ kind, topic: live()._topic }); });
       wrap.appendChild(b);
     };
-    add('eye', T('topics.action_preview'), 'preview');
+    add('eye', T('topics.action_preview'), 'preview', row._elsewhere);
     if (canAdmin) add('trash', T('topics.action_delete'), 'delete');
     add('chevron-right', T('topics.action_open'), 'open');
     return wrap;
@@ -186,8 +195,8 @@ function rowActions(ctx, canAdmin) {
 
 /**
  * Draws or repaints the tab from `ctx.view()` = `{ topics, error, errorKind,
- * stats, instanceLabel, canAdmin, notice, nowMs }` (`topics` is `null` until
- * the list answered). `ctx.go(action)`: `{ kind: 'open'|'preview'|'delete',
+ * stats, nodeEnvironment, instanceLabel, canAdmin, notice, nowMs }` (`topics`
+ * is `null` until the list answered). `ctx.go(action)`: `{ kind: 'open'|'preview'|'delete',
  * topic }`, `{ kind: 'create' }`, `{ kind: 'retry' }`. The filter and the
  * search survive a repaint (they live on the body).
  */
@@ -209,7 +218,7 @@ export function drawTopics(body, ctx) {
       body.__tbQuery = body.__tbQuery || '';
       const table = body.querySelector('[data-role="table"]');
       table.rowActions = rowActions(ctx, canAdmin);
-      table.rowActionsKey = (row) => row._topic;
+      table.rowActionsKey = (row) => `${row._topic}|${row._elsewhere}`;
       table.addEventListener('row-click', (e) => ctx.go({ kind: 'open', topic: e.detail.row._topic }));
       body.querySelector('[data-role="filter"]').addEventListener('change', (e) => { body.__tbFilter = e.detail?.value || 'all'; paintList(body, ctx.view()); });
       const search = body.querySelector('[data-role="search"]');
@@ -240,7 +249,13 @@ function paintNotice(body, notice) {
 }
 
 function paintList(body, view) {
-  const all = topicRows({ topics: view.topics, stats: view.stats, nowMs: view.nowMs });
+  const all = topicRows({ topics: view.topics, stats: view.stats, nodeEnvironment: view.nodeEnvironment, nowMs: view.nowMs });
+  const other = userTopics(view.topics).map((t) => otherEnvironment(t, view.nodeEnvironment)).find(Boolean);
+  const environment = body.querySelector('[data-role="environment"]');
+  environment.hidden = !other;
+  patchHtml(environment, other
+    ? `<tf-alert tone="warning" title="${escapeAttr(T('topics.environment_title'))}" message="${escapeAttr(T('topics.environment_text', { node: other.node }))}"></tf-alert>`
+    : '');
   const { rows, counts } = filterTopicRows(all, { filter: body.__tbFilter, query: body.__tbQuery });
   // Search and filters only earn their place once there is something to narrow.
   const toolbarUseful = all.length > 1;

@@ -21,8 +21,8 @@ globalThis.WebSocket = class RefusedWebSocket {
   removeEventListener() {}
 };
 
-// An anchored menu left open watches its trigger on animation frames, which would keep a test process
+// An anchored menu or a combobox list left open watches its place on animation frames, which would keep a test process
 // alive after its last test; closing the leftovers lets the process end the way it does for any other file.
 after(() => {
-  for (const menu of globalThis.document?.querySelectorAll('tf-menu') ?? []) menu.remove();
+  for (const open of globalThis.document?.querySelectorAll('tf-menu, tf-combobox') ?? []) open.remove();
 });

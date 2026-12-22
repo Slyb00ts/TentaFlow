@@ -2,6 +2,8 @@
 //
 // The page reads no content: a row's content is asked only when it is opened,
 // one row at a time, so the audit trail names what was actually looked at.
+// A row says who sent the message and from where in words; the ids and hashes
+// the journal keeps stand whole in the fold of the row's window.
 // Skeleton built once, answers painted into it.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
@@ -9,7 +11,8 @@ import { I18n } from '/js/i18n.js';
 import { setText, setAttr, patchHtml, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes, loadErrorKind } from '/js/modules/tentabus/format.js';
 import { windowEl } from '/js/modules/tentabus/windows.js';
-import { copyText } from '/js/modules/tentabus/schema-detail.js';
+import { sourceLabel, senderKindLabel, technicalHtml } from '/js/modules/tentabus/message-facts.js';
+import { copyText } from '/js/lib/clipboard.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -32,7 +35,6 @@ const STATES = ['none', 'masked', 'full', 'truncated', 'omitted_binary', 'omitte
 /** Rows whose content the journal holds, so the row offers "Pokaż". */
 const WITH_CONTENT = new Set(['masked', 'full', 'truncated']);
 const DASH = '-';
-const HASH_SHOWN = 12;
 /** The largest values the number filters can hold on the wire and in the page. */
 /** Why a node gives no rows only for now: its rows are back when it is. */
 const PASSING_REASONS = new Set(['unreachable', 'no_answer']);
@@ -64,6 +66,26 @@ export function journalQuery(filters, range) {
     payloadState: filters.payloadState || null,
     limit: filters.limit,
   };
+}
+
+/** Who sent the message of a row, as its `tf.*` headers say: from where ("Panel") and what kind of account ("użytkownik"), each `''` when they do not. */
+export function senderOf(row) {
+  let headers = {};
+  try {
+    headers = JSON.parse(row.headers || '{}') || {};
+  } catch {
+    // Headers that are no JSON are shown as they are in the row's window; they name no sender here.
+  }
+  const source = sourceLabel(headers['tf.origin']);
+  const kind = senderKindLabel(headers['tf.actor_kind']);
+  // An addon that publishes from an addon is said once.
+  return { source, kind: kind.toLowerCase() === source.toLowerCase() ? '' : kind };
+}
+
+function senderCell(row) {
+  const { source, kind } = senderOf(row);
+  if (!source && !kind) return DASH;
+  return `<span class="tf-table__cell-title">${escapeHtml(source || kind)}</span>${source && kind ? `<div class="tf-table__cell-sub">${escapeHtml(kind)}</div>` : ''}`;
 }
 
 const rowKey = (r) => `${r.topic}|${r.generation}|${r.partition}|${r.offset}|${r.sourceId}`;
@@ -115,6 +137,7 @@ export function prettyContent(text) {
   return out;
 }
 
+// css/tentabus-cells.css drops the columns of this table by their place in the list as the card gets narrower.
 function skeletonHtml() {
   return `
     <div class="tb-journal">
@@ -130,25 +153,23 @@ function skeletonHtml() {
         <div data-role="gone"></div>
         <tf-alert tone="info" message="${escapeAttr(J('audit_note'))}"></tf-alert>
         <div class="section-card">
-          <div class="tf-toolbar">
-            <span class="tb-stats-field"><span class="tb-stats-label">${escapeHtml(J('period'))}</span>
-              <tf-segmented data-role="period" value="1h">${[...JOURNAL_PERIODS.map((p) => p.id), 'custom'].map((id) => `<option value="${id}">${escapeHtml(J(`periods.${id}`))}</option>`).join('')}</tf-segmented></span>
-            <span class="tb-stats-field"><span class="tb-stats-label">${escapeHtml(J('bridge'))}</span><tf-select data-role="bridge"></tf-select></span>
-            <span class="tb-stats-field"><span class="tb-stats-label">${escapeHtml(J('topic'))}</span><tf-select data-role="topic"></tf-select></span>
-          </div>
-          <div class="tf-toolbar" data-role="range" hidden>
-            <tf-input type="datetime-local" data-role="from" label="${escapeAttr(J('from'))}"></tf-input>
-            <tf-input type="datetime-local" data-role="to" label="${escapeAttr(J('to'))}"></tf-input>
-          </div>
-          <div class="tf-toolbar">
+          <div class="tb-journal-fields">
+            <tf-segmented data-role="period" label="${escapeAttr(J('period'))}" value="1h">${[...JOURNAL_PERIODS.map((p) => p.id), 'custom'].map((id) => `<option value="${id}">${escapeHtml(J(`periods.${id}`))}</option>`).join('')}</tf-segmented>
+            <div data-role="range" hidden>
+              <tf-input type="datetime-local" data-role="from" label="${escapeAttr(J('from'))}"></tf-input>
+              <tf-input type="datetime-local" data-role="to" label="${escapeAttr(J('to'))}"></tf-input>
+            </div>
+            <tf-select data-role="bridge" label="${escapeAttr(J('bridge'))}" wrap-selected></tf-select>
+            <tf-select data-role="topic" label="${escapeAttr(J('topic'))}" wrap-selected></tf-select>
             <tf-input data-role="partition" type="number" min="0" label="${escapeAttr(J('partition'))}" placeholder="${escapeAttr(J('all'))}"></tf-input>
             <tf-input data-role="offset" type="number" min="0" label="${escapeAttr(J('offset'))}"></tf-input>
             <tf-input data-role="correlationId" label="${escapeAttr(J('correlation'))}"></tf-input>
             <tf-input data-role="key" label="${escapeAttr(J('key'))}" placeholder="${escapeAttr(J('key_exact'))}"></tf-input>
             <tf-select data-role="payloadState" label="${escapeAttr(J('content_filter'))}"></tf-select>
-            <span class="tf-toolbar-spacer"></span>
-            <tf-button variant="primary" icon="search" data-role="search">${escapeHtml(J('search'))}</tf-button>
-            <tf-button variant="ghost" data-role="clear">${escapeHtml(J('clear'))}</tf-button>
+            <div class="tb-journal-submit">
+              <tf-button variant="primary" icon="search" data-role="search">${escapeHtml(J('search'))}</tf-button>
+              <tf-button variant="ghost" data-role="clear">${escapeHtml(J('clear'))}</tf-button>
+            </div>
           </div>
           <div class="tb-stats-note" data-role="range-note" hidden>${escapeHtml(J('range_invalid'))}</div>
           <div class="tb-stats-note" data-role="key-state"></div>
@@ -158,21 +179,20 @@ function skeletonHtml() {
           <tf-table data-role="table" class="tb-journal-table" variant="flush">
             <tf-column key="time" label="${escapeAttr(J('col_time'))}" renderer="html"></tf-column>
             <tf-column key="topic" label="${escapeAttr(J('col_topic'))}" renderer="html"></tf-column>
-            <tf-column key="partition" label="${escapeAttr(J('col_partition'))}" renderer="num" priority="low"></tf-column>
-            <tf-column key="offset" label="${escapeAttr(J('col_offset'))}" renderer="num" priority="low"></tf-column>
-            <tf-column key="keyHash" label="${escapeAttr(J('col_key'))}" renderer="html" hide-below="1180" priority="low"></tf-column>
-            <tf-column key="correlation" label="${escapeAttr(J('col_correlation'))}" renderer="html" hide-below="900" priority="low"></tf-column>
-            <tf-column key="producer" label="${escapeAttr(J('col_producer'))}" renderer="html" hide-below="900" priority="low"></tf-column>
-            <tf-column key="size" label="${escapeAttr(J('col_size'))}" renderer="num" priority="low"></tf-column>
-            <tf-column key="node" label="${escapeAttr(J('col_node'))}" priority="low"></tf-column>
+            <tf-column key="partition" label="${escapeAttr(J('col_partition'))}" renderer="num"></tf-column>
+            <tf-column key="offset" label="${escapeAttr(J('col_offset'))}" renderer="num"></tf-column>
+            <tf-column key="producer" label="${escapeAttr(J('col_producer'))}" renderer="html"></tf-column>
+            <tf-column key="size" label="${escapeAttr(J('col_size'))}" renderer="num"></tf-column>
+            <tf-column key="node" label="${escapeAttr(J('col_node'))}" renderer="html"></tf-column>
           </tf-table>
           <div data-role="empty"></div>
           <div class="tb-journal-pager">
             <span class="tb-stats-note" data-role="page-note"></span>
-            <span class="tf-toolbar-spacer"></span>
             <tf-select data-role="limit"></tf-select>
-            <tf-button variant="secondary" size="sm" icon="chevron-left" data-role="newer" disabled>${escapeHtml(J('newer'))}</tf-button>
-            <tf-button variant="secondary" size="sm" icon="chevron-right" data-role="older" disabled>${escapeHtml(J('older'))}</tf-button>
+            <div class="tb-journal-steps">
+              <tf-button variant="secondary" size="sm" icon="chevron-left" data-role="newer" disabled>${escapeHtml(J('newer'))}</tf-button>
+              <tf-button variant="secondary" size="sm" icon="chevron-right" data-role="older" disabled>${escapeHtml(J('older'))}</tf-button>
+            </div>
           </div>
         </div>
         <tf-alert tone="info" message="${escapeAttr(J('key_note'))}"></tf-alert>
@@ -182,7 +202,8 @@ function skeletonHtml() {
 
 /**
  * The tab of one mounted screen. `ctx` = `{ call(kind, request), instanceId(),
- * topics(), describeError(err), canManageBridges(), openBridges(), nodeName(id) }`.
+ * topics(), describeError(err), canManageBridges(), openBridges(), nodeName(id, label),
+ * listNodeName(id, label) }`; the last one never holds an id.
  */
 export function createJournalView(ctx) {
   const blank = () => ({ period: '1h', from: '', to: '', bridgeId: '', topic: '', partition: '', offset: '', correlationId: '', key: '', payloadState: '', limit: PAGE_SIZES[0] });
@@ -387,28 +408,31 @@ export function createJournalView(ctx) {
     const bridgeId = filters.bridgeId;
     const win = windowEl({ title: J('row.title'), icon: 'database', width: 720 });
     const line = (label, value) => `<div class="sr"><span class="k">${escapeHtml(label)}</span><span class="v">${value}</span></div>`;
-    const mono = (text) => `<span class="mono">${escapeHtml(text)}</span>`;
+    const sender = senderOf(row);
+    const technical = technicalHtml([
+      [J('row.key'), row.keyHash],
+      [J('correlation'), row.correlationId],
+      [J('row.sender_id'), row.producer],
+      [J('row.node_id'), row.loggedBy],
+    ], { extra: row.headers ? `<div class="tb-stats-label">${escapeHtml(J('row.headers'))}</div><pre data-role="headers">${escapeHtml(prettyContent(row.headers))}</pre>` : '' });
     win.innerHTML = `
       <div slot="body" class="stack">
         <div class="tb-stat-rows">
-          ${line(J('row.time'), mono(fullWhen(row.publishedAtMs)))}
+          ${line(J('row.time'), `<span class="mono">${escapeHtml(fullWhen(row.publishedAtMs))}</span>`)}
           ${line(J('row.place'), escapeHtml(J('row.place_value', { topic: row.topic, partition: fmtCount(row.partition), offset: fmtCount(row.offset) })))}
-          ${line(J('row.key'), row.keyHash ? mono(row.keyHash) : DASH)}
-          ${line(J('col_correlation'), row.correlationId ? mono(row.correlationId) : DASH)}
-          ${line(J('col_producer'), row.producer ? mono(row.producer) : DASH)}
-          ${line(J('row.node_size'), escapeHtml(`${ctx.nodeName(row.loggedBy, row.nodeLabel)} · ${fmtBytes(row.sizeBytes)}`))}
+          ${line(J('col_producer'), escapeHtml([sender.source, sender.kind].filter(Boolean).join(' · ') || DASH))}
+          ${line(J('row.node_size'), escapeHtml(`${ctx.listNodeName(row.loggedBy, row.nodeLabel)} · ${fmtBytes(row.sizeBytes)}`))}
           ${line(J('row.content_type'), escapeHtml(row.contentType || DASH))}
           ${line(J('row.stored'), escapeHtml(J(`state.${row.payloadState}`)))}
         </div>
-        ${row.headers ? `<div class="tb-stats-label">${escapeHtml(J('row.headers'))}</div><pre class="tb-stats-preview" data-role="headers"></pre>` : ''}
         <div data-role="content"></div>
+        ${technical}
       </div>
       <div slot="footer">
         ${row.correlationId ? `<tf-button variant="secondary" icon="branch" data-act="trace">${escapeHtml(J('row.trace'))}</tf-button>` : ''}
         <tf-button variant="primary" data-act="close">${escapeHtml(I18n.t('common.close'))}</tf-button>
       </div>`;
     document.body.appendChild(win);
-    if (row.headers) win.querySelector('[data-role="headers"]').textContent = prettyContent(row.headers);
     win.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
@@ -550,15 +574,14 @@ export function createJournalView(ctx) {
     const table = q('table');
     table.hidden = !rows.length;
     setRowsIfChanged(table, rows.map((r) => ({
-      time: `<span class="mono tb-journal-time">${escapeHtml(when(r.publishedAtMs))}</span>`,
-      topic: `<span class="mono tb-journal-topic">${escapeHtml(r.topic)}</span>`,
+      time: escapeHtml(when(r.publishedAtMs)),
+      // Where the time has no column of its own it stands under the topic.
+      topic: `<div class="tf-table__cell-title tb-journal-topic">${escapeHtml(r.topic)}</div><div class="tf-table__cell-sub tb-journal-when">${escapeHtml(when(r.publishedAtMs))}</div>`,
       partition: fmtCount(r.partition),
       offset: fmtCount(r.offset),
-      keyHash: r.keyHash ? `<span class="mono" title="${escapeAttr(r.keyHash)}">${escapeHtml(r.keyHash.slice(0, HASH_SHOWN))}</span>` : DASH,
-      correlation: r.correlationId ? `<span class="mono tb-journal-corr" title="${escapeAttr(r.correlationId)}">${escapeHtml(r.correlationId)}</span>` : DASH,
-      producer: r.producer ? `<span class="mono" title="${escapeAttr(r.producer)}">${escapeHtml(r.producer.slice(0, HASH_SHOWN))}</span>` : DASH,
+      producer: senderCell(r),
       size: fmtBytes(r.sizeBytes),
-      node: ctx.nodeName(r.loggedBy, r.nodeLabel),
+      node: `<div class="tb-journal-node">${escapeHtml(ctx.listNodeName(r.loggedBy, r.nodeLabel))}</div>`,
       _key: rowKey(r),
       _state: r.payloadState,
       _when: when(r.publishedAtMs),

@@ -24,9 +24,7 @@ const state = {
     sttModel: '',
     ttsModel: '',
     summarizationModel: '',
-    diarizationModel: '',
     streamingLatencyMs: null,
-    enrolledSpeakers: null,
     totalParticipants: null,
   },
   latencyHistory: [],
@@ -148,9 +146,7 @@ function resetState(meetingKey) {
     sttModel: '',
     ttsModel: '',
     summarizationModel: '',
-    diarizationModel: '',
     streamingLatencyMs: null,
-    enrolledSpeakers: null,
     totalParticipants: null,
   };
   state.latencyHistory = [];
@@ -177,14 +173,8 @@ function seedBackendFromDescriptor(desc) {
   if (desc.backendSummarizationModel) {
     state.backend.summarizationModel = String(desc.backendSummarizationModel);
   }
-  if (desc.backendDiarizationModel) {
-    state.backend.diarizationModel = String(desc.backendDiarizationModel);
-  }
   if (desc.backendStreamingLatencyMs != null) {
     state.backend.streamingLatencyMs = Number(desc.backendStreamingLatencyMs);
-  }
-  if (desc.backendEnrolledSpeakers != null) {
-    state.backend.enrolledSpeakers = Number(desc.backendEnrolledSpeakers);
   }
   if (desc.backendTotalParticipants != null) {
     state.backend.totalParticipants = Number(desc.backendTotalParticipants);
@@ -229,10 +219,7 @@ async function loadInitialData() {
       // Mapujemy stary format transcript entry na live event shape.
       state.transcript = entries.map((t) => ({
         timestampMs: Number(t.timestampMs || 0),
-        speakerId: String(t.speaker || ''),
-        speakerName: t.speaker || '',
-        isEnrolled: !!t.isEnrolled,
-        speakerConfidence: typeof t.confidence === 'number' ? t.confidence : null,
+        speakerName: String(t.speaker || ''),
         text: String(t.text || ''),
         language: null,
         resolvedSttModel: t.model || '',
@@ -307,15 +294,20 @@ async function subscribeLive() {
   }
 }
 
-function participantKeyFor(entry) {
-  if (state.participants.has(entry.speakerId)) return entry.speakerId;
-  const name = String(entry.speakerName || '').trim().toLowerCase();
-  if (name) {
-    for (const [id, p] of state.participants) {
-      if (String(p.speakerName || '').trim().toLowerCase() === name) return id;
-    }
-  }
-  return entry.speakerId;
+// A name is all Teams gives about who spoke, so with two participants of the same name neither
+// is shown as the one speaking. The roster is sent when it changes: a view opened later learns
+// of a participant from what they say.
+function markSpeaking(speakerName, timestampMs) {
+  const name = speakerName.trim().toLowerCase();
+  if (!name) return;
+  const same = [...state.participants.values()].filter(
+    (p) => p.speakerName.trim().toLowerCase() === name
+  );
+  if (same.length > 1) return;
+  const participant = same[0] || { speakerId: speakerName, speakerName };
+  participant.status = 'active_now';
+  participant.lastSpokenAt = timestampMs;
+  state.participants.set(participant.speakerId, participant);
 }
 
 function applyLiveEvent(timestampMs, type, data) {
@@ -323,10 +315,7 @@ function applyLiveEvent(timestampMs, type, data) {
     case 'TranscriptEntry': {
       const entry = {
         timestampMs,
-        speakerId: String(data.speakerId || ''),
-        speakerName: data.speakerName || data.speakerId || '',
-        isEnrolled: !!data.isEnrolled,
-        speakerConfidence: typeof data.speakerConfidence === 'number' ? data.speakerConfidence : null,
+        speakerName: String(data.speakerName || ''),
         text: String(data.text || ''),
         language: data.language || null,
         resolvedSttModel: String(data.resolvedSttModel || ''),
@@ -338,22 +327,7 @@ function applyLiveEvent(timestampMs, type, data) {
         state.latencyHistory.push(entry.latencyMs);
         if (state.latencyHistory.length > 10) state.latencyHistory.shift();
       }
-      // Aktywny mowca - update participants map zachowujac wzbogacone
-      // pola (emocje, wiek, plec) z poprzedniego stanu. The roster keys a
-      // participant by the Teams tile id, a transcript by the speaker's name,
-      // so the row is found by either.
-      if (entry.speakerId) {
-        const key = participantKeyFor(entry);
-        const prev = state.participants.get(key) || {};
-        state.participants.set(key, {
-          ...prev,
-          speakerId: key,
-          speakerName: entry.speakerName || prev.speakerName || entry.speakerId,
-          isEnrolled: entry.isEnrolled || prev.isEnrolled || false,
-          status: 'active_now',
-          lastSpokenAt: timestampMs,
-        });
-      }
+      markSpeaking(entry.speakerName, timestampMs);
       state.dirty.add('transcript');
       state.dirty.add('participants');
       state.dirty.add('header');
@@ -374,8 +348,7 @@ function applyLiveEvent(timestampMs, type, data) {
         const prev = state.participants.get(id) || {};
         next.set(id, {
           speakerId: id,
-          speakerName: entry.speakerName || prev.speakerName || id,
-          isEnrolled: prev.isEnrolled || false,
+          speakerName: String(entry.speakerName || ''),
           // A snapshot does not know who is speaking; the transcript does.
           status: prev.status === 'active_now' ? 'active_now' : String(entry.status || 'joined'),
           lastSpokenAt: entry.lastSpokenAgoSec != null
@@ -392,8 +365,8 @@ function applyLiveEvent(timestampMs, type, data) {
         });
       }
       // Sklejenie atrybutow z secondary index - moze byc tak ze
-      // ParticipantAttributes przyszlo zanim diarization wyprodukowalo
-      // speakerId; po snapshot nazwy juz pasuja, wiec dociagamy emocje.
+      // ParticipantAttributes przyszlo przed pierwszym snapshotem; po nim
+      // nazwy juz pasuja, wiec dociagamy emocje.
       for (const p of next.values()) {
         const nameKey = String(p.speakerName || '').toLowerCase();
         const cached = nameKey ? state.participantAttrsByDomId.get(nameKey) : null;
@@ -435,13 +408,9 @@ function applyLiveEvent(timestampMs, type, data) {
         sttModel: String(data.sttModel || state.backend.sttModel || ''),
         ttsModel: String(data.ttsModel || state.backend.ttsModel || ''),
         summarizationModel: String(data.summarizationModel || state.backend.summarizationModel || ''),
-        diarizationModel: String(data.diarizationModel || state.backend.diarizationModel || ''),
         streamingLatencyMs: data.streamingLatencyMs != null
           ? Number(data.streamingLatencyMs)
           : state.backend.streamingLatencyMs,
-        enrolledSpeakers: data.enrolledSpeakers != null
-          ? Number(data.enrolledSpeakers)
-          : state.backend.enrolledSpeakers,
         totalParticipants: data.totalParticipants != null
           ? Number(data.totalParticipants)
           : state.backend.totalParticipants,
@@ -459,7 +428,7 @@ function applyLiveEvent(timestampMs, type, data) {
     case 'ParticipantAttributes': {
       // Pipeline rozpoznawania emocji + wieku + plci. `participantId` z DOM
       // Teams (typowo = display name) - `state.participants` kluczowane
-      // po `speakerId` z diarization. Dopasowanie:
+      // po id kafelka z rosteru. Dopasowanie:
       //  1. case-insensitive equality (speakerName ↔ data.name),
       //  2. case-insensitive substring (np. "Jan Kowalski" vs "Jan Kowalski (Guest)"),
       //  3. brak targetu => tylko zapis do secondary index, snapshot
@@ -711,17 +680,13 @@ function updateParticipantRow(row, p) {
 
   const nameEl = row.querySelector('.p-name');
   if (nameEl) {
-    const nm = p.speakerName || p.speakerId || '?';
+    const nm = participantName(p);
     if (nameEl.textContent !== nm) nameEl.textContent = nm;
   }
 
   const subEl = row.querySelector('.p-sub');
   if (subEl) {
-    const sub = speakingNow
-      ? `${p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled')} · ${I18n.t('meeting.live.participant_speaking_now')}`
-      : p.lastSpokenAt
-        ? `${p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled')} · ${I18n.t('meeting.live.participant_spoke_ago', { n: Math.max(1, Math.floor((Date.now() - p.lastSpokenAt) / 1000)) })}`
-        : (p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled'));
+    const sub = participantActivity(p, speakingNow);
     if (subEl.textContent !== sub) subEl.textContent = sub;
   }
 
@@ -989,29 +954,18 @@ function renderTranscriptTab() {
 }
 
 function renderTranscriptEntry(entry) {
-  const displayName = entry.speakerName || entry.speakerId || 'Unknown';
-  const isTemp = !entry.isEnrolled;
-  const initials = entryInitials(displayName, isTemp);
-  const avatarClass = isTemp ? 'meet-entry-avatar unknown' : 'meet-entry-avatar';
+  const avatarClass = entry.speakerName ? 'meet-entry-avatar' : 'meet-entry-avatar unknown';
   const time = formatClock(entry.timestampMs);
-  const conf = typeof entry.speakerConfidence === 'number'
-    ? `<span class="meet-entry-conf">conf ${Math.round(entry.speakerConfidence * 100)}%</span>`
-    : '';
-  const chip = entry.isEnrolled
-    ? `<tf-chip status="ok">${escapeHtml(I18n.t('meeting.live.chip_known'))}</tf-chip>`
-    : `<tf-chip status="warn">${escapeHtml(I18n.t('meeting.live.chip_temp'))}</tf-chip>`;
-  const avatarContent = isTemp
-    ? '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
-    : escapeHtml(initials);
+  const avatarContent = entry.speakerName
+    ? escapeHtml(ownerInitials(entry.speakerName))
+    : '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
   return `
     <div class="meet-entry" data-transcript-ms="${Number(entry.timestampMs)}">
       <div class="${avatarClass}">${avatarContent}</div>
       <div class="meet-entry-body">
         <div class="meet-entry-head">
-          <span class="meet-entry-name">${escapeHtml(displayName)}</span>
+          <span class="meet-entry-name">${escapeHtml(speakerLabel(entry.speakerName))}</span>
           <span class="meet-entry-time">${escapeHtml(time)}</span>
-          ${chip}
-          ${conf}
         </div>
         <div class="meet-entry-text">${escapeHtml(entry.text)}</div>
       </div>
@@ -1256,15 +1210,21 @@ const EMOTION_VISUAL = {
 // to 2 s i naturalnie zostawia okno bez świeżego sygnału.
 const ATTRIBUTES_STALE_AFTER_MS = 5_000;
 
+function participantName(p) {
+  return p.speakerName || I18n.t('meeting.live.participant_unnamed');
+}
+
+function participantActivity(p, speakingNow) {
+  if (speakingNow) return I18n.t('meeting.live.participant_speaking_now');
+  if (!p.lastSpokenAt) return '';
+  const n = Math.max(1, Math.floor((Date.now() - p.lastSpokenAt) / 1000));
+  return I18n.t('meeting.live.participant_spoke_ago', { n });
+}
+
 function renderParticipantRow(p) {
   const speakingNow = p.status === 'active_now' && (Date.now() - (p.lastSpokenAt || 0) < 5000);
-  const sub = speakingNow
-    ? `${p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled')} · ${escapeHtml(I18n.t('meeting.live.participant_speaking_now'))}`
-    : p.lastSpokenAt
-      ? `${p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled')} · ${escapeHtml(I18n.t('meeting.live.participant_spoke_ago', { n: Math.max(1, Math.floor((Date.now() - p.lastSpokenAt) / 1000)) }))}`
-      : (p.isEnrolled ? 'Enrolled' : I18n.t('meeting.live.not_enrolled'));
-  const initials = ownerInitials(p.speakerName || p.speakerId);
-  const avatarClass = p.isEnrolled ? 'p-avatar' : 'p-avatar unknown';
+  const sub = escapeHtml(participantActivity(p, speakingNow));
+  const initials = ownerInitials(p.speakerName);
   const rowClass = speakingNow ? 'meet-participant speaking' : 'meet-participant';
   const micSvg = '<svg class="p-mic" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>';
 
@@ -1301,11 +1261,11 @@ function renderParticipantRow(p) {
   return `
     <div class="${rowClass}" data-speaker-id="${escapeAttr(p.speakerId || '')}">
       <div class="p-avatar-wrap">
-        <div class="${avatarClass}">${escapeHtml(initials)}</div>
+        <div class="p-avatar">${escapeHtml(initials)}</div>
         ${emotionBadge}
       </div>
       <div class="p-meta">
-        <div class="p-name">${escapeHtml(p.speakerName || p.speakerId || '?')}</div>
+        <div class="p-name">${escapeHtml(participantName(p))}</div>
         <div class="p-sub">${sub}</div>
         ${attrsLine}
       </div>
@@ -1362,17 +1322,13 @@ function renderBackendCard() {
       : latencyAvg < 1000 ? 'warn'
       : 'err';
   const latencyText = latencyAvg == null ? '-' : `${latencyAvg} ms`;
-  const enrolled = b.enrolledSpeakers != null ? b.enrolledSpeakers : '-';
-  const total = b.totalParticipants != null ? b.totalParticipants : '-';
   return `
     <div class="tf-section-card">
       <h3>${escapeHtml(I18n.t('meeting.live.sidebar_backend'))}</h3>
       <div class="meet-kv">
         <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_stt_label'))}</span><span class="v">${escapeHtml(b.sttModel || '-')}</span></div>
-        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_diarization_label'))}</span><span class="v">${escapeHtml(b.diarizationModel || '-')}</span></div>
         <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_summary_label'))}</span><span class="v">${escapeHtml(b.summarizationModel || '-')}</span></div>
         <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_latency_label'))}</span><span class="v ${latencyClass}">${escapeHtml(latencyText)}</span></div>
-        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_enrolled_label'))}</span><span class="v">${escapeHtml(String(enrolled))}/${escapeHtml(String(total))}</span></div>
       </div>
     </div>
   `;
@@ -1386,11 +1342,9 @@ function footerHtml() {
     ? Math.round(state.latencyHistory.reduce((a, v) => a + v, 0) / state.latencyHistory.length)
     : (state.backend.streamingLatencyMs != null ? Number(state.backend.streamingLatencyMs) : 0);
   const left = I18n.t('meeting.live.footer_listening', { age: ageSec, latency: latencyAvg });
-  const b = state.backend;
-  const right = [b.sttModel, b.diarizationModel].filter(Boolean).join(' · ');
   return `
     <span class="live-dot">${escapeHtml(left)}</span>
-    <span class="mono">${escapeHtml(right)}</span>
+    <span class="mono">${escapeHtml(state.backend.sttModel)}</span>
   `;
 }
 
@@ -1739,8 +1693,7 @@ async function onBack() {
 // --- Utils ------------------------------------------------------------------
 
 function displayTitle() {
-  const s = state.sessionDetail;
-  return (s && (s.title || s.meetingKey)) || state.meetingKey || '-';
+  return meetingTitle(state.sessionDetail);
 }
 
 function formatDuration(ms) {
@@ -1760,16 +1713,20 @@ function formatClock(timestampMs) {
   }
 }
 
-function entryInitials(name, isTemp) {
-  if (isTemp) return '?';
-  return ownerInitials(name);
+// The key of a meeting is a generated identifier, never a title.
+export function meetingTitle(session) {
+  return session?.title || I18n.t('meeting.default_title');
+}
+
+// Core sends an empty name for speech that Teams did not show as one person's.
+export function speakerLabel(name) {
+  return name || I18n.t('meeting.unknown_speaker');
 }
 
 function ownerInitials(name) {
   if (!name) return '?';
   const str = String(name).trim();
   if (!str) return '?';
-  if (str.startsWith('SPEAKER_')) return '?';
   const parts = str.split(/\s+/);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return str.slice(0, 2).toUpperCase();

@@ -177,6 +177,9 @@ impl BusService {
             return Err(e);
         }
         let cfg = self.topic_config(&ctx.org_id, topic)?;
+        // Before any leader is looked for: the leader's refusal of this node's
+        // environment would read as `NotLeader`, which a client retries.
+        self.check_environment(&cfg)?;
         if let Some((bad, _)) = offsets.iter().find(|(p, _)| *p >= cfg.partitions) {
             return Err(BusServiceError::InvalidArgument(format!(
                 "partition {bad} is out of range for topic {topic}"

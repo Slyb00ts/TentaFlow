@@ -6,7 +6,7 @@
 //       `conversation_history` read node (0 when absent), so only the live turn
 //       (user input + assistant reply + tool results, multimodal included) is
 //       persisted - never the replayed prefix. Idempotent: the store's
-//       UNIQUE(session_id, seq) makes a retried run a no-op. Sink-ish: the
+//       unique (owner, session, seq) makes a retried run a no-op. Sink-ish: the
 //       envelope passes through unchanged so downstream nodes are unaffected.
 // =============================================================================
 
@@ -96,7 +96,7 @@ impl NodeAdapter for PersistTurnNodeAdapter {
                     }
                 }
             }
-            ctx.history.append_batch(&session, delta, Some(ctx)).await?;
+            ctx.history.append_batch(&session, delta, ctx).await?;
         }
 
         // A run opened for this turn ends with it. Without this its row stayed

@@ -16,7 +16,8 @@
 //       the instance security settings (`security.rs`). S3-8 runs one
 //       instance on several nodes: every node of the mesh with settings for
 //       it is a host, each bucket has one home node, and the others pass its
-//       requests on (`cluster.rs`).
+//       requests on (`cluster.rs`). The files of the buckets kept here stand
+//       in the organization's data catalogue (`governance.rs`).
 // =============================================================================
 
 pub mod access_log;
@@ -24,6 +25,7 @@ pub mod archive;
 pub mod cluster;
 pub mod console;
 pub mod events;
+pub(crate) mod governance;
 pub mod key_bundle;
 pub mod keys;
 pub mod native;

@@ -3,6 +3,10 @@
 // Opis: TentaFlow Core - wspolna biblioteka dla Router, Desktop i Mobile.
 // =============================================================================
 
+// The async mesh dispatcher contains the shared HTTP pool through several
+// service registries. Its Send proof exceeds the compiler's default depth.
+#![recursion_limit = "256"]
+
 // Self-alias umozliwia proc-macrom z `tentaflow-macros` uzywac bezwzglednej
 // sciezki `::tentaflow_core::dispatch::*` zarowno w zewnetrznych crate'ach jak
 // i w kodzie samego tentaflow-core (handlerom).
@@ -65,9 +69,6 @@ pub mod web_research;
     feature = "inference-mlx-kokoro"
 ))]
 pub mod macos_ffi;
-
-#[cfg(feature = "inference-diarization")]
-pub mod diarization;
 
 pub mod api;
 pub mod audit;

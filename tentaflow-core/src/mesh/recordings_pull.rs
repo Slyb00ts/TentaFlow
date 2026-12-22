@@ -35,6 +35,8 @@ pub struct RemoteRecordingItem {
     pub file_size_bytes: i64,
     pub plate_text: Option<String>,
     pub adr_text: Option<String>,
+    #[serde(default)]
+    pub camera_name: Option<String>,
 }
 
 /// Filters for a remote recordings listing. `limit` is clamped by the receiver.

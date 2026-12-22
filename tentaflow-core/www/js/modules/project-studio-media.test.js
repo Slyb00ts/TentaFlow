@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { MessageChannel } from 'node:worker_threads';
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import { ApiBinary } from '../protocol/api-binary-shim.js';
-import { ATTACHMENT_CHUNK_BYTES, openAttachmentStream } from './project-studio-media.js';
+import { ATTACHMENT_CHUNK_BYTES, downloadSourceOriginal, openAttachmentStream } from './project-studio-media.js';
 
 globalThis.localStorage = window.localStorage;
 globalThis.location = window.location;
@@ -42,4 +42,30 @@ test('native stream channels use the registered scope and reject unbounded read 
   assert.match((await next).error, /Invalid attachment byte range/);
   assert.equal(requests.length, 2);
   stream.close();
+});
+
+test('an original is read as one version of the file, without its type, and never under another account', async () => {
+  const requests = [];
+  ApiBinary.action = async (kind, payload) => {
+    requests.push([kind, payload]);
+    return { bytes: new Uint8Array(payload.maxBytes), totalSize: 8, filename: 'scan.html', revision: 'v1', eof: false };
+  };
+  const stream = await downloadSourceOriginal({ projectId: 'project', fileId: 'file' });
+  const token = new URL(stream.url).pathname.split('/')[2];
+  const channel = new MessageChannel();
+  ports.push(channel.port1, channel.port2);
+  const message = () => new Promise((resolve) => { channel.port1.once('message', resolve); });
+  let next = message();
+  onWorkerMessage({ data: { type: 'project-attachment-connect', token }, ports: [channel.port2] });
+  assert.equal((await next).mime, 'application/octet-stream');
+  next = message(); channel.port1.postMessage({ type: 'read', requestId: 1, offset: 4, maxBytes: 4 });
+  assert.equal((await next).bytes.length, 4);
+  assert.deepEqual(requests, [
+    ['projectStudioSourceFileOriginalRequest', { projectId: 'project', fileId: 'file', revision: '', offset: 0, maxBytes: 1 }],
+    ['projectStudioSourceFileOriginalRequest', { projectId: 'project', fileId: 'file', revision: 'v1', offset: 4, maxBytes: 4 }],
+  ]);
+  next = message();
+  ApiBinary.clearSession();
+  assert.equal((await next).type, 'revoked');
+  assert.equal(requests.length, 2);
 });

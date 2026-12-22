@@ -161,10 +161,56 @@ impl Live {
                 bucket: B.into(),
                 key: key.into(),
                 version_id: version.map(str::to_string),
+                source_version: None,
             },
         );
         match asked? {
             S3Payload::ObjectHeadResponse { object, .. } => Ok(object),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The version id a write of the file opens, or why it does not.
+    pub fn opened(&self, user: &str, bucket: &str, key: &str, write: &str) -> String {
+        let asked = self.ask(
+            user,
+            S3Payload::ObjectHeadRequest {
+                instance_id: self.inst.clone(),
+                bucket: bucket.into(),
+                key: key.into(),
+                version_id: None,
+                source_version: Some(write.into()),
+            },
+        );
+        match asked {
+            Ok(S3Payload::ObjectHeadResponse { object, .. }) => {
+                assert_eq!(object.catalogue.unwrap().source_version, write);
+                object.entry.version_id
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => e.reason.unwrap().code,
+        }
+    }
+
+    /// Which of these writes the data catalogue may offer to open, and where.
+    pub fn openable(
+        &self,
+        ctx: &HandlerContext,
+        bucket_id: &str,
+        key: &str,
+        writes: &[String],
+    ) -> (String, String, Vec<String>) {
+        let asked = S3Payload::ObjectOpenableRequest {
+            bucket_id: bucket_id.into(),
+            key: key.into(),
+            source_versions: writes.to_vec(),
+        };
+        match super::tests::send(ctx, asked).unwrap() {
+            S3Payload::ObjectOpenableResponse {
+                instance_id,
+                bucket,
+                source_versions,
+            } => (instance_id, bucket, source_versions),
             other => panic!("{other:?}"),
         }
     }
@@ -1032,6 +1078,158 @@ async fn a_deleted_file_is_shown_and_comes_back() {
     );
 }
 
+/// The catalogue is asked about the very write that is shown. Four files of the
+/// same name and content are told apart, also across a deletion.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_version_is_known_to_the_catalogue_by_its_own_write() {
+    let l = Live::start("writes");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let stranger = l.user("stranger", &["s3.read"]);
+    let key = l.key(&owner);
+    l.bucket(B, &owner, true).await;
+    let mut versions = vec![];
+    for _ in 0..2 {
+        versions.push(l.file(&key, "a/f", &[]).await);
+        versions.push(l.file(&key, "a/f", &[]).await);
+        l.delete(&owner, &["a/f"], false, vec![]).unwrap();
+    }
+    let known: Vec<_> = versions
+        .iter()
+        .map(|v| l.head(&owner, "a/f", Some(v)).unwrap().catalogue.unwrap())
+        .collect();
+    let writes: BTreeSet<_> = known.iter().map(|k| &k.source_version).collect();
+    assert_eq!(writes.len(), 4);
+    assert_eq!(known[0].native_id, known[1].native_id);
+    assert_eq!(known[2].native_id, known[3].native_id);
+    assert_ne!(known[1].native_id, known[2].native_id);
+    assert_eq!(l.head(&owner, "a/f", None).unwrap().catalogue, None);
+    assert!(l.head(&stranger, "a/f", Some(&versions[0])).is_err());
+}
+
+/// From the catalogue a person comes to the version that was assessed there,
+/// also after it was replaced or deleted. Nothing else is shown for one that
+/// is gone, and a previous one needs the right to read versions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_version_opens_by_its_write_and_nothing_takes_its_place() {
+    let l = Live::start("bywrite");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let stranger = l.user("stranger", &["s3.read"]);
+    let key = l.key(&owner);
+    l.bucket(B, &owner, true).await;
+    let policy = l.policy_text(&format!(
+        r#"{{"Effect":"Allow","Principal":{{"AWS":"arn:aws:iam::org-1:user/reader"}},
+             "Action":"s3:GetObject","Resource":"arn:aws:s3:::{B}/*"}}"#
+    ));
+    let engine = l.run().engine.clone();
+    engine
+        .put_bucket_policy(B, Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    let write_of = |version: &str| {
+        let known = l.head(&owner, "a/f", Some(version)).unwrap().catalogue;
+        known.unwrap().source_version
+    };
+    let first = l.file(&key, "a/f", &[]).await;
+    let one = write_of(&first);
+    assert_eq!(l.opened(&owner, B, "a/f", &one), first);
+    assert_eq!(l.opened(&reader, B, "a/f", &one), first);
+    assert_eq!(l.opened(&stranger, B, "a/f", &one), "access_denied");
+
+    let second = l.file(&key, "a/f", &[]).await;
+    assert_eq!(l.opened(&owner, B, "a/f", &one), first);
+    assert_eq!(l.opened(&reader, B, "a/f", &one), "access_denied");
+    l.delete(&owner, &["a/f"], false, vec![]).unwrap();
+    assert_eq!(l.opened(&owner, B, "a/f", &write_of(&second)), second);
+    l.file(&key, "a/f", &[]).await;
+    assert_eq!(l.opened(&owner, B, "a/f", &one), first);
+    // The id of a version is not the id of a write, nor is another file's.
+    assert_eq!(l.opened(&owner, B, "a/f", &first), "no_such_version");
+    assert_eq!(l.opened(&owner, B, "a/other", &one), "no_such_version");
+
+    l.bucket("plain", &owner, false).await;
+    let put = || async {
+        let got = l.s3(&key, call("PUT", "plain", "f", &[], &[]), b"x").await;
+        assert!(got.ok(), "{got:?}");
+        let state = engine
+            .version_states("plain", vec![("f".into(), None)])
+            .await;
+        state.unwrap().remove(0).unwrap().write_id.unwrap()
+    };
+    let gone = put().await;
+    assert_eq!(l.opened(&owner, "plain", "f", &gone), "null");
+    let kept = put().await;
+    assert_eq!(l.opened(&owner, "plain", "f", &gone), "no_such_version");
+    assert_eq!(l.opened(&owner, "plain", "f", &kept), "null");
+}
+
+/// The data catalogue offers to open exactly the versions that do open for
+/// the person who reads it. Of a place where none does it learns nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_catalogue_offers_only_the_versions_that_open() {
+    let l = Live::start("offer");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let stranger = l.user("stranger", &["s3.read"]);
+    // Reads the catalogue and has nothing to do with the store.
+    let outsider = l.user("outsider", &[]);
+    let key = l.key(&owner);
+    let id = l.bucket(B, &owner, true).await.bucket_id;
+    let policy = l.policy_text(&format!(
+        r#"{{"Effect":"Allow","Principal":{{"AWS":"arn:aws:iam::org-1:user/reader"}},
+             "Action":"s3:GetObject","Resource":"arn:aws:s3:::{B}/*"}},
+           {{"Effect":"Allow","Principal":{{"AWS":"arn:aws:iam::org-1:user/reader"}},
+             "Action":"s3:GetObjectVersion","Resource":"arn:aws:s3:::{B}/*",
+             "Condition":{{"StringEquals":{{"s3:ExistingObjectTag/stan":"gotowe"}}}}}}"#
+    ));
+    let engine = l.run().engine.clone();
+    engine
+        .put_bucket_policy(B, Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    let versions = [
+        l.file(&key, "a/f", &[("x-amz-tagging", "stan=gotowe")])
+            .await,
+        l.file(&key, "a/f", &[]).await,
+        l.file(&key, "a/f", &[]).await,
+    ];
+    let mut writes: Vec<String> = versions
+        .iter()
+        .map(|v| l.head(&owner, "a/f", Some(v)).unwrap())
+        .map(|object| object.catalogue.unwrap().source_version)
+        .collect();
+    writes.push("gone".into());
+
+    // The places of the offered ones in `writes`, each checked by opening it.
+    let offered = |user: &str, file: &str| -> Vec<usize> {
+        let (instance, bucket, open) = l.openable(&l.ctx(user), &id, file, &writes);
+        let place = match open.is_empty() {
+            true => ("", ""),
+            false => (l.inst.as_str(), B),
+        };
+        assert_eq!((instance.as_str(), bucket.as_str()), place, "{user} {file}");
+        for write in &writes {
+            let opened = versions.contains(&l.opened(user, B, file, write));
+            assert_eq!(open.contains(write), opened, "{user} {file} {write}");
+        }
+        (0..writes.len())
+            .filter(|i| open.contains(&writes[*i]))
+            .collect()
+    };
+    assert_eq!(offered(&owner, "a/f"), [0, 1, 2]);
+    // A former version by its own label, the current one without the right to read versions.
+    assert_eq!(offered(&reader, "a/f"), [0, 2]);
+    assert!(offered(&stranger, "a/f").is_empty());
+    assert!(offered(&outsider, "a/f").is_empty());
+    assert!(offered(&owner, "a/other").is_empty());
+    let elsewhere = super::tests::ctx_in(&l.state, &owner, true, "org-2", None);
+    assert!(l.openable(&elsewhere, &id, "a/f", &writes).2.is_empty());
+
+    l.delete(&owner, &["a/f"], false, vec![]).unwrap();
+    assert_eq!(offered(&owner, "a/f"), [0, 1, 2]);
+    assert_eq!(offered(&reader, "a/f"), [0]);
+}
+
 /// A deletion for good needs the file's name, is in the audit log before it
 /// starts, keeps what is protected, and never lets an older version take the
 /// place of the file it removes.
@@ -1529,6 +1727,7 @@ async fn file_messages_are_refused_at_the_door() {
                 bucket: bucket.clone(),
                 key: key.clone(),
                 version_id: None,
+                source_version: None,
             },
             S3Payload::ObjectPresignRequest {
                 instance_id: instance_id.clone(),

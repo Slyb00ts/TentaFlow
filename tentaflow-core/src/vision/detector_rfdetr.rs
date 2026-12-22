@@ -89,6 +89,7 @@ struct ClassesFile {
 /// already `&self` (the singleton still serializes forwards through its own Mutex
 /// + the single Burn/wgpu thread).
 pub struct RfDetrDetector {
+    pub(crate) version: crate::inference::artifact::Version,
     /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna (round-robin `Mutex<Session>`), więc `detect_batch` bierze
     /// `&self` i wiele forwardów może biec równolegle na GPU. Budowana RAZ w `load`.
@@ -185,6 +186,7 @@ impl RfDetrDetector {
                 pool.len()
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&onnx_path, &classes_bytes)?,
                 pool,
                 classes: parsed.classes,
             })
@@ -212,6 +214,7 @@ impl RfDetrDetector {
                 std::any::type_name::<VisionBackend>()
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&weights_path, &classes_bytes)?,
                 model,
                 device,
                 classes: parsed.classes,

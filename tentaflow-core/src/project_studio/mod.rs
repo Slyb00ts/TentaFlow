@@ -25,6 +25,7 @@ pub mod media;
 pub mod ml_link;
 pub mod models;
 pub mod notifications;
+pub mod originals;
 pub mod project_db;
 pub mod rag_settings;
 pub mod reports;

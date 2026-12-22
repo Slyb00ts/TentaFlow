@@ -16,6 +16,8 @@
 // square region around a wrist the pose model found, and every coordinate is
 // mapped back to frame pixels here.
 
+use crate::inference::artifact::Version;
+use crate::services::camera_ingest::evidence::Capture;
 use std::path::Path;
 #[cfg(not(feature = "vision-ort"))]
 use std::sync::Arc;
@@ -119,6 +121,8 @@ impl Roi {
 }
 
 pub struct HandTracker {
+    palm_version: Version,
+    landmark_version: Version,
     palm: Net,
     landmark: Net,
     anchors: Vec<Pt>,
@@ -127,6 +131,8 @@ pub struct HandTracker {
 impl HandTracker {
     pub fn load(palm_path: &Path, landmark_path: &Path) -> Result<Self> {
         Ok(Self {
+            palm_version: Version::measure(palm_path)?,
+            landmark_version: Version::measure(landmark_path)?,
             palm: load_nhwc(palm_path, PALM_INPUT)?,
             landmark: load_nhwc(landmark_path, LANDMARK_INPUT)?,
             anchors: palm_anchors(),
@@ -134,11 +140,13 @@ impl HandTracker {
     }
 
     /// Hands inside `region` of an RGB24 frame (`w`×`h`). At most two.
-    pub fn hands_in(&self, rgb: &[u8], w: u32, h: u32, region: Region) -> Result<Vec<Hand>> {
-        let palms = self.palms_in(rgb, w, h, region)?;
+    pub(crate) fn hands_in(&self, capture: &Capture, rgb: &[u8], w: u32, h: u32, region: Region) -> Result<Vec<Hand>> {
+        let palms = capture.apply("vision.palm", "palm-detection", &self.palm_version,
+            || self.palms_in(rgb, w, h, region))?;
         let mut hands = Vec::with_capacity(palms.len());
         for palm in palms {
-            if let Some(hand) = self.landmarks_in(rgb, w, h, &hand_roi(&palm), HAND_PRESENCE)? {
+            if let Some(hand) = capture.apply("vision.hand", "hand-landmark", &self.landmark_version,
+                || self.landmarks_in(rgb, w, h, &hand_roi(&palm), HAND_PRESENCE))? {
                 hands.push(hand);
             }
         }
@@ -149,10 +157,11 @@ impl HandTracker {
     /// without the palm detector - the MediaPipe tracking step. The crop is moved
     /// by the hand's last movement, so a fast swing stays inside it. `None` when
     /// the landmarker no longer sees a hand there (it moved too far, or left).
-    pub fn track(&self, rgb: &[u8], w: u32, h: u32, previous: &Hand) -> Result<Option<Hand>> {
+    pub(crate) fn track(&self, capture: &Capture, rgb: &[u8], w: u32, h: u32, previous: &Hand) -> Result<Option<Hand>> {
         let mut roi = tracking_roi(previous);
         roi.center = Pt::new(roi.center.x + previous.motion.x, roi.center.y + previous.motion.y);
-        let found = self.landmarks_in(rgb, w, h, &roi, TRACKING_PRESENCE)?;
+        let found = capture.apply("vision.hand", "hand-landmark", &self.landmark_version,
+            || self.landmarks_in(rgb, w, h, &roi, TRACKING_PRESENCE))?;
         Ok(found.map(|mut hand| {
             let (a, b) = (previous.landmarks[0], hand.landmarks[0]);
             hand.motion = Pt::new(b.x - a.x, b.y - a.y);
