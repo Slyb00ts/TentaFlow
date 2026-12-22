@@ -1902,6 +1902,10 @@ pub fn plan_iscsi(
     }
 
     // ----- target and TPG -----
+    // The fabric's own directory first: loading `iscsi_target_mod` only
+    // registers the fabric, and LIO shows `target/iscsi` once somebody makes
+    // it. `targetcli` does that on nodes that have it; this node may not.
+    steps.push(ConfigfsStep::Mkdir(format!("{TARGET_CONFIGFS}/iscsi")));
     steps.push(ConfigfsStep::Mkdir(format!(
         "{TARGET_CONFIGFS}/iscsi/{}",
         spec.iqn
@@ -3861,6 +3865,17 @@ fn rmdir(path: &Path, log: &mut Vec<String>) -> bool {
     }
 }
 
+/// Removes a shared configfs group whose only subdirectories are the default
+/// groups the kernel made with it (`default_groups`). A group somebody else
+/// still has an object in stays: the kernel refuses that `rmdir` too, so an
+/// object created between the look and the removal is safe.
+#[cfg(unix)]
+fn drop_unused(group: &Path, default_groups: &[&str]) {
+    if child_dir_names(group).iter().all(|name| default_groups.contains(&name.as_str())) {
+        let _ = std::fs::remove_dir(group);
+    }
+}
+
 /// The attribute files and default groups of one object, on a filesystem that
 /// keeps them as ordinary entries.
 #[cfg(unix)]
@@ -4200,6 +4215,11 @@ pub fn remove_iscsi(root: &Path, iqn: &str) -> Result<Vec<String>, String> {
     } else {
         gone &= rmdir(&target, &mut log);
     }
+    // The two directories every apply makes for itself, once nothing uses
+    // them: left behind they keep the kernel modules pinned on a node that
+    // serves nothing. Not part of `gone` - an empty one exports nothing.
+    drop_unused(&root.join("core").join(IBLOCK_HBA), &[]);
+    drop_unused(&root.join("iscsi"), &["discovery_auth"]);
     if !gone {
         // The whole point of the return value. An `Ok` here with a failed
         // `rmdir` behind it told the delete path "done" - and that path has
@@ -5038,6 +5058,26 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         let cached = tree.0.join(format!("{tpg_rel}/cached_dynamic_acl_of_a_former_client"));
         std::fs::write(&cached, "").expect("marker");
         (tree.0.join(tpg_rel), dev, cached)
+    }
+
+    /// A node that has never served iSCSI: the modules are loaded, so LIO shows
+    /// `target/core` and nothing else - the `iscsi` fabric directory exists
+    /// only once somebody makes it. The first target must come up there, and
+    /// taking the last one away must leave the tree as it was found.
+    #[test]
+    fn the_first_target_of_a_node_comes_up_and_its_removal_leaves_nothing() {
+        let spec = app_spec(vec![]);
+        let node = TempTree::new("first-target");
+        // The backstore's own files come from the kernel module, not from the
+        // fabric this test is about; `open_tpg` lays them out.
+        let (tpg, _, _) = open_tpg(&node, &spec);
+        std::fs::remove_dir_all(tpg.ancestors().nth(2).expect("fabric")).expect("no fabric yet");
+        emulate_configfs();
+        let out = execute_iscsi_apply(&node.0, &spec).expect("the first target of a node");
+        assert_eq!(std::fs::read_to_string(tpg.join("enable")).expect("enable"), "1", "{out}");
+        remove_iscsi(&node.0, &spec.iqn).expect("removed");
+        assert_eq!(child_dir_names(&node.0), ["core"], "the fabric directory goes with its last target");
+        assert!(child_dir_names(&node.0.join("core")).is_empty(), "so does the backstore HBA");
     }
 
     /// Owner decision 2026-09-29 (critic wave 12, MINOR 1): an allowlisted
