@@ -5081,13 +5081,30 @@ async fn leads_within<'a>(nodes: &[&'a TestNode], time: Duration) -> Option<&'a 
     None
 }
 
+/// How often a scenario starts over because its split came too late.
+const SPLIT_ATTEMPTS: usize = 3;
+
+/// Runs `try_to_grow_through_a_split` until the split catches the proposal.
+async fn grow_through_a_split(growth: SplitGrowth<'_>) -> SplitOutcome {
+    for _ in 0..SPLIT_ATTEMPTS {
+        if let Some(outcome) = try_to_grow_through_a_split(&growth).await {
+            return outcome;
+        }
+    }
+    panic!("A never proposed the next set in {SPLIT_ATTEMPTS} attempts");
+}
+
 /// Grows the partition through the split while a client writes X on A's side
 /// and Y on the other, at the same offset. However the two sides fared, the
 /// leader after the heal must hold every write either client saw
 /// acknowledged, nobody on the far side may have led the old set beside the
 /// new one, the growth must go on to the last copy, and all copies must end
 /// with one log.
-async fn grow_through_a_split(growth: SplitGrowth<'_>) -> SplitOutcome {
+///
+/// `None` when there was no proposal of A to split: on a slow disk the short
+/// lease of this suite runs out while the old copies store their agreement,
+/// and they publish the next set themselves before A does.
+async fn try_to_grow_through_a_split(growth: &SplitGrowth<'_>) -> Option<SplitOutcome> {
     let (mut nodes, ledger, registry) = build_cluster_to_grow(growth.nodes, growth.copies).await;
     for node in &nodes {
         spawn_background_loops(node);
@@ -5130,9 +5147,16 @@ async fn grow_through_a_split(growth: SplitGrowth<'_>) -> SplitOutcome {
             add_next_copies(&leader, &row, &target).await
         })
     };
-    if !wait_until(Duration::from_secs(20), || proposing.try_recv().is_ok()).await {
+    // A request that proposed waits for `propose`; one that is over did not.
+    let proposed = wait_until(Duration::from_secs(20), || {
+        proposing.try_recv().is_ok() || request.is_finished()
+    })
+    .await;
+    if !proposed || request.is_finished() {
         request.abort();
-        panic!("A never proposed the next set: {:?}", request.await);
+        eprintln!("A did not propose the next set: {:?}", request.await);
+        shutdown_all(&nodes);
+        return None;
     }
     ledger.split_into(&[growth.near, growth.far]);
     for near in growth.near {
@@ -5227,7 +5251,7 @@ async fn grow_through_a_split(growth: SplitGrowth<'_>) -> SplitOutcome {
         converged,
         "the copies differ; acknowledged {acked:?}: {logs:?}"
     );
-    outcome
+    Some(outcome)
 }
 
 /// The review's round 4 blocker B2, on five real nodes. A asks for D and E
