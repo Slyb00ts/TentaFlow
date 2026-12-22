@@ -72,6 +72,17 @@ test('every refusal the server can give has its own words in every language', as
   }
 });
 
+test('what turning the addon off does to the store has its own words in every language', () => {
+  const rust = readFileSync(join(WWW_ROOT, '..', 'src/s3/native.rs'), 'utf8');
+  const [, disabling] = rust.split('fn native_disable_consequences');
+  const kinds = new Set([...disabling.split('\n}\n')[0].matchAll(/kind: "([a-z0-9_]+)"/g)].map((m) => m[1]));
+  assert.ok(kinds.size > 2, `found ${kinds.size} kinds in the server`);
+  for (const l of LOCALES) {
+    const worded = JSON.parse(readFileSync(join(WWW_ROOT, 'i18n', `${l}.json`), 'utf8')).addon_disable.consequences;
+    assert.deepEqual([...kinds].filter((k) => !worded[k]), [], l);
+  }
+});
+
 test('a refusal is worded from its code and values, and the raw text waits in the details', async () => {
   await I18n.setLanguage('pl');
   const at = (code, params, message) => explain(localError(code, params, message));

@@ -17160,7 +17160,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|target|targety|targetów} iSCSI nadal {n|udostępnia|udostępniają|udostępnia} zvole - także po restarcie węzła.",
       "tentanas_nvmet_targets_continue": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF nadal {n|udostępnia|udostępniają|udostępnia} zvole - także po restarcie węzła.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|target|targety|targetów} iSCSI {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień).",
+      "s3_programs_cut_off": "Programy i ludzie nie połączą się z magazynem na tym węźle.",
+      "s3_buckets_stop": "{n|Przestanie być dostępny bucket|Przestaną być dostępne buckety|Przestaną być dostępne buckety}: {names}.",
+      "s3_buckets_stop_other": "{n|Przestanie być dostępny|Przestaną być dostępne|Przestanie być dostępnych} też {n} {n|bucket innej organizacji|buckety innych organizacji|bucketów innych organizacji}.",
+      "s3_no_files_here": "Ten węzeł nie trzyma plików magazynu."
     },
     "col_effects": "Skutki",
     "node_unpaired": "odłączony od floty - wyłączenie do niego nie dotrze",
@@ -23632,9 +23636,6 @@
       "no_access": "bez dostępu",
       "removed": "usunięta",
       "kept_theirs": "Zostaje zmiana innej osoby. Nic nie zapisano."
-    }
-  }
-}
     },
     "node": {
       "what": "Na tych węzłach magazyn trzyma pliki. Każdy bucket leży w całości na jednym z nich.",
@@ -23688,3 +23689,6 @@
       "off_text": "Ludzie i programy stracą dostęp do plików z tego węzła. Pliki zostaną na dysku i wrócą, gdy znów go włączysz.",
       "off_buckets": "{n|Przestanie być dostępny bucket|Przestaną być dostępne buckety|Przestaną być dostępne buckety}:",
       "off_none": "Na tym węźle nie ma jeszcze żadnego bucketu."
+    }
+  }
+}

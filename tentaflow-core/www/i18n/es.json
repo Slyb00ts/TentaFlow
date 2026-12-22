@@ -17160,7 +17160,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|destino iSCSI sigue|destinos iSCSI siguen} exportando zvol, también tras reiniciar el nodo.",
       "tentanas_nvmet_targets_continue": "{n} {n|subsistema NVMe-oF sigue|subsistemas NVMe-oF siguen} exportando zvol, también tras reiniciar el nodo.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|destino iSCSI funciona|destinos iSCSI funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsistema NVMe-oF funciona|subsistemas NVMe-oF funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsistema NVMe-oF funciona|subsistemas NVMe-oF funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios).",
+      "s3_programs_cut_off": "Los programas y las personas no podrán conectarse al almacén de este nodo.",
+      "s3_buckets_stop": "{n|Dejará de estar disponible este bucket|Dejarán de estar disponibles estos buckets}: {names}.",
+      "s3_buckets_stop_other": "También {n|dejará de estar disponible|dejarán de estar disponibles} {n} {n|bucket de otra organización|buckets de otras organizaciones}.",
+      "s3_no_files_here": "Este nodo no guarda archivos del almacén."
     },
     "col_effects": "Efectos",
     "node_unpaired": "separado de la flota - la desactivación no le llegará",
@@ -23632,9 +23636,6 @@
       "no_access": "sin acceso",
       "removed": "eliminada",
       "kept_theirs": "Se queda el cambio de la otra persona. No se ha guardado nada."
-    }
-  }
-}
     },
     "node": {
       "what": "El almacén guarda los archivos en estos nodos. Cada bucket está entero en uno de ellos.",
@@ -23688,3 +23689,6 @@
       "off_text": "Las personas y los programas perderán el acceso a los archivos de este nodo. Los archivos se quedan en el disco y vuelven cuando lo actives otra vez.",
       "off_buckets": "{n|Dejará de estar disponible este bucket|Dejarán de estar disponibles estos buckets}:",
       "off_none": "En este nodo todavía no hay buckets."
+    }
+  }
+}

@@ -17160,7 +17160,11 @@
       "tentanas_iscsi_targets_continue": "{n} iSCSI-{n|Target exportiert|Targets exportieren} weiter zvols - auch nach einem Neustart des Knotens.",
       "tentanas_nvmet_targets_continue": "{n} NVMe-oF-{n|Subsystem exportiert|Subsysteme exportieren} weiter zvols - auch nach einem Neustart des Knotens.",
       "tentanas_iscsi_targets_until_reboot": "{n} iSCSI-{n|Target läuft|Targets laufen} bis zum Neustart des Knotens - danach kommen sie nicht zurück, solange TentaNas deaktiviert ist (kein Rechte-Helper).",
-      "tentanas_nvmet_targets_until_reboot": "{n} NVMe-oF-{n|Subsystem läuft|Subsysteme laufen} bis zum Neustart des Knotens - danach kommen sie nicht zurück, solange TentaNas deaktiviert ist (kein Rechte-Helper)."
+      "tentanas_nvmet_targets_until_reboot": "{n} NVMe-oF-{n|Subsystem läuft|Subsysteme laufen} bis zum Neustart des Knotens - danach kommen sie nicht zurück, solange TentaNas deaktiviert ist (kein Rechte-Helper).",
+      "s3_programs_cut_off": "Programme und Personen können sich nicht mehr mit dem Speicher auf diesem Knoten verbinden.",
+      "s3_buckets_stop": "{n|Dieser Bucket ist|Diese Buckets sind} dann nicht mehr verfügbar: {names}.",
+      "s3_buckets_stop_other": "Auch {n} {n|Bucket einer anderen Organisation ist|Buckets anderer Organisationen sind} dann nicht mehr verfügbar.",
+      "s3_no_files_here": "Dieser Knoten hält keine Dateien des Speichers."
     },
     "col_effects": "Auswirkungen",
     "node_unpaired": "von der Flotte getrennt - die Deaktivierung erreicht ihn nicht",
@@ -23632,9 +23636,6 @@
       "no_access": "kein Zugriff",
       "removed": "entfernt",
       "kept_theirs": "Die Änderung der anderen Person bleibt. Es wurde nichts gespeichert."
-    }
-  }
-}
     },
     "node": {
       "what": "Auf diesen Knoten liegen die Dateien des Speichers. Jeder Bucket liegt vollständig auf einem davon.",
@@ -23688,3 +23689,6 @@
       "off_text": "Personen und Programme verlieren den Zugriff auf die Dateien dieses Knotens. Die Dateien bleiben auf der Festplatte und sind nach dem Einschalten wieder da.",
       "off_buckets": "{n|Dieser Bucket ist|Diese Buckets sind} dann nicht mehr verfügbar:",
       "off_none": "Auf diesem Knoten gibt es noch keine Buckets."
+    }
+  }
+}

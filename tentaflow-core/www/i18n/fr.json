@@ -17160,7 +17160,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|cible iSCSI continue|cibles iSCSI continuent} d’exporter des zvol - y compris après un redémarrage du nœud.",
       "tentanas_nvmet_targets_continue": "{n} {n|sous-système NVMe-oF continue|sous-systèmes NVMe-oF continuent} d’exporter des zvol - y compris après un redémarrage du nœud.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|cible iSCSI tourne|cibles iSCSI tournent} jusqu’au redémarrage du nœud - ensuite elles ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|sous-système NVMe-oF tourne|sous-systèmes NVMe-oF tournent} jusqu’au redémarrage du nœud - ensuite ils ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|sous-système NVMe-oF tourne|sous-systèmes NVMe-oF tournent} jusqu’au redémarrage du nœud - ensuite ils ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges).",
+      "s3_programs_cut_off": "Les programmes et les personnes ne pourront plus se connecter au stockage de ce nœud.",
+      "s3_buckets_stop": "{n|Ce bucket ne sera plus disponible|Ces buckets ne seront plus disponibles} : {names}.",
+      "s3_buckets_stop_other": "{n} {n|bucket d’une autre organisation ne sera plus disponible|buckets d’autres organisations ne seront plus disponibles} non plus.",
+      "s3_no_files_here": "Ce nœud ne garde aucun fichier du stockage."
     },
     "col_effects": "Effets",
     "node_unpaired": "détaché de la flotte - la désactivation ne l'atteindra pas",
@@ -23632,9 +23636,6 @@
       "no_access": "aucun accès",
       "removed": "supprimée",
       "kept_theirs": "La modification de l’autre personne reste. Rien n’a été enregistré."
-    }
-  }
-}
     },
     "node": {
       "what": "Le stockage garde ses fichiers sur ces nœuds. Chaque bucket se trouve entièrement sur l’un d’eux.",
@@ -23688,3 +23689,6 @@
       "off_text": "Les personnes et les programmes perdront l’accès aux fichiers de ce nœud. Les fichiers restent sur le disque et reviennent quand vous l’activez à nouveau.",
       "off_buckets": "{n|Ce bucket ne sera plus disponible|Ces buckets ne seront plus disponibles} :",
       "off_none": "Il n’y a pas encore de bucket sur ce nœud."
+    }
+  }
+}

@@ -17160,7 +17160,11 @@
       "tentanas_iscsi_targets_continue": "{n} iSCSI {n|target keeps|targets keep} exporting zvols - after a reboot of the node too.",
       "tentanas_nvmet_targets_continue": "{n} NVMe-oF {n|subsystem keeps|subsystems keep} exporting zvols - after a reboot of the node too.",
       "tentanas_iscsi_targets_until_reboot": "{n} iSCSI {n|target runs|targets run} until the node reboots - then they do not come back while TentaNas is disabled (no privilege helper).",
-      "tentanas_nvmet_targets_until_reboot": "{n} NVMe-oF {n|subsystem runs|subsystems run} until the node reboots - then they do not come back while TentaNas is disabled (no privilege helper)."
+      "tentanas_nvmet_targets_until_reboot": "{n} NVMe-oF {n|subsystem runs|subsystems run} until the node reboots - then they do not come back while TentaNas is disabled (no privilege helper).",
+      "s3_programs_cut_off": "Programs and people can no longer connect to the storage on this node.",
+      "s3_buckets_stop": "{n|This bucket stops|These buckets stop} being available: {names}.",
+      "s3_buckets_stop_other": "{n} {n|bucket of another organization stops|buckets of other organizations stop} being available too.",
+      "s3_no_files_here": "This node keeps no files of the storage."
     },
     "col_effects": "Effects",
     "node_unpaired": "detached from the fleet - the disable will not reach it",
@@ -23632,9 +23636,6 @@
       "no_access": "no access",
       "removed": "removed",
       "kept_theirs": "The other person’s change stays. Nothing was saved."
-    }
-  }
-}
     },
     "node": {
       "what": "The storage keeps its files on these nodes. Each bucket lies entirely on one of them.",
@@ -23688,3 +23689,6 @@
       "off_text": "People and programs lose access to the files on this node. The files stay on the disk and come back when you turn it on again.",
       "off_buckets": "{n|This bucket stops|These buckets stop} being available:",
       "off_none": "There are no buckets on this node yet."
+    }
+  }
+}
