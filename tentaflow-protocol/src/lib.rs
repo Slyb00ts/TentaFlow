@@ -106,7 +106,7 @@ pub use environment::{
     EnvironmentSetStrictIsolationResponse, NodeEnvironment,
 };
 pub use events::{
-    EventRowWire, EventsBrowseRequest, EventsBrowseResponse, EventsCursor, EventsPayload,
+    EventExecution, EventGroup, EventRowWire, EventsBrowseRequest, EventsBrowseResponse, EventsCursor, EventsPayload,
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
 };
 pub use legal::{
@@ -330,10 +330,16 @@ pub use message_body::{
     CatalogListRequest,
     CatalogListResponse,
     CatalogModelInstance,
+    ChatAttachment,
     ChatMessage,
     ChatStreamChunk,
     ChatStreamEnd,
     ChatStreamRequest,
+    ChatTurnAnswer,
+    ChatTurnState,
+    ChatTurnStatus,
+    ChatTurnsRequest,
+    ChatTurnsResponse,
     ClassCount,
     ClusterAddMemberRequest,
     ClusterAddMemberResponse,
@@ -852,7 +858,6 @@ pub use message_body::{
     VncTunnelSendRequest,
     VncTunnelSendResponse,
     VncTunnelStreamEnd,
-    VoiceProfileSummary,
     WakeWord,
     WakeWordOp,
     BROWSER_CAPTURE_FAILED,

@@ -800,21 +800,29 @@ pub fn list_generated(
     Ok((rows, total))
 }
 
-/// Documents a user made in one conversation since `since` (SQLite
-/// `datetime` text), oldest first: what the chat shows under an answer.
+/// Documents a user made in one conversation of an organization since `since`
+/// and before `until` (SQLite `datetime` text), oldest first: what the chat shows
+/// under an answer.
 pub fn generated_in_session(
     pool: &DbPool,
+    org_id: &str,
     user_id: &str,
     session_id: &str,
     since: &str,
+    until: Option<&str>,
 ) -> Result<Vec<Generated>> {
     let conn = pool.read().map_err(|e| anyhow!("db read: {e}"))?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {GENERATED_COLS} FROM generated_documents \
-         WHERE user_id = ?1 AND session_id = ?2 AND created_at >= ?3 ORDER BY created_at, id"
+         WHERE org_id = ?1 AND user_id = ?2 AND session_id = ?3 AND created_at >= ?4 \
+           AND (?5 IS NULL OR created_at < ?5) \
+         ORDER BY created_at, id"
     ))?;
     let rows = stmt
-        .query_map(params![user_id, session_id, since], row_to_generated)?
+        .query_map(
+            params![org_id, user_id, session_id, since, until],
+            row_to_generated,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

@@ -1,0 +1,327 @@
+/* ============ File: governance.css - Data registers, model evidence and protection settings in the TentaQuant rhythm. ============ */
+.dg-view {
+  max-width: 1240px;
+  min-width: 0;
+  margin: 0 auto;
+  padding-bottom: 32px;
+  color: var(--tf-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.dg-view [hidden] { display: none !important; }
+.dg-view tf-button[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.dg-view :is(h1, h2, h3, p, dl, dt, dd, ul, ol) { margin: 0; padding: 0; }
+.dg-view :is(ul, ol) { list-style: none; }
+.dg-view :is(h1, h2, h3) { color: var(--tf-text); letter-spacing: -.01em; line-height: 1.3; }
+.dg-view h1 { font-size: 21px; font-weight: 700; }
+.dg-view h2 { font-size: 14px; font-weight: 700; }
+.dg-view h3 { font-size: 13px; font-weight: 650; }
+.dg-secondary { color: var(--tf-text-2); font-size: 12px; font-weight: 400; }
+.dg-none { color: var(--tf-text-2); font-weight: 400; font-style: italic; }
+.dg-view .dg-hint { max-width: 88ch; color: var(--tf-text-2); font-size: 12.5px; }
+.dg-prose { max-width: 88ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dg-link { color: var(--tf-accent-2); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.dg-link:hover { text-decoration: underline; }
+.dg-link:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 2px; border-radius: 3px; }
+.dg-glyph { flex: none; width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.75; color: var(--tf-accent-3); }
+.dg-actions, .dg-tags, .dg-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dg-tags { gap: 6px; }
+.dg-person { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dg-person > span { min-width: 0; overflow-wrap: anywhere; }
+.dg-person tf-avatar { flex: none; }
+
+/* Page head: a list names the area, an entry shows the way back to its list. */
+.dg-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; }
+.dg-header > div:first-child { flex: 1 1 auto; min-width: 0; }
+.dg-header p { max-width: 80ch; margin-top: 3px; color: var(--tf-text-2); }
+.dg-header .dg-actions { flex: none; }
+.dg-view > tf-tabs { display: block; margin: 12px 0 16px; }
+.dg-trail { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.dg-trail tf-breadcrumb { min-width: 0; }
+.dg-trail .tf-breadcrumb-item { overflow-wrap: anywhere; }
+.dg-view .tf-detail-header { padding: 16px 0 4px; gap: 14px; border: 0; background: none; }
+.dg-view .tf-detail-icon { width: 44px; height: 44px; border-radius: 12px; box-shadow: none; }
+.dg-view .tf-detail-icon-svg { width: 21px; height: 21px; }
+.dg-view .tf-detail-top-row { flex-wrap: wrap; gap: 4px 10px; }
+.dg-view .tf-detail-title { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.dg-view .tf-detail-subtitle { color: var(--tf-text-2); overflow-wrap: anywhere; }
+.dg-view .tf-detail-badges:empty { display: none; }
+
+/* The legal documents bring their own head; here the area is already named. */
+.dg-view .page-header { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; padding: 0; border: 0; }
+.dg-view .page-header .actions { width: auto; }
+.dg-view .page-header h1 { display: none; }
+.dg-view .page-header .sub { margin: 0; color: var(--tf-text); font-weight: 700; }
+
+/* Lists */
+.dg-view .dg-toolbar { flex-wrap: wrap; gap: 10px; }
+.dg-header + [data-content] > .dg-toolbar { margin-top: 18px; }
+.dg-toolbar tf-searchbox { flex: 1 1 170px; max-width: 320px; min-width: 0; }
+/* A chosen name wraps, so the width does not follow it and a choice moves nothing beside it. */
+.dg-toolbar tf-select { flex: 1 1 158px; width: auto; min-width: 158px; max-width: 230px; }
+.dg-view .dg-toolbar tf-toggle { min-height: 0; padding: 0 6px; border: 0; background: none; }
+/* The space around is its own, so however many lines the filters take, none touches the table. */
+.dg-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding-block: 8px 10px; }
+.dg-summary > [data-action="refresh"] { margin-left: auto; }
+.dg-summary > [data-action="unknown"] > .tf-btn { text-align: left; }
+/* A chosen file is named with its place, which may take more than a line. */
+.dg-summary [data-active] { min-width: 0; }
+.dg-summary [data-active] :is(tf-chip, .tf-chip) { max-width: 100%; }
+.dg-summary [data-active] .tf-chip { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; }
+.dg-view .tf-empty-state-message { color: var(--tf-text-2); }
+.dg-view .dg-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px 14px; align-items: start; margin-top: 12px; }
+.dg-view .dg-filters, .dg-view .dg-card {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius-lg);
+  background: var(--tf-bg-2);
+}
+.dg-filters > * { min-width: 0; }
+/* A time field is taller by itself than the fields for choosing beside it. */
+.dg-filters .tf-input-wrap { height: 36px; }
+/* The end of the last row where it is free, else a row of its own. */
+.dg-filters > .dg-actions { grid-column: -2 / -1; align-self: end; justify-content: flex-end; }
+.dg-view .dg-pages { justify-content: center; gap: 14px; margin-top: 14px; }
+.dg-view tf-table { display: block; min-width: 0; }
+.dg-view .tf-combobox-popover { width: max(100%, min(320px, 78vw)); }
+
+/* Cards */
+.dg-view .dg-card { margin-top: 14px; overflow-wrap: anywhere; }
+.dg-card > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-height: 28px; margin-bottom: 10px; }
+.dg-card > .dg-hint { margin-bottom: 12px; }
+.dg-view tf-combobox + .dg-hint { margin-top: 8px; }
+.dg-card > [data-action="more"] { display: block; margin-top: 12px; }
+.dg-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.dg-columns > div { display: flex; flex-direction: column; min-width: 0; }
+.dg-columns > div > .dg-card:last-child { flex: 1 0 auto; }
+.dg-columns:empty { display: none; }
+.dg-view .dg-note { max-width: 92ch; padding: 6px 0; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.dg-view [data-lacks] > .dg-note { padding: 0 0 14px; }
+.dg-view .dg-note.warning { color: var(--tf-warning); }
+.dg-view .dg-note.danger { color: var(--tf-danger); }
+.dg-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--dg-tone) 34%, transparent);
+  border-radius: var(--tf-radius);
+  background: color-mix(in srgb, var(--dg-tone) 9%, transparent);
+  margin-top: 14px;
+  --dg-tone: var(--tf-warning);
+}
+.dg-banner.info { --dg-tone: var(--tf-info); }
+.dg-banner.ok { --dg-tone: var(--tf-success); }
+.dg-banner > p { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.dg-banner + .dg-hint { margin-top: 10px; }
+.dg-gap { color: var(--tf-warning); font-size: 12px; }
+
+/* The answers a reader opens an entry for, on its first screen. */
+.dg-view .dg-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  margin-top: 14px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius-lg);
+  background: var(--tf-border);
+}
+.dg-view .dg-tiles > div { min-width: 0; padding: 13px 18px; background: var(--tf-bg-2); overflow-wrap: anywhere; }
+.dg-view dt { color: var(--tf-text-2); font-size: 12px; font-weight: 400; }
+.dg-tiles dd { margin-top: 3px; }
+.dg-view .dg-tiles dt + dd { margin-top: 4px; font-size: 13.5px; font-weight: 600; }
+
+.dg-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px 20px; }
+.dg-facts > div { min-width: 0; }
+.dg-facts dd { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dg-facts dd > * { white-space: normal; }
+.dg-columns .dg-facts { grid-template-columns: 1fr; gap: 0; }
+.dg-columns .dg-facts > div { padding: 9px 0; }
+.dg-columns .dg-facts > div + div { border-top: 1px solid var(--tf-border); }
+
+.dg-linked > li { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; }
+.dg-linked > li + li { border-top: 1px solid var(--tf-border); }
+.dg-linked > li:has(> tf-button) { align-items: center; padding: 4px 0; }
+.dg-linked > li > .dg-glyph { margin-top: 2px; }
+.dg-linked > li > div { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dg-linked > li > :is(tf-chip, tf-button) { flex: none; }
+
+/* Identifiers and digests: folded away, whole, each ready to copy. */
+.dg-technical { margin-top: 16px; }
+.dg-card .dg-technical, .dg-rule-form .dg-technical { margin-top: 12px; }
+.dg-technical .dg-note + .dg-fields { margin-top: 12px; }
+.dg-technical h4 { margin: 0 0 2px; color: var(--tf-text); font-size: 12px; font-weight: 600; }
+.dg-ids + h4 { margin-top: 12px; }
+.dg-ids { display: grid; }
+.dg-ids > div { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); align-items: center; gap: 2px 14px; min-height: 30px; }
+.dg-ids > div + div { border-top: 1px solid color-mix(in srgb, var(--tf-border) 60%, transparent); }
+.dg-ids dd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dg-id { min-width: 0; color: var(--tf-text-2); font: 12px/1.5 var(--tf-font-mono, ui-monospace, Menlo, monospace); overflow-wrap: anywhere; user-select: all; }
+
+/* Model calls of one task */
+.dg-call { scroll-margin-top: 16px; }
+.dg-call + .dg-call { border-top: 1px solid var(--tf-border); }
+.dg-call-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 84px 32px; align-items: center; gap: 4px 14px; padding: 9px 0; cursor: pointer; }
+.dg-call-row:hover strong { color: var(--tf-accent-2); }
+.dg-call-name { min-width: 0; overflow-wrap: anywhere; }
+.dg-call-name strong { font-weight: 600; }
+.dg-call-row .dg-tags { justify-content: flex-end; }
+.dg-call-time { text-align: right; }
+.dg-call-row tf-button svg { transition: transform .15s; }
+.dg-call-row tf-button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.dg-call-more { margin: 2px 0 12px 30px; padding: 12px 14px; border-radius: var(--tf-radius); background: var(--tf-bg); }
+.dg-call-more > .dg-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.dg-view .dg-call-more h3 { margin: 14px 0 4px; }
+.dg-selected { box-shadow: inset 3px 0 0 var(--tf-accent-1); }
+.dg-call.dg-selected { padding-left: 12px; }
+
+/* Versions of an asset and the changes of any entry */
+.dg-version { padding: 14px 0; }
+.dg-version + .dg-version { border-top: 1px solid var(--tf-border); }
+.dg-version:first-child { padding-top: 0; }
+.dg-version.dg-selected { padding-left: 14px; }
+.dg-version > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+/* A file of the reader's own, set against the attached one. */
+.dg-compare { margin-top: 10px; }
+.dg-compare > div:first-child { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
+.dg-compare > div:first-child > p { flex: 1 1 260px; min-width: 0; }
+.dg-compare .dg-banner { margin-top: 10px; }
+.dg-history > li { position: relative; margin: 10px 0 0 4px; padding: 0 0 4px 18px; border-left: 1px solid var(--tf-border); }
+.dg-history > li::before { content: ""; position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-accent-2); }
+.dg-history header { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; color: var(--tf-text-2); font-size: 12px; }
+.dg-history header strong { color: var(--tf-text); font-size: 13px; font-weight: 600; }
+.dg-history :is(p, dl, .dg-tags) { margin-top: 4px; }
+.dg-history dl > div { display: grid; grid-template-columns: minmax(110px, 22%) minmax(0, 1fr); gap: 2px 14px; margin-top: 3px; }
+.dg-history dd { overflow-wrap: anywhere; }
+.dg-history del { color: var(--tf-text-2); }
+.dg-history ins { color: var(--tf-text); text-decoration: none; }
+.dg-created { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.dg-created .dg-glyph { color: var(--tf-success); }
+.dg-history > li.created::before { background: var(--tf-success); }
+[data-review]:not(:empty) { margin: 12px 0; padding: 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg); }
+.dg-view [data-review] :is(tf-input, tf-select, .dg-actions) { margin-top: 10px; }
+.dg-view [data-review] :is(tf-input, tf-select) { display: block; }
+.dg-view [data-editing] > tf-input { display: block; margin-top: 14px; }
+
+/* What others saved while a form was open, beside what the form holds. */
+[data-met] { outline: none; scroll-margin-top: 16px; }
+.dg-view [data-met] h3 { margin: 18px 0 4px; }
+.dg-clash { scroll-margin-top: 52px; }
+.dg-clash + .dg-clash { margin-top: 16px; }
+.dg-clash [aria-invalid="true"] .tf-choice-card { border-color: var(--tf-danger); }
+.dg-clash > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-height: 32px; }
+.dg-clash h4 { margin: 0; font-size: 13px; font-weight: 600; }
+/* A long text scrolls within its card, so both versions and the choice stay in one view. */
+.dg-clash :is(.tf-choice-card__desc, .tf-choice-card__feature-text) { max-height: 40vh; overflow-y: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dg-clash .tf-choice-card__desc { color: var(--tf-text); }
+.dg-clash .tf-choice-card__feature-text { max-height: 20vh; }
+
+/* Forms */
+.dg-view .dg-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; }
+.dg-fields > * { min-width: 0; }
+.dg-view .dg-wide { grid-column: 1 / -1; }
+.dg-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--tf-border);
+  background: var(--tf-bg);
+}
+/* The page's own bottom padding scrolls past under the bar. */
+.dg-save::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 32px; background: inherit; }
+.dg-save > .dg-secondary { margin-right: auto; }
+.dg-save > [data-errors]:not(:empty) { flex: 1 1 100%; order: -1; }
+
+/* Settings: a rule reads as one line, its form opens below it. */
+.dg-choice { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); align-items: center; gap: 8px 20px; }
+[data-items] { border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
+[data-items][data-empty] { padding: 11px 14px; border-style: dashed; color: var(--tf-text-2); }
+[data-items][data-empty]::before { content: attr(data-none); }
+.dg-rule + .dg-rule { border-top: 1px solid var(--tf-border); }
+.dg-rule > header { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px; padding: 9px 10px 9px 14px; }
+.dg-rule-name { min-width: 0; }
+.dg-rule-name > * { display: block; overflow-wrap: anywhere; }
+.dg-rule-name strong { font-weight: 600; }
+.dg-rule-name > .dg-secondary { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dg-rule > header .dg-tags { justify-content: flex-end; }
+.dg-rule-actions { display: flex; }
+.dg-rule-form { display: grid; gap: 14px; padding: 4px 14px 16px 44px; }
+.dg-rule.open { background: var(--tf-bg); }
+.dg-rule.open:first-child { border-radius: var(--tf-radius) var(--tf-radius) 0 0; }
+
+/* Training copy: chosen, read whole, then approved. */
+.dg-view.dg-training { max-width: none; padding: 0; }
+.dg-training .dg-card > .dg-hint { margin-bottom: 0; }
+.dg-training [data-training]:not(:empty) { display: grid; gap: 14px; margin-top: 14px; scroll-margin-top: 16px; }
+.dg-training :is([data-rule], [data-preview]):empty { display: none; }
+.dg-training [data-rule] > tf-button { display: inline-block; margin-top: 14px; }
+.dg-stages { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--tf-text-2); font-size: 12.5px; }
+.dg-stages > li { display: flex; align-items: center; gap: 8px; }
+.dg-stages span { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--tf-border-hover); border-radius: 50%; font-size: 11px; font-weight: 700; }
+.dg-stages [aria-current] { color: var(--tf-text); font-weight: 600; }
+.dg-stages [aria-current] span { border-color: transparent; background: var(--tf-accent-1); color: #fff; }
+.dg-stages .done span { border-color: color-mix(in srgb, var(--tf-success) 45%, transparent); color: var(--tf-success); }
+.dg-review { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 14px 22px; align-items: start; }
+.dg-review > section { display: grid; gap: 12px; min-width: 0; }
+.dg-review > section > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.dg-review .dg-pages { margin: 0; gap: 6px; }
+.dg-review > section > tf-button { justify-self: start; }
+.dg-review .dg-note { padding: 0; }
+.dg-preview {
+  overflow: auto;
+  max-height: min(48vh, 420px);
+  min-height: 160px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  background: var(--tf-bg);
+  font: 12.5px/1.6 var(--tf-font-mono, ui-monospace, Menlo, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1023px) {
+  .dg-view .dg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .dg-columns, .dg-review, .dg-choice { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .dg-header { flex-wrap: wrap; }
+  .dg-view :is(.dg-card, .dg-filters) { padding: 13px 14px; }
+  .dg-view .dg-fields { grid-template-columns: minmax(0, 1fr); }
+  .dg-toolbar tf-searchbox { flex-basis: 100%; max-width: none; }
+  .dg-toolbar tf-select { flex: 1 1 40%; min-width: 0; max-width: none; }
+  .dg-summary > [role="status"] { flex: 1; }
+  .dg-summary > :is([data-action="unknown"], .dg-tags:not(:empty)) { order: 1; flex-basis: 100%; }
+  .dg-view .dg-tiles > div { padding: 10px 13px; }
+  .dg-tiles:has(> :first-child .dg-tags) > :is(:first-child, :last-child) { grid-column: 1 / -1; }
+  .dg-tiles tf-avatar { display: none; }
+  .dg-view .tf-detail-header { flex-wrap: wrap; gap: 10px 12px; }
+  .dg-view .tf-detail-meta { flex: 1 1 calc(100% - 60px); }
+  .dg-view .tf-detail-actions:has(.dg-actions:not(:empty)) { flex: 1 1 100%; }
+  .dg-ids > div { grid-template-columns: minmax(0, 1fr); padding: 5px 0; }
+  .dg-history dl > div { grid-template-columns: minmax(0, 1fr); }
+  .dg-call-row { grid-template-columns: 16px minmax(0, 1fr) 32px; align-items: start; }
+  .dg-call-row .dg-tags { grid-column: 2; grid-row: 2; justify-content: flex-start; }
+  .dg-call-time { grid-column: 2; grid-row: 3; display: flex; align-items: baseline; gap: 10px; text-align: left; }
+  .dg-call-row tf-button { grid-column: 3; grid-row: 1; }
+  .dg-call-more { margin-left: 0; }
+  .dg-rule > header { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; padding-left: 12px; }
+  .dg-rule > header .dg-tags { grid-column: 2 / -1; grid-row: 2; justify-content: flex-start; }
+  .dg-rule-form { padding: 4px 12px 14px; }
+  .dg-save > .dg-actions { flex: 1 1 100%; justify-content: flex-end; }
+}

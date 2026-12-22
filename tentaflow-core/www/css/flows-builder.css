@@ -55,6 +55,9 @@
 .fb-shell {
   display: grid;
   grid-template-areas: 'toolbar' 'notice' 'error' 'attention' 'body' 'footer';
+  /* A bar wider than the window has to overflow, not widen the column: the
+     designer measures that overflow to decide which buttons keep their text. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto auto auto minmax(0, 1fr) 44px;
   height: 100%;
   width: 100%;
@@ -100,22 +103,7 @@
   min-width: 160px;
   max-width: 360px;
 }
-.fb-flow-name .tf-input { font-size: 15px; font-weight: 600; }
-
-@media (min-width: 768px) {
-  .fb-shell:not(.fb-process-shell) .fb-topbar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    padding-block: 8px;
-  }
-  .fb-shell:not(.fb-process-shell) .fb-flow-name,
-  .fb-shell:not(.fb-process-shell) .fb-topbar > tf-button { flex-shrink: 0; }
-  /* The wrapping bar must not reflow when the chip changes from "Saved" to
-     "Unsaved changes…": a width that holds the usual texts, the rest is clipped
-     with an ellipsis (the full text is the tooltip). */
-  .fb-shell:not(.fb-process-shell) .fb-topbar .fb-autosave { box-sizing: border-box; width: 144px; overflow: hidden; }
-  .fb-shell:not(.fb-process-shell) .fb-topbar .fb-autosave [data-role="autosave-text"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-}
+.fb-flow-name .tf-input { font-size: 15px; font-weight: 600; text-overflow: ellipsis; }
 
 /* The shared tf-select is a full-width form control; in the toolbar row it has
    to shrink to its own label, so only the box metrics are overridden - colours,
@@ -153,8 +141,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fb-autosave-tip { flex: none; min-width: 0; }
 .fb-autosave {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
@@ -165,8 +154,10 @@
   color: var(--tf-success, #22c55e);
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
 }
+.fb-autosave:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+/* The number of incomplete blocks stands for the text where there is no room for it. */
+.fb-autosave-count { display: none; }
 .fb-autosave.pending {
   background: rgba(245, 158, 11, 0.08);
   border-color: rgba(245, 158, 11, 0.25);
@@ -184,7 +175,20 @@
   border-color: rgba(245, 158, 11, 0.3);
   color: var(--tf-warning, #f59e0b);
 }
-.fb-autosave svg { width: 12px; height: 12px; }
+.fb-autosave svg { width: 12px; height: 12px; flex: none; }
+
+/* The sprite is drawn with strokes; an svg that sets none shows each symbol as
+   a black shape. */
+.fb-autosave svg,
+.fb-region-label svg,
+.fb-node-badge svg,
+.fb-node-error-icon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 /* ============================================================================
    Body: paleta / canvas / config
@@ -450,8 +454,10 @@
 }
 
 /* Warstwa regionow petli - kontenery-tlo za wezlami i krawedziami.
-   pointer-events: none, zeby nie blokowac drag/connect. */
-.fb-regions-layer {
+   pointer-events: none, zeby nie blokowac drag/connect. The labels of the
+   frames lie in a layer of their own, above the edges and under the blocks. */
+.fb-regions-layer,
+.fb-region-labels {
   position: absolute;
   left: 0;
   top: 0;
@@ -467,11 +473,12 @@
 }
 .fb-region-label {
   position: absolute;
-  top: 6px;
-  left: 12px;
-  display: inline-flex;
+  width: max-content;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 2px 5px;
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -479,7 +486,7 @@
   background: color-mix(in srgb, var(--node-loop-region, #f59e0b) 16%, var(--tf-bg, #0b0e14));
   border-radius: 8px;
 }
-.fb-region-label svg { width: 13px; height: 13px; }
+.fb-region-label svg { width: 13px; height: 13px; flex: none; }
 /* Entry/exit hints inside the region label: subtle pills so the user knows where
    to wire the region entry (loop config) and which node closes the loop_back. */
 .fb-region-role {
@@ -675,38 +682,58 @@
   gap: 4px;
   overflow: hidden;
 }
+/* A name and its value share a line while both fit whole. Between the port lanes
+   there may be 144 px for the two; then the value goes under its name and gets
+   the full width, instead of both being cut ("Limit tokenów odpow… 1…"). */
 .fb-node-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 1px 10px;
   padding: 3px 0;
   min-width: 0;
 }
-/* The field NAME is what tells you which value you are looking at, so it takes
-   whatever the (usually short) value leaves - a fixed 45 % cut `max_result_chars`
-   in half while `16000` sat in an empty half-row. */
 .fb-node-row .fb-key {
   color: var(--tf-text-3, #6a7196);
   font-weight: 500;
-  flex: 1 1 auto;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .fb-node-row .fb-val {
   color: var(--tf-text, #f5f6ff);
   font-family: ui-monospace, 'SF Mono', monospace;
   font-size: 10.5px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 55%;
-  text-align: right;
+  flex: none;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The name of a linked element (agent, flow, project) is what tells blocks of
+   one type apart: it takes the full width under its caption, large enough to be
+   read at the zoom a flow opens with, and wraps instead of being cut. */
+.fb-node-ref {
+  flex-flow: column nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.fb-node-ref .fb-key { color: var(--tf-text-2, #c1c5e0); }
+.fb-node-ref .fb-val {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Settings told in words: a long profile name keeps to three lines. */
+.fb-node-protection .fb-key,
+.fb-node-worded .fb-key { color: var(--tf-text-2, #c1c5e0); }
+.fb-node-protection .fb-val,
+.fb-node-worded:not(.fb-node-ref) .fb-val { font-family: inherit; font-size: 11px; font-weight: 600; }
+.fb-node-protection.fb-node-ref .fb-val { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; font-size: 14px; }
 .fb-node-row .fb-val.missing { color: var(--tf-danger, #ef4444); }
 /* Consumer state of a bus_consume flow: only a state that needs attention is coloured. */
 .fb-node-consumer .fb-key { font-weight: 600; }
@@ -924,8 +951,8 @@
   font-size: 11px;
   color: var(--tf-text-3, #6a7196);
   margin-top: 2px;
-  font-family: ui-monospace, monospace;
 }
+.fb-route-warnings:not([hidden]) { display: grid; gap: 8px; }
 /* Cztery zakładki nie mieszczą się w panelu o szerokości 320 px - bez zawijania
    ostatnia ("Zaawansowane") kończyła się 54 px za krawędzią i była przycięta. */
 .fb-config-tabs {
@@ -996,7 +1023,30 @@
   text-transform: uppercase;
   display: block;
 }
-.fb-field-hint { font-size: 11px; color: var(--tf-text-3, #6a7196); }
+.fb-field-hint { font-size: 12px; line-height: 1.5; color: var(--tf-text-2, #c1c5e0); }
+/* The release profile a protection block follows: read here, changed in the settings. */
+.fb-release {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--tf-border, #1f2548);
+  border-radius: var(--tf-radius, 10px);
+  background: var(--tf-bg-card, #141836);
+}
+.fb-release[data-state="warn"] { border-color: color-mix(in srgb, var(--tf-warning, #f59e0b) 40%, transparent); }
+.fb-release dl { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 11fr); gap: 6px 14px; width: 100%; margin: 0; font-size: 12px; line-height: 1.45; }
+.fb-release dt { color: var(--tf-text-2, #c1c5e0); }
+.fb-release dt, .fb-release dd { min-width: 0; overflow-wrap: anywhere; }
+.fb-release dd { margin: 0; }
+.fb-release .fb-field-hint { margin: 0; }
+.fb-policy-link { align-self: flex-start; font-size: 12px; color: var(--tf-accent-2, #818cf8); }
+/* A condition block: the comparison folds away while an expression decides. */
+.fb-condition-compare .tf-disclosure__body,
+.fb-condition-value { display: flex; flex-direction: column; gap: 14px; }
+.fb-condition-compare .tf-disclosure__body { margin-top: 10px; }
+.fb-condition-value:empty { display: none; }
 /* The banner lists one problem per line; a line break in its message is kept. */
 .fb-shell tf-alert[data-role="error"] .tf-alert-message { white-space: pre-line; }
 /* Activity data I/O editor - declarations, associations, and repeat coordinator. */
@@ -1131,6 +1181,7 @@
   background: var(--tf-bg-2, #0a0e22);
 }
 .fb-config-footer tf-button { flex: 1; }
+.fb-config-footer .tf-btn { width: 100%; justify-content: center; }
 
 .fb-config-empty {
   flex: 1;
@@ -1200,9 +1251,10 @@
 .fb-stats { color: var(--tf-text-3, #6a7196); white-space: nowrap; }
 
 /* ============================================================================
-   Responsive: tablet = overlay panele; mobile = bottom tab bar
+   Responsive: na telefonie panele są szufladami, które otwiera i zamyka dolny
+   pasek zakładek. Szuflady i ich tło żyją tylko tam, gdzie jest ten pasek.
    ============================================================================ */
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .fb-body {
     grid-template-columns: 1fr;
   }
@@ -1214,7 +1266,10 @@
     width: min(320px, 86vw);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
     transform: translateX(-105%);
-    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+    /* Hidden only once it has slid out: a closed drawer keeps no field the
+       keyboard could reach. */
+    visibility: hidden;
+    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0.28s;
   }
   .fb-palette { left: 0; }
   .fb-config {
@@ -1222,8 +1277,8 @@
     left: auto;
     transform: translateX(105%);
   }
-  .fb-palette.open { transform: translateX(0); }
-  .fb-config.open { transform: translateX(0); }
+  .fb-palette.open, .fb-config.open { transform: none; visibility: visible; transition-delay: 0s; }
+  @media (prefers-reduced-motion: reduce) { .fb-palette, .fb-config { transition: none; } }
   .fb-body.overlay-backdrop::before {
     content: '';
     position: absolute;
@@ -1254,6 +1309,7 @@
     order: 2;
   }
   .fb-topbar > [data-role="back"] { order: 1; }
+  .fb-topbar > [data-role="run"],
   .fb-topbar > [data-role="save"] { order: 3; }
   /* Rozpychacz staje się łamaczem wiersza: akcje sterujące schodzą pod nazwę. */
   .fb-topbar-spacer {
@@ -1262,12 +1318,15 @@
     order: 4;
   }
   .fb-status-select { order: 5; }
-  .fb-autosave { order: 6; }
+  .fb-autosave-tip { order: 6; }
   .fb-zoom-controls { order: 7; }
   .fb-topbar > [data-role="variables"] { order: 8; }
   .fb-topbar > [data-role="history"] { order: 10; }
-  /* Sam znacznik wystarczy - pełne "Zapisano" zjadało cały rząd. */
+  /* The icon and the number are enough here - the words took a whole row; a tap
+     shows the full sentence in the tooltip. */
+  .fb-autosave { gap: 4px; padding-inline: 8px; }
   .fb-autosave [data-role="autosave-text"] { display: none; }
+  .fb-autosave-count:not(:empty) { display: inline; }
   .fb-bottombar {
     padding: 0;
   }
@@ -1278,24 +1337,29 @@
   /* Inside a sub-process the way out stays: only its button of the path. */
   .fb-bottombar .fb-breadcrumb:has([data-role="scope-up"]:not([hidden])) { display: flex; flex: none; }
   .fb-bottombar .fb-breadcrumb > :not([data-role="scope-up"]) { display: none; }
+  .fb-bottombar [data-role="scope-up"] .tf-btn > span { display: none; }
   .fb-bottombar { gap: 4px; padding: 0 4px; }
+  .fb-tool-group { flex: none; gap: 8px; padding-inline: 4px; }
   .fb-mobile-tabs {
     display: flex !important;
     height: 100%;
   }
+  .fb-bottombar .fb-mobile-tabs { border: 0; background: none; }
+  /* Three equal cells with the icon above the word: the longest name fits beside
+     Undo and Redo on a 360 px screen in every language. */
+  .fb-bottombar .fb-mobile-tabs .tf-tab { padding: 7px 2px; font-size: 10.5px; }
+  .fb-bottombar .fb-mobile-tabs .tf-tab:not(.active) { color: var(--tf-text-2, #c1c5e0); }
   .fb-shell .fb-bottombar > .fb-mobile-tabs, .fb-shell.fb-process-shell .fb-bottombar > .fb-mobile-tabs { flex: 1 1 0; min-width: 0; }
 }
 
 .fb-mobile-tabs { display: none; }
 
-@media (min-width: 1024px) {
-  .fb-palette, .fb-config { transform: none !important; }
-}
-
 /* ============================================================================
    Lista flow (flows.js) - ikon-only akcje + status chip
    ============================================================================ */
 .flows-row-actions { display: flex; align-items: center; gap: 6px; }
+#execs-host { scroll-margin-top: 16px; }
+#execs-host:not(:empty), .flows-execs { margin-top: 20px; }
 
 /* ============================================================================
    Edytor zmiennych flow (variables.js) - tabela {name, type, default, desc}
@@ -1382,9 +1446,10 @@
 .fb-map-warn {
   color: var(--tf-warning, #d9a300);
 }
-@media (max-width: 640px) {
+/* Up to a laptop the inspector is too narrow to hold the row on one line. */
+@media (max-width: 1279px) {
   .fb-map-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "key remove"
       "arrow arrow"
@@ -1453,10 +1518,11 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-topbar > tf-menu { position: absolute; }
 /* The bar is one line from a tablet up, whatever the language or the state of the
    autosave chip: the chip has a reserved width, the name is clipped to one line
-   and everything beyond the main actions sits behind the More menu. The menu's
-   own host takes no room. */
+   and, in the process designer, everything beyond the main actions sits behind the
+   More menu. A flow has no such menu; too narrow for its tools, the bar takes a
+   second row (fb-bar-3 below). */
 @media (min-width: 768px) {
-  .fb-process-shell .fb-topbar {
+  .fb-shell .fb-topbar {
     flex-wrap: nowrap;
     align-items: center;
     align-content: center;
@@ -1467,8 +1533,8 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
     overflow: hidden;
     overflow: clip;
   }
-  .fb-process-shell .fb-topbar .fb-flow-name { flex: 1 1 200px; min-width: 120px; max-width: 360px; align-self: center; }
-  .fb-process-shell .fb-topbar .fb-flow-name textarea {
+  .fb-shell .fb-topbar .fb-flow-name { flex: 1 1 200px; min-width: 120px; max-width: 360px; align-self: center; }
+  .fb-shell .fb-topbar .fb-flow-name textarea {
     height: 38px !important;
     min-height: 38px;
     max-height: 38px !important;
@@ -1477,17 +1543,22 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .fb-process-shell .fb-topbar .fb-autosave { max-width: 280px; box-sizing: border-box; overflow: hidden; position: relative; }
-  .fb-process-shell .fb-topbar .fb-autosave [data-role="autosave-text"] { overflow: hidden; text-overflow: ellipsis; }
-  .fb-process-shell .fb-topbar-spacer { flex: 1 1 0; min-width: 0; }
+  .fb-shell .fb-topbar .fb-autosave-tip { max-width: 280px; }
+  .fb-shell .fb-topbar .fb-autosave { box-sizing: border-box; overflow: hidden; position: relative; }
+  .fb-shell .fb-topbar .fb-autosave [data-role="autosave-text"] { overflow: hidden; text-overflow: ellipsis; }
+  .fb-shell .fb-topbar-spacer { flex: 1 1 0; min-width: 0; }
 }
 /* Four languages need a few more pixels than English beside the sidebar. */
 @media (min-width: 768px) and (max-width: 1279px) {
-  .fb-process-shell .fb-topbar { gap: 6px; padding-inline: 12px; }
-  /* The chip keeps its colour and its tooltip; the words stay for assistive
-     technology only, so no language needs more room than another. */
-  .fb-process-shell .fb-topbar .fb-autosave { width: 30px; height: 26px; padding: 0; justify-content: center; }
-  .fb-process-shell .fb-topbar .fb-autosave [data-role="autosave-text"] {
+  .fb-shell .fb-topbar { gap: 6px; padding-inline: 12px; }
+  /* The chip keeps its colour, the number of incomplete blocks and its tooltip;
+     the words stay for assistive technology only, so no language needs more room
+     than another. In a flow its width already holds the number, so a number that
+     comes and goes with typing does not move the bar. */
+  .fb-shell .fb-topbar .fb-autosave { min-width: 30px; height: 26px; padding: 0 5px; gap: 3px; justify-content: center; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar .fb-autosave { min-width: 36px; }
+  .fb-autosave-count:not(:empty) { display: inline; }
+  .fb-shell .fb-topbar .fb-autosave [data-role="autosave-text"] {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
 }
@@ -1502,12 +1573,31 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The bar gives up room in steps measured on the bar itself (flows-builder.js
    fitTopbar), not on the window: the sidebar and the language decide how much
-   the bar has. Back and Save keep their icon, then the zoom percentage goes,
-   then the name may shrink further. */
-.fb-process-shell .fb-topbar.fb-bar-1 [data-fit-compact] .tf-btn > span { display: none; }
-.fb-process-shell .fb-topbar.fb-bar-2 .fb-zoom-level { display: none; }
-.fb-process-shell .fb-topbar.fb-bar-3 .fb-flow-name { min-width: 72px; }
+   the bar has. The secondary buttons keep their icon, then the zoom percentage
+   goes, then the name of a process may shrink further. */
+.fb-shell .fb-topbar.fb-bar-1 [data-fit-compact] .tf-btn > span { display: none; }
+.fb-shell .fb-topbar.fb-bar-2 .fb-zoom-level { display: none; }
+.fb-shell.fb-process-shell .fb-topbar.fb-bar-3 .fb-flow-name { min-width: 72px; }
 .fb-process-shell .fb-topbar.fb-bar-3 .fb-zoom-controls [data-role="zoom-fit"] { display: none; }
+/* A flow has no More menu to move a tool to, so its bar takes a second row
+   instead, as on a phone: the name between Back and Run with Save, the tools under it.
+   Before that the status chip shortens its text, so typing, which changes that
+   text, never adds or takes the row. Below 1280 px the chip has no text to give up. */
+@media (min-width: 1280px) {
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-2 .fb-autosave-tip { flex-shrink: 1; min-width: 30px; }
+}
+@media (min-width: 768px) {
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 { flex-wrap: wrap; height: auto; padding-block: 8px; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > * { order: 3; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > [data-role="back"],
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > .fb-flow-name { order: 0; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > .fb-flow-name { max-width: none; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > [data-role="run"],
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > [data-role="save"] { order: 1; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > .fb-topbar-spacer { order: 2; flex: 0 0 100%; height: 0; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3 > .fb-zoom-controls { margin-left: auto; }
+  body:has(.fb-shell:not(.fb-process-shell) .fb-topbar.fb-bar-3) .toast-container { top: 112px; }
+}
 /* Below a wide window the secondary buttons keep their icon and lose the text
    (it stays as the tooltip), so the bar stays one line. */
 @media (max-width: 1699px) {
@@ -1574,14 +1664,37 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 /* From a laptop width down, the palette is a drawer opened from the canvas and the
    inspector keeps its column, so the canvas is not squeezed to a strip. */
 @media (min-width: 768px) and (max-width: 1439px) {
-  .fb-process-shell .fb-body { grid-template-columns: minmax(0, 1fr) 340px; }
-  .fb-process-shell .fb-palette { position: absolute; top: 0; bottom: 0; left: 0; z-index: 15; width: min(320px, 86vw); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0s; }
+  .fb-shell .fb-body { grid-template-columns: minmax(0, 1fr) 340px; }
+  .fb-shell .fb-palette { position: absolute; top: 0; bottom: 0; left: 0; z-index: 15; width: min(320px, 86vw); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0s; }
   /* Hidden only once it has slid out, so closing is animated like opening. */
-  .fb-process-shell .fb-palette:not(.open) { transform: translateX(-105%) !important; visibility: hidden; transition-delay: 0s, 0.28s; }
-  @media (prefers-reduced-motion: reduce) { .fb-process-shell .fb-palette { transition: none; } }
-  .fb-process-shell .fb-palette.open { transform: none !important; }
-  .fb-process-shell .fb-config { position: static; width: auto; transform: none !important; box-shadow: none; }
-  .fb-process-shell .fb-palette-toggle { display: inline-flex; }
+  .fb-shell .fb-palette:not(.open) { transform: translateX(-105%); visibility: hidden; transition-delay: 0s, 0.28s; }
+  @media (prefers-reduced-motion: reduce) { .fb-shell .fb-palette { transition: none; } }
+  .fb-shell .fb-palette-toggle { display: inline-flex; }
+  .fb-shell .fb-topbar-separator { display: none; }
+  /* Flows start in the top left corner, which is where the first block stands. */
+  .fb-shell:not(.fb-process-shell) .fb-palette-toggle { top: auto; bottom: 12px; }
+  .fb-shell:not(.fb-process-shell) .fb-flow-name { min-width: 200px; }
+}
+/* Below a laptop the flow designer gives the inspector its column only while a
+   block is chosen: an empty one would take half of a tablet from the canvas.
+   On the narrowest tablet the inspector gives way first, so that the canvas
+   holds a whole block (280 px, with the 20 px margin it is panned to). */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .fb-shell:not(.fb-process-shell) .fb-body { grid-template-columns: minmax(320px, 1fr) minmax(240px, 300px); }
+  .fb-shell:not(.fb-process-shell) .fb-body:has(.fb-config-empty) { grid-template-columns: minmax(0, 1fr); }
+  .fb-shell:not(.fb-process-shell) .fb-config:has(.fb-config-empty) { display: none; }
+  .fb-shell:not(.fb-process-shell) .fb-config-tabs .tf-tab { padding-inline: 10px; }
+}
+/* On a phone the flow designer's bar is two rows: the name between Back and Run with Save,
+   then the state of the flow and its tools as icons. Two fingers zoom there. */
+@media (max-width: 767px) {
+  .fb-shell:not(.fb-process-shell) .fb-topbar { gap: 6px; }
+  /* Room for Run and the longest "Save" on a 360 px screen; the name grows into the rest. */
+  .fb-shell:not(.fb-process-shell) .fb-flow-name { flex-basis: 80px; max-width: none; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar [data-fit-compact] .tf-btn > span,
+  .fb-shell:not(.fb-process-shell) .fb-zoom-controls > :not([data-role="zoom-fit"]) { display: none; }
+  .fb-shell:not(.fb-process-shell) .fb-topbar > [data-role="flow-settings"] { order: 7; margin-left: auto; }
+  .fb-shell:not(.fb-process-shell) .fb-zoom-controls { order: 11; padding: 0; background: none; border: 0; }
 }
 /* The inspector's tab strip stays in view while its panel scrolls. */
 .fb-process-fields > tf-tabs[data-service-tabs] { position: sticky; top: -16px; z-index: 3; margin: 0 -16px; width: calc(100% + 32px); max-width: none; }
@@ -1731,6 +1844,8 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 }
 @media (max-height: 500px) and (max-width: 767px) {
   .fb-process-shell .fb-topbar { height: auto; min-height: 44px; }
+  /* The slim bar has one line for a tab. */
+  .fb-process-shell .fb-bottombar .fb-mobile-tabs .tf-tab { flex-direction: row; gap: 6px; }
 }
 /* Only a touch device held sideways gives up the app's sidebar; a desktop
    window that is short (docked devtools) keeps it. */
@@ -1790,6 +1905,10 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
   .fb-canvas.fb-runtime .fb-node--token-active { animation: fb-token-pulse 2s ease-in-out infinite; }
   .fb-canvas.fb-runtime .fb-node--token-incident { animation: fb-incident-pulse 2s ease-in-out infinite; }
 }
+
+/* The window of a manual run: the hint says what happens to the text, so it is not dimmed like a side note. */
+.fb-run .tf-input-group .tf-hint { font-size: 12px; color: var(--tf-text-2); }
+.fb-run > [data-role="result"] { scroll-margin-top: 14px; }
 
 /* Why a bus consumer is not running, under its chip in the flow list: a phone has no hover, so the reason is not left to the chip's title. */
 .flows-consumer-reason { font-size: 12px; font-weight: 400; color: var(--text-3, #8a8f98); overflow-wrap: anywhere; white-space: normal; margin-top: 2px; }

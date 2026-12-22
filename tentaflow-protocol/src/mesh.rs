@@ -482,20 +482,9 @@ pub enum MeshCommandType {
         total: u32,
         data_b64: String,
     },
-    /// ML Studio: detekcja NA TYM nodzie wytrenowanym tu modelem (checkpoint
-    /// lokalny na odbiorcy). Inicjator (Node A) wysyła checkpoint_path + klasy +
-    /// wariant + próg + obraz (base64); odbiorca woła swój lokalny serwis i
-    /// zwraca `MlDetectResult`. Pozwala testować z A model żyjący na B.
-    MlDetect {
-        checkpoint_path: String,
-        class_names_json: String,
-        variant: String,
-        threshold: f64,
-        image_b64: String,
-    },
     /// ML Studio: eksport GGUF NA TYM nodzie modelu, którego adapter żyje tutaj
     /// (wytrenowany lokalnie/przez mesh). `spec_json` niesie adapter_path/base_model/
-    /// outtype/export_id. Odbiorca startuje eksport na swoim ml-training; inicjator
+    /// base_revision/outtype/export_id. Odbiorca startuje eksport na swoim ml-training; inicjator
     /// odpytuje przez `MlExportStatus`. Odpowiedź: Empty (ok/error).
     MlExport {
         export_id: String,
@@ -505,14 +494,6 @@ pub enum MeshCommandType {
     /// `MlExportStatusResult { status_json }`.
     MlExportStatus {
         export_id: String,
-    },
-    /// ML Studio: zapytanie do modelu FT wdrożonego na odbiorcy (alias `model_name`
-    /// w jego lokalnym routingu). Odbiorca odpala inferencję lokalnie i zwraca
-    /// `MlChatResult`. Pozwala UŻYĆ z Node A modelu żyjącego na Node B. Appended at END.
-    MlChat {
-        model_name: String,
-        message: String,
-        max_tokens: u32,
     },
     /// ML Studio: zlecenie węzłowi-źródłu spakowania katalogu artefaktu `src_path`
     /// i wypchnięcia go (komendą `MlArtifactChunk`) do `target_node_id`. Odpowiedź:
@@ -1063,14 +1044,6 @@ pub enum MeshCommandResponsePayload {
     /// ML Studio: ack chunku datasetu. `have_already` = odbiorca ma już ten
     /// dataset (hash) → nadawca może przerwać transfer.
     MlDatasetChunkResult { have_already: bool },
-    /// ML Studio: wynik detekcji na odbiorcy (detekcje JSON + wymiary obrazu;
-    /// `error` gdy serwis zawiódł).
-    MlDetectResult {
-        detections_json: String,
-        width: u32,
-        height: u32,
-        error: Option<String>,
-    },
     /// Opaque minicbor `VectorOpResponse` produced by the receiver running a
     /// forwarded `VectorOp` against its local Milvus. Appended at END.
     VectorOpResult {
@@ -1093,12 +1066,6 @@ pub enum MeshCommandResponsePayload {
     /// ML Studio: status zdalnego eksportu GGUF (JSON: status/gguf_path/error)
     /// produkowany przez odbiorcę. Appended at END (kolejność = wire compat).
     MlExportStatusResult { status_json: String },
-    /// ML Studio: odpowiedź modelu FT z odbiorcy (wygenerowany tekst lub `error`).
-    /// Appended at END (kolejność = wire compat).
-    MlChatResult {
-        answer: String,
-        error: Option<String>,
-    },
     /// ML Studio: wynik wypchnięcia artefaktu do węzła docelowego - ścieżka
     /// katalogu artefaktu NA węźle docelowym. Appended at END.
     MlArtifactPushResult {
@@ -1408,19 +1375,6 @@ impl std::fmt::Debug for MeshCommandType {
                 .field("total", total)
                 .field("chunk_len", &data_b64.len())
                 .finish(),
-            Self::MlDetect {
-                checkpoint_path,
-                variant,
-                threshold,
-                image_b64,
-                ..
-            } => f
-                .debug_struct("MlDetect")
-                .field("checkpoint", checkpoint_path)
-                .field("variant", variant)
-                .field("threshold", threshold)
-                .field("image_len", &image_b64.len())
-                .finish(),
             Self::MlExport {
                 export_id,
                 spec_json,
@@ -1432,16 +1386,6 @@ impl std::fmt::Debug for MeshCommandType {
             Self::MlExportStatus { export_id } => f
                 .debug_struct("MlExportStatus")
                 .field("export_id", export_id)
-                .finish(),
-            Self::MlChat {
-                model_name,
-                max_tokens,
-                message,
-            } => f
-                .debug_struct("MlChat")
-                .field("model_name", model_name)
-                .field("max_tokens", max_tokens)
-                .field("message_len", &message.len())
                 .finish(),
             Self::MlArtifactPushTo {
                 src_path,
@@ -1886,13 +1830,16 @@ pub const MESH_FEATURE_COLLAB_PANEL: u8 = 8;
 pub const MESH_FEATURE_KNOWLEDGE: u8 = 16;
 pub const MESH_FEATURE_ARCHIVE: u8 = 32;
 pub const MESH_FEATURE_EXACT_MODEL: u8 = 64;
+/// Accepts only a single-hop, protected inference envelope bound to the peer.
+pub const MESH_FEATURE_PROTECTED_INFERENCE: u8 = 128;
 pub const MESH_DOCUMENT_FEATURES: u8 = MESH_FEATURE_COLLAB_LIVE
     | MESH_FEATURE_COLLAB_SESSION
     | MESH_FEATURE_SQL_TRANSACTION
     | MESH_FEATURE_COLLAB_PANEL
     | MESH_FEATURE_KNOWLEDGE
     | MESH_FEATURE_ARCHIVE
-    | MESH_FEATURE_EXACT_MODEL;
+    | MESH_FEATURE_EXACT_MODEL
+    | MESH_FEATURE_PROTECTED_INFERENCE;
 
 /// Minimal payload dla `MESH_MSG_HELLO` - tylko hostname + platform + OS.
 /// Wysylany do kazdego peera (trusted/discovered) po nawiazaniu polaczenia,
@@ -2193,7 +2140,7 @@ pub struct MeshPairingRequestPayload {
     pub environment: crate::environment::NodeEnvironment,
 }
 
-/// Payload pierwszego kontaktu na osobnym ALPN `tentaflow-pairing/v2`.
+/// Payload pierwszego kontaktu na osobnym ALPN `tentaflow-pairing/v<SCHEMA_VERSION>`.
 /// Kodowany CBOR-em, nie JSON-em. `sender_node_id` musi byc rowny iroh
 /// `remote_id`, a pierwsze 64 znaki `sender_public_key_hex` musza byc tym
 /// samym Ed25519 public key.

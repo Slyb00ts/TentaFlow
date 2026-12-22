@@ -298,6 +298,10 @@ pub struct SourceFileRecord {
     pub error: String,
     pub chunk_count: u32,
     pub updated_at: String,
+    /// The last indexing that wrote the file's fragments and the job that did
+    /// it; both empty for a file indexed before schema 9.
+    pub reading_id: String,
+    pub reading_job_id: String,
 }
 
 #[derive(Debug, Clone)]

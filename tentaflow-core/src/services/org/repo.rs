@@ -14,9 +14,15 @@ use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 
 use super::error::{OrgError, Result};
-use super::{Organization, Role};
+use super::{Organization, Role, BUILT_IN_ROLE_IDS};
+use crate::compliance::governance::REGISTER_PERMISSIONS;
 use crate::db::DbPool;
 use crate::sync::resource_id::org_membership_resource_id;
+
+/// The membership column, and the field of its replicated row, that replaces
+/// what the role gives out of `REGISTER_PERMISSIONS`. NULL leaves it to the role;
+/// an operation without the field says nothing about these rights.
+pub(crate) const COMPLIANCE_PERMISSIONS: &str = "compliance_permissions_json";
 
 fn map_db<E: std::fmt::Display>(e: E) -> OrgError {
     OrgError::DbError(e.to_string())
@@ -120,6 +126,40 @@ fn record_core_capture_tx(
     )
     .map(|_| ())
     .map_err(map_db)
+}
+
+/// Captures a write of a membership for the other nodes. One that decides the
+/// member's own compliance rights - sets them, or ends the membership they
+/// belong to - takes its place in their order too, which is apart from the row's.
+fn record_membership_capture_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+    action: crate::sync::runtime::SqlWriteAction,
+    fields: BTreeMap<String, crate::sync::ledger::FieldValue>,
+    actor_user_id: Option<String>,
+) -> Result<()> {
+    use crate::sync::core_materializer::{
+        write_resource_version, COMPLIANCE_VERSION_RESOURCE_TYPE,
+    };
+    let id = org_membership_resource_id(org_id, user_id);
+    let decides_rights = action == crate::sync::runtime::SqlWriteAction::Delete
+        || fields.contains_key(COMPLIANCE_PERMISSIONS);
+    let hlc = crate::db::repository::record_core_capture_for_org_tx(
+        tx,
+        crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
+        org_id,
+        id.as_str(),
+        action,
+        fields,
+        actor_user_id,
+    )
+    .map_err(map_db)?;
+    if decides_rights {
+        write_resource_version(tx, COMPLIANCE_VERSION_RESOURCE_TYPE, &id, &hlc).map_err(map_db)?;
+    }
+    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, org_id).map_err(map_db)?;
+    Ok(())
 }
 
 // Civil-from-days (Howard Hinnant). Computes (year, month, day) from days
@@ -658,16 +698,58 @@ pub(crate) fn add_membership_tx(
     if added == 0 {
         return Ok(false);
     }
-    record_core_capture_tx(
+    record_membership_capture_tx(
         tx,
         org_id,
-        crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
-        org_membership_resource_id(org_id, user_id),
+        user_id,
         crate::sync::runtime::SqlWriteAction::Insert,
         org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
         None,
     )?;
-    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, org_id).map_err(map_db)?;
+    Ok(true)
+}
+
+/// Replaces the compliance rights of a membership; `None` gives them back to the
+/// role. False when there is no membership. The capture states the whole row: a
+/// node that has not seen the membership yet, or saw it end before this write,
+/// must come out with the same one.
+pub(crate) fn set_compliance_permissions_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+    permissions: Option<&[String]>,
+    changed_by: &str,
+) -> Result<bool> {
+    let stored = permissions
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(map_db)?;
+    let row: Option<(String, String)> = tx
+        .query_row(
+            "UPDATE org_memberships SET compliance_permissions_json = ?3 \
+             WHERE org_id = ?1 AND user_id = ?2 RETURNING role_id, granted_by",
+            params![org_id, user_id, stored],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(map_db)?;
+    let Some((role_id, granted_by)) = row else {
+        return Ok(false);
+    };
+    let mut fields =
+        org_membership_changed_fields(org_id, user_id, Some(&role_id), Some(&granted_by));
+    fields.insert(
+        COMPLIANCE_PERMISSIONS.to_string(),
+        field_optional_string(stored.as_deref()),
+    );
+    record_membership_capture_tx(
+        tx,
+        org_id,
+        user_id,
+        crate::sync::runtime::SqlWriteAction::Insert,
+        fields,
+        Some(changed_by.to_string()),
+    )?;
     Ok(true)
 }
 
@@ -685,16 +767,14 @@ fn remove_membership_tx(
     if removed == 0 {
         return Ok(false);
     }
-    record_core_capture_tx(
+    record_membership_capture_tx(
         tx,
         org_id,
-        crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
-        org_membership_resource_id(org_id, user_id),
+        user_id,
         crate::sync::runtime::SqlWriteAction::Delete,
         org_membership_changed_fields(org_id, user_id, None, None),
         None,
     )?;
-    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, org_id).map_err(map_db)?;
     Ok(true)
 }
 
@@ -791,7 +871,7 @@ pub fn list_memberships_for_user(
         .prepare(
             "SELECT o.org_id, o.name, o.slug, o.contact_email, o.dpo_contact, \
                     o.retention_policy_json, o.status, o.created_at, \
-                    r.role_id, r.name, r.permissions_json \
+                    r.role_id, r.name, r.permissions_json, m.compliance_permissions_json \
              FROM org_memberships m \
              JOIN organizations o ON o.org_id = m.org_id \
              JOIN roles r ON r.role_id = m.role_id \
@@ -814,13 +894,14 @@ pub fn list_memberships_for_user(
             let role_id: String = row.get(8)?;
             let role_name: String = row.get(9)?;
             let perms_json: String = row.get(10)?;
-            Ok((org, role_id, role_name, perms_json))
+            let compliance: Option<String> = row.get(11)?;
+            Ok((org, role_id, role_name, perms_json, compliance))
         })
         .map_err(map_db)?;
     let mut out = Vec::new();
     for r in rows {
-        let (org, role_id, role_name, perms_json) = r.map_err(map_db)?;
-        let permissions = parse_permissions(&perms_json)?;
+        let (org, role_id, role_name, perms_json, compliance) = r.map_err(map_db)?;
+        let permissions = member_permissions(&perms_json, compliance.as_deref())?;
         out.push((
             org,
             Role {
@@ -837,7 +918,8 @@ pub fn list_memberships_for_org(pool: &DbPool, org_id: &str) -> Result<Vec<(Stri
     let conn = pool.read().map_err(|e| OrgError::DbError(e.to_string()))?;
     let mut stmt = conn
         .prepare(
-            "SELECT m.user_id, r.role_id, r.name, r.permissions_json \
+            "SELECT m.user_id, r.role_id, r.name, r.permissions_json, \
+                    m.compliance_permissions_json \
              FROM org_memberships m \
              JOIN roles r ON r.role_id = m.role_id \
              WHERE m.org_id = ?1 \
@@ -850,13 +932,14 @@ pub fn list_memberships_for_org(pool: &DbPool, org_id: &str) -> Result<Vec<(Stri
             let role_id: String = row.get(1)?;
             let role_name: String = row.get(2)?;
             let perms_json: String = row.get(3)?;
-            Ok((user_id, role_id, role_name, perms_json))
+            let compliance: Option<String> = row.get(4)?;
+            Ok((user_id, role_id, role_name, perms_json, compliance))
         })
         .map_err(map_db)?;
     let mut out = Vec::new();
     for r in rows {
-        let (user_id, role_id, role_name, perms_json) = r.map_err(map_db)?;
-        let permissions = parse_permissions(&perms_json)?;
+        let (user_id, role_id, role_name, perms_json, compliance) = r.map_err(map_db)?;
+        let permissions = member_permissions(&perms_json, compliance.as_deref())?;
         out.push((
             user_id,
             Role {
@@ -873,7 +956,7 @@ pub fn get_user_role_in_org(pool: &DbPool, user_id: &str, org_id: &str) -> Resul
     let conn = pool.read().map_err(|e| OrgError::DbError(e.to_string()))?;
     let row = conn
         .query_row(
-            "SELECT r.role_id, r.name, r.permissions_json \
+            "SELECT r.role_id, r.name, r.permissions_json, m.compliance_permissions_json \
              FROM org_memberships m \
              JOIN roles r ON r.role_id = m.role_id \
              WHERE m.user_id = ?1 AND m.org_id = ?2",
@@ -882,19 +965,44 @@ pub fn get_user_role_in_org(pool: &DbPool, user_id: &str, org_id: &str) -> Resul
                 let role_id: String = row.get(0)?;
                 let name: String = row.get(1)?;
                 let perms_json: String = row.get(2)?;
-                Ok((role_id, name, perms_json))
+                let compliance: Option<String> = row.get(3)?;
+                Ok((role_id, name, perms_json, compliance))
             },
         )
         .optional()
         .map_err(map_db)?;
     match row {
-        Some((role_id, name, perms_json)) => Ok(Some(Role {
+        Some((role_id, name, perms_json, compliance)) => Ok(Some(Role {
             role_id,
             name,
-            permissions: parse_permissions(&perms_json)?,
+            permissions: member_permissions(&perms_json, compliance.as_deref())?,
         })),
         None => Ok(None),
     }
+}
+
+/// Stores a role as another node states it, in an operation or in a baseline. A
+/// built-in role this node has keeps its own permissions (`BUILT_IN_ROLE_IDS`).
+pub(crate) fn store_replicated_role(
+    tx: &rusqlite::Transaction<'_>,
+    role_id: &str,
+    name: &str,
+    permissions_json: &str,
+) -> rusqlite::Result<usize> {
+    tx.execute(
+        "INSERT INTO roles (role_id, name, permissions_json, created_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(role_id) DO UPDATE SET name = excluded.name, \
+            permissions_json = CASE WHEN ?5 THEN roles.permissions_json \
+                                    ELSE excluded.permissions_json END",
+        params![
+            role_id,
+            name,
+            permissions_json,
+            now_utc(),
+            BUILT_IN_ROLE_IDS.contains(&role_id)
+        ],
+    )
 }
 
 pub fn list_roles(pool: &DbPool) -> Result<Vec<Role>> {
@@ -925,6 +1033,24 @@ pub fn list_roles(pool: &DbPool) -> Result<Vec<Role>> {
 fn parse_permissions(perms_json: &str) -> Result<Vec<String>> {
     serde_json::from_str::<Vec<String>>(perms_json)
         .map_err(|e| OrgError::DbError(format!("invalid permissions_json: {}", e)))
+}
+
+/// What a member may do: the role, with its compliance rights replaced by the
+/// ones set for this membership. Everything else always comes from the role, so
+/// a stored or replicated row cannot carry a right of another kind.
+pub(crate) fn member_permissions(role: &str, compliance: Option<&str>) -> Result<Vec<String>> {
+    let mut permissions = parse_permissions(role)?;
+    if let Some(own) = compliance {
+        let own = parse_permissions(own)?;
+        permissions.retain(|p| !REGISTER_PERMISSIONS.contains(&p.as_str()));
+        permissions.extend(
+            REGISTER_PERMISSIONS
+                .iter()
+                .filter(|known| own.iter().any(|p| p == *known))
+                .map(|known| known.to_string()),
+        );
+    }
+    Ok(permissions)
 }
 
 // Re-export the public patch type under the documented name. We define the

@@ -379,18 +379,34 @@ pub fn refresh_global_identity() {
 /// Runs `refresh_all` on the given checker when dropped, so a request that
 /// wrote identity rows refreshes the cache on every exit path, including an
 /// early `?` after some of its writes already committed.
-pub struct RefreshOnDrop<'a>(Option<&'a PermissionChecker>);
+pub struct RefreshOnDrop<'a> {
+    checker: Option<&'a PermissionChecker>,
+    members_changed: std::cell::Cell<bool>,
+}
 
 impl<'a> RefreshOnDrop<'a> {
     pub fn new(checker: Option<&'a PermissionChecker>) -> Self {
-        Self(checker)
+        Self {
+            checker,
+            members_changed: std::cell::Cell::new(false),
+        }
+    }
+
+    /// The request committed a change of who belongs to a group. The open pages
+    /// of S3 read their rights again as soon as they are told, so they are told
+    /// after the refresh: before it they would get the old answer.
+    pub fn members_changed(&self) {
+        self.members_changed.set(true);
     }
 }
 
 impl Drop for RefreshOnDrop<'_> {
     fn drop(&mut self) {
-        if let Some(checker) = self.0 {
+        if let Some(checker) = self.checker {
             checker.refresh_all();
+        }
+        if self.members_changed.get() {
+            crate::db::repository::s3::s3_access_changed();
         }
     }
 }

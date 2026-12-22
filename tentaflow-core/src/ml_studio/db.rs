@@ -130,6 +130,24 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, include_str!("speech.sql")),
     (8, "ALTER TABLE speech_samples ADD COLUMN comparison_model TEXT;
          ALTER TABLE speech_samples ADD COLUMN comparison_text TEXT;"),
+    (9, "ALTER TABLE datasets ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE datasets ADD COLUMN content_digest TEXT;
+         CREATE TRIGGER advance_dataset_content AFTER UPDATE OF raw_data,kind ON datasets
+         BEGIN UPDATE datasets SET content_revision=OLD.content_revision+1,content_digest=NULL
+                 WHERE dataset_id=NEW.dataset_id; END;
+         CREATE TABLE dataset_releases (
+            dataset_id TEXT PRIMARY KEY REFERENCES datasets(dataset_id) ON DELETE CASCADE,
+            org_id TEXT NOT NULL, source_id TEXT NOT NULL, source_digest TEXT NOT NULL,
+            target TEXT NOT NULL, policy_revision INTEGER NOT NULL,
+            profile_digest TEXT NOT NULL, output_digest TEXT NOT NULL, detector TEXT NOT NULL,
+            task_id TEXT NOT NULL, approved_by TEXT NOT NULL, justification TEXT NOT NULL,
+            approved_at TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE
+         );
+         CREATE INDEX idx_dataset_releases_source ON dataset_releases(org_id,source_id);
+         CREATE TRIGGER protect_dataset_release BEFORE UPDATE OF raw_data,project_id,kind ON datasets
+         WHEN EXISTS(SELECT 1 FROM dataset_releases WHERE dataset_id=OLD.dataset_id)
+         BEGIN SELECT RAISE(ABORT,'immutable training release'); END;"),
+    (10, include_str!("speech_changes.sql")),
 ];
 
 const INITIAL_SCHEMA: &str = "
@@ -295,7 +313,7 @@ mod tests {
     /// Highest migration version this binary knows. A guard test below fails
     /// loudly if `MIGRATIONS` moves without this constant following - the same
     /// role `LATEST_SCHEMA_VERSION` plays in `code_studio/workspace_db.rs`.
-    const LATEST_SCHEMA_VERSION: i64 = 8;
+    const LATEST_SCHEMA_VERSION: i64 = 10;
 
     fn migrate_fresh() -> Connection {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -341,5 +359,32 @@ mod tests {
             MIGRATIONS.len() as i64,
             "reopening re-applied a migration"
         );
+    }
+
+    /// Samples from before the history enter it as they stand. The time of an old review was never
+    /// kept, so the entry leaves it out instead of giving the time of the recording.
+    #[test]
+    fn older_speech_samples_enter_the_history_without_an_invented_time() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (_, sql) in MIGRATIONS.iter().filter(|(version, _)| *version < 10) {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO projects(project_id,name,project_type,owner_user_id,org_id) VALUES('p','p','ft_vision_audio','o','org');
+             INSERT INTO speech_samples(project_id,source,captured_by,captured_at,model,language,original,transcript,state,revision,reviewed_by,duration_ms,wav)
+             VALUES('p','chat','a','2026-01-01 10:00:00','m','pl','x','x','pending',0,NULL,1,x'00'),
+                   ('p','chat','a','2026-01-01 10:00:00','m','pl','x','y','approved',2,'b',1,x'00');",
+        )
+        .unwrap();
+        let (_, history) = MIGRATIONS.iter().find(|(version, _)| *version == 10).unwrap();
+        conn.execute_batch(history).unwrap();
+        let entries: String = conn
+            .query_row(
+                "SELECT group_concat(revision||state||transcript||actor_id||ifnull(at,'-')) FROM speech_changes",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(entries, "0pendingxa2026-01-01 10:00:00,2approvedyb-");
     }
 }

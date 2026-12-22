@@ -22,6 +22,10 @@
    (css/tentanas.css) so both apps read the same.
    ============================================================================= */
 .tb-crumbs { display: block; font-size: 13px; }
+/* The picker and "Odśwież" go to a second row when the name beside them would be squeezed. */
+.tb-app-head { flex-wrap: wrap; }
+.tb-app-head .d-meta { flex: 1 1 min(260px, calc(100% - 78px)); }
+.tb-app-head .d-actions { margin-left: auto; max-width: 100%; }
 .tb-app-head .d-name { flex-wrap: wrap; }
 .tb-head-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tb-app-head .d-sub { font-family: var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; }
@@ -122,9 +126,9 @@
   .tb-kpi { gap: 10px; }
   .tb-app-head { align-items: flex-start; }
   .tb-app-head .d-actions { width: 100%; flex-wrap: wrap; }
-  /* The picker gets the whole row, so the caption and the instance name
-     never run into the chevron; "Odśwież" goes to the next line. */
-  .tb-app-head .d-actions tf-select { flex: 1 1 100%; min-width: 0; }
+  /* On a phone the picker gets the whole row, so the caption and the instance
+     name never run into the chevron; "Odśwież" goes to the next line. */
+  .tb-app-head .d-actions tf-select { flex: 1 1 320px; min-width: 0; }
   .tb-root .section-card { padding: 14px; }
   .tb-root .topic-mini { grid-template-columns: 34px minmax(0, 1fr) 76px; }
   .tb-alert { grid-template-columns: minmax(0, 1fr); }
@@ -217,7 +221,7 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-window .tb-stat-rows .sr:last-child { border-bottom: 0; }
 .tb-window .tb-stat-rows .k { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-text-2); }
 .tb-window .tb-stat-rows .k .icon { width: 13px; height: 13px; }
-.tb-window .tb-stat-rows .v { color: var(--tf-text); text-align: right; }
+.tb-window .tb-stat-rows .v { color: var(--tf-text); text-align: right; min-width: 0; overflow-wrap: anywhere; }
 
 .tb-window .tb-copies-box {
   display: flex; align-items: center; gap: 14px; padding: 12px 16px;
@@ -310,14 +314,13 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-window .tb-preview-range { grid-column: 1 / -1; }
 .tb-window .tb-preview-range .k { margin-bottom: 8px; }
 .tb-window .tb-preview-list { max-height: 300px; overflow: auto; }
-.tb-window .tb-preview-list .tf-table__cell--mono { font-family: var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; }
 .tb-window .tb-preview-range .v { font-size: 13px; color: var(--tf-text); min-height: 40px; display: flex; align-items: center; }
 .tb-window .tb-state { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tf-text-2); padding: 12px 0; }
 .tb-window .tb-state .icon { width: 15px; height: 15px; color: var(--tf-danger); }
 .tb-window .tb-preview-more { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
 .tb-window .tb-preview-record-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--tf-text); margin-bottom: 8px; }
 .tb-window .tb-corr-input input.tf-input { font-family: var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
-.tb-window .tb-corr-link { font-family: var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; color: var(--tf-accent, var(--tf-text)); text-decoration: none; padding: 2px 10px; border: 1px solid var(--tf-border); border-radius: 999px; }
+.tb-window .tb-corr-link { font-size: 12px; color: var(--tf-accent, var(--tf-text)); text-decoration: none; padding: 2px 10px; border: 1px solid var(--tf-border); border-radius: 999px; }
 .tb-window .tb-corr-link:hover { text-decoration: underline; }
 .tb-window .tb-payload {
   margin: 0; padding: 12px 14px; max-height: 280px; overflow: auto;
@@ -682,17 +685,22 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 
 /* =============================================================================
    Dziennik (T14): the journal tab, a topic's journal card and the journal
-   bridge's windows. The filter labels and chips are the statistics ones.
+   bridge's windows. The chips and notes are the statistics ones.
    ============================================================================= */
 .tb-journal { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tb-journal .section-card { margin-bottom: 0; }
-.tb-journal .section-card .tf-toolbar + .tf-toolbar { margin-top: 12px; }
 .tb-journal .stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tb-journal [data-role="missing"]:empty, .tb-journal [data-role="state"]:empty { display: none; }
-.tb-journal tf-input { min-width: 150px; }
-.tb-journal tf-select { min-width: 170px; }
+/* Every filter is as wide as the others whatever the width of the card; the buttons close the last row. */
+.tb-journal-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 12px 16px; align-items: start; margin-bottom: 10px; }
+.tb-journal-fields > tf-segmented { grid-column: 1 / -1; justify-self: start; max-width: 100%; }
+.tb-journal-fields > tf-segmented .tf-segmented { flex-wrap: wrap; }
+.tb-journal-fields > [data-role="range"] { display: contents; }
+.tb-journal-submit { grid-column: -2 / -1; align-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .tb-journal-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.tb-journal .tb-journal-pager tf-select { flex: 0 0 170px; }
+.tb-journal-pager > .tb-stats-note { flex: 1 1 300px; min-width: 0; }
+.tb-journal-pager > tf-select { flex: 0 0 170px; }
+.tb-journal-steps { display: flex; gap: 8px; }
 .tb-journal-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--tf-text-2); }
 .tb-journal-status:empty { display: none; }
 .tb-journal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -701,6 +709,5 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 /* A note belongs to the field above it. */
 .tb-journal-form .tb-stats-note:not([data-role="retention"]) { margin-top: -8px; }
 @media (max-width: 767px) {
-  .tb-journal tf-input, .tb-journal tf-select { flex: 1 1 100%; align-self: stretch; width: 100%; min-width: 0; }
   .tb-journal-actions tf-button { flex: 1 1 100%; }
 }

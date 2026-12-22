@@ -7,7 +7,7 @@
 //   Router.register('meeting', makeWipScreen({
 //     title: 'Meeting Bot',
 //     sourcePaths: ['legacy/meeting/MeetingBot.js'],
-//     features: ['transcript live', 'speaker diarization'],
+//     features: ['transcript live', 'meeting summary'],
 //   }));
 // =============================================================================
 

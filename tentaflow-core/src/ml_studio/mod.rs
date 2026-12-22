@@ -26,6 +26,7 @@ pub mod train_llm;
 pub mod train_ocr;
 pub mod train_recognition;
 pub mod train_tabular;
+pub mod trainer;
 
 use std::path::Path;
 
@@ -38,4 +39,10 @@ use crate::db::DbPool;
 pub fn init(home: &Path) -> Result<DbPool> {
     let db_path = home.join("data").join("ml_studio.db");
     db::init(&db_path)
+}
+
+/// Takes up the trainings other nodes still run for this one. Once at startup, from within the
+/// tokio runtime, and after `jobs::recover`, which leaves the evidence of just those open.
+pub(crate) fn resume(db: &DbPool, node: &str) -> Result<()> {
+    train_llm::resume(db, node, repository::open_training_runs()?)
 }

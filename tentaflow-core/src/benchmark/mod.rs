@@ -9,6 +9,6 @@ pub mod scenarios;
 pub mod stats;
 pub mod types;
 
-pub use local::LocalRunner;
+pub use local::BenchmarkRuntime;
 pub use runner::{run_benchmark, ProgressFn};
 pub use types::{BenchEvent, BenchmarkConfig, RequestSample, TargetSpec};

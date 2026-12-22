@@ -118,6 +118,7 @@ thread_local! {
 /// so the launcher can drive it in parallel with RF-DETR and the privacy probe
 /// can run on the same pool from its own thread.
 pub struct CocoDetector {
+    pub(crate) version: crate::inference::artifact::Version,
     pool: crate::vision::ort_common::SessionPool,
 }
 
@@ -148,7 +149,10 @@ impl CocoDetector {
             onnx_path.display(),
             pool.len()
         );
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            version: crate::inference::artifact::Version::measure(&onnx_path)?,
+        })
     }
 
     /// Number of pooled ort sessions.

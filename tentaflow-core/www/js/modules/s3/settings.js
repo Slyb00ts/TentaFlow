@@ -367,7 +367,7 @@ export function settingsSection(ctx, view, first, page) {
     },
     async refresh() {
       if (!config) return;
-      try { await load(); } catch (err) { ctx.refused(err); }
+      try { await load(); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
     },
     stop() { readings.stop(); ctx.body.removeEventListener('click', onClick); },
   };

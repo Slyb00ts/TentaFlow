@@ -1003,6 +1003,14 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         // The answer's sources are the passages its context shows; the output
         // block emits them from `rag_citations`.
         accumulated.truncate(rendered);
+        crate::compliance::governance::passages::carry(
+            &mut out.passages,
+            accumulated.iter().map(|row| {
+                let text = row.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                (row, explicit_empty_cells(text).into_owned())
+            }),
+            ctx.knowledge.as_ref().map(|scope| scope.handle().to_string()).as_deref(),
+        );
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
 

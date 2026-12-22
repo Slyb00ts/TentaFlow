@@ -177,7 +177,6 @@ for the video pipeline). Key opt-ins:
 | `docker` | Docker management (bollard) |
 | `inference-llamacpp` / `inference-whisper` / `inference-sherpa` | llama.cpp / Whisper / sherpa-onnx backends |
 | `inference-mlx*` | Apple MLX (macOS/iOS) |
-| `inference-diarization` | speaker diarization (tentaflow-voice) |
 | `gpu-cuda` | CUDA accel for llama.cpp + whisper |
 | `gpu-vulkan` | Vulkan for llama.cpp + portable WGPU vision backend |
 | `vision-cuda` | Burn vision CUDA backend + zero-copy CUDA preprocessing |
@@ -186,8 +185,8 @@ for the video pipeline). Key opt-ins:
 
 ## Distribution editions (`tentaflow` crate)
 
-`full` (default) is the historical set: cameras, vision, whisper, sherpa, Supertonic,
-diarization. `slim` is `--no-default-features`: gateway, mesh, flow engine, dashboard,
+`full` (default) is the historical set: cameras, vision, whisper, sherpa and
+Supertonic. `slim` is `--no-default-features`: gateway, mesh, flow engine, dashboard,
 addons and container management with NO local inference engine - for machines whose GPU
 (a weak integrated one) makes local inference pointless, where every native library is
 only install weight and another runtime dependency. `cargo tree` proves the split: slim
@@ -381,6 +380,56 @@ knowledge_search, vector, store, tentagraf_openie, tentagraf_build, output, plus
 
 Embedded streaming + tools does not work - a streaming LLM node runs WITHOUT tools.
 
+Conversation history belongs to (organization, person or service), never to a session id: a
+client may choose that id, so it proves nothing. `ConversationOwner` comes only from
+`ExecutionContext::conversation_owner()` (never from `envelope.meta`), and every read, append,
+count and summary of `conversation_messages` filters by it; the same session id opened by another
+account or organization is another conversation. Rows from before v247 have a NULL owner and are
+never returned. `settle_known_owners` (startup, once) gives one an owner only when this node's
+registers (agent runs, project chats, Code Studio sessions) agree on it; a disputed or unproven
+row stays stored and unread, and a register that cannot be read leaves the step for the next start.
+
+"Generate again" is another execution of the same question, never another question
+(`flow_engine/chat_turn.rs`, `conversation_turns`). The browser mints a UUID for every execution
+before it sends it (`ChatStreamRequest.turn_id`) and names the one it repeats (`repeat_of`); the run
+gets an id of Core's own. `RunningTurn::claim` (synchronous, before any await) and `ask` decide: same
+owner and session, still the last question, same text and file bytes, nothing else running. Never
+infer a repeat from text or time. `ChatTurn` travels in `Lineage.turn` and counts only in the
+conversation it was asked in. History reads pass it: a repeat reads neither the question it repeats
+nor its old answer, and `insert_conversation_messages` marks the old rows `superseded_by` in the same
+transaction that stores the new answer, so a failed repeat changes nothing. Events and `ml_jobs` keep
+every execution under its question.
+
+**A stop and a save never race.** A stop cancels the token of the execution, and every write that ends
+one (`insert_conversation_messages`, `conclude_conversation_turn`) checks that token under the writer,
+inside its IMMEDIATE transaction. Whoever reads after the stop through the same writer reads the final
+state, so nobody waits for a stream and no lock is held across one. The browser never guesses: after a
+stop, an error, a lost link or a reload it asks `ChatTurnsRequest` and `applyTurn`
+(`www/js/lib/chat-history.js`) shows what it is told. A save committed before the stop stands and is
+shown whole; a cut or failed answer stays outside the model's memory and says so. A stored answer whose
+documents its reader may no longer read comes back as `Withheld`, without its text.
+
+**A page read by a model is whole or an error** (`services/document/mod.rs::whole_page`). Only
+`finish_reason == "stop"` with content present is a read page (an empty text is a blank page); a token
+limit, a content filter, a missing answer or a missing reason is an error, which lets the alias try its
+next model. The check sits in `protection/reply.rs::Access::chat`, BEFORE the C2 attempt is closed:
+checked by a caller, a cut page is already recorded as completed. So every new page reader sets
+`ctx.task_kind = READING` and goes through `execute_chat`, never checks on its own. A Flow target
+always ends with "stop", so `send_chat` reads `meta["llm_truncated"]` for it. A page server we ship must
+report the real `finish_reason`; a hard-coded "stop" defeats the rule. The last token is no proof either:
+`nemotron-parse` runs with `forced_eos_token_id`, which transformers writes at the token limit, so its
+server judges by the length of the answer. `/v1/infer` has no finish reason, so its OCR services stay
+outside it. An ordinary chat answer cut by its limit is still completed.
+
+**The in-process page reader** (`paddle-ocr-mlx`, macOS; `vision::DocumentParser`) advertises no `chat`
+surface, so an ordinary chat that names it is refused (`/v1/models` lists it like any other service). The
+resolver admits its service by the engine of the service row, never by a name in the request, only for
+`task_kind == READING` and only on the node that was given the page. `executor.rs::read_page` hands it the
+page after `protection::prepare`, and its answer closes through `Access::chat` like every other. Never call
+the parser from anywhere else: that would be a way around the permissions, the evidence and the strict mode.
+The bridge holds ONE model and reads one page at a time; a page waiting for a model that was stopped or
+replaced fails, because its evidence already names the old version.
+
 ## Sync (decentralized data)
 
 Design: `docs/SYNC_LEDGER_PLAN.md`. SQLite = current addon/platform state; embedded **Fjall**
@@ -414,7 +463,12 @@ told from a refused row. Every replicated kind whose rows can be removed or revo
 never waits for its row. Every local write is
 stamped by `stamp_local_write`, above the stored version and under this node's own id. A reseed is no
 write: it states a row at the version stored for it, and a baseline import takes the donor's versions over
-with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. An account gets
+with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. A field that
+grants or withdraws access and that most writes of its row do not state has an order of its own
+(`FIELD_VERSION_SLOTS`: a node's operator flag, a member's own compliance rights): an absent field says
+nothing, an explicit null resets it, and a removed membership resets it too, so a late write of the row
+never returns what was withdrawn. The permissions of a built-in role (`BUILT_IN_ROLE_IDS`) come only from
+this node's migrations, never from a replicated operation or a baseline. An account gets
 its first membership once, when it is created or first activated, through a captured write - never from
 a seed that runs on every start. A change that is not scoped to an organization (account, node
 assignment) bumps the sync epoch of every organization. An open connection reads its organization only
@@ -422,7 +476,7 @@ through `SessionOrgContext`, never from a copy of its own.
 
 ## Mesh
 
-First-contact pairing over iroh ALPN `tentaflow-pairing/v2` (len-prefixed CBOR); the handler
+First-contact pairing over iroh `ALPN_PAIRING` (len-prefixed CBOR); the handler
 verifies `sender_node_id == iroh remote_id` and the Ed25519 key. Trust state lives in
 `peer_persisted` / `peer_hints`. HMAC issuer keys mirror to trust-paired peers
 (`MESH_MSG_HMAC_KEYS_SYNC`), in-memory only (revoke leaves no stale verifier). Cross-node
@@ -446,16 +500,23 @@ pipeline (`stt_alias`/`llm_alias`/`tts_alias`/`flow_id`, migration 131, default 
 `MEETING_BOT_FLOW_ID`) read from the session row. Raw PCM is wrapped into WAV for STT, the
 meeting context (active speaker, roster, last transcripts) is the trigger's `input_0`, meta
 follows the envelope contract (`output_audio`, `model`, `stt_model`, `tts_model`, `format=pcm`).
-Chunk order: `Transcript` (recorded + diarized BEFORE the first token), `TextDelta`, `AudioChunk`,
+Chunk order: `Transcript` (recorded BEFORE the first token), `TextDelta`, `AudioChunk`,
 `Done`. The first 32 bytes of text are held back for the `<NO_RESPONSE>` marker - on a hit the
 execution is cancelled and nothing (no held audio) reaches the meeting. Only
 `SUMMARIZATION_ALIAS` still travels to the bot as env; `RESPOND_ENABLED=false` makes the bot send
 `respond=false` and Core returns the transcript only.
 
+Nobody is recognized by voice. The bot names a speaker only from what Teams shows
+(`teams-bot/src/speakers.rs`): a contributing source (CSRC) is exact in time and names the speech, a
+lit tile only teaches whose that source is. The light comes on late and stays on over the next
+speaker's words, so it never names speech by itself, and a call without sources has no names. A
+speaker who is not proven is an empty name in Core and `meeting.unknown_speaker` in the UI, never an
+id, a guess or the last known name.
+
 A sidecar is NOT a trusted peer. Both reverse entry points take `caller: Option<&ReverseCaller>` -
 `None` is mesh forwarding (trust-paired node, unchanged access), `Some` is a container. For a
 container the streaming path accepts ONLY `FlowInvoke`, and the unary path accepts only `Audio`,
-`Completion`, `PromptFetch` and `MeetingEvent`, each bound to a meeting the caller owns through
+`Completion`, `PromptFetch`, `MeetingEvent` and `Hearing`, each bound to a meeting the caller owns through
 the one gate `meeting/flow_turn.rs::lookup_owned_session` (`container_name == service_name`, not
 ended/leaving). Everything else (`Embeddings`, `Vision`, `Rerank`, `CameraCv`, `Documents`, …) is
 `Unauthorized` - Core is not an anonymous inference proxy. `Completion`/`PromptFetch` stay open
@@ -554,8 +615,10 @@ flow input/result) is `Value`/`CborMap`; Core converts it to JSON only at its ow
 the target cannot hold instead of coercing. Captured SQL write params still reach the Sync Ledger in the `{"$bytes"}` JSON form, so a
 non-finite REAL is refused on both the local and the storage-proxy path. `[[local_table]]` tables are
 never captured; one statement writing local and replicated tables is refused (`mixed_local_replicated`).
-Protocol `SCHEMA_VERSION` 35 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
-each other on handshake; rebuild all mesh nodes together.
+Protocol `SCHEMA_VERSION` 36 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
+each other on handshake; rebuild all mesh nodes together. Browsers are checked on the dashboard
+WebSocket; nodes by ALPN, because every node-to-node ALPN name ends with the version
+(`node_alpn!` in `net/iroh/mod.rs`). Never add a channel between nodes with a fixed ALPN name.
 
 ### Addon UI channel
 
@@ -1359,8 +1422,9 @@ metric/dim/field fingerprint matches - otherwise the import re-indexes from arch
 
 **UI conventions** pinned by `mockups/projekty-20260723/`: one toolbar row (searchbox + selects,
 primary action right-aligned via `.ps-toolbar-spacer`), a `.ps-table-footer` summary under every
-list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with the short id), and
-KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`.
+list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with a readable detail), and
+KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`. Lists never show an id, not even a short
+one: a linked item goes by its name, or by a neutral "unavailable" text when it has none to show.
 
 ## Documents (DOCX / PPTX / XLSX / PDF)
 
@@ -1535,7 +1599,7 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   `LocalInferenceHandler` picks the engine by `request.model` - never "the active one": with a
   single shared engine a second deploy replaced the first model while its name stayed routable,
   and requests for it were answered by the newcomer. Stop/eviction release one model by name
-  (`embedded_llm_model_name` derives it from the service row). The MLX Swift bridge is one object
+  (`embedded_model_name` derives it from the service row). The MLX Swift bridge is one object
   holding every loaded LLM keyed by model DIRECTORY, so `unload`/`generate`/`modelInfo` carry the
   path; that C signature lives in five places that must agree: `mlx_swift_bridge.rs`, both
   `mlx_swift_init.rs`, `MLXBridge.swift`, and iOS `MLXSwiftEngine.swift` + the bridging header.

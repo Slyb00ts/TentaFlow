@@ -113,8 +113,8 @@ pub fn remove_transfer_tmp(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// sha256 zawartości PLIKU liczone strumieniowo (stały RAM) - odpowiednik
-/// `blob_content_hash` dla artefaktów zbyt dużych na wczytanie do pamięci.
+/// sha256 zawartości PLIKU liczone strumieniowo (stały RAM) - dla artefaktów zbyt dużych
+/// na wczytanie do pamięci.
 fn file_content_hash(path: &Path) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
     let mut f = std::fs::File::open(path)?;

@@ -52,7 +52,7 @@ export function loadErrorHtml({ kind, instanceLabel, titleKey }) {
   return `
     <div class="section-card tb-error-card">
       <tf-empty-state badge icon="${icon}" title="${escapeAttr(T(titleKey))}" message="${escapeAttr(message)}">
-        ${kind === 'denied' || kind === 'outdated' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
+        ${['denied', 'outdated', 'environment'].includes(kind) ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
       </tf-empty-state>
     </div>`;
 }

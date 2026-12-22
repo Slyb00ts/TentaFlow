@@ -12,11 +12,13 @@
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { withoutIds } from '/js/lib/protection-stop.js';
 import * as Manifest from '/js/modules/catalog/manifest-store.js';
 import { deployIcon, render as renderIcon } from '/js/modules/catalog/catalog-icons.js';
 import { isCameraCvEngineId } from '/js/modules/catalog/camera-cv-bundles.js';
 import { computeGpuGroups, gpuPairChipHtml, gpuTopologyLegendHtml, pcieLinkHtml, selectionLinkHintHtml, shortPciBusId } from '/js/modules/gpu-topology-view.js';
 import '/js/components/tf-progress-bar.js';
+import '/js/components/tf-disclosure.js';
 
 let currentStep = 1;
 let engineEntry = null;
@@ -222,8 +224,7 @@ export async function openDeployWizard(engineId, opts = {}) {
   await Manifest.init();
   engineEntry = Manifest.byId(engineId);
   if (!engineEntry) {
-    const msg = I18n.t('wizard.engineNotFound').replace('{id}', engineId);
-    renderShell(`<div class="form-hint">${escapeHtml(msg)}</div>`);
+    renderShell(`<div class="form-hint">${escapeHtml(I18n.t('wizard.engineNotFound'))}</div>`);
     return;
   }
 
@@ -364,7 +365,7 @@ async function fetchClusterMembers(clusterId) {
     const raw = detail?.members || [];
     return raw.map((m) => ({
       nodeId: m.nodeId,
-      hostname: m.hostname || m.nodeId || '',
+      hostname: m.hostname || '',
     })).filter((m) => m.nodeId);
   } catch (err) {
     console.warn('[wizard] fetchClusterMembers:', err);
@@ -619,7 +620,7 @@ function renderStepMethod() {
   if (nodes.length > 1) {
     const options = nodes.map((n) => {
       const id = n.nodeId;
-      const label = n.hostname || id;
+      const label = nodeDisplayName(id);
       const selAttr = selection.nodeId === id ? ' selected' : '';
       const localLabel = n.isLocal ? ` (${I18n.t('mesh.local')})` : '';
       return `<option value="${escapeAttr(id)}"${selAttr}>${escapeHtml(label)}${localLabel}</option>`;
@@ -720,9 +721,11 @@ function renderBundlePreview(container) {
     <div class="model-item">
       <div class="model-item-main">
         <div class="model-item-name mono">${escapeHtml(f.name)}</div>
-        <div class="model-item-info">${escapeHtml(String(f.sha256 || '').slice(0, 12))} · ${escapeHtml(formatBytes(Number(f.size) || 0))}</div>
+        <div class="model-item-info">${escapeHtml(formatBytes(Number(f.size) || 0))}</div>
       </div>
     </div>`).join('');
+  const checksums = files.filter((f) => f.sha256)
+    .map((f) => `<dt>${escapeHtml(f.name)}</dt><dd>${escapeHtml(f.sha256)}</dd>`).join('');
   let importHtml = '';
   if (m && m.modelName) {
     const classes = Array.isArray(m.classes) ? m.classes.length : 0;
@@ -747,6 +750,9 @@ function renderBundlePreview(container) {
   container.innerHTML = `
     <div class="wizard-tab-content">
       <div class="model-list">${filesHtml}</div>
+      ${checksums && `<tf-disclosure label="${escapeAttr(I18n.t('governance.technical'))}">
+        <dl class="deploy-progress-facts">${checksums}</dl>
+      </tf-disclosure>`}
       ${importHtml}
     </div>`;
   const importBtn = container.querySelector('#edw-bundle-import');
@@ -2755,8 +2761,9 @@ function nodeGpus(nodeId) {
 }
 
 function nodeDisplayName(nodeId) {
-  const node = nodes.find((n) => n && n.nodeId === nodeId);
-  return node?.hostname || node?.nodeId || nodeId || '';
+  const known = [...nodes, ...selection.clusterMembers].filter((n) => n && n.nodeId === nodeId);
+  return known.find((n) => n.hostname)?.hostname
+    || I18n.t(known.length ? 'services.node_unnamed' : 'services.node_unavailable');
 }
 
 function fmtMb(mb) {
@@ -3501,6 +3508,10 @@ function previewLaunchCommand() {
 
 // ---- Deploy ---------------------------------------------------------------
 
+function deployFailure(err) {
+  return I18n.t('wizard.deployFailed', { error: withoutIds(String(err?.message || err)) });
+}
+
 async function startDeploy() {
   if (deployInFlight) return;
   if (selection.isCluster) {
@@ -3618,12 +3629,6 @@ async function startDeploy() {
     auth_mode: creds.requiresApiKey ? (creds.subscription ? 'subscription' : 'api') : undefined,
   });
 
-  console.log('[wizard][startDeploy] payload:', {
-    engineId: eng.id,
-    deployMethod: selection.deployMethod,
-    nodeId: selection.nodeId,
-    configJson,
-  });
   try {
     const data = await ApiBinary.action('serviceManifestDeployRequest', {
       engineId: eng.id,
@@ -3632,8 +3637,7 @@ async function startDeploy() {
       configJson,
     });
     const id = data?.deployId || '';
-    if (!id) throw new Error(I18n.t('wizard.deployNoId'));
-    toast(I18n.t('wizard.deployStarted').replace('{id}', id), 'success');
+    if (!id) throw new Error(I18n.t('wizard.deployUnconfirmed'));
     // Zamknij wizard i pokaż live progress modal. Progress subscribes do
     // deploymentLogStreamRequest i pokazuje pasek + tail logów do zakończenia.
     close();
@@ -3645,7 +3649,7 @@ async function startDeploy() {
     });
   } catch (err) {
     deployInFlight = false;
-    toast(I18n.t('wizard.deployFailed').replace('{error}', err.message || err), 'error');
+    toast(deployFailure(err), 'error');
     if (btn) btn.removeAttribute('disabled');
   }
 }
@@ -3709,27 +3713,25 @@ async function startClusterDeploy() {
       { timeoutMs: readyTimeoutSecs * 1000 + 30000 },
     );
     if (resp && resp.ok) {
-      toast(I18n.t('cluster_detail.deploy_ok'), 'success');
+      const depId = resp.deploymentClusterId || '';
+      if (!depId) throw new Error(I18n.t('wizard.deployUnconfirmed'));
       // Deploy klastra leci teraz w tle - zamknij wizard i pokaż ten sam live
       // progress modal co node deploy. Subskrybuje deploymentLogStreamRequest
       // keyed by deployment_cluster_id (fazy P0-P6 + serve log).
       close();
-      const depId = resp.deploymentClusterId || '';
-      if (depId) {
-        const mod = await import('/js/modules/catalog/deploy-progress-modal.js');
-        mod.openDeployProgressModal({
-          deployId: depId,
-          engineId: eng.id,
-          deployMethod: 'cluster',
-        });
-      }
+      const mod = await import('/js/modules/catalog/deploy-progress-modal.js');
+      mod.openDeployProgressModal({
+        deployId: depId,
+        engineId: eng.id,
+        deployMethod: 'cluster',
+      });
     } else {
       const msg = String(resp?.message || '');
-      toast(/rdma/i.test(msg) ? I18n.t('cluster_detail.deploy_rdma_required') : (msg || I18n.t('cluster_detail.deploy_failed')), 'error');
+      toast(/rdma/i.test(msg) ? I18n.t('cluster_detail.deploy_rdma_required') : (withoutIds(msg) || I18n.t('cluster_detail.deploy_failed')), 'error');
       if (btn) btn.removeAttribute('disabled');
     }
   } catch (err) {
-    toast(I18n.t('wizard.deployFailed').replace('{error}', err.message || err), 'error');
+    toast(deployFailure(err), 'error');
     if (btn) btn.removeAttribute('disabled');
   }
 }

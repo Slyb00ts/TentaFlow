@@ -1,24 +1,28 @@
-// ===== File: ml_studio/infer.rs - lokalna inferencja wdrożonego modelu FT =====
-//
-// Wspólna ścieżka dla zapytań do modelu FT wdrożonego jako lokalny silnik
-// (`/v1` alias). Używa jej zarówno handler A (model lokalny), jak i executor
-// mesh na B (model wdrożony na B, zlecenie z A komendą `MlChat`). Wołanie idzie
-// PROSTO przez `Router::route_chat_completion` - bez REST i bez klucza API
-// (wywołanie wewnętrzne, `user=None`).
+// ============ File: infer.rs - Route ML Studio calls through the same admission, privacy and evidence checks as chat. ============
 
+pub(crate) mod images;
+
+use crate::auth::acl::UserContext;
+use tentaflow_protocol::compliance::TaskInput;
 use std::sync::Arc;
 
 use crate::api::openai::types::{ChatCompletionRequest, Message, MessageContent};
 use crate::routing::router::Router;
 
-/// Zadaje jedno pytanie modelowi `model_name` (alias w routingu tego węzła) i
-/// zwraca wygenerowany tekst. `max_tokens` ogranicza długość odpowiedzi.
-pub async fn run_local_chat(
+pub(crate) struct Inference<'a> {
+    pub actor: &'a UserContext,
+    pub node: Option<&'a str>,
+    pub operation: &'static str,
+    pub session: &'a str,
+    pub input: Option<TaskInput>,
+}
+
+pub(crate) async fn run_chat(
     router: &Arc<Router>,
     model_name: &str,
     message: &str,
     max_tokens: u32,
-    attribution: Option<&crate::auth::acl::UserContext>,
+    inference: Inference<'_>,
 ) -> anyhow::Result<String> {
     let request = ChatCompletionRequest {
         reasoning_effort: None,
@@ -47,33 +51,36 @@ pub async fn run_local_chat(
         tools: None,
         tool_choice: None,
         n: None,
-        memory_options: None,
+        memory_options: Some(crate::api::openai::types::MemoryOptions {
+            session_id: Some(inference.session.to_owned()),
+            enabled: Some(false),
+            ..Default::default()
+        }),
         audio_input: None,
         extra: Default::default(),
     };
 
-    // Odpytanie modelu to SUROWA inferencja LLM - BEZ flow. `route_chat_completion`
-    // opakowuje request we flow (Default Chat), a tego nie chcemy przy zwykłym
-    // odpytaniu modelu (i tak działa cross-node: gdy model żyje na innym węźle,
-    // executor kieruje raw-inference do tego węzła, który NIE wykonuje flow).
     let executor = router
         .executor
         .read()
         .clone()
         .ok_or_else(|| anyhow::anyhow!("runtime executor niedostępny"))?;
-    // §2.5 - ML Studio evaluation / distillation drives the model itself; the
-    // request is internal core work, not a call any user or key made directly.
     let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-        None,
-        crate::flow_engine::dispatcher::FlowOrigin::System,
-        crate::flow_engine::dispatcher::FlowActor::system_component("ml_studio"),
+        Some(inference.actor.clone()),
+        crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
+        crate::flow_engine::dispatcher::FlowActor::user(&inference.actor.user_id),
     );
+    exec_ctx.target_node = inference.node.map(str::to_owned);
+    exec_ctx.exact_model = inference.node.is_some();
+    exec_ctx.task_kind = Some(inference.operation);
+    exec_ctx.lineage.inputs.extend(inference.input);
+    exec_ctx.lineage.session = Some(inference.session.to_owned());
     let response = crate::routing::direct_run::execute_chat_recorded(
         &executor,
         request,
         &mut exec_ctx,
         router.db.as_ref(),
-        attribution,
+        Some(inference.actor),
     )
     .await
         .map_err(|e| {

@@ -36,6 +36,7 @@ pub mod bus;
 pub mod camera_admin;
 #[cfg(feature = "camera")]
 pub mod camera_detections;
+mod chat_turns;
 pub mod code_studio;
 pub mod collab;
 pub mod compliance_admin;
@@ -539,6 +540,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::ChatStreamRequestBody(_) => "ChatStreamRequest",
         MessageBody::ChatStreamChunkBody(_) => "ChatStreamChunk",
         MessageBody::ChatStreamEndBody(_) => "ChatStreamEnd",
+        MessageBody::ChatTurnsRequestBody(_) => "ChatTurnsRequest",
+        MessageBody::ChatTurnsResponseBody(_) => "ChatTurnsResponse",
         MessageBody::FlowInvokeRequestBody(_) => "FlowInvokeRequest",
         MessageBody::FlowInvokeChunkBody(_) => "FlowInvokeChunk",
         MessageBody::FlowInvokeEndBody(_) => "FlowInvokeEnd",
@@ -640,6 +643,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
         },
         MessageBody::ComplianceAdminBody(p) => match p {
+            tentaflow_protocol::ComplianceAdminPayload::GovernanceRequest { .. } => "ComplianceGovernanceRequest",
+            tentaflow_protocol::ComplianceAdminPayload::GovernanceResponse { .. } => "ComplianceGovernanceResponse",
             tentaflow_protocol::ComplianceAdminPayload::ListDataCategoriesRequest => {
                 "ComplianceDataCategoriesListRequest"
             }
@@ -950,6 +955,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
             tentaflow_protocol::MlStudioPayload::SpeechRequest { .. } => "MlStudioSpeechRequest",
             tentaflow_protocol::MlStudioPayload::SpeechResponse { .. } => "MlStudioSpeechResponse",
+            tentaflow_protocol::MlStudioPayload::InviteCandidatesRequest { .. } => {
+                "MlStudioInviteCandidatesRequest"
+            }
+            tentaflow_protocol::MlStudioPayload::InviteCandidatesResponse { .. } => {
+                "MlStudioInviteCandidatesResponse"
+            }
             tentaflow_protocol::MlStudioPayload::OcrTrainStartResponse(_) => {
                 "MlStudioOcrTrainStartResponse"
             }
@@ -1403,8 +1414,6 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
             tentaflow_protocol::ContainerPayload::LogChunkBody(_) => "ContainerLogChunk",
         },
-        MessageBody::VoiceProfileListRequest => "VoiceProfileListRequest",
-        MessageBody::VoiceProfileListResponse { .. } => "VoiceProfileListResponse",
         MessageBody::RulesBody(p) => match p {
             tentaflow_protocol::RulesPayload::ListRequest => "RulesListRequest",
             tentaflow_protocol::RulesPayload::ListResponse { .. } => "RulesListResponse",
@@ -1972,6 +1981,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::EventsPayload::RunResponse(_) => "EventsRunResponse",
             tentaflow_protocol::EventsPayload::StepIoRequest(_) => "EventsStepIoRequest",
             tentaflow_protocol::EventsPayload::StepIoResponse(_) => "EventsStepIoResponse",
+            tentaflow_protocol::EventsPayload::TreeRequest { .. } => "EventsTreeRequest",
+            tentaflow_protocol::EventsPayload::TreeResponse { .. } => "EventsTreeResponse",
         },
         MessageBody::ModelConversionBody(p) => match p {
             tentaflow_protocol::ModelConversionPayload::StartRequest(_) => {
@@ -2167,6 +2178,16 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::SourceFileDeleteResult { .. } => "ProjectStudioSourceFileDeleteResult",
                 Ps::SourceFilePreviewRequest { .. } => "ProjectStudioSourceFilePreviewRequest",
                 Ps::SourceFilePreviewResponse { .. } => "ProjectStudioSourceFilePreviewResponse",
+                Ps::SourceFileIndexedTextRequest { .. } => {
+                    "ProjectStudioSourceFileIndexedTextRequest"
+                }
+                Ps::SourceFileIndexedTextResponse { .. } => {
+                    "ProjectStudioSourceFileIndexedTextResponse"
+                }
+                Ps::SourceFileOriginalRequest { .. } => "ProjectStudioSourceFileOriginalRequest",
+                Ps::SourceFileOriginalResponse { .. } => "ProjectStudioSourceFileOriginalResponse",
+                Ps::SourceFilePageRequest { .. } => "ProjectStudioSourceFilePageRequest",
+                Ps::SourceFilePageResponse { .. } => "ProjectStudioSourceFilePageResponse",
                 Ps::KbSearchRequest { .. } => "ProjectStudioKbSearchRequest",
                 Ps::KbSearchResponse { .. } => "ProjectStudioKbSearchResponse",
                 Ps::OverviewRequest { .. } => "ProjectStudioOverviewRequest",
@@ -3450,6 +3471,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectVersionListResponse { .. } => "S3ObjectVersionListResponse",
                 S::ObjectHeadRequest { .. } => "S3ObjectHeadRequest",
                 S::ObjectHeadResponse { .. } => "S3ObjectHeadResponse",
+                S::ObjectOpenableRequest { .. } => "S3ObjectOpenableRequest",
+                S::ObjectOpenableResponse { .. } => "S3ObjectOpenableResponse",
                 S::ObjectPresignRequest { .. } => "S3ObjectPresignRequest",
                 S::ObjectPresignResponse { .. } => "S3ObjectPresignResponse",
                 S::ObjectDeleteRequest { .. } => "S3ObjectDeleteRequest",

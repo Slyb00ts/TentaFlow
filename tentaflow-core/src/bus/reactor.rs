@@ -170,6 +170,7 @@ use crate::agents::{
 use crate::auth::actor::ActorKind;
 use crate::bus::correlation;
 use crate::bus::dlq::{DlqOutcome, DlqReason};
+use crate::bus::evidence::Records;
 use crate::bus::groups::CommitMode;
 use crate::bus::instance::BusInstanceId;
 use crate::bus::{
@@ -1471,10 +1472,11 @@ impl CycleCtx<'_> {
         let in_flight = self
             .governed
             .map(|_| InFlight::enter(self.status, self.flow_id));
+        let read = Records::read(self.handle, &self.config.topic, &self.config.group, records);
         let dispatched_at = std::time::Instant::now();
         let result = self
             .dispatch
-            .dispatch(self.flow_id.to_string(), envelope, principal)
+            .dispatch(self.flow_id.to_string(), envelope, principal, Some(read))
             .await;
         drop(in_flight);
         self.count_delivery(
@@ -2487,6 +2489,7 @@ mod tests {
             _flow_id: String,
             _initial: FlowEnvelope,
             _principal: AgentPrincipal,
+            _records: Option<Records>,
         ) -> anyhow::Result<()> {
             Ok(())
         }
@@ -2519,6 +2522,7 @@ mod tests {
             flow_id: String,
             initial: FlowEnvelope,
             _principal: AgentPrincipal,
+            _records: Option<Records>,
         ) -> anyhow::Result<()> {
             let payload = match &initial.payload {
                 FlowValue::Json(v) => v.clone(),
@@ -3122,6 +3126,7 @@ mod tests {
             _flow_id: String,
             _initial: FlowEnvelope,
             principal: AgentPrincipal,
+            _records: Option<Records>,
         ) -> anyhow::Result<()> {
             self.actors.lock().unwrap().push(principal.actor);
             if self.fail {
@@ -3248,6 +3253,7 @@ mod tests {
             _flow_id: String,
             initial: FlowEnvelope,
             _principal: AgentPrincipal,
+            _records: Option<Records>,
         ) -> anyhow::Result<()> {
             let FlowValue::Json(value) = initial.payload else {
                 anyhow::bail!("expected a JSON payload");
@@ -3265,6 +3271,172 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    /// Takes a run as far as the evidence of its first model call.
+    struct ModelCallSpy {
+        db: DbPool,
+        attempts: Mutex<Vec<String>>,
+        fail_next: AtomicBool,
+    }
+
+    #[async_trait]
+    impl ReactorFlowDispatch for ModelCallSpy {
+        async fn dispatch(
+            &self,
+            _flow_id: String,
+            _initial: FlowEnvelope,
+            principal: AgentPrincipal,
+            records: Option<Records>,
+        ) -> anyhow::Result<()> {
+            use crate::compliance::governance::{
+                jobs::{Attempt, Evidence, Trace},
+                Error,
+            };
+            let meta = crate::agents::reactive_run_meta("run".into(), &principal, records);
+            let line = meta.settle.lineage.lock().clone();
+            let db = self.db.clone();
+            let attempt = blocking(move || {
+                let org = principal.org_id.as_deref();
+                let trace =
+                    Trace::resolve(&db, "node", org, &principal.actor, principal.origin, &line)
+                        .expect("trace");
+                let inputs = line.resolve_inputs(&db, &trace).expect("inputs");
+                assert_eq!(
+                    line.resolve_inputs(&db, &trace).expect("inputs"),
+                    inputs,
+                    "the next model call of the run names the same version"
+                );
+                let foreign = Trace {
+                    org: "org-other".into(),
+                    ..trace.clone()
+                };
+                assert!(matches!(
+                    line.resolve_inputs(&db, &foreign),
+                    Err(Error::Denied)
+                ));
+                let evidence = Evidence {
+                    operation_id: "chat".into(),
+                    parent_operation: None,
+                    kind: "chat".into(),
+                    model: "model".into(),
+                    version: "1".into(),
+                    version_source: "provider".into(),
+                    role: "primary".into(),
+                    node: "node".into(),
+                    inputs,
+                    personal: "no".into(),
+                };
+                let attempt = Attempt::begin(&db, &trace, evidence).expect("evidence");
+                let id = attempt.id().to_owned();
+                attempt.finish("completed").expect("outcome");
+                id
+            })
+            .await;
+            self.attempts.lock().unwrap().push(attempt);
+            if self.fail_next.swap(false, Ordering::SeqCst) {
+                anyhow::bail!("the run failed after the model had answered");
+            }
+            Ok(())
+        }
+    }
+
+    /// The evidence of a model call names the messages its run was given, not only their topic.
+    /// A repeated delivery is another job on the same version, and other messages are another
+    /// version.
+    #[tokio::test]
+    async fn a_model_call_of_a_bus_flow_is_tied_to_the_records_it_was_given() {
+        let fx = real_auth_bus_service();
+        let ctx = test_ctx("org-default");
+        let opts = TopicOptions {
+            partitions: Some(2),
+            max_delivery_attempts: Some(5),
+            ..Default::default()
+        };
+        create_topic(&fx.svc, &ctx, "orders.raw", opts).await;
+        let key = seed_general_key(&fx.db);
+        topic_right(&fx.db, &key, "orders.raw", "read");
+        let spy = Arc::new(ModelCallSpy {
+            db: fx.db.clone(),
+            attempts: Mutex::new(Vec::new()),
+            fail_next: AtomicBool::new(true),
+        });
+        let dispatch: Arc<dyn ReactorFlowDispatch> = spy.clone();
+        let config = consume_config(&key, json!({"batch_size": 10}));
+        let (status, mut slot) = (StatusStore::default(), ConsumerSlot::None);
+
+        // The empty read moves the consumer on to the other partition, so the first delivery and
+        // the repeated one hand the same records over in a different order.
+        run_cycle(&fx.svc, "flow-1", &config, &dispatch, &status, &mut slot).await;
+        for _ in 0..2 {
+            publish_one(&fx.svc, &ctx, "orders.raw", r#"{"note":"Szymborska"}"#).await;
+        }
+        publish_to(&fx.svc, &ctx, 1, 3).await;
+        for _ in 0..2 {
+            run_cycle(&fx.svc, "flow-1", &config, &dispatch, &status, &mut slot).await;
+        }
+        publish_to(&fx.svc, &ctx, 1, 4).await;
+        run_cycle(&fx.svc, "flow-1", &config, &dispatch, &status, &mut slot).await;
+
+        let conn = fx.db.read().unwrap();
+        let mut query = conn
+            .prepare(
+                "SELECT a.kind,a.namespace_id,a.name,a.asset_id,v.version_id,v.source_version,
+                        i.selection,j.actor_kind,j.actor_id,j.task_id
+                 FROM ml_job_inputs i JOIN ml_jobs j USING(org_id,task_id)
+                 JOIN data_assets a USING(org_id,asset_id)
+                 JOIN data_versions v USING(org_id,asset_id,version_id)
+                 WHERE i.attempt_id=?1",
+            )
+            .unwrap();
+        let attempts = spy.attempts.lock().unwrap().clone();
+        let used: Vec<[String; 10]> = attempts
+            .iter()
+            .map(|attempt| {
+                query
+                    .query_row([attempt], |row| {
+                        let mut cells: [String; 10] = Default::default();
+                        for (i, cell) in cells.iter_mut().enumerate() {
+                            *cell = row.get(i)?;
+                        }
+                        Ok(cells)
+                    })
+                    .unwrap()
+            })
+            .collect();
+        let [first, repeated, next] = used.as_slice() else {
+            panic!("three runs called a model: {used:?}");
+        };
+        for run in &used {
+            assert_eq!(run[..3], ["bus_records", REAL_INSTANCE, "orders.raw"]);
+            assert_eq!(run[3], first[3], "one topic is one asset");
+            assert_eq!(run[7..9], ["api_key", key.as_str()]);
+        }
+        assert_eq!(first[5], "0:0-1,1:0-0");
+        assert_eq!(next[5], "1:1-1");
+        assert_eq!(first[4..7], repeated[4..7]);
+        assert_ne!(first[9], repeated[9], "each delivery is a job of its own");
+        assert_ne!(first[4], next[4]);
+        let selection: serde_json::Value = serde_json::from_str(&first[6]).unwrap();
+        assert_eq!(selection["group"], "g1");
+        assert_eq!(selection["records"], 3);
+        assert_eq!(selection["ranges"], json!([[0, 0, 1, 2], [1, 0, 0, 1]]));
+        // A list numbers the messages of one partition; of two it knows only how many there were.
+        let listed = |run: &[String; 10]| crate::bus::evidence::messages(&run[6]).unwrap();
+        assert_eq!((listed(first).count, listed(first).range), (3, None));
+        let single = listed(next).range.unwrap();
+        assert_eq!((single.partition, single.first, single.last), (1, 1, 1));
+
+        let (versions, written): (i64, String) = conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM data_versions),
+                        (SELECT group_concat(body) FROM compliance_changes)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(versions, 2);
+        assert!(!written.contains("Szymborska"));
     }
 
     async fn publish_ids(fx: &RealAuth, ids: std::ops::RangeInclusive<i64>) {
@@ -3518,6 +3690,7 @@ mod tests {
             flow_id: String,
             initial: FlowEnvelope,
             principal: AgentPrincipal,
+            records: Option<Records>,
         ) -> anyhow::Result<()> {
             let FlowValue::Json(value) = initial.payload else {
                 anyhow::bail!("expected a JSON payload");
@@ -3539,7 +3712,8 @@ mod tests {
                 *peak = (*peak).max(active);
                 state.started.push((partition, ids.clone()));
                 state.slot_held.push(
-                    crate::agents::reactive_run_meta("x".into(), &principal).slot_held_by_caller,
+                    crate::agents::reactive_run_meta("x".into(), &principal, records)
+                        .slot_held_by_caller,
                 );
             }
             tokio::time::timeout(Duration::from_secs(10), self.arrive.wait())

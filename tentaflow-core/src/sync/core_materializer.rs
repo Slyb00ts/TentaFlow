@@ -12,6 +12,8 @@ use crate::db::migrations::{
     knowledge_agent_params, knowledge_agent_prompt, knowledge_agent_tools, upgraded_flow_json,
 };
 use crate::db::DbPool;
+use crate::services::org::repo::COMPLIANCE_PERMISSIONS;
+use crate::services::org::BUILT_IN_ROLE_IDS;
 use rusqlite::OptionalExtension;
 
 /// Resource kinds that multiple nodes may edit concurrently. Their writes go
@@ -304,8 +306,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // So are the rows about one S3 key (`s3_key_apply_tx`): a node that wrote
     // its old row anew must not bring a revoked key back.
     let key_merged = descriptor.kind == CoreSyncResourceKind::S3AccessKey;
+    // An operation about a membership that is late for the row may still be the
+    // latest word on the member's own compliance rights (`apply_org_membership`).
+    let field_merged = descriptor.kind == CoreSyncResourceKind::OrgMembership;
     let newest = !lww_tracked || wins(&tx)?;
-    if !newest && !max_merged && !key_merged {
+    if !newest && !max_merged && !key_merged && !field_merged {
         let merged = if descriptor.kind == CoreSyncResourceKind::BusSchemaSubject {
             merge_losing_bus_schema_subject(&tx, operation)?
         } else {
@@ -329,6 +334,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::UserAccount => account_rights(&tx, &operation.body.resource_id)?,
         _ => None,
     };
+    let policy_before = match descriptor.kind {
+        CoreSyncResourceKind::S3Bucket => s3_bucket_policy(&tx, operation)?,
+        _ => None,
+    };
     // Only an operation whose author had a title earns a place in the LWW
     // order. Arms with no ownership rule of their own are authorized by the
     // descriptor alone, so they keep the old behaviour.
@@ -344,7 +353,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::UserGroup => apply_user_group(&tx, operation)?,
         CoreSyncResourceKind::GroupMember => apply_group_member(&tx, operation)?,
         CoreSyncResourceKind::Role => apply_role(&tx, operation)?,
-        CoreSyncResourceKind::OrgMembership => apply_org_membership(&tx, operation)?,
+        CoreSyncResourceKind::OrgMembership => apply_org_membership(&tx, operation, newest)?,
         CoreSyncResourceKind::SyncNode => apply_sync_node(&tx, operation)?,
         CoreSyncResourceKind::UserIdentityKey => {
             let applied = apply_user_identity_key(&tx, operation)?;
@@ -388,6 +397,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         }
         CoreSyncResourceKind::ComplianceProcessingActivity => {
             apply_compliance_processing_activity(&tx, operation)?
+        }
+        CoreSyncResourceKind::ComplianceChange => {
+            if operation.body.action != ActionType::Insert {
+                return Err(SyncLedgerError::Runtime("a register revision is immutable".into()));
+            }
+            crate::compliance::governance::replication::receive(
+                &tx,
+                &operation.body.org_id,
+                &operation.body.resource_id,
+                &field_string(operation, "body")?,
+            ).map_err(|error| SyncLedgerError::Runtime(error.to_string()))?
         }
         CoreSyncResourceKind::ComplianceLegalBasis => apply_compliance_legal_basis(&tx, operation)?,
         CoreSyncResourceKind::ComplianceRetentionPolicy => {
@@ -543,6 +563,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         };
         moved.map_err(|e| store_error("sync permission epoch", e))?;
     }
+    // Who may reach the files of a bucket: an entry of its access list, or its
+    // policy, which comes with everything else about the bucket.
+    let s3_access_changed = rows > 0
+        && match descriptor.kind {
+            CoreSyncResourceKind::ResourcePermission => {
+                field_string(operation, "resource_type")?
+                    == crate::db::repository::s3::S3_BUCKET_ACL_TYPE
+            }
+            CoreSyncResourceKind::S3Bucket => s3_bucket_policy(&tx, operation)? != policy_before,
+            _ => false,
+        };
 
     tx.commit().map_err(sql_error)?;
     // The writer lock goes before any post-commit hook: several of them read
@@ -563,6 +594,14 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             ),
             CoreSyncResourceKind::Role => {
                 crate::services::rbac::PermissionMatrix::global().invalidate_all()
+            }
+            CoreSyncResourceKind::UserAccount
+                if operation.body.changed_fields.contains_key("is_active") =>
+            {
+                crate::services::org::repo::membership_changed(
+                    crate::services::org::DEFAULT_ORG_ID,
+                    &operation.body.resource_id,
+                )
             }
             _ => {}
         }
@@ -670,6 +709,9 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         )
     {
         crate::db::repository::s3::bump_s3_generation();
+    }
+    if s3_access_changed {
+        crate::db::repository::s3::s3_access_changed();
     }
     // The name of a deleted bucket is free at once on every node, for that
     // bucket's reservation only (review S3-8-1 R-6).
@@ -811,12 +853,12 @@ pub(crate) fn stamp_local_write(
             hlc.node_id = node_id;
         }
     }
-    // A write to a node's row may state the operator flag, which is ordered on
-    // a slot of its own.
-    let operator_slot = (resource_type
-        == super::core_registry::descriptor_for_kind(CoreSyncResourceKind::SyncNode).resource_type)
-        .then_some(OPERATOR_VERSION_RESOURCE_TYPE);
-    for slot in std::iter::once(resource_type).chain(operator_slot) {
+    // The write may state a field that is ordered on a slot of its own.
+    let field_slot = FIELD_VERSION_SLOTS.into_iter().find_map(|(kind, slot)| {
+        let row = super::core_registry::descriptor_for_kind(kind).resource_type;
+        (row == resource_type).then_some(slot)
+    });
+    for slot in std::iter::once(resource_type).chain(field_slot) {
         if let Some(stored) = stored_resource_version(tx, slot, resource_id)? {
             hlc = super::hlc::raised_above(hlc, &stored);
         }
@@ -1730,19 +1772,13 @@ fn apply_group_member(
 
 fn apply_role(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
     match operation.body.action {
-        ActionType::Insert => tx
-            .execute(
-                "INSERT INTO roles (role_id, name, permissions_json, created_at) \
-                 VALUES (?1, ?2, ?3, datetime('now')) \
-                 ON CONFLICT(role_id) DO UPDATE SET \
-                 name = excluded.name, permissions_json = excluded.permissions_json",
-                rusqlite::params![
-                    operation.body.resource_id,
-                    field_string(operation, "name")?,
-                    field_string(operation, "permissions_json")?,
-                ],
-            )
-            .map_err(sql_error),
+        ActionType::Insert => crate::services::org::repo::store_replicated_role(
+            tx,
+            &operation.body.resource_id,
+            &field_string(operation, "name")?,
+            &field_string(operation, "permissions_json")?,
+        )
+        .map_err(sql_error),
         ActionType::Update => tx
             .execute(
                 "UPDATE roles SET name = COALESCE(?2, name), permissions_json = COALESCE(?3, permissions_json) \
@@ -1750,7 +1786,9 @@ fn apply_role(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
                 rusqlite::params![
                     operation.body.resource_id,
                     optional_present_string(operation, "name")?,
-                    optional_present_string(operation, "permissions_json")?,
+                    optional_present_string(operation, "permissions_json")?.filter(|_| {
+                        !BUILT_IN_ROLE_IDS.contains(&operation.body.resource_id.as_str())
+                    }),
                 ],
             )
             .map_err(sql_error)
@@ -1764,14 +1802,77 @@ fn apply_role(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
     }
 }
 
+/// Version slot for the compliance rights a member has of their own.
+///
+/// They are ordered apart from the row of the membership, because most writes of
+/// that row say nothing about them: a node that has not heard of the membership
+/// adds it again, a rebuilt ledger restates it. Decided by the version of the
+/// row, such a later write would give withdrawn rights back. The slot moves only
+/// with an operation that names the field, where null means "as the role has it",
+/// and with a removal: these rights end with the membership they were set for, so
+/// somebody who joins again starts from the role.
+pub(crate) const COMPLIANCE_VERSION_RESOURCE_TYPE: &str = "core.org_membership.compliance";
+
+/// The fields ordered apart from their row: the kind of the row and the slot of
+/// the field, whose versions are stored under the id of the row.
+pub(crate) const FIELD_VERSION_SLOTS: [(CoreSyncResourceKind, &str); 2] = [
+    (
+        CoreSyncResourceKind::SyncNode,
+        OPERATOR_VERSION_RESOURCE_TYPE,
+    ),
+    (
+        CoreSyncResourceKind::OrgMembership,
+        COMPLIANCE_VERSION_RESOURCE_TYPE,
+    ),
+];
+
+/// Applies the two things an operation can state about a membership, each in its
+/// own order: the row, for which `newest` says whether this is the latest word,
+/// and the member's own compliance rights (`COMPLIANCE_VERSION_RESOURCE_TYPE`).
+/// Neither order looks at the other, so the outcome does not depend on the order
+/// of arrival.
 fn apply_org_membership(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
+    newest: bool,
 ) -> LedgerResult<usize> {
     let org_id = field_string(operation, "org_id")?;
     let user_id = field_string(operation, "user_id")?;
+    let mut rows = if newest {
+        apply_org_membership_row(tx, operation, &org_id, &user_id)?
+    } else {
+        0
+    };
+    let (stated, own_rights) = match operation.body.action {
+        ActionType::Delete => (true, None),
+        _ => nullable_update_string(operation, COMPLIANCE_PERMISSIONS)?,
+    };
+    let id = super::resource_id::org_membership_resource_id(&org_id, &user_id);
+    let hlc = &operation.body.hlc_timestamp;
+    if stated && incoming_hlc_wins(tx, COMPLIANCE_VERSION_RESOURCE_TYPE, &id, hlc)? {
+        let changed = tx
+            .execute(
+                "UPDATE org_memberships SET compliance_permissions_json = ?3 \
+                 WHERE org_id = ?1 AND user_id = ?2 AND compliance_permissions_json IS NOT ?3",
+                rusqlite::params![org_id, user_id, own_rights],
+            )
+            .map_err(sql_error)?;
+        rows = rows.max(changed);
+        upsert_resource_version(tx, COMPLIANCE_VERSION_RESOURCE_TYPE, &id, hlc)?;
+    }
+    Ok(rows)
+}
+
+fn apply_org_membership_row(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+    org_id: &str,
+    user_id: &str,
+) -> LedgerResult<usize> {
     match operation.body.action {
-        ActionType::Insert => tx
+        // Both carry the whole row. Rights that waited for the row could run out
+        // of tries, and the membership would arrive without them.
+        ActionType::Insert | ActionType::Update => tx
             .execute(
                 "INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
                  VALUES (?1, ?2, ?3, datetime('now'), ?4) \
@@ -1785,19 +1886,6 @@ fn apply_org_membership(
                 ],
             )
             .map_err(sql_error),
-        ActionType::Update => tx
-            .execute(
-                "UPDATE org_memberships SET role_id = COALESCE(?3, role_id), granted_by = COALESCE(?4, granted_by) \
-                 WHERE org_id = ?1 AND user_id = ?2",
-                rusqlite::params![
-                    org_id,
-                    user_id,
-                    optional_present_string(operation, "role_id")?,
-                    optional_present_string(operation, "granted_by")?,
-                ],
-            )
-            .map_err(sql_error)
-            .and_then(require_existing(operation)),
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2",
@@ -3616,7 +3704,10 @@ fn apply_compliance_data_category(
     }
 }
 
-/// Apply a replicated compliance processing-activity row.
+/// Apply a replicated compliance processing-activity row. Such a row is one the
+/// system prepared: a node set up lately states it as a draft when it joins, an
+/// older one holds it in force. Only a register revision withdraws an entry in
+/// force, so a draft never takes the place of the status held here.
 fn apply_compliance_processing_activity(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -3634,7 +3725,10 @@ fn apply_compliance_processing_activity(
                  purpose_translations = excluded.purpose_translations, \
                  controller_role = excluded.controller_role, owner_user_id = excluded.owner_user_id, \
                  system_scope = excluded.system_scope, addon_id = excluded.addon_id, \
-                 status = excluded.status",
+                 status = CASE excluded.status WHEN 'draft' \
+                          THEN compliance_processing_activities.status ELSE excluded.status END \
+                 WHERE compliance_processing_activities.revision=0 \
+                 AND compliance_processing_activities.org_id=excluded.org_id",
                 rusqlite::params![
                     activity_id,
                     field_string(operation, "org_id")?,
@@ -3651,8 +3745,8 @@ fn apply_compliance_processing_activity(
             .map_err(sql_error),
         ActionType::Delete => tx
             .execute(
-                "DELETE FROM compliance_processing_activities WHERE activity_id = ?1",
-                rusqlite::params![activity_id],
+                "DELETE FROM compliance_processing_activities WHERE activity_id = ?1 AND org_id=?2 AND revision=0",
+                rusqlite::params![activity_id, operation.body.org_id],
             )
             .map_err(sql_error),
     }
@@ -5692,6 +5786,23 @@ fn s3_bucket_row(operation: &SyncOperation) -> LedgerResult<crate::db::repositor
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_bucket payload: {e}")))
 }
 
+/// The policy this node has of the bucket `operation` is about. `None` also
+/// when it has no such bucket.
+fn s3_bucket_policy(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<Option<String>> {
+    let bucket_id = s3_bucket_row(operation)?.bucket_id;
+    tx.query_row(
+        "SELECT policy_json FROM s3_buckets WHERE bucket_id = ?1",
+        [bucket_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(sql_error)
+}
+
 /// Materializes a replicated `core.s3_bucket` op: one registration of a
 /// bucket name, whole row as one JSON field (`s3_bucket_apply_tx` settles two
 /// registrations of one name). The id, owner and creation stamp are never
@@ -7582,6 +7693,225 @@ mod tests {
         op.body.resource_type = "core.flow_version".to_string();
         op.body.table_name = "flow_versions".to_string();
         op
+    }
+
+    const COMPLIANCE_RIGHT: &str = "compliance.catalog.read";
+
+    /// Whether the member of the default organization has the right, from the
+    /// role or as one of their own.
+    fn holds_compliance_right(db: &crate::db::DbPool, user: &str) -> bool {
+        let role = crate::services::org::repo::get_user_role_in_org(db, user, DEFAULT_ORG_ID);
+        let permissions = role.unwrap().expect("a member").permissions;
+        permissions.iter().any(|p| p == COMPLIANCE_RIGHT)
+    }
+
+    /// A membership in a role with compliance rights that says nothing about the
+    /// member's own ones, wherever and whenever it was written, does not give
+    /// back what was withdrawn. An explicit null does, and so does joining again
+    /// after a removal. Every order of arrival ends the same.
+    #[test]
+    fn a_membership_without_rights_gives_no_withdrawn_ones_back_in_any_order() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let write = |user: &str, action, at, node: &str, fields: &[(&str, FieldValue)]| {
+            let mut op = rollup_operation(
+                &crate::sync::resource_id::org_membership_resource_id(DEFAULT_ORG_ID, user),
+                field_map(fields),
+            );
+            for (key, value) in [("org_id", DEFAULT_ORG_ID), ("user_id", user)] {
+                let value = FieldValue::String(value.into());
+                op.body.changed_fields.insert(key.into(), value);
+            }
+            op.body.resource_type = "core.org_membership".into();
+            op.body.table_name = "org_memberships".into();
+            op.body.primary_key = "org_id,user_id".into();
+            op.body.action = action;
+            op.body.hlc_timestamp.node_id = node.into();
+            at_wall_time(op, at)
+        };
+        let role = || ("role_id", FieldValue::String("role-dpo".into()));
+        let withdrawn = || (COMPLIANCE_PERMISSIONS, FieldValue::String("[]".into()));
+        let as_the_role = || (COMPLIANCE_PERMISSIONS, FieldValue::Null);
+        use ActionType::{Delete, Insert, Update};
+        type Case<'a> = (&'a str, Box<dyn Fn(&str) -> Vec<SyncOperation> + 'a>, bool);
+        let cases: [Case<'_>; 4] = [
+            (
+                "added again by a node that had not heard of the member",
+                Box::new(|user: &str| {
+                    vec![
+                        write(user, Insert, 1, "a", &[role()]),
+                        write(user, Insert, 2, "a", &[role(), withdrawn()]),
+                        write(user, Insert, 3, "b", &[role()]),
+                    ]
+                }),
+                false,
+            ),
+            (
+                "removed and joined again",
+                Box::new(|user: &str| {
+                    vec![
+                        write(user, Insert, 1, "a", &[role()]),
+                        write(user, Insert, 2, "a", &[role(), withdrawn()]),
+                        write(user, Delete, 3, "a", &[]),
+                        write(user, Insert, 4, "b", &[role()]),
+                    ]
+                }),
+                true,
+            ),
+            (
+                "given back to the role",
+                Box::new(|user: &str| {
+                    vec![
+                        write(user, Insert, 1, "a", &[role(), withdrawn()]),
+                        write(user, Insert, 2, "a", &[role(), as_the_role()]),
+                        write(user, Insert, 3, "b", &[role()]),
+                    ]
+                }),
+                true,
+            ),
+            (
+                "withdrawn elsewhere before a rebuilt ledger restated the row",
+                Box::new(|user: &str| {
+                    vec![
+                        write(user, Insert, 4, "b", &[role()]),
+                        write(user, Update, 2, "b", &[role(), as_the_role()]),
+                        write(user, Insert, 3, "a", &[role(), withdrawn()]),
+                    ]
+                }),
+                false,
+            ),
+        ];
+        for (number, (name, about, expected)) in cases.iter().enumerate() {
+            let count = about("").len();
+            for order in orders(&(0..count).collect::<Vec<_>>()) {
+                let user = format!("member-{number}-{order:?}");
+                let ops = about(&user);
+                for i in order.iter().copied() {
+                    apply_core_operation(&db, &ops[i]).unwrap();
+                }
+                let holds = || holds_compliance_right(&db, &user);
+                assert_eq!(holds(), *expected, "{name}: {order:?}");
+                // Delivered once more, none of them is news.
+                for op in &ops {
+                    let rows = apply_core_operation(&db, op).unwrap();
+                    assert_eq!(rows, 0, "{name}: {order:?}");
+                }
+                assert_eq!(holds(), *expected, "{name}: {order:?}");
+            }
+        }
+    }
+
+    /// The same with what the nodes really write: the local writers, a rebuilt
+    /// ledger and a baseline keep the order of the rights apart from the row's.
+    #[test]
+    fn withdrawn_compliance_rights_survive_a_late_membership_a_reseed_and_an_adoption() {
+        use crate::services::org::repo::{
+            add_membership, remove_membership, set_compliance_permissions_tx,
+        };
+        let node = |name: &str| {
+            let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+            repository::set_setting(&db, repository::LOCAL_NODE_ID_SETTING, name).unwrap();
+            let accounts = "INSERT INTO user_accounts (id, username, password_hash) \
+                            VALUES ('u-member', 't-member', 'x'), ('u-admin', 't-admin', 'x')";
+            db.write().unwrap().execute(accounts, []).unwrap();
+            db
+        };
+        let sent = |db: &crate::db::DbPool, name: &str| -> Vec<SyncOperation> {
+            let mut ops = s3_sent(db, name);
+            ops.retain(|op| {
+                op.body.resource_type == "core.org_membership"
+                    && op.body.resource_id.ends_with(":u-member")
+            });
+            ops
+        };
+        let add = |db: &crate::db::DbPool| {
+            assert!(add_membership(db, DEFAULT_ORG_ID, "u-member", "role-dpo", "u-admin").unwrap());
+        };
+        let set = |db: &crate::db::DbPool, rights: &[&str]| {
+            let rights: Vec<String> = rights.iter().map(|r| r.to_string()).collect();
+            let mut conn = db.write().unwrap();
+            let tx = conn.transaction().unwrap();
+            let changed = set_compliance_permissions_tx(
+                &tx,
+                DEFAULT_ORG_ID,
+                "u-member",
+                Some(&rights),
+                "u-admin",
+            );
+            assert!(changed.unwrap());
+            tx.commit().unwrap();
+        };
+        let (author, late, joiner) = (node("author"), node("late"), node("joiner"));
+        add(&author);
+        set(&author, &[COMPLIANCE_RIGHT]);
+        let granted = sent(&author, "author");
+        set(&author, &[]);
+        let withdrawn = sent(&author, "author");
+
+        // This node has not heard of the member and adds them itself, later.
+        add(&late);
+        let added = sent(&late, "late");
+        assert!(holds_compliance_right(&late, "u-member"));
+        deliver(added.clone(), &author);
+        deliver([granted.clone(), withdrawn].concat(), &late);
+        assert!(!holds_compliance_right(&author, "u-member"));
+        assert!(!holds_compliance_right(&late, "u-member"));
+
+        adopt((&author, "author"), (&joiner, "joiner"), 3);
+        crate::sync::core_capture::clear_core_capture_journal(&late).unwrap();
+        repository::reseed_core_state_from_current_rows(&late).unwrap();
+        let restated = [sent(&late, "late"), sent(&joiner, "joiner")].concat();
+        assert_eq!(restated.len(), 4, "the row and the rights, of each node");
+        let newcomer = node("newcomer");
+        for db in [&author, &late, &joiner, &newcomer] {
+            let all = [restated.clone(), added.clone(), granted.clone()];
+            deliver(all.concat(), db);
+            assert!(!holds_compliance_right(db, "u-member"));
+        }
+
+        assert!(remove_membership(&author, DEFAULT_ORG_ID, "u-member").unwrap());
+        add(&author);
+        let joined_again = sent(&author, "author");
+        assert!(holds_compliance_right(&author, "u-member"));
+        for db in [&late, &joiner, &newcomer] {
+            deliver(joined_again.clone(), db);
+            assert!(holds_compliance_right(db, "u-member"));
+        }
+    }
+
+    /// A node that wrote its ledger before an update still sends the list of
+    /// permissions a role had then. It must not undo the migrations that have
+    /// extended the role here.
+    #[test]
+    fn an_older_list_of_a_built_in_role_does_not_undo_its_migrations() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let list = |role: &str| -> String {
+            let conn = db.read().unwrap();
+            let sql = "SELECT permissions_json FROM roles WHERE role_id = ?1";
+            conn.query_row(sql, [role], |r| r.get(0)).unwrap()
+        };
+        let built_in: Vec<String> = {
+            let conn = db.read().unwrap();
+            let mut stmt = conn.prepare("SELECT role_id FROM roles").unwrap();
+            let ids = stmt.query_map([], |r| r.get(0)).unwrap();
+            ids.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(built_in.len(), BUILT_IN_ROLE_IDS.len());
+        assert!(list("role-dpo").contains(COMPLIANCE_RIGHT));
+        for (at, action) in [(1, ActionType::Insert), (2, ActionType::Update)] {
+            for role in &built_in {
+                let before = list(role);
+                let old = FieldValue::String(r#"["org.read"]"#.into());
+                let name = FieldValue::String(role.clone());
+                let fields = field_map(&[("name", name), ("permissions_json", old)]);
+                let mut op = rollup_operation(role, fields);
+                op.body.resource_type = "core.role".into();
+                op.body.table_name = "roles".into();
+                op.body.primary_key = "role_id".into();
+                op.body.action = action;
+                apply_core_operation(&db, &at_wall_time(op, at)).unwrap();
+                assert_eq!(list(role), before, "{role}");
+            }
+        }
     }
 
     /// Two nodes that edited one flow independently each numbered their own
@@ -13335,24 +13665,26 @@ mod tests {
         out
     }
 
+    /// Every order of the given items.
+    fn orders(left: &[usize]) -> Vec<Vec<usize>> {
+        if left.is_empty() {
+            return vec![Vec::new()];
+        }
+        let first = |&i: &usize| {
+            let rest: Vec<usize> = left.iter().copied().filter(|&o| o != i).collect();
+            orders(&rest)
+                .into_iter()
+                .map(move |o| [vec![i], o].concat())
+        };
+        left.iter().flat_map(first).collect()
+    }
+
     /// Applies the entries `about` a key in every order, each order to a key of
     /// its own, and gives `check` the key. Its id ends with the order.
     fn s3_key_in_every_order(
         about: impl Fn(&str) -> [SyncOperation; 4],
         check: impl Fn(&crate::db::DbPool, &str),
     ) {
-        fn orders(left: &[usize]) -> Vec<Vec<usize>> {
-            if left.is_empty() {
-                return vec![Vec::new()];
-            }
-            let first = |&i: &usize| {
-                let rest: Vec<usize> = left.iter().copied().filter(|&o| o != i).collect();
-                orders(&rest)
-                    .into_iter()
-                    .map(move |o| [vec![i], o].concat())
-            };
-            left.iter().flat_map(first).collect()
-        }
         let db = s3_node(&["node-a", "node-b"]);
         for order in orders(&[0, 1, 2, 3]) {
             let id = format!("AK{}{}{}{}", order[0], order[1], order[2], order[3]);
@@ -13527,6 +13859,76 @@ mod tests {
         let third = grants(s3_sent(&a, "node-a"));
         apply_core_operation(&b, &third[0]).unwrap();
         assert_eq!(level(&b), "allow");
+    }
+
+    /// The pages open on this node are told of a right to S3 files changed on
+    /// another one: by an entry of the bucket's list, or by its policy.
+    #[test]
+    fn a_change_of_s3_access_made_on_another_node_is_told_here() {
+        use repository::resource_permissions::{clear_with_action, set_with_action};
+        let (a, b) = (s3_node(&["node-a"]), s3_node(&["node-a"]));
+        let mut row = s3_row("results", "id-results", "node-a", 100);
+        apply_core_operation(&b, &s3_op(&row, "node-a", ActionType::Insert, 10)).unwrap();
+        let mut files = repository::s3::s3_access_changes();
+        let mut told = |op: &SyncOperation, what: &str| {
+            files.mark_unchanged();
+            apply_core_operation(&b, op).unwrap();
+            assert!(files.has_changed().unwrap(), "{what}");
+        };
+        row.policy_json = Some(r#"{"Version":"2012-10-17","Statement":[]}"#.into());
+        told(&s3_op(&row, "node-a", ActionType::Update, 20), "policy");
+
+        let kind = repository::s3::S3_BUCKET_ACL_TYPE;
+        let bucket = repository::s3::acl_resource_id(S3, "id-results");
+        let mut told_of_entry = |what: &str| {
+            let mut sent = s3_sent(&a, "node-a");
+            sent.retain(|op| op.body.resource_type == "core.resource_permission");
+            assert_eq!(sent.len(), 1);
+            told(&sent[0], what);
+        };
+        set_with_action(&a, kind, &bucket, "user", "u-1", "read", "allow").unwrap();
+        told_of_entry("an entry given");
+        clear_with_action(&a, kind, &bucket, "user", "u-1", "read").unwrap();
+        told_of_entry("an entry taken away");
+    }
+
+    /// The activities the system prepares are drafts on a node set up now and in
+    /// force in an older database. The joining node states its own rows, and the
+    /// rules that name an entry in force must not lose it.
+    #[test]
+    fn a_joining_node_withdraws_no_activity_held_in_force() {
+        let node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (older, joiner) = (node(), node());
+        let in_force = |db: &crate::db::DbPool| -> i64 {
+            db.read()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM compliance_processing_activities \
+                     WHERE status = 'active'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(in_force(&older), 0, "an entry nobody completed is a draft");
+        let held = older
+            .write()
+            .unwrap()
+            .execute(
+                "UPDATE compliance_processing_activities SET status = 'active'",
+                [],
+            )
+            .unwrap() as i64;
+        assert!(held > 0);
+        repository::reseed_core_state_from_current_rows(&joiner).unwrap();
+        let mut stated = 0;
+        for op in s3_sent(&joiner, "node-joiner")
+            .iter()
+            .filter(|op| op.body.resource_type == "core.compliance_processing_activity")
+        {
+            stated += apply_core_operation(&older, op).unwrap() as i64;
+        }
+        assert_eq!((stated, in_force(&older)), (held, held));
     }
 
     /// SYNC-FINDINGS 4 and 8: a node that takes over the baseline of another

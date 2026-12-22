@@ -110,6 +110,7 @@ pub fn shared_tts_manager() -> Arc<RwLock<TtsManager>> {
 /// `engine.id`). Rejestracja przez `register(name, engine)`; deploy handler
 /// w `deploy/runner.rs` woła `register` + `load_model` przy embedded native deploy.
 pub struct TtsManager {
+    pub(crate) artifacts: std::collections::HashMap<String,crate::inference::artifact::Version>,
     engines: std::collections::HashMap<String, Box<dyn TtsEngine>>,
 }
 
@@ -117,15 +118,19 @@ impl TtsManager {
     pub fn new() -> Self {
         Self {
             engines: std::collections::HashMap::new(),
+            artifacts: std::collections::HashMap::new(),
         }
     }
 
     pub fn register(&mut self, name: impl Into<String>, engine: Box<dyn TtsEngine>) {
-        self.engines.insert(name.into(), engine);
+        let key=name.into();
+        self.artifacts.remove(&key);
+        self.engines.insert(key, engine);
     }
 
     pub fn unregister(&mut self, name: &str) {
         self.engines.remove(name);
+        self.artifacts.remove(name);
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -202,20 +207,21 @@ pub async fn ensure_embedded_engine_loaded(
         return Ok(());
     }
 
-    let engine: Box<dyn TtsEngine> = match engine_id {
+    let (engine,artifact): (Box<dyn TtsEngine>,crate::inference::artifact::Version) = match engine_id {
         #[cfg(feature = "inference-sherpa")]
         "sherpa-onnx" => {
             use anyhow::Context;
             let dir = sherpa::prepare_model(model_repo)
                 .await
                 .with_context(|| format!("prepare sherpa model '{model_repo}'"))?;
+            let version=crate::inference::artifact::Version::load(&dir).await?;
             let mut e = sherpa::SherpaTtsEngine::new();
             // Wielogłosowe repo (np. WitoldG/polish_piper_models) - wybierz voice
             // pasujacy do presetu, inaczej `load_model` bierze pierwszy z dysku.
             e.set_voice_hint(voice_hint);
             <sherpa::SherpaTtsEngine as TtsEngine>::load_model(&mut e, &dir)
                 .context("load sherpa-onnx VITS model")?;
-            Box::new(e)
+            (Box::new(e),version)
         }
         #[cfg(feature = "inference-mlx-kokoro")]
         "kokoro" => {
@@ -223,10 +229,11 @@ pub async fn ensure_embedded_engine_loaded(
             let dir = mlx_kokoro::prepare_model(model_repo)
                 .await
                 .with_context(|| format!("prepare kokoro model '{model_repo}'"))?;
+            let version=crate::inference::artifact::Version::load(&dir).await?;
             let mut e = mlx_kokoro::MlxKokoroEngine::new();
             <mlx_kokoro::MlxKokoroEngine as TtsEngine>::load_model(&mut e, &dir)
                 .context("load kokoro")?;
-            Box::new(e)
+            (Box::new(e),version)
         }
         #[cfg(feature = "inference-supertonic")]
         "supertonic" => {
@@ -234,13 +241,14 @@ pub async fn ensure_embedded_engine_loaded(
             let dir = supertonic::prepare_model(model_repo)
                 .await
                 .with_context(|| format!("prepare supertonic model '{model_repo}'"))?;
+            let version=crate::inference::artifact::Version::load(&dir).await?;
             let mut e = supertonic::SupertonicTtsEngine::new();
             // Voice preset (M1/F2/...) z presetu deployu - bez podpowiedzi
             // silnik bierze pierwszy dostepny voice_style z dysku.
             e.set_voice_hint(voice_hint);
             <supertonic::SupertonicTtsEngine as TtsEngine>::load_model(&mut e, &dir)
                 .context("load supertonic ONNX model")?;
-            Box::new(e)
+            (Box::new(e),version)
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         "apple-tts" => {
@@ -251,7 +259,7 @@ pub async fn ensure_embedded_engine_loaded(
                 std::path::Path::new("apple-tts"),
             )
             .context("init apple-tts (brak libMLXBridge.dylib?)")?;
-            Box::new(e)
+            (Box::new(e),crate::inference::artifact::Version::of_system()?)
         }
         other => anyhow::bail!(
             "embedded TTS engine '{other}' nie jest dostępny w tym buildzie \
@@ -265,6 +273,7 @@ pub async fn ensure_embedded_engine_loaded(
     // pobierania/ladowania modelu.
     if !guard.has(engine_id) {
         guard.register(engine_id.to_string(), engine);
+        guard.artifacts.insert(engine_id.to_owned(),artifact);
     }
     Ok(())
 }

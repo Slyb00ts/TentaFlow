@@ -13,11 +13,14 @@ import { FlowPalette } from '/js/modules/flows-builder/palette.js';
 import { FlowConfig } from '/js/modules/flows-builder/config.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
+import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { topOverlay } from '/js/components/overlay-stack.js';
 import { I18n } from '/js/i18n.js';
+import { loadUserNames } from '/js/lib/user-names.js';
 import { getNodeDisplayTitle } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
+import { resetReferences } from '/js/modules/flows-builder/references.js';
 import { checkProcessDocument, processAttentionTargets, processBody, processCommand, processDistinctLabels, processEditorLabels, processElementNames, processExplainError, processHasTimer, processHasTimerStart, processAttentionContainers, processIsPristine, processImportFlagged, processImportNeedsReview, processNextAttention, processDiagnosticSeverity, processDiagnosticText, processDiagnosticDetail, processElementNode, processNodeLabels, processPublishProblems, processStartEntryLabels, processTimezoneCanonical, processTimezoneGaps, processTimezoneText, processBodyLabels } from '/js/modules/flows-builder/bpmn.js';
 import { openProcessCalendar, openProcessDeclarations, openProcessInstances, openProcessMessageSend, openProcessMessages, openProcessModeling, openProcessRun, openProcessSchedule, openProcessVariables, processLifecycleReasonText, processTimerText } from '/js/modules/flows-builder/process-monitor.js';
 import { openProcessSimulation, resumeProcessSimulation } from '/js/modules/flows-builder/process-simulation.js';
@@ -29,6 +32,7 @@ import '/js/components/tf-tabs.js';
 import '/js/components/tf-file-input.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-menu.js';
+import '/js/components/tf-tooltip.js';
 import { explainServiceAccountError } from '/js/modules/flows-builder/bus-consumer.js';
 
 // Delete and undo must keep working after a click on Save or a palette Enter
@@ -40,6 +44,9 @@ import { explainServiceAccountError } from '/js/modules/flows-builder/bus-consum
 const UNBOUND_RELATED_CODES = new Set(['CAMUNDA_SERVICE_UNBOUND', 'CAMUNDA_SERVICE_NO_IMPLEMENTATION', 'CAMUNDA_SUBPROCESS_SCOPE']);
 const emptyAttention = () => ({ flagged: new Set(), notes: new Map(), unbound: new Set() });
 const MINIMAP_COLLAPSED_KEY = 'tf_fb_minimap_collapsed';
+// The widths where flows-builder.css changes what the side panels are.
+const PHONE_QUERY = '(max-width: 767px)';
+const NARROW_QUERY = '(max-width: 1279px)';
 const TEXT_ENTRY_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'TF-INPUT', 'TF-TEXTAREA', 'TF-SEARCHBOX',
   'TF-COMBOBOX', 'TF-SELECT', 'TF-DATEPICKER', 'TF-MENU', 'TF-MODAL', 'TF-WINDOW', 'DIALOG']);
 function isTextEntryOrDialog(element) {
@@ -60,7 +67,7 @@ const FlowBuilderScreen = {
     return `
       <div class="fb-shell ${process ? 'fb-process-shell' : ''}" data-role="shell">
         <header class="fb-topbar">
-          <tf-button variant="ghost" size="sm" data-role="back" ${process ? 'data-fit-compact' : ''} title="${escapeAttr(I18n.t('flows_builder.back_title'))}"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(180deg)"><use href="#i-chevron-right"/></svg>${escapeHtml(I18n.t('flows_builder.back'))}</tf-button>
+          <tf-button variant="ghost" size="sm" data-role="back" data-fit-compact title="${escapeAttr(I18n.t('flows_builder.back_title'))}"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(180deg)"><use href="#i-chevron-right"/></svg>${escapeHtml(I18n.t('flows_builder.back'))}</tf-button>
           <div class="fb-topbar-separator"></div>
           <${process ? 'tf-textarea autogrow rows="1"' : 'tf-input'} class="fb-flow-name" data-role="name" aria-label="${escapeAttr(I18n.t('flows_builder.name_label'))}" placeholder="${escapeAttr(I18n.t('flows_builder.name_placeholder'))}"></${process ? 'tf-textarea' : 'tf-input'}>
           <tf-select class="fb-status-select" data-role="status" ${process ? 'hidden' : ''} aria-label="${escapeAttr(I18n.t('flows_builder.status_label'))}">
@@ -69,10 +76,13 @@ const FlowBuilderScreen = {
             <option value="archived">${escapeHtml(I18n.t('flows_builder.status_archived'))}</option>
           </tf-select>
           <div class="fb-topbar-separator"></div>
-          <span class="fb-autosave" data-role="autosave">
-            <svg><use href="#i-check"/></svg>
-            <span data-role="autosave-text">${escapeHtml(I18n.t('flows_builder.autosave_saved'))}</span>
-          </span>
+          <tf-tooltip class="fb-autosave-tip" data-role="autosave-tip" side="bottom" fixed block text="${escapeAttr(I18n.t('flows_builder.autosave_saved'))}">
+            <span class="fb-autosave" data-role="autosave" role="note" tabindex="0" aria-label="${escapeAttr(I18n.t('flows_builder.autosave_saved'))}">
+              <svg aria-hidden="true"><use href="#i-check"/></svg>
+              <span class="fb-autosave-count" data-role="autosave-count" aria-hidden="true"></span>
+              <span data-role="autosave-text">${escapeHtml(I18n.t('flows_builder.autosave_saved'))}</span>
+            </span>
+          </tf-tooltip>
           <div class="fb-topbar-spacer"></div>
           <div class="fb-zoom-controls" role="group" aria-label="${escapeAttr(I18n.t('flows_builder.zoom_label'))}">
             <tf-button variant="ghost" size="sm" icon="min" data-role="zoom-out" title="${escapeAttr(I18n.t('flows_builder.zoom_out'))}"></tf-button>
@@ -104,7 +114,8 @@ const FlowBuilderScreen = {
             <tf-menu-item icon="inbox" data-role="messages">${escapeHtml(I18n.t('bpmn.messages'))}</tf-menu-item>
             <tf-menu-divider></tf-menu-divider>
             <tf-menu-item icon="history" data-role="history">${escapeHtml(I18n.t('flows_builder.history_title'))}</tf-menu-item>
-          </tf-menu>` : `<tf-button variant="ghost" size="sm" icon="globe" data-compact data-role="flow-settings" title="${escapeAttr(I18n.t('flow_publication.button_title'))}">${escapeHtml(I18n.t('flow_publication.button'))}</tf-button><tf-button variant="ghost" size="sm" icon="code" data-compact data-role="variables" title="${escapeAttr(I18n.t('flows_vars.button_title'))}">${escapeHtml(I18n.t('flows_vars.button'))}</tf-button>
+          </tf-menu>` : `<tf-button variant="ghost" size="sm" icon="globe" data-fit-compact data-role="flow-settings" title="${escapeAttr(I18n.t('flow_publication.button_title'))}">${escapeHtml(I18n.t('flow_publication.button'))}</tf-button><tf-button variant="ghost" size="sm" icon="code" data-fit-compact data-role="variables" title="${escapeAttr(I18n.t('flows_vars.button_title'))}">${escapeHtml(I18n.t('flows_vars.button'))}</tf-button>
+          <tf-button variant="secondary" size="sm" icon="play" data-fit-compact data-role="run" title="${escapeAttr(I18n.t('flow_run.button_title'))}">${escapeHtml(I18n.t('flow_run.button'))}</tf-button>
           <tf-button variant="primary" size="sm" icon="check" data-role="save">${escapeHtml(I18n.t('flows_builder.save'))}</tf-button>
           <tf-button variant="ghost" size="sm" icon="clock" data-role="history" title="${escapeAttr(I18n.t('flows_builder.history_title'))}"></tf-button>`}
         </header>
@@ -115,7 +126,7 @@ const FlowBuilderScreen = {
         <div class="fb-body" data-role="body">
           <aside class="fb-palette" id="fb-palette" data-role="palette"></aside>
           <main class="fb-canvas-wrap" data-role="canvas-wrap">
-            ${process ? `<tf-button class="fb-palette-toggle" variant="secondary" size="sm" icon="plus" data-role="palette-toggle" aria-controls="fb-palette" aria-expanded="false">${escapeHtml(I18n.t('bpmn.palette_open'))}</tf-button>` : ''}
+            <tf-button class="fb-palette-toggle" variant="secondary" size="sm" icon="plus" data-role="palette-toggle" aria-controls="fb-palette" aria-expanded="false">${escapeHtml(I18n.t('bpmn.palette_open'))}</tf-button>
             <div data-role="canvas"></div>
             <div class="fb-minimap" data-role="minimap" role="group" aria-label="${escapeAttr(I18n.t('flows_builder.minimap_label'))}">
               <span class="fb-minimap-label">${escapeHtml(I18n.t('flows_builder.minimap_name'))}</span>
@@ -132,7 +143,7 @@ const FlowBuilderScreen = {
             ${process ? `<span class="fb-sep" data-role="scope-sep" hidden>›</span><span class="fb-crumb" data-role="scope-path" hidden></span>` : ''}
             <span class="fb-sep" data-role="crumb-sep">›</span>
             <span class="fb-crumb active" data-role="crumb-name">${escapeHtml(I18n.t('flows_builder.crumb_empty'))}</span>
-            ${process ? `<tf-button variant="ghost" size="sm" icon="arrow-up" data-role="scope-up" hidden>${escapeHtml(I18n.t('bpmn.leave_subprocess'))}</tf-button>` : ''}
+            ${process ? `<tf-button variant="ghost" size="sm" icon="arrow-up" data-fit-compact data-role="scope-up" hidden>${escapeHtml(I18n.t('bpmn.leave_subprocess'))}</tf-button>` : ''}
           </div>
           <div class="fb-bottombar-separator"></div>
           <div class="fb-tool-group" role="group" aria-label="${escapeAttr(I18n.t('flows_builder.history_group'))}">
@@ -141,7 +152,7 @@ const FlowBuilderScreen = {
           </div>
           <div class="fb-bottombar-spacer"></div>
           <span class="fb-stats" data-role="stats">${escapeHtml(I18n.t('flows_builder.stats', { nodes: 0, edges: 0 }))}</span>
-          <tf-tabs class="fb-mobile-tabs" value="canvas" variant="pill">
+          <tf-tabs class="fb-mobile-tabs" value="canvas" variant="bar" layout="stacked" indicator="top">
             <tf-tab id="palette" icon="plus" label="${escapeAttr(I18n.t('flows_builder.tab_palette'))}"></tf-tab>
             <tf-tab id="canvas" icon="flow" label="${escapeAttr(I18n.t('flows_builder.tab_canvas'))}"></tf-tab>
             <tf-tab id="config" icon="settings" label="${escapeAttr(I18n.t('flows_builder.tab_config'))}"></tf-tab>
@@ -196,6 +207,7 @@ const FlowBuilderScreen = {
       cleanupFns: [],
     };
     this._state = state;
+    resetReferences();
 
     // Załaduj flow
     try {
@@ -251,12 +263,12 @@ const FlowBuilderScreen = {
       onDrop: (tpl, clientX, clientY) => {
         state.canvas.addNodeFromTemplate(tpl, clientX, clientY);
         this._markDirty();
-        state.setPaletteOpen?.(false);
+        state.closePalette?.();
       },
       onAdd: (tpl) => {
         const rect = root.querySelector('[data-role="canvas"]').getBoundingClientRect();
         state.canvas.addNodeFromTemplate(tpl, rect.left + rect.width / 2, rect.top + rect.height / 2, { cascade: true });
-        state.setPaletteOpen?.(false);
+        state.closePalette?.();
       },
     });
     await state.palette.init();
@@ -285,8 +297,10 @@ const FlowBuilderScreen = {
           state.config.refreshRouting();
           if (state.attentionLive) this._syncAttention(state, state.canvas.getData());
           this._syncDraftBanner(state);
-          this._syncSaveBanner(state);
+        } else {
+          state.config?.refreshContext();
         }
+        this._syncSaveBanner(state);
       },
       onSelect: (node, edge) => {
         const tpl = node ? state.templatesMap.get(node.type) : null;
@@ -351,7 +365,7 @@ const FlowBuilderScreen = {
           return null;
         }
       },
-      onConfigChange: (id, patch) => { state.canvas.updateNodeConfig(id, patch); },
+      onConfigChange: (id, patch, edit) => { state.canvas.updateNodeConfig(id, patch, edit); },
       getAttentionNotes: (id) => (state.attention.flagged.has(id) ? state.attention.notes.get(id) ?? [] : [])
         .map((diagnostic) => ({ text: processDiagnosticText(diagnostic), detail: processDiagnosticDetail(diagnostic) })),
       onAttentionDismiss: (id) => this._dismissAttention(state, id),
@@ -406,7 +420,7 @@ const FlowBuilderScreen = {
       root.classList.add('fb-readonly');
       nameEl.setAttribute('disabled', '');
       statusEl.setAttribute('disabled', '');
-      for (const role of ['save', 'variables', 'flow-settings', 'test', 'undo', 'redo', 'autosave']) {
+      for (const role of ['save', 'variables', 'flow-settings', 'test', 'undo', 'redo', 'autosave-tip']) {
         root.querySelector(`[data-role="${role}"]`)?.setAttribute('hidden', '');
       }
       const banner = document.createElement('tf-alert');
@@ -433,16 +447,20 @@ const FlowBuilderScreen = {
     root.querySelector('[data-role="save"]').addEventListener('click', () => this._save());
     root.querySelector('[data-role="variables"]').addEventListener('click', () => this._openVariables());
     root.querySelector('[data-role="flow-settings"]')?.addEventListener('click', (event) => this._openPublication(event.currentTarget));
+    if (state.mode !== 'bpmn') root.querySelector('[data-role="run"]').addEventListener('click', (event) => this._runFlow(event.currentTarget));
     root.querySelector('[data-role="history"]').addEventListener('click', () => this._openHistory());
 
     root.querySelector('[data-role="undo"]').addEventListener('click', () => state.canvas.undo());
     root.querySelector('[data-role="redo"]').addEventListener('click', () => state.canvas.redo());
 
-    // Mobile tabs
+    // On a phone both side panels are drawers and the tab bar names the one on
+    // screen. From a tablet up the bar is gone: the inspector has its own column
+    // and the palette its own button.
     const mobileTabs = root.querySelector('.fb-mobile-tabs');
+    state.phone = window.matchMedia(PHONE_QUERY);
     const applyMobileTab = (tab) => {
       const body = root.querySelector('[data-role="body"]');
-      body.querySelector('[data-role="palette"]').classList.toggle('open', tab === 'palette');
+      state.setPaletteOpen(tab === 'palette');
       body.querySelector('[data-role="config"]').classList.toggle('open', tab === 'config');
       body.classList.toggle('overlay-backdrop', tab !== 'canvas');
     };
@@ -450,17 +468,32 @@ const FlowBuilderScreen = {
       if (event.target.tagName !== 'TF-TABS') return;
       applyMobileTab(event.detail.value);
     });
-    // Choosing an element on a phone opens its inspector; the tab bar is only
-    // shown there, so a wider window never sees the overlay.
     const setMobileTab = (tab) => {
       mobileTabs.setAttribute('value', tab);
       applyMobileTab(tab);
     };
+    // Choosing an element on a phone opens its inspector.
     state.showMobileTab = (tab) => {
-      if (mobileTabs.offsetParent === null || mobileTabs.value === tab) return;
-      setMobileTab(tab);
+      if (state.phone.matches && mobileTabs.value !== tab) setMobileTab(tab);
     };
+    // The drawer goes and the keyboard lands on the tab that is now chosen,
+    // not on a field that has just left the screen.
+    state.closePhoneDrawer = () => {
+      setMobileTab('canvas');
+      mobileTabs.querySelector('#canvas .tf-tab')?.focus({ preventScroll: true });
+    };
+    // A block taken from the palette closes it, whichever kind of drawer it is.
+    state.closePalette = () => {
+      if (!state.phone.matches) state.setPaletteOpen(false);
+      else if (mobileTabs.value === 'palette') setMobileTab('canvas');
+    };
+    // A drawer opened on one side of the breakpoint has no control that closes
+    // it on the other. The selection stays, so the inspector shows it either way.
+    const onPhoneChange = () => setMobileTab('canvas');
+    state.phone.addEventListener('change', onPhoneChange);
+    state.cleanupFns.push(() => state.phone.removeEventListener('change', onPhoneChange));
 
+    this._bindShell(state);
     if (state.mode === 'bpmn') {
       // On a short window the settings row starts folded to its state chip, so the
       // canvas and inspector get the height; the toggle unfolds it again.
@@ -484,62 +517,6 @@ const FlowBuilderScreen = {
       const onResize = () => { if (!noticeTouched) showNotice(roomy()); };
       window.addEventListener('resize', onResize);
       state.cleanupFns.push(() => window.removeEventListener('resize', onResize));
-      // Secondary buttons shrink to their icon on a narrow bar; the text stays as the tooltip.
-      for (const button of root.querySelectorAll('.fb-topbar tf-button[data-compact], .fb-topbar tf-button[data-fit-compact]')) {
-        const name = button.textContent.trim();
-        if (!button.hasAttribute('title')) button.setAttribute('title', name);
-        if (!button.hasAttribute('data-aria-label')) button.setAttribute('aria-label', name);
-      }
-      const topbar = root.querySelector('.fb-topbar');
-      // The bar gives up room in steps. Measuring waits for the next frame so one
-      // burst of changes is one measurement, and the observer never resizes what it
-      // watches inside its own callback. A step is only given back once the bar is
-      // clearly wider than where it was taken, so a width that sits on the edge
-      // does not flip the buttons back and forth.
-      const zoomFitMore = root.querySelector('[data-role="zoom-fit-more"]');
-      let level = 0;
-      let tightenedAt = 0;
-      let measuring = false;
-      const measureTopbar = () => {
-        measuring = false;
-        const width = topbar.clientWidth;
-        topbar.classList.remove('fb-bar-1', 'fb-bar-2', 'fb-bar-3');
-        let needed = 0;
-        for (const step of [1, 2, 3]) {
-          if (topbar.scrollWidth <= topbar.clientWidth) break;
-          topbar.classList.add(`fb-bar-${step}`);
-          needed = step;
-        }
-        if (needed < level && width < tightenedAt + 16) {
-          for (let step = needed + 1; step <= level; step += 1) topbar.classList.add(`fb-bar-${step}`);
-          needed = level;
-        }
-        if (needed > level) tightenedAt = width;
-        level = needed;
-        // Level 3 hides the button in the bar; the menu keeps the action. The
-        // attribute is written only on a change: the observer below watches
-        // `hidden`, so even a write of the same value would schedule the next
-        // measurement and the bar would measure itself on every frame.
-        const hideMore = level < 3;
-        if (zoomFitMore.hidden !== hideMore) zoomFitMore.hidden = hideMore;
-      };
-      const fitTopbar = () => {
-        if (measuring) return;
-        measuring = true;
-        requestAnimationFrame(measureTopbar);
-      };
-      // A resize is measured in the observer's own turn, before the frame is
-      // painted, so a narrowing window never shows the bar overflowing for a frame.
-      const barObserver = new ResizeObserver(measureTopbar);
-      barObserver.observe(topbar);
-      // Publish and Run appear and disappear with the process, and a language
-      // change rewrites every label.
-      const contentObserver = new MutationObserver(fitTopbar);
-      contentObserver.observe(topbar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
-      document.fonts?.ready.then(fitTopbar);
-      state.cleanupFns.push(() => { barObserver.disconnect(); contentObserver.disconnect(); }, I18n.subscribe(fitTopbar));
-      // The chip's words change its width.
-      state.fitTopbar = fitTopbar;
       // Everything the bar has no room for sits behind one menu that opens under
       // its button; Escape or a choice puts focus back on the button.
       const more = root.querySelector('[data-role="more"]');
@@ -561,40 +538,6 @@ const FlowBuilderScreen = {
         const wasOpen = more.dataset.expanded === 'true';
         more.setAttribute('aria-expanded', 'false');
         if (wasOpen && (moreMenu.contains(document.activeElement) || document.activeElement === document.body)) (more.querySelector('button') ?? more).focus?.();
-      });
-      const paletteEl = root.querySelector('[data-role="palette"]');
-      const paletteToggle = root.querySelector('[data-role="palette-toggle"]');
-      state.setPaletteOpen = (open, { restoreFocus = false } = {}) => {
-        const wasOpen = paletteEl.classList.contains('open');
-        paletteEl.classList.toggle('open', open);
-        paletteToggle.setAttribute('aria-expanded', String(open));
-        // A drawer takes focus in when it opens and gives it back when it closes.
-        if (open && !wasOpen && paletteToggle.offsetParent) {
-          paletteEl.querySelector('tf-searchbox input, tf-searchbox')?.focus?.();
-        } else if (!open && wasOpen && restoreFocus) {
-          (paletteToggle.querySelector('button') ?? paletteToggle).focus?.();
-        }
-      };
-      paletteToggle.addEventListener('click', () => state.setPaletteOpen(!paletteEl.classList.contains('open')));
-      // The drawer answers Escape only when nothing sits above it: a window or
-      // dialog (the overlay stack's top, which takes the key even with focus
-      // fallen to the page), an open menu or a select takes that key for
-      // itself, and this listener runs first (capture), so it must not steal
-      // it. A select holds the focus, so the key is the drawer's only when it
-      // comes from the drawer, its button, the canvas or the page itself.
-      const canvasWrap = root.querySelector('[data-role="canvas-wrap"]');
-      const closeDrawerOnEscape = (event) => {
-        if (event.key !== 'Escape' || !paletteToggle.offsetParent || !paletteEl.classList.contains('open')) return;
-        const origin = event.composedPath()[0];
-        const own = origin === document.body || paletteEl.contains(origin) || canvasWrap.contains(origin);
-        if (!own || document.querySelector('tf-menu[open]') || topOverlay()) return;
-        event.stopPropagation();
-        state.setPaletteOpen(false, { restoreFocus: true });
-      };
-      document.addEventListener('keydown', closeDrawerOnEscape, true);
-      state.cleanupFns.push(() => document.removeEventListener('keydown', closeDrawerOnEscape, true));
-      root.querySelector('[data-role="canvas"]').addEventListener('pointerdown', () => {
-        if (paletteToggle.offsetParent) state.setPaletteOpen(false);
       });
       root.querySelector('[data-role="body-select"]').addEventListener('change', (event) => {
         if (event.target !== root.querySelector('[data-role="body-select"]')) return;
@@ -670,8 +613,8 @@ const FlowBuilderScreen = {
       this._syncProcessControls();
     }
 
-    // Swipe z lewej krawędzi → paleta; z prawej → config (tablet)
-    this._setupEdgeSwipes(root, setMobileTab);
+    // Swipe z lewej krawędzi → paleta; z prawej → config (telefon)
+    this._setupEdgeSwipes(state, setMobileTab);
 
     // Klawiatura
     const onKey = (ev) => this._onKey(ev);
@@ -681,13 +624,120 @@ const FlowBuilderScreen = {
     // Autosave co 10s gdy dirty
     if (!state.readOnly || state.mode === 'bpmn') {
       state.autosaveTimer = setInterval(() => {
-        if (this._current(state) && state.dirty && !state.readOnly && !state.saving && !state.leaving) this._save({ silent: true });
+        if (this._current(state) && state.dirty && !state.readOnly && !state.saving && !state.leaving && !state.config.typing) this._save({ silent: true });
       }, 10000);
     }
 
     this._updateStats();
     this._renderMinimap();
     if (!state.readOnly) this._setAutosave('ok');
+  },
+
+  // What the bar and the palette do in a window too narrow for all three columns.
+  _bindShell(state) {
+    const { root } = state;
+    // Secondary buttons shrink to their icon on a narrow bar; the text stays as the tooltip.
+    for (const button of root.querySelectorAll('tf-button:is([data-compact], [data-fit-compact])')) {
+      const name = button.textContent.trim();
+      if (!button.hasAttribute('title')) button.setAttribute('title', name);
+      if (!button.hasAttribute('data-aria-label')) button.setAttribute('aria-label', name);
+    }
+    const topbar = root.querySelector('.fb-topbar');
+    // The bar gives up room in steps. Measuring waits for the next frame so one
+    // burst of changes is one measurement, and the observer never resizes what it
+    // watches inside its own callback. A step is only given back once the bar is
+    // clearly wider than where it was taken, so a width that sits on the edge
+    // does not flip the buttons back and forth.
+    const zoomFitMore = root.querySelector('[data-role="zoom-fit-more"]');
+    let level = 0;
+    let tightenedAt = 0;
+    let measuring = false;
+    const measureTopbar = () => {
+      measuring = false;
+      const width = topbar.clientWidth;
+      topbar.classList.remove('fb-bar-1', 'fb-bar-2', 'fb-bar-3');
+      let needed = 0;
+      for (const step of [1, 2, 3]) {
+        if (topbar.scrollWidth <= topbar.clientWidth) break;
+        topbar.classList.add(`fb-bar-${step}`);
+        needed = step;
+      }
+      if (needed < level && !state.phone.matches && width < tightenedAt + 16) {
+        for (let step = needed + 1; step <= level; step += 1) topbar.classList.add(`fb-bar-${step}`);
+        needed = level;
+      }
+      if (needed > level) tightenedAt = width;
+      level = needed;
+      // Level 3 hides the button in the bar; the menu keeps the action. The
+      // attribute is written only on a change: the observer below watches
+      // `hidden`, so even a write of the same value would schedule the next
+      // measurement and the bar would measure itself on every frame.
+      const hideMore = level < 3;
+      if (zoomFitMore && zoomFitMore.hidden !== hideMore) zoomFitMore.hidden = hideMore;
+    };
+    const fitTopbar = () => {
+      if (measuring) return;
+      measuring = true;
+      requestAnimationFrame(measureTopbar);
+    };
+    // A resize is measured in the observer's own turn, before the frame is
+    // painted, so a narrowing window never shows the bar overflowing for a frame.
+    // The shell is watched, not the bar: it is as wide, and the bar's own height
+    // follows the step taken here.
+    const barObserver = new ResizeObserver(measureTopbar);
+    barObserver.observe(root);
+    // Publish and Run appear and disappear with the process, and a language
+    // change rewrites every label.
+    const contentObserver = new MutationObserver(fitTopbar);
+    contentObserver.observe(topbar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+    document.fonts?.ready.then(fitTopbar);
+    state.cleanupFns.push(() => { barObserver.disconnect(); contentObserver.disconnect(); }, I18n.subscribe(fitTopbar));
+    // The chip's words change its width.
+    state.fitTopbar = fitTopbar;
+    const paletteEl = root.querySelector('[data-role="palette"]');
+    const paletteToggle = root.querySelector('[data-role="palette-toggle"]');
+    state.setPaletteOpen = (open, { restoreFocus = false } = {}) => {
+      const wasOpen = paletteEl.classList.contains('open');
+      paletteEl.classList.toggle('open', open);
+      paletteToggle.setAttribute('aria-expanded', String(open));
+      // A drawer takes focus in when it opens and gives it back when it closes.
+      if (open && !wasOpen && paletteToggle.offsetParent) {
+        paletteEl.querySelector('tf-searchbox input, tf-searchbox')?.focus?.();
+      } else if (!open && wasOpen && restoreFocus) {
+        (paletteToggle.querySelector('button') ?? paletteToggle).focus?.();
+      }
+    };
+    paletteToggle.addEventListener('click', () => state.setPaletteOpen(!paletteEl.classList.contains('open')));
+    // The drawer answers Escape only when nothing sits above it: a window or
+    // dialog (the overlay stack's top, which takes the key even with focus
+    // fallen to the page), an open menu or a select takes that key for
+    // itself, and this listener runs first (capture), so it must not steal
+    // it. A select holds the focus, so the key is the drawer's only when it
+    // comes from the drawer, its button, the canvas or the page itself. On a
+    // phone the whole body lies under the drawer's backdrop, and the tab that
+    // opened it still has the focus.
+    const canvasWrap = root.querySelector('[data-role="canvas-wrap"]');
+    const bodyEl = root.querySelector('[data-role="body"]');
+    const bottombar = root.querySelector('.fb-bottombar');
+    const closeDrawerOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      const onPhone = bodyEl.classList.contains('overlay-backdrop');
+      if (!onPhone && (!paletteToggle.offsetParent || !paletteEl.classList.contains('open'))) return;
+      const origin = event.composedPath()[0];
+      const own = origin === document.body || (onPhone ? [bodyEl, bottombar] : [paletteEl, canvasWrap]).some((place) => place.contains(origin));
+      if (!own || document.querySelector('tf-menu[open]') || topOverlay()) return;
+      // An open list of suggestions closes first.
+      if (origin.getAttribute('role') === 'combobox' && origin.getAttribute('aria-expanded') === 'true') return;
+      event.stopPropagation();
+      if (onPhone) state.closePhoneDrawer();
+      else state.setPaletteOpen(false, { restoreFocus: true });
+    };
+    document.addEventListener('keydown', closeDrawerOnEscape, true);
+    state.cleanupFns.push(() => document.removeEventListener('keydown', closeDrawerOnEscape, true));
+    const canvasEl = root.querySelector('[data-role="canvas"]');
+    canvasEl.addEventListener('pointerdown', () => {
+      if (paletteToggle.offsetParent) state.setPaletteOpen(false);
+    });
   },
 
   async unmount() {
@@ -705,6 +755,7 @@ const FlowBuilderScreen = {
     // The window belongs to this screen's state: a fresh one is drawn after a remount, never a stale one kept.
     if (this._reviewWindow?.isConnected) this._reviewWindow.close(true);
     this._reviewWindow = null;
+    s.runWindow?.close(true);
     if (s.autosaveTimer) clearInterval(s.autosaveTimer);
     for (const fn of s.cleanupFns) { try { fn(); } catch (_) {} }
     s.palette?.destroy();
@@ -1314,7 +1365,7 @@ const FlowBuilderScreen = {
     const t = s.root.querySelector('[data-role="autosave-text"]');
     if (!el || !t) return;
     const incomplete = s.canvas.incompleteNodeCount();
-    const warn = kind === 'ok' && incomplete > 0;
+    const warn = kind === 'blocked' || (kind === 'ok' && incomplete > 0);
     el.classList.toggle('pending', kind === 'pending');
     el.classList.toggle('error', kind === 'error');
     el.classList.toggle('warn', warn);
@@ -1322,11 +1373,19 @@ const FlowBuilderScreen = {
     el.querySelector('svg use')?.setAttribute('href', `#i-${glyph}`);
     if (kind === 'pending') t.textContent = I18n.t('flows_builder.autosave_pending');
     else if (kind === 'error') t.textContent = I18n.t('flows_builder.autosave_error');
+    else if (kind === 'blocked') t.textContent = I18n.t('flows_builder.autosave_blocked');
     else if (warn) t.textContent = I18n.t('flows_builder.autosave_incomplete', { count: incomplete });
     else t.textContent = I18n.t('flows_builder.autosave_saved');
-    // A silent autosave has no toast, so the element that blocks it is named here;
-    // on a narrow bar the chip is only its icon and the tooltip is its text.
-    el.setAttribute('title', kind === 'error' && reason ? reason : t.textContent);
+    // A narrow bar has room for the number, not for the words.
+    s.root.querySelector('[data-role="autosave-count"]').textContent = warn && incomplete ? String(incomplete) : '';
+    // The whole message, for the pointer, a tap, the keyboard and a screen reader:
+    // the chip has room for a short one, and a silent autosave has no toast to
+    // name the element that blocks it.
+    let hint = t.textContent;
+    if (reason) hint = `${hint} - ${reason}`;
+    else if (kind === 'ok' && warn) hint = I18n.t('flows_builder.autosave_incomplete_hint', { count: incomplete });
+    s.root.querySelector('[data-role="autosave-tip"]').setAttribute('text', hint);
+    el.setAttribute('aria-label', hint);
     s.fitTopbar?.();
   },
 
@@ -1467,7 +1526,15 @@ const FlowBuilderScreen = {
       if (!silent) this._revealDraft(s, 0);
       return false;
     }
-    const errors = s.canvas.validate ? s.canvas.validate() : [];
+    // A protection block without its recipient or purpose is still being filled in,
+    // not broken: a silent save waits and says so in the status, a save the author
+    // asked for names the block.
+    const unfinished = s.canvas.protectionProblems();
+    if (silent && unfinished.length) {
+      this._setAutosave('blocked', unfinished[0]);
+      return false;
+    }
+    const errors = [...unfinished, ...s.canvas.validate()];
     if (errors.length > 0) {
       this._reportSaveProblem(s, errors.length > 1
         ? I18n.t('flows_builder.save_blocked_more', { first: errors[0], count: errors.length - 1 }) : errors[0], silent);
@@ -1619,8 +1686,8 @@ const FlowBuilderScreen = {
   // there are none, so it never outlives its cause next to "Unsaved changes". A
   // refusal only the server can judge returns with the next save if it still holds.
   _syncSaveBanner(state) {
-    if (state.saveProblem !== 'save' || state.mode !== 'bpmn') return;
-    const errors = state.canvas.validate();
+    if (state.saveProblem !== 'save') return;
+    const errors = [...state.canvas.protectionProblems(), ...state.canvas.validate()];
     if (!errors.length) {
       this._clearSaveProblem(state);
       this._setAutosave(state.dirty ? 'pending' : 'ok');
@@ -1645,6 +1712,28 @@ const FlowBuilderScreen = {
     state.root.querySelector('[data-role="error"]')?.setAttribute('message', text);
     this._syncDraftNext(state);
     if (kind === 'draftsSave') this._setAutosave('error', text);
+  },
+
+  /** "Uruchom": one run of the saved flow on a text. Unsaved edits are saved first or nothing runs. */
+  async _runFlow(anchor) {
+    const s = this._state;
+    if (s.openingRun) return;
+    s.openingRun = true;
+    try {
+      // An autosave on its way decides whether anything is still unsaved.
+      await s.inflight;
+      if (this._current(s) && s.dirty) {
+        const save = await TfWindow.confirm({ title: I18n.t('flows_builder.unsaved_title'),
+          message: I18n.t('flow_run.unsaved'), confirmLabel: I18n.t('flow_run.unsaved_confirm') });
+        if (!save) return;
+        await s.inflight;
+        if (this._current(s) && s.dirty) await this._save();
+      }
+      if (!this._current(s) || s.dirty) return;
+      const blocker = runBlocker(s.flow);
+      if (blocker) toast(I18n.t(`flow_run.blocked.${blocker}`), 'warning', 8000);
+      else s.runWindow = openFlowRun({ flow: s.flow, anchor });
+    } finally { s.openingRun = false; }
   },
 
   /** "Ustawienia przepływu": offer the flow as a /v1 model. The current name is read from the flow list, which carries it. */
@@ -1729,13 +1818,13 @@ const FlowBuilderScreen = {
   // Every way a panel opens or closes goes through `setMobileTab`, so the tab bar
   // always names the panel on screen; otherwise a closed inspector leaves its tab
   // active and the next tap on an element finds nothing to change.
-  _setupEdgeSwipes(root, setMobileTab) {
+  _setupEdgeSwipes({ root, phone }, setMobileTab) {
     const body = root.querySelector('[data-role="body"]');
     let startX = null;
     let target = null;
     let pressedBackdrop = false;
     body.addEventListener('touchstart', (ev) => {
-      if (window.innerWidth >= 1024) return;
+      if (!phone.matches) return;
       const x = ev.touches[0].clientX;
       const rect = body.getBoundingClientRect();
       if (x - rect.left < 24) { startX = x; target = 'palette'; }
@@ -1752,7 +1841,7 @@ const FlowBuilderScreen = {
     // raised; only a press that began on the backdrop dismisses.
     body.addEventListener('pointerdown', (ev) => { pressedBackdrop = ev.target === body; }, true);
     body.addEventListener('click', (ev) => {
-      if (window.innerWidth >= 1024 || ev.target !== body || !pressedBackdrop) return;
+      if (!phone.matches || ev.target !== body || !pressedBackdrop) return;
       pressedBackdrop = false;
       setMobileTab('canvas');
     });
@@ -1760,7 +1849,8 @@ const FlowBuilderScreen = {
 
   // The minimap pans the canvas: a press puts the spot under it at the middle
   // of the view and a drag carries on. It folds to its title bar, and the choice
-  // is remembered (storage may be refused, then it simply is not kept).
+  // is remembered (storage may be refused, then it simply is not kept). Until one
+  // is made, a flow keeps it open only at a width where it leaves the canvas room.
   _bindMinimap(state) {
     const mini = state.root.querySelector('[data-role="minimap"]');
     const toggle = mini.querySelector('[data-role="minimap-toggle"]');
@@ -1773,13 +1863,19 @@ const FlowBuilderScreen = {
       toggle.setAttribute('title', label);
       this._renderMinimap();
     };
-    let remembered = false;
-    try { remembered = localStorage.getItem(MINIMAP_COLLAPSED_KEY) === '1'; } catch (_) { /* storage refused */ }
-    if (remembered) setCollapsed(true);
+    let remembered = null;
+    try { remembered = localStorage.getItem(MINIMAP_COLLAPSED_KEY); } catch (_) { /* storage refused */ }
+    const narrow = window.matchMedia(NARROW_QUERY);
+    const followWidth = () => { if (!remembered && state.mode !== 'bpmn') setCollapsed(narrow.matches); };
+    if (remembered === '1') setCollapsed(true);
+    followWidth();
+    narrow.addEventListener('change', followWidth);
+    state.cleanupFns.push(() => narrow.removeEventListener('change', followWidth));
     toggle.addEventListener('click', () => {
       const collapsed = !mini.classList.contains('collapsed');
+      remembered = collapsed ? '1' : '0';
       setCollapsed(collapsed);
-      try { localStorage.setItem(MINIMAP_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (_) { /* storage refused */ }
+      try { localStorage.setItem(MINIMAP_COLLAPSED_KEY, remembered); } catch (_) { /* storage refused */ }
     });
     const panTo = (event) => {
       const map = state.minimapMap;
@@ -1820,9 +1916,10 @@ const FlowBuilderScreen = {
     }
     const w = Math.max(1, maxX - minX);
     const h = Math.max(1, maxY - minY);
-    const captionHeight = s.mode === 'bpmn' ? 18 : 0;
-    const miniW = s.mode === 'bpmn' ? mini.clientWidth : 180;
-    const miniH = s.mode === 'bpmn' ? mini.clientHeight - captionHeight : 120;
+    // The caption and the fold button have a lane of their own above the map.
+    const captionHeight = 18;
+    const miniW = mini.clientWidth;
+    const miniH = mini.clientHeight - captionHeight;
     if (miniW <= 0 || miniH <= 0) return;
     const scale = Math.min(miniW / w, miniH / h) * 0.85;
     const offX = (miniW - w * scale) / 2;
@@ -1849,22 +1946,15 @@ const FlowBuilderScreen = {
     const top = offY + (vWorldY - minY) * scale;
     const width = Math.max(8, vWorldW * scale);
     const height = Math.max(8, vWorldH * scale);
-    if (s.mode === 'bpmn') {
-      const x = Math.max(0, Math.min(miniW, left));
-      const y = Math.max(captionHeight, Math.min(mini.clientHeight, top));
-      const right = Math.max(x, Math.min(miniW, left + width));
-      const bottom = Math.max(y, Math.min(mini.clientHeight, top + height));
-      vp.hidden = right === x || bottom === y;
-      vp.style.left = `${x}px`;
-      vp.style.top = `${y}px`;
-      vp.style.width = `${right - x}px`;
-      vp.style.height = `${bottom - y}px`;
-    } else {
-      vp.style.left = `${left}px`;
-      vp.style.top = `${top}px`;
-      vp.style.width = `${width}px`;
-      vp.style.height = `${height}px`;
-    }
+    const x = Math.max(0, Math.min(miniW, left));
+    const y = Math.max(captionHeight, Math.min(mini.clientHeight, top));
+    const right = Math.max(x, Math.min(miniW, left + width));
+    const bottom = Math.max(y, Math.min(mini.clientHeight, top + height));
+    vp.hidden = right === x || bottom === y;
+    vp.style.left = `${x}px`;
+    vp.style.top = `${y}px`;
+    vp.style.width = `${right - x}px`;
+    vp.style.height = `${bottom - y}px`;
   },
 
   async _openHistory() {
@@ -1872,9 +1962,14 @@ const FlowBuilderScreen = {
     if (!s) return;
     if (s.mode === 'bpmn') return this._openProcessVersions();
     let versions = [];
+    let authors;
     try {
-      const resp = await ApiBinary.one('flowVersionListRequest', { flowId: String(s.flowId) });
+      const [resp, names] = await Promise.all([
+        ApiBinary.one('flowVersionListRequest', { flowId: String(s.flowId) }),
+        loadUserNames(),
+      ]);
       versions = resp?.versions ?? [];
+      authors = names;
     } catch (err) {
       toast(I18n.t('flows_builder.history_load_error', { error: err.message }), 'error');
       return;
@@ -1884,13 +1979,11 @@ const FlowBuilderScreen = {
     body.style.display = 'flex';
     body.style.flexDirection = 'column';
     body.style.gap = '8px';
-    body.style.minWidth = '420px';
     if (!versions.length) {
       body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--tf-text-3);">${escapeHtml(I18n.t('flows_builder.history_empty'))}</div>`;
     } else {
       body.innerHTML = versions.map((v) => {
         const id = v.id;
-        const author = v.createdBy || '-';
         const ts = v.createdAtEpoch || 0;
         const rel = typeof ts === 'number' ? formatRelative(ts) : '-';
         const name = v.name || s.flow.name || '-';
@@ -1899,7 +1992,7 @@ const FlowBuilderScreen = {
           <div class="fb-history-item" data-version-id="${escapeAttr(id)}" style="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--tf-border);border-radius:10px;">
             <div style="flex:1;min-width:0;">
               <div style="font-weight:600;font-size:13px;">${escapeHtml(name)}</div>
-              <div style="font-size:11px;color:var(--tf-text-3);">${escapeHtml(rel)} · ${escapeHtml(author)} · ${escapeHtml(status)}</div>
+              <div style="font-size:11px;color:var(--tf-text-3);">${escapeHtml([rel, authors.get(v.createdBy), status].filter(Boolean).join(' · '))}</div>
             </div>
             <tf-button variant="secondary" size="sm" icon="rotate" data-action="restore">${escapeHtml(I18n.t('flows_builder.restore'))}</tf-button>
           </div>`;

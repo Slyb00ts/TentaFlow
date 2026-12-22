@@ -19,21 +19,24 @@ use tentaflow_protocol::project_studio::access::{
 use tentaflow_protocol::project_studio::{
     ActivityEntry, ArchiveInventoryWire, ArtifactRef, AttachmentOwnerKind, AttachmentUsageFileWire,
     AttachmentWire, BuildProfileWire, CaseVersionInfo, ChatInfo, ChatMessageWire, CreatorGrantInfo,
-    CsvImportError, EnvApprovalItem, EnvironmentInfo, GenerationRunInfo, IngestJobWire, KbHit,
-    KnowledgeGraphEntity, KnowledgeGraphRelation, MemberInfo, MemberInputWire, MlLinkInfo,
-    MlProjectSummaryWire, MlRoleMapEntry, MlSyncOutcomeWire, MyWorkEntry, NotificationWire,
-    OverviewKpis, PerfStatsWire, PerfTimelinePoint, ProjectAgentBinding, ProjectBreadcrumb,
-    ProjectFlowOption, ProjectInfo, ProjectScopeOperation, ProjectSettings, ProjectStudioPayload,
-    ProjectTaskScope, ProjectTreeScope, RunAssignmentWire, RunItemWire, RunStepWire, RunnerInfo,
-    RunnerToolchain, ScheduleInfo, ScheduleRunWire, SourceFileInfo, SourceInfo, SuiteCaseRef,
-    SuiteInfo, TagInfo, TaskAttachmentUsageWire, TaskCommentWire, TaskDetail, TaskEventWire,
-    TaskInfo, TaskLinkWire, TaskStatusDurationWire, TaskTypeWire, TentaGrafStatus, TestCaseDetail,
-    TestCaseInfo, TestRunInfo, TestRunItemAutoWire, UserRefWire,
+    CsvImportError, EnvApprovalItem, EnvironmentInfo, GenerationRunInfo, IndexedFragment,
+    IngestJobWire, KbHit, KnowledgeGraphEntity, KnowledgeGraphRelation, MemberInfo,
+    MemberInputWire, MlLinkInfo, MlProjectSummaryWire, MlRoleMapEntry, MlSyncOutcomeWire,
+    MyWorkEntry, NotificationWire, OverviewKpis, PerfStatsWire, PerfTimelinePoint,
+    ProjectAgentBinding, ProjectBreadcrumb, ProjectFlowOption, ProjectInfo, ProjectScopeOperation,
+    ProjectSettings, ProjectStudioPayload, ProjectTaskScope, ProjectTreeScope, RunAssignmentWire,
+    RunItemWire, RunStepWire, RunnerInfo, RunnerToolchain, ScheduleInfo, ScheduleRunWire,
+    SourceFileInfo, SourceInfo, SuiteCaseRef, SuiteInfo, TagInfo, TaskAttachmentUsageWire,
+    TaskCommentWire, TaskDetail, TaskEventWire, TaskInfo, TaskLinkWire, TaskStatusDurationWire,
+    TaskTypeWire, TentaGrafStatus, TestCaseDetail, TestCaseInfo, TestRunInfo, TestRunItemAutoWire,
+    UserRefWire,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::HandlerContext;
+use crate::db::models::ConversationOwner;
 use crate::project_studio::citations::Evidence;
+use crate::project_studio::knowledge::{self, IndexedTextError};
 use crate::project_studio::models::{
     source_write_area, ActivityRecord, CaseListItem, EnvironmentRecord, GenerationRunRecord,
     IngestJobRecord, MemberInput, ProjectRecord, RunCounts, RunItemRecord, RunRecord,
@@ -44,6 +47,7 @@ use crate::project_studio::{
     ingest, media, ml_link, notifications, project_db, rag_settings, reports, repository, runs,
     schedules, tasks, tentagraf as project_tentagraf, tests as ps_tests, zip_source,
 };
+use crate::project_studio::originals::{self, OriginalError};
 use crate::project_studio::rag_settings::RagFlowKind;
 use crate::services::rbac::OrgContext;
 
@@ -1234,6 +1238,28 @@ pub async fn project_studio_dispatch(
             file_id,
             max_bytes,
         } => source_file_preview_v1(ctx, project_id, file_id, *max_bytes).await,
+        P::SourceFileIndexedTextRequest {
+            project_id,
+            file_id,
+            revision,
+            offset,
+            limit,
+        } => source_file_indexed_text_v1(ctx, project_id, file_id, revision, *offset, *limit).await,
+        P::SourceFileOriginalRequest {
+            project_id,
+            file_id,
+            revision,
+            offset,
+            max_bytes,
+        } => {
+            source_file_original_v1(ctx, project_id, file_id, revision, *offset, *max_bytes).await
+        }
+        P::SourceFilePageRequest {
+            project_id,
+            file_id,
+            revision,
+            page,
+        } => source_file_page_v1(ctx, project_id, file_id, revision, *page).await,
         P::KbSearchRequest {
             project_id,
             query,
@@ -2117,6 +2143,9 @@ pub async fn project_studio_dispatch(
         | P::SourceFilesListResponse { .. }
         | P::SourceFileDeleteResult { .. }
         | P::SourceFilePreviewResponse { .. }
+        | P::SourceFileIndexedTextResponse { .. }
+        | P::SourceFileOriginalResponse { .. }
+        | P::SourceFilePageResponse { .. }
         | P::KbSearchResponse { .. }
         | P::OverviewResponse { .. }
         | P::ActivityListResponse { .. }
@@ -2415,6 +2444,18 @@ register_project_studio_variant!(
 register_project_studio_variant!(
     "ProjectStudioSourceFilePreviewRequest",
     "tentaflow_ws_handler_ps_source_file_preview"
+);
+register_project_studio_variant!(
+    "ProjectStudioSourceFileIndexedTextRequest",
+    "tentaflow_ws_handler_ps_source_file_indexed_text"
+);
+register_project_studio_variant!(
+    "ProjectStudioSourceFileOriginalRequest",
+    "tentaflow_ws_handler_ps_source_file_original"
+);
+register_project_studio_variant!(
+    "ProjectStudioSourceFilePageRequest",
+    "tentaflow_ws_handler_ps_source_file_page"
 );
 register_project_studio_variant!(
     "ProjectStudioKbSearchRequest",
@@ -4394,6 +4435,7 @@ fn source_files_list_v1(
             },
             chunk_count: f.chunk_count,
             updated_at: f.updated_at,
+            sha256: f.sha256,
         })
         .collect();
     Ok(ps(ProjectStudioPayload::SourceFilesListResponse {
@@ -4529,6 +4571,196 @@ async fn source_file_preview_v1(
     }
 }
 
+/// What the index holds of a file, so that a person can check what was read from a scan or an
+/// office document. Only text that already exists is returned; nothing is stored or sent on.
+async fn source_file_indexed_text_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+    file_id: &str,
+    revision: &str,
+    offset: u32,
+    limit: u32,
+) -> Result<MessageBody, ProtocolError> {
+    let org = require_read(ctx)?;
+    let readable = || {
+        require_project(
+            ctx,
+            org,
+            project_id,
+            ProjectArea::Knowledge,
+            ProjectPermissionLevel::Read,
+        )
+    };
+    readable()?;
+    let pool = open_project_pool(project_id)?;
+    let read = {
+        let db = ctx.state.db.clone();
+        let org_id = org.org_id.clone();
+        let project_id = project_id.to_string();
+        let file_id = file_id.to_string();
+        let revision = revision.to_string();
+        tokio::task::spawn_blocking(move || {
+            knowledge::indexed_text(
+                &db,
+                &pool,
+                crate::services::vector_namespace_manager(&db),
+                &org_id,
+                &project_id,
+                &file_id,
+                &revision,
+                offset,
+                limit,
+            )
+        })
+        .await
+        .map_err(|_| ProtocolError::internal("indexed text task panicked"))?
+    };
+    // The right may have been withdrawn while the text was being read.
+    readable()?;
+    let text = read.map_err(|error| {
+        let code = match &error {
+            IndexedTextError::Missing => ProtocolErrorCode::NotFound,
+            IndexedTextError::Changed => ProtocolErrorCode::Conflict,
+            IndexedTextError::NotIndexed
+            | IndexedTextError::Unproven
+            | IndexedTextError::TooLong => ProtocolErrorCode::NotAvailable,
+            IndexedTextError::Failed(cause) => return db_error("indexed_text", cause),
+        };
+        ProtocolError::new(code, error.to_string())
+    })?;
+    let masked = text
+        .fragments
+        .iter()
+        .any(|(_, text)| text.contains(tentaflow_privacy::MASK));
+    Ok(ps(ProjectStudioPayload::SourceFileIndexedTextResponse {
+        masked,
+        fragments: text
+            .fragments
+            .into_iter()
+            .map(|(index, text)| IndexedFragment {
+                index: index as u32,
+                text,
+            })
+            .collect(),
+        total: text.total,
+        revision: text.revision,
+        mime: text.mime,
+    }))
+}
+
+/// The right that opens the originals of a project: to read its knowledge. What the data
+/// catalogue or the evidence of an AI task shows of the same file gives none of it.
+fn require_original_access(
+    ctx: &HandlerContext,
+    project_id: &str,
+) -> Result<ProjectRecord, ProtocolError> {
+    let org = require_read(ctx)?;
+    let (record, _) = require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Knowledge,
+        ProjectPermissionLevel::Read,
+    )?;
+    Ok(record)
+}
+
+fn original_refusal(error: OriginalError) -> ProtocolError {
+    let code = match &error {
+        OriginalError::Missing => ProtocolErrorCode::NotFound,
+        OriginalError::Changed => ProtocolErrorCode::Conflict,
+        OriginalError::NotStored
+        | OriginalError::Damaged
+        | OriginalError::NotDrawn
+        | OriginalError::Busy => ProtocolErrorCode::NotAvailable,
+        OriginalError::OutOfRange => ProtocolErrorCode::BadRequest,
+        OriginalError::Failed(cause) => return db_error("original", cause),
+    };
+    ProtocolError::new(code, error.to_string())
+}
+
+async fn source_file_original_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+    file_id: &str,
+    revision: &str,
+    offset: u64,
+    max_bytes: u32,
+) -> Result<MessageBody, ProtocolError> {
+    let record = require_original_access(ctx, project_id)?;
+    let pool = open_project_pool(project_id)?;
+    let read = {
+        let context = ctx.clone();
+        let project_id = project_id.to_string();
+        let file_id = file_id.to_string();
+        let revision = revision.to_string();
+        tokio::task::spawn_blocking(move || {
+            originals::range(
+                &pool,
+                std::path::Path::new(&record.dir_path),
+                &file_id,
+                &revision,
+                offset,
+                max_bytes,
+                &|| {
+                    require_original_access(&context, &project_id)
+                        .map(|_| ())
+                        .map_err(|e| anyhow::anyhow!(e.message))
+                },
+            )
+        })
+        .await
+        .map_err(|_| ProtocolError::internal("original read task panicked"))?
+    };
+    // The right may have been withdrawn while the file was being read.
+    require_original_access(ctx, project_id)?;
+    let originals::OriginalRange { bytes, eof, file } = read.map_err(original_refusal)?;
+    let filename = file.path.rsplit(['/', '\\']).next().unwrap_or_default();
+    Ok(ps(ProjectStudioPayload::SourceFileOriginalResponse {
+        bytes,
+        total_size: file.size_bytes,
+        eof,
+        filename: filename.to_string(),
+        revision: file.sha256,
+    }))
+}
+
+async fn source_file_page_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+    file_id: &str,
+    revision: &str,
+    page: u32,
+) -> Result<MessageBody, ProtocolError> {
+    require_original_access(ctx, project_id)?;
+    let turn = originals::DRAWING
+        .acquire()
+        .await
+        .map_err(|_| ProtocolError::internal("page drawing stopped"))?;
+    // The wait for the turn may have been long.
+    let record = require_original_access(ctx, project_id)?;
+    let pool = open_project_pool(project_id)?;
+    let drawn = {
+        let file_id = file_id.to_string();
+        let revision = revision.to_string();
+        tokio::task::spawn_blocking(move || {
+            // Held here, so a reader who left does not let another page start beside this one.
+            let _turn = turn;
+            let dir = std::path::Path::new(&record.dir_path);
+            originals::page(&pool, dir, &file_id, &revision, page)
+        })
+        .await
+        .map_err(|_| ProtocolError::internal("page drawing task panicked"))?
+    };
+    require_original_access(ctx, project_id)?;
+    let originals::OriginalPage { image, pages, file } = drawn.map_err(original_refusal)?;
+    Ok(ps(ProjectStudioPayload::SourceFilePageResponse {
+        image,
+        pages,
+        revision: file.sha256,
+    }))
+}
+
 // =============================================================================
 // Knowledge-base search
 // =============================================================================
@@ -4554,7 +4786,11 @@ async fn kb_search_v1(
     }
     let limit = limit.clamp(1, 50) as usize;
 
-    let vectors = ingest::embed_texts(&ctx.state.router, vec![query.to_string()])
+    let caller=crate::flow_engine::dispatcher::CallProvenance::new(
+        crate::flow_engine::dispatcher::FlowOrigin::Project,
+        crate::flow_engine::dispatcher::FlowActor::user(org.user_id.clone()),
+    ).with_org(Some(org.org_id.clone()));
+    let vectors = ingest::embed_texts(&ctx.state.router, vec![query.to_string()],caller)
         .await
         .map_err(|e| ProtocolError::internal(format!("query embedding: {e}")))?;
     require_project(
@@ -4755,23 +4991,28 @@ async fn chats_list_v1(
         // keep the cost independent of the number of cited fragments.
         let sessions: Vec<_> = rows.iter().map(|chat| &chat.session_id).collect();
         let sessions = serde_json::to_string(&sessions).map_err(|e| db_error("chat_ids", e))?;
+        let owner = ConversationOwner::user(&org.org_id, &org.user_id);
         let conn = ctx.state.db.read().map_err(|e| db_error("chat_db", e))?;
         let mut stmt = conn.prepare(
             "SELECT s.key, m.role, substr(COALESCE(m.content,''), 1, 120), m.id, m.payload_kind, m.payload_ref \
              FROM json_each(?1) s JOIN conversation_messages m ON m.id = ( \
-               SELECT id FROM conversation_messages WHERE session_id = s.value AND document_access IS NULL \
+               SELECT id FROM conversation_messages WHERE org_id = ?2 AND owner = ?3 \
+               AND session_id = s.value AND document_access IS NULL \
                AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 1)",
         ).map_err(|e| db_error("chat_previews", e))?;
         let previews = stmt
-            .query_map([sessions], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    Evidence::from_row(row)?,
-                ))
-            })
+            .query_map(
+                [sessions.as_str(), owner.org_id(), owner.principal()],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        Evidence::from_row(row)?,
+                    ))
+                },
+            )
             .map_err(|e| db_error("chat_previews", e))?;
         previews
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -4901,20 +5142,28 @@ async fn chat_history_v1(
         None => None,
     };
     let mut rows = {
+        let owner = ConversationOwner::user(&org.org_id, &org.user_id);
         let conn = ctx.state.db.read().map_err(|e| db_error("chat_db", e))?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, role, COALESCE(content, ''), COALESCE(citations_json, ''), created_at, \
                         payload_kind, payload_ref \
                  FROM conversation_messages \
-                 WHERE session_id = ?1 AND document_access IS NULL AND role IN ('user','assistant') \
-                   AND (?2 IS NULL OR id < ?2) \
-                 ORDER BY id DESC LIMIT ?3",
+                 WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 \
+                   AND document_access IS NULL AND role IN ('user','assistant') \
+                   AND (?4 IS NULL OR id < ?4) \
+                 ORDER BY id DESC LIMIT ?5",
             )
             .map_err(|e| db_error("chat_history", e))?;
         let rows = stmt
             .query_map(
-                rusqlite::params![chat.session_id, before, (limit as i64) + 1],
+                rusqlite::params![
+                    owner.org_id(),
+                    owner.principal(),
+                    chat.session_id,
+                    before,
+                    (limit as i64) + 1
+                ],
                 |row| {
                     Ok((
                         ChatMessageWire {
@@ -12695,6 +12944,95 @@ mod tests {
             .expect("get")
             .expect("row");
         assert!(!stored.config_json.contains("ghp_topsecret"));
+    }
+
+    /// The indexed text and the original of a file are personal data. The right to read the
+    /// project's knowledge opens them, and neither the membership alone nor a right elsewhere
+    /// (the data catalogue, the task that read the file) does.
+    #[tokio::test]
+    async fn the_content_of_a_file_needs_the_right_to_the_knowledge_of_the_project() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let _ = crate::project_studio::db::init(&tmp.path().join("projects.db"));
+        let project = |modules: &str| {
+            let project_id = format!("idx-{}", uuid::Uuid::new_v4());
+            let dir = tmp.path().join(&project_id);
+            std::fs::create_dir_all(&dir).expect("project dir");
+            repository::create_project(
+                &project_id,
+                "org-s",
+                &format!("Projekt {project_id}"),
+                "",
+                "custom",
+                modules,
+                "owner-s",
+                &dir.to_string_lossy(),
+                "",
+                None,
+                false,
+                false,
+                false,
+                &[MemberInput {
+                    user_id: "reader-s".to_string(),
+                    functions: vec!["observer".to_string()],
+                    project_admin: false,
+                    expires_at: None,
+                }],
+            )
+            .expect("create project");
+            project_id
+        };
+        let open = project("[\"knowledge\",\"tasks\"]");
+        let closed = project("[\"tasks\"]");
+        std::mem::forget(tmp);
+
+        let state = crate::dispatch::state::AppState::for_test();
+        super::super::app_gate::test_support::install_app(&state, PACKAGE_ID, &[PERM_READ]);
+        let mut refusals = Vec::new();
+        for (user, project_id) in [
+            ("reader-s", &open),
+            ("reader-s", &closed),
+            ("stranger-s", &open),
+        ] {
+            let ctx = HandlerContext {
+                session: tentaflow_protocol::SessionAuth::UserSession {
+                    user_id: [7u8; 16],
+                    role: None,
+                },
+                correlation_id: 1,
+                connection_id: 0,
+                resume_secret: None,
+                state: state.clone(),
+                origin: crate::dispatch::RequestOrigin::Local,
+                org_context: Some(OrgContext {
+                    user_id: user.to_string(),
+                    org_id: "org-s".to_string(),
+                    role_id: "role-x".to_string(),
+                    permissions: std::iter::once("compliance.catalog.read".to_string()).collect(),
+                }),
+            };
+            let answers = [
+                source_file_indexed_text_v1(&ctx, project_id, "file", "", 0, 50).await,
+                source_file_original_v1(&ctx, project_id, "file", "", 0, 50).await,
+                source_file_original_v1(&ctx, project_id, "file", "", 0, 0).await,
+                source_file_page_v1(&ctx, project_id, "file", "", 0).await,
+            ];
+            refusals.push(answers.map(|answer| {
+                let refusal = answer.expect_err("the project holds no such file");
+                (refusal.code, refusal.message)
+            }));
+        }
+        // Only a reader of the knowledge gets as far as the file itself.
+        for (code, message) in &refusals[0] {
+            assert_eq!(*code, ProtocolErrorCode::NotFound);
+            assert_eq!(message, "file not found");
+        }
+        for (code, _) in &refusals[1] {
+            assert_eq!(*code, ProtocolErrorCode::PolicyDenied);
+        }
+        for (code, message) in &refusals[2] {
+            assert_eq!(*code, ProtocolErrorCode::NotFound);
+            assert_eq!(*message, not_found().message);
+        }
     }
 }
 

@@ -323,8 +323,9 @@
 }
 .cs-turn::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
-/* Event row - base */
-.ev { animation: csEvIn .3s ease-out both; border-radius: 8px; }
+/* Event row - base. `backwards`: a finished transform kept by the fill would make
+   the row the frame of its tooltips, clipped by it and covered by the next row. */
+.ev { animation: csEvIn .3s ease-out backwards; border-radius: 8px; }
 @keyframes csEvIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* User message */
@@ -420,6 +421,8 @@
 }
 .ev-tool .t-ico .icon { width: 12px; height: 12px; }
 .ev-tool .t-name { color: var(--accent-2); font-weight: 700; }
+/* A tool's name is a phrase: a long argument must not squeeze it into a column. */
+.ev-tool .t-name:has(> tf-tooltip) { flex-shrink: 0; max-width: 60%; }
 /* Outcome word of an operation result. It reads next to the tool name so the row
    says "what ran / how it ended / why" before the reason sentence starts. */
 .ev-tool .t-state {

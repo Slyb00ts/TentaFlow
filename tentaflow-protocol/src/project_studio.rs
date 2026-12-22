@@ -244,6 +244,18 @@ pub struct SourceFileInfo {
     pub error: Option<String>,
     pub chunk_count: u32,
     pub updated_at: String,
+    /// Digest of the stored bytes. It tells whether a data-catalogue decision is
+    /// about this very content or about an earlier one; it is never shown.
+    #[serde(default)]
+    pub sha256: String,
+}
+
+/// One fragment of a file as the index holds it. `index` is the number the
+/// vector store and the data catalogue know it by; it starts at 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexedFragment {
+    pub index: u32,
+    pub text: String,
 }
 
 /// Knowledge-base search hit. `location` is a human-readable position,
@@ -2996,6 +3008,69 @@ pub enum ProjectStudioPayload {
     /// Includes only ids from the request. No text is ever streamed here.
     ChatVisibility {
         hidden_message_ids: Vec<String>,
+    },
+    /// The text the index holds of a file, for a person who checks what was
+    /// really read from a scan or an office document. The server clamps
+    /// `limit`; 0 asks only whether the text may still be shown.
+    SourceFileIndexedTextRequest {
+        project_id: String,
+        file_id: String,
+        /// Empty for the first part, then the `revision` that part came with.
+        /// The text of another indexing is refused, never mixed in.
+        #[serde(default)]
+        revision: String,
+        offset: u32,
+        limit: u32,
+    },
+    /// Consecutive fragments from `offset` on, fewer than asked for when their
+    /// text is long. `total` is the number of fragments of the whole file.
+    SourceFileIndexedTextResponse {
+        fragments: Vec<IndexedFragment>,
+        total: u32,
+        revision: String,
+        mime: String,
+        /// Some of these fragments hold the mask of the data protection where
+        /// the file has a value; the index cannot give that value back.
+        #[serde(default)]
+        masked: bool,
+    },
+    /// A range of a project file exactly as it was added. The server refuses
+    /// more than one upload chunk at a time; 0 asks only whether the file may
+    /// still be read.
+    SourceFileOriginalRequest {
+        project_id: String,
+        file_id: String,
+        /// Empty for the first range, then the `revision` that one came with.
+        /// The bytes of another version are refused, never joined.
+        #[serde(default)]
+        revision: String,
+        offset: u64,
+        max_bytes: u32,
+    },
+    SourceFileOriginalResponse {
+        #[serde(with = "serde_bytes")]
+        bytes: Vec<u8>,
+        total_size: u64,
+        eof: bool,
+        filename: String,
+        revision: String,
+    },
+    /// One page of a PDF, or a picture, drawn by the server: nothing of the
+    /// file itself reaches the browser. `page` counts from 0.
+    SourceFilePageRequest {
+        project_id: String,
+        file_id: String,
+        /// As in `SourceFileOriginalRequest`, and the same value.
+        #[serde(default)]
+        revision: String,
+        page: u32,
+    },
+    SourceFilePageResponse {
+        /// JPEG.
+        #[serde(with = "serde_bytes")]
+        image: Vec<u8>,
+        pages: u32,
+        revision: String,
     },
 }
 

@@ -315,6 +315,10 @@ mógł się udać, a powtórzenie może zapisać rekordy drugi raz, także przy 
 idempotencji. 500 `bus_partially_published` nie jest ponawiany w całości:
 ponownie wysyła się tylko rekordy o stanie `not_stored`, patrz „Częściowo
 zapisana publikacja”.
+Publikacji, odczytu i zatwierdzenia odrzuconych z 409 `bus_environment_mismatch`
+nie ponawiaj: temat należy do innego środowiska (Dev, Test, Prod) niż węzeł,
+do którego trafiło żądanie, i nic nie zostało zapisane, odczytane ani
+zatwierdzone. Wyślij żądanie do węzła ze środowiska tematu.
 Ponawianie odczytu w trybie `manual` i zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
 błędzie (`retry_after`), a przykłady go stosują.
 
@@ -354,4 +358,5 @@ publikacja”).
 3. `POST .../commit` z `max(offset)+1` na partycję (klienty: pomocnik
    `offsetsToCommit` albo jego odpowiednik).
 4. Na 429, 503 i 504 odczekaj (`Retry-After`, domyślnie 1 s) i powtórz
-   zatwierdzenie z tymi samymi offsetami. Na 409 czekaj na wznowienie grupy.
+   zatwierdzenie z tymi samymi offsetami. Na 409 `bus_group_paused` czekaj na
+   wznowienie grupy.

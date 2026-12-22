@@ -24,6 +24,8 @@
 // =============================================================================
 
 const DEFAULT_OVERSCAN = 5;
+// How many times a place in the list is looked for while rows measured on the way move it.
+const SAFETY_CAP = 20;
 
 /// Tworzy wirtualizowana liste. Zwraca handle z metodami sterujacymi.
 export function createVirtualList(host, opts) {
@@ -243,11 +245,12 @@ export function createVirtualList(host, opts) {
     return Math.max(0, hi);
   }
 
+  // Says whether a measured row turned out to have another height than was counted on.
   function render() {
     if (items.length === 0) {
       viewport.innerHTML = '';
       lastRenderRange = { start: 0, end: 0 };
-      return;
+      return false;
     }
     const scrollTop = host.scrollTop;
     const viewportH = host.clientHeight;
@@ -261,7 +264,7 @@ export function createVirtualList(host, opts) {
     endIdx = Math.min(items.length, endIdx + overscan);
 
     // Skip if same range (avoid reflow)
-    if (startIdx === lastRenderRange.start && endIdx === lastRenderRange.end) return;
+    if (startIdx === lastRenderRange.start && endIdx === lastRenderRange.end) return false;
     lastRenderRange = { start: startIdx, end: endIdx };
 
     const offsetTop = offsetCache[startIdx];
@@ -277,7 +280,7 @@ export function createVirtualList(host, opts) {
     // Pomiar realnych wysokości + anchoring jest OPT-IN. Bez measureHeights
     // render kończy się tu jak w oryginale - czyste estymaty, bez pomiaru i bez
     // planowania kolejnego renderu.
-    if (!measureHeights) return;
+    if (!measureHeights) return false;
 
     // Pomiar realnych wysokości + anchoring. NIE wołamy render() rekurencyjnie -
     // pomiar koryguje cache i scrollTop, a kolejny scroll/rAF dokończy render
@@ -302,6 +305,7 @@ export function createVirtualList(host, opts) {
         render();
       });
     }
+    return changed;
   }
 
   function onScrollHandler() {
@@ -420,7 +424,6 @@ export function createVirtualList(host, opts) {
       });
       return;
     }
-    const SAFETY_CAP = 20;
     let iterations = 0;
     // Unieważnij wszystkie wcześniejsze pętle: ich step-y zobaczą, że
     // myGen !== scrollToBottomGen i wygasną. Od tej chwili tylko ta pętla jest
@@ -587,11 +590,22 @@ export function createVirtualList(host, opts) {
     render();
   }
 
+  // Shows the row at the top of the list, at once: what the caller then finds in it (to focus it,
+  // say) is not drawn again in the next frame, because no row is left to be measured.
   function scrollToIndex(idx) {
     if (idx < 0 || idx >= items.length) return;
-    setScrollTop(offsetCache[idx]);
-    lastRenderRange = { start: -1, end: -1 };
-    render();
+    // A way to the bottom still under way would take the list from there again.
+    scrollToBottomGen += 1;
+    scrollToBottomActive = false;
+    let pass = 0;
+    let moved;
+    do {
+      setScrollTop(offsetCache[idx]);
+      lastRenderRange = { start: -1, end: -1 };
+      moved = render();
+      pass += 1;
+    } while (moved && pass < SAFETY_CAP);
+    pinned = totalHeight - (host.scrollTop + host.clientHeight) < 30;
   }
 
   function destroy() {

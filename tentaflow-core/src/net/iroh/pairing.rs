@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: net/iroh/pairing.rs
-// Opis: Handler iroh protokolu parowania (ALPN `tentaflow-pairing/v2`).
+// Opis: Handler iroh protokolu parowania (`ALPN_PAIRING`).
 //       Przyjmuje polaczenia inicjatora, zapisuje oczekujace parowanie wraz
 //       z hintami transportowymi i potrafi auto-potwierdzic flow QR invite.
 //       Request/response sa len-prefixed CBOR; mesh stream sluzy dalej do

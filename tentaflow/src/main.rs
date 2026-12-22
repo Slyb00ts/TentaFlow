@@ -282,9 +282,8 @@ async fn run_server(args: Args) -> Result<()> {
         return Err(anyhow::anyhow!("ensure_app_dirs: {}", e));
     }
 
-    // Audio modele (Silero VAD, WeSpeaker embedding) pobierane w tle.
-    // Aplikacja startuje natychmiast; STT/diarization audio dostępne po
-    // ukończeniu (zwykle <30s na pierwszym uruchomieniu, instant na kolejnych).
+    // Model Silero VAD pobierany w tle. Aplikacja startuje natychmiast; bot
+    // spotkań słucha dopiero, gdy plik jest na dysku.
     tokio::spawn(tentaflow_core::audio_models::bootstrap());
 
     let db_path: PathBuf = args.db_path.clone().unwrap_or_else(paths::database_path);

@@ -129,6 +129,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
 
     let exposed_ports: Vec<String> = vec!["5000/udp".into(), "5900/tcp".into(), "6080/tcp".into()];
 
+    super::hearing::expect(&req.meeting_key, super::hearing::Ears::measure(None).await?);
     let env = build_env(req);
     // Model Silero VAD nie jest w obrazie - deploy pobral go raz do
     // `<models>/engine-assets/teams-bot/`, kontener widzi go read-only pod
@@ -289,8 +290,7 @@ pub(super) fn bot_manifest() -> Result<&'static crate::services::manifest::Servi
 }
 
 /// Read-only bind mounts for the bot's required assets. Fails loudly when a
-/// file is missing - a bot started without the VAD model would silently fall
-/// back to RMS detection.
+/// file is missing - without the VAD model the bot ends as soon as it starts.
 #[cfg_attr(not(feature = "docker"), allow(dead_code))]
 fn asset_binds() -> Result<Vec<(std::path::PathBuf, String, bool)>> {
     let manifest = bot_manifest()?;

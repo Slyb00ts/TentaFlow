@@ -5,15 +5,32 @@
 //       BEZWARUNKOWY - PDF musi działać na każdym urządzeniu.
 // =============================================================================
 
+pub mod chunks;
 pub mod extract;
 pub mod outline;
 pub mod rasterize;
 
-use crate::services::runtime::executor::{DocBlock, DocumentParseResponse};
+use std::future::Future;
+
+use futures::stream::{FuturesUnordered, StreamExt};
+use tokio::sync::mpsc::Receiver;
+
+use crate::api::openai::types::ChatCompletionResponse;
+use crate::services::runtime::executor::{DocBlock, DocumentParseResponse, ExecutorError};
 
 /// MIME PDF rozpoznawany przez pipeline doc_parse. Trzymane w jednym miejscu,
 /// żeby executor i host-fn nie rozjeżdżały się w stringu.
 pub const PDF_MIME: &str = "application/pdf";
+
+/// The operation that the evidence gives to a model reading a document or a page of one.
+pub(crate) const READING: &str = "document.parse";
+
+/// The operation that the evidence gives to a model writing a summary.
+pub(crate) const SUMMARY: &str = "document.summary";
+
+/// Tokens one page may take when nobody set another limit. A page cut at the limit is an error, so
+/// it leaves room for a dense page of small print.
+pub(crate) const PAGE_TOKENS: u32 = 8192;
 
 /// Domyślne DPI renderu (PDF: 72 pt = 1 cal). 150 DPI to kompromis czytelność
 /// vs rozmiar (A4 ≈ 1240×1754 px) - wystarcza modelom vision-parse.
@@ -52,25 +69,95 @@ pub fn is_pdf_mime(mime: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Scala wyniki parse poszczególnych stron (w kolejności 0..N) w jeden
-/// `DocumentParseResponse`. Markdown stron łączony separatorem `\n\n`; bloki
-/// przepisane z poprawnym, narastającym numerem `page` (0-bazowym) niezależnie
-/// od tego, jaki `page` zwrócił backend dla pojedynczego obrazu (zwykle 0).
-/// Provenance: kolejność stron = kolejność wejścia. `usage` sumowane gdy
-/// którykolwiek backend je zaraportował.
-pub fn merge_page_responses(pages: Vec<DocumentParseResponse>) -> DocumentParseResponse {
+/// A page that a model was given and did not read to its end. The next candidate of the alias may
+/// still read it. The error carries no text of the page.
+pub(crate) fn unread_page(reason: &str) -> ExecutorError {
+    ExecutorError::Internal(format!("the model did not read the whole page: {reason}"))
+}
+
+/// Lets a model's answer pass as a page only when the model itself ended it. Cut at the token
+/// limit or by a filter, it still looks like a page, and nothing in it tells what is missing.
+/// A blank page is an empty answer, which is not the same as no answer.
+pub(crate) fn whole_page(
+    response: ChatCompletionResponse,
+) -> Result<ChatCompletionResponse, ExecutorError> {
+    let choice = response.choices.first();
+    let answered = choice.is_some_and(|choice| choice.message.content.is_some());
+    let reason = match choice.and_then(|choice| choice.finish_reason.as_deref()) {
+        Some("stop") if answered => return Ok(response),
+        Some("length") => "it reached the token limit",
+        Some("content_filter") => "a content filter stopped it",
+        _ if !answered => "it gave no answer",
+        _ => "it did not report that it finished",
+    };
+    Err(unread_page(reason))
+}
+
+/// Reads the pages of a document side by side, at most `width` at once, and gives either all of
+/// them or the failure of one: an answer made of some pages has no place to say which are missing.
+///
+/// After a failure no further page is started, but the calls already made are waited for, because
+/// the evidence follows each of them to its end. A data protection refusal comes out before any
+/// other failure, whichever page ended first.
+pub(crate) async fn read_pages<P, F>(
+    mut pages: Receiver<P>,
+    width: usize,
+    read: impl Fn(P) -> F,
+) -> Result<Vec<(u32, DocumentParseResponse)>, ExecutorError>
+where
+    F: Future<Output = (u32, Result<DocumentParseResponse, ExecutorError>)>,
+{
+    let refused = |error: &ExecutorError| matches!(error, ExecutorError::Protection(_));
+    let mut reading = FuturesUnordered::new();
+    let mut done = Vec::new();
+    let mut failure: Option<(u32, ExecutorError)> = None;
+    let mut open = true;
+    loop {
+        tokio::select! {
+            // A failure that is already known keeps the next page from starting.
+            biased;
+            Some((index, outcome)) = reading.next() => match outcome {
+                Ok(page) => done.push((index, page)),
+                Err(error) => {
+                    // Lets go of the renderer, which may be waiting for room in the channel.
+                    pages.close();
+                    open = false;
+                    tracing::warn!(page = index + 1, %error, "document parse: a page failed, so the document does");
+                    if failure.as_ref().is_none_or(|(page, known)| {
+                        (!refused(&error), index) < (!refused(known), *page)
+                    }) {
+                        failure = Some((index, error));
+                    }
+                }
+            },
+            page = pages.recv(), if open && reading.len() < width => match page {
+                Some(page) => reading.push(read(page)),
+                None => open = false,
+            },
+            else => break,
+        }
+    }
+    match failure {
+        Some((_, error)) => Err(error),
+        None => Ok(done),
+    }
+}
+
+/// Merges read pages into one document. Each page comes with its zero-based index in the
+/// document, which orders the text and numbers the blocks: a backend sees a single picture and
+/// always reports page 0. `usage` is the sum of what the backends reported.
+pub fn merge_page_responses(mut pages: Vec<(u32, DocumentParseResponse)>) -> DocumentParseResponse {
+    pages.sort_by_key(|(index, _)| *index);
+    let page_count = pages.len() as u32;
     let mut markdown_parts: Vec<String> = Vec::with_capacity(pages.len());
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut usage_acc: Option<crate::api::openai::types::Usage> = None;
 
-    for (page_idx, page) in pages.into_iter().enumerate() {
-        let page_no = page_idx as u32;
+    for (page_no, page) in pages {
         if !page.markdown.is_empty() {
             markdown_parts.push(page.markdown);
         }
         for mut block in page.blocks {
-            // Numer strony nadaje pipeline, nie backend - backend widzi tylko
-            // pojedynczy obraz i zawsze raportuje page=0.
             block.page = page_no;
             blocks.push(block);
         }
@@ -89,6 +176,7 @@ pub fn merge_page_responses(pages: Vec<DocumentParseResponse>) -> DocumentParseR
     DocumentParseResponse {
         markdown: markdown_parts.join("\n\n"),
         blocks,
+        page_count,
         usage: usage_acc,
     }
 }
@@ -97,35 +185,112 @@ pub fn merge_page_responses(pages: Vec<DocumentParseResponse>) -> DocumentParseR
 mod tests {
     use super::*;
 
-    fn block(class: &str, text: &str) -> DocBlock {
-        DocBlock {
-            page: 0,
-            class: class.into(),
-            bbox: [0.0, 0.0, 1.0, 1.0],
-            text: text.into(),
-            confidence: None,
+    fn page(text: &str) -> DocumentParseResponse {
+        DocumentParseResponse {
+            markdown: text.into(),
+            blocks: vec![DocBlock {
+                page: 0,
+                class: "Text".into(),
+                bbox: [0.0, 0.0, 1.0, 1.0],
+                text: text.into(),
+                confidence: None,
+            }],
+            page_count: 1,
+            usage: None,
         }
     }
 
     #[test]
-    fn merge_renumbers_pages_and_joins_markdown() {
-        let p0 = DocumentParseResponse {
-            markdown: "# Strona 0".into(),
-            blocks: vec![block("Title", "# Strona 0"), block("Text", "tekst 0")],
-            usage: None,
-        };
-        let p1 = DocumentParseResponse {
-            markdown: "# Strona 1".into(),
-            blocks: vec![block("Text", "tekst 1")],
-            usage: None,
-        };
-        let merged = merge_page_responses(vec![p0, p1]);
-        assert_eq!(merged.markdown, "# Strona 0\n\n# Strona 1");
-        assert_eq!(merged.blocks.len(), 3);
-        // Bloki strony 0 mają page=0, bloku strony 1 - page=1.
-        assert_eq!(merged.blocks[0].page, 0);
-        assert_eq!(merged.blocks[1].page, 0);
-        assert_eq!(merged.blocks[2].page, 1);
-        assert_eq!(merged.blocks[2].text, "tekst 1");
+    fn a_merged_page_keeps_its_number_in_the_document() {
+        let merged = merge_page_responses(vec![(6, page("seventh")), (2, page("third"))]);
+        assert_eq!(merged.markdown, "third\n\nseventh");
+        assert_eq!(merged.page_count, 2);
+        let blocks: Vec<_> = merged.blocks.iter().map(|b| (b.page, &*b.text)).collect();
+        assert_eq!(blocks, [(2, "third"), (6, "seventh")]);
+    }
+
+    /// Pages a model refused or failed used to be left out of an answer that looked complete.
+    #[tokio::test]
+    async fn one_failed_page_fails_the_document_and_a_refusal_comes_first() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::Duration;
+
+        const PAGES: u32 = 30;
+        const WIDTH: usize = 3;
+        let refused = || ExecutorError::Protection("malformed_marker");
+        let broken = || ExecutorError::Internal("backend down".into());
+        // After how many ticks the first three pages end, and with what failure.
+        type Ends = [(u64, Option<ExecutorError>); WIDTH];
+        let cases: [(&str, Ends, Option<&str>); 5] = [
+            ("whole", [(3, None), (2, None), (1, None)], None),
+            (
+                "refused",
+                [(1, None), (2, Some(refused())), (3, None)],
+                Some("malformed_marker"),
+            ),
+            (
+                "refused last",
+                [(3, Some(refused())), (1, Some(broken())), (2, None)],
+                Some("malformed_marker"),
+            ),
+            (
+                "refused first",
+                [(1, Some(refused())), (3, Some(broken())), (2, None)],
+                Some("malformed_marker"),
+            ),
+            (
+                "broken",
+                [(1, None), (2, None), (3, Some(broken()))],
+                Some("backend down"),
+            ),
+        ];
+        for (case, ends, expected) in cases {
+            let ends = ends.map(|(after, error)| (after, std::sync::Mutex::new(error)));
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let renderer = tokio::spawn(async move {
+                for index in 0..PAGES {
+                    if tx.send(index).await.is_err() {
+                        return index;
+                    }
+                }
+                PAGES
+            });
+            let started = AtomicU32::new(0);
+            let result = read_pages(rx, WIDTH, |index| {
+                started.fetch_add(1, Ordering::Relaxed);
+                let (after, error) = match ends.get(index as usize) {
+                    Some((after, error)) => (*after, error.lock().unwrap().take()),
+                    None => (2, None),
+                };
+                async move {
+                    tokio::time::sleep(Duration::from_millis(after * 10)).await;
+                    (
+                        index,
+                        error.map_or_else(|| Ok(page(&index.to_string())), Err),
+                    )
+                }
+            })
+            .await;
+            let rendered = renderer.await.unwrap();
+            match expected {
+                None => {
+                    let merged = merge_page_responses(result.expect(case));
+                    let text: Vec<_> = (0..PAGES).map(|index| index.to_string()).collect();
+                    assert_eq!(merged.markdown, text.join("\n\n"), "{case}");
+                    assert_eq!(merged.page_count, PAGES, "{case}");
+                }
+                Some(reason) => {
+                    let error = result.map(|_| ()).expect_err(case);
+                    let refusal = reason == "malformed_marker";
+                    assert_eq!(
+                        matches!(error, ExecutorError::Protection(_)),
+                        refusal,
+                        "{case}"
+                    );
+                    assert!(error.to_string().contains(reason), "{case}: {error}");
+                    assert!(started.into_inner() < PAGES && rendered < PAGES, "{case}");
+                }
+            }
+        }
     }
 }

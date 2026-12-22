@@ -3,8 +3,7 @@
 # Opis: Manifest serwisu Apple OCR - natywny `VNRecognizeTextRequest` (Vision
 #       framework) na macOS/iOS. Wbudowany engine (embedded), bez kontenera
 #       docker, bez bundla python i bez modelu na dysku - caly silnik jest w
-#       systemie operacyjnym. Zastepuje martwy paddle-ocr-mlx jako opcja OCR na
-#       macOS/iOS.
+#       systemie operacyjnym. Wbudowany OCR dokumentow na macOS/iOS.
 #
 #       Implementacja:
 #         tentaflow-desktop/macos/swift/MLXBridge/Sources/MLXBridge/Vision/AppleOcrEngine.swift

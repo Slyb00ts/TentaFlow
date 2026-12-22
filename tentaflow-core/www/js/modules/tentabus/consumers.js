@@ -68,7 +68,7 @@ export function consumerRows({ groups, stats, nowMs = Date.now(), bridges = null
     const bridge = orphan ? null : bridgeOfGroup(g.group, bridges);
     return {
       group: g.group,
-      label: bridge ? bridgeConsumerLabel(bridge) : orphan ? orphanConsumerLabel(orphan) : consumerLabel(g),
+      label: bridge ? bridgeConsumerLabel(bridge) : orphan ? orphanConsumerLabel() : consumerLabel(g),
       keyGroup: isKeyGroup(g),
       keyGone: Boolean(g.keyGone),
       topic: g.topic,

@@ -624,6 +624,8 @@ pub struct OrgMembershipRow {
     pub user_id: String,
     pub role_id: String,
     pub granted_by: String,
+    #[serde(default)]
+    pub compliance_permissions_json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -891,7 +893,10 @@ fn capture_baseline_snapshot_tx(
     drop(stmt);
 
     let mut stmt = tx
-        .prepare("SELECT org_id, user_id, role_id, granted_by FROM org_memberships")
+        .prepare(
+            "SELECT org_id, user_id, role_id, granted_by, compliance_permissions_json \
+             FROM org_memberships",
+        )
         .map_err(map_err)?;
     let org_memberships = stmt
         .query_map([], |r| {
@@ -900,6 +905,7 @@ fn capture_baseline_snapshot_tx(
                 user_id: r.get(1)?,
                 role_id: r.get(2)?,
                 granted_by: r.get(3)?,
+                compliance_permissions_json: r.get(4)?,
             })
         })
         .map_err(map_err)?
@@ -1070,13 +1076,13 @@ pub const BASELINE_TABLE_NAMES: &[&str] = &[
 ];
 
 /// The places in the last-writer order a baseline takes over from the donor:
-/// those of the rows it carries, and the one of a node's operator flag.
+/// those of the rows it carries, and of the fields ordered apart from them.
 fn imported_resource_types() -> Vec<&'static str> {
     BASELINE_TABLE_NAMES
         .iter()
         .filter_map(|table| crate::sync::core_registry::descriptor_for_table(table))
         .map(|descriptor| descriptor.resource_type)
-        .chain([crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE])
+        .chain(crate::sync::core_materializer::FIELD_VERSION_SLOTS.map(|(_, slot)| slot))
         .collect()
 }
 
@@ -1324,6 +1330,8 @@ pub fn import_baseline(
     // permission checker holds in memory.
     crate::addon::permissions::refresh_global_identity();
     crate::services::rbac::PermissionMatrix::global().invalidate_all();
+    // The members of groups came with them.
+    crate::db::repository::s3::s3_access_changed();
     // Flows were replaced and deleted as well, and the dispatcher keeps the
     // compiled ones.
     if let Some(dispatcher) = crate::flow_engine::dispatcher::global_flow_dispatcher() {
@@ -2207,12 +2215,11 @@ fn upsert_donor_rows(
     }
 
     for r in &snapshot.roles {
-        tx.execute(
-            "INSERT INTO roles (role_id, name, permissions_json, created_at) \
-             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ','now')) \
-             ON CONFLICT(role_id) DO UPDATE SET \
-                name = excluded.name, permissions_json = excluded.permissions_json",
-            params![r.role_id, r.name, r.permissions_json],
+        crate::services::org::repo::store_replicated_role(
+            tx,
+            &r.role_id,
+            &r.name,
+            &r.permissions_json,
         )
         .map_err(map_err)?;
     }
@@ -2301,11 +2308,19 @@ fn upsert_donor_rows(
 
     for m in &snapshot.org_memberships {
         tx.execute(
-            "INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
-             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?4) \
+            "INSERT INTO org_memberships \
+             (org_id, user_id, role_id, granted_at, granted_by, compliance_permissions_json) \
+             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?4, ?5) \
              ON CONFLICT(org_id, user_id) DO UPDATE SET \
-                role_id = excluded.role_id, granted_by = excluded.granted_by",
-            params![m.org_id, m.user_id, m.role_id, m.granted_by],
+                role_id = excluded.role_id, granted_by = excluded.granted_by, \
+                compliance_permissions_json = excluded.compliance_permissions_json",
+            params![
+                m.org_id,
+                m.user_id,
+                m.role_id,
+                m.granted_by,
+                m.compliance_permissions_json
+            ],
         )
         .map_err(map_err)?;
     }
@@ -2646,10 +2661,13 @@ fn attach_local_user_to_donor_org(
     map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
 ) -> LedgerResult<()> {
     let role_id = pick_member_role(snapshot)?;
+    // Rights set by an administrator of the organization this node leaves say
+    // nothing about the donor's data, so the membership starts from the role.
     tx.execute(
         "INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
          VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?2) \
-         ON CONFLICT(org_id, user_id) DO UPDATE SET role_id = excluded.role_id",
+         ON CONFLICT(org_id, user_id) DO UPDATE SET role_id = excluded.role_id, \
+            compliance_permissions_json = NULL",
         params![donor_org_id, local_id, role_id],
     )
     .map_err(map_err)?;

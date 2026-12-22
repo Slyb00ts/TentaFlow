@@ -387,6 +387,9 @@ Scenariusz: posiadacz klucza API, znający `session_id` czatu projektu innej oso
 historię cudzej rozmowy z odpowiedziami RAG w kontekście modelu. Drugi kanał: dowolny blok
 zapisujący `meta["conversation_id"]`. Nie ustalono uruchomieniem, czy `/v1/chat/completions`
 przyjmuje nazwę `core:rag-agentic` dla tego klucza (zależy od widoczności modelu).
+Stan: naprawione w migracji 247. Każdy odczyt i zapis `conversation_messages` filtruje po
+organizacji i właścicielu z `ExecutionContext::conversation_owner()`, więc cudzy `session_id`
+otwiera pustą rozmowę. Wiersze bez potwierdzonego właściciela nie są zwracane.
 
 **L4 - Decyzje bezpieczeństwa czytają `envelope.meta`, które jest zapisywalne przez bloki. Waga: średnia.**
 Dowód zapisywalności: komentarz `dispatcher.rs:539-545` ("`envelope.meta` is writable by every

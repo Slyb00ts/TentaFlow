@@ -1013,7 +1013,7 @@ function renderCurator() {
   const rows = actions
     .map((action, idx) => {
       const members = (Array.isArray(action.skill_ids) ? action.skill_ids : [])
-        .map((id) => escapeHtml(skillNameById.get(id) || id))
+        .map((id) => escapeHtml(skillNameById.get(id) || I18n.t('references.unavailable.skills')))
         .map((n) => `<span class="tf-chip info" style="margin: 1px 2px;">${n}</span>`)
         .join('');
       const target = action.target_name

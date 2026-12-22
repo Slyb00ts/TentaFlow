@@ -2,7 +2,7 @@
 
 import { patchKeyedList, setAttr, setRowsIfChanged, setText } from '/js/lib/dom-patch.js';
 import { T, fileIcon, fileName, fmtList, fmtNumber, fmtSize, fmtWhen, folderName, folderOf, pathOf } from '/js/modules/s3/format.js';
-import { errorText, reasonCode } from '/js/modules/s3/errors.js';
+import { errorText } from '/js/modules/s3/errors.js';
 import { allowedAt, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
@@ -75,7 +75,7 @@ export function filesSection(ctx, view, first, page) {
   function skeleton() {
     const path = bucket.manage && prefix
       ? `<nav class="s3p-path" aria-label="${escapeAttr(T('files.path'))}">${[{ name: bucket.name, prefix: '' }, ...pathOf(prefix)].map((f, i, all) => (i === all.length - 1 ? `<b>${esc(f.name)}</b>` : `<a href="${escapeAttr(ctx.href({ bucket: bucket.name, prefix: f.prefix }))}">${esc(f.name)}</a>${ico('chevron-right')}`)).join('')}</nav>` : '';
-    return `<div class="s3p-bar"><tf-searchbox data-role="search" placeholder="${escapeAttr(T('files.search'))}"></tf-searchbox><span class="s3p-space"></span>
+    return `<div class="s3p-bar"><tf-searchbox data-role="search" value="${escapeAttr(query)}" placeholder="${escapeAttr(T('files.search'))}"></tf-searchbox><span class="s3p-space"></span>
         ${canSend() && keepsVersions() ? `<span class="s3-switch"><tf-toggle data-role="deleted"${ctx.showDeleted ? ' checked' : ''} aria-label="${escapeAttr(T('files.show_deleted'))}"></tf-toggle><span>${esc(T('files.show_deleted'))}</span></span>` : ''}${canSend() ? sendButton() : ''}</div>
       ${canSend() ? picker() : ''}${path}
       <div class="s3p-sends" data-role="sends"></div>
@@ -131,9 +131,12 @@ export function filesSection(ctx, view, first, page) {
         drawList();
       });
     } catch (err) {
+      // What is on the screen stays readable when a later reading fails, unless it is not for this person any more.
+      if (list) {
+        if (!ctx.lost(err)) ctx.refused(err);
+        return;
+      }
       const host = at('list');
-      // What is on the screen stays readable when a later reading fails.
-      if (list && reasonCode(err) !== 'access_denied') { ctx.refused(err); return; }
       host.__shown = 'error';
       host.innerHTML = `<div class="section-card">${errorBox(err, btn(T('common.retry'), { act: 'retry', size: 'sm', icon: 'refresh' }))}</div>`;
     }
@@ -262,7 +265,10 @@ export function filesSection(ctx, view, first, page) {
     update(next) {
       const same = JSON.stringify([next.rights, next.info.versioning]) === JSON.stringify([bucket.rights, bucket.info.versioning]);
       bucket = next;
-      if (!same) { ctx.redraw(); open(); }
+      if (same) return;
+      if (!canRead()) list = null;
+      ctx.redraw();
+      open();
     },
     async refresh() {
       if (list && canRead()) await load();

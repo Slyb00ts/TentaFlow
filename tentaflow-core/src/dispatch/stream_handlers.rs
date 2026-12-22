@@ -12,8 +12,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 use tentaflow_protocol::project_studio::access::{ProjectArea, ProjectPermissionLevel};
 use tentaflow_protocol::{
-    ChatStreamChunk, ChatStreamEnd, FlowInputValue, FlowInvokeChunk, FlowInvokeEnd, MessageBody,
-    SessionAuth,
+    ChatStreamChunk, ChatStreamEnd, ChatStreamRequest, FlowInputValue, FlowInvokeChunk,
+    FlowInvokeEnd, MessageBody, SessionAuth,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +24,9 @@ use super::subscription::{
     Subscription,
 };
 use super::{HandlerContext, SessionAuthKind};
+use crate::compliance::governance::attachments::{Attachments, Refusal};
+use crate::db::models::ConversationOwner;
+use crate::flow_engine::chat_turn::{RunningTurn, TurnRefusal, Wording};
 
 mod project_chat_access;
 mod project_notes;
@@ -37,27 +40,166 @@ mod project_notes;
 // 127.0.0.1:8000) → local inference fallback.
 // =============================================================================
 
+/// Puts the files of a request under the message they came with. The chat screen sends that one
+/// message and Core adds the history itself, so with any other shape it is not known which
+/// message the files belong to.
+fn attach(request: &mut ChatStreamRequest) -> std::result::Result<Attachments, Refusal> {
+    let files = std::mem::take(&mut request.attachments);
+    if files.is_empty() {
+        return Ok(Attachments::default());
+    }
+    let [message] = request.messages.as_mut_slice() else {
+        return Err(Refusal::Message);
+    };
+    if message.role != "user" {
+        return Err(Refusal::Message);
+    }
+    let (text, known) = Attachments::compose(&message.content, &files)?;
+    message.content = text;
+    Ok(known)
+}
+
+fn chat_delta(delta: String) -> MessageBody {
+    MessageBody::ChatStreamChunkBody(ChatStreamChunk {
+        delta,
+        run_id: None,
+    })
+}
+
+/// An answer as the chat screen reads it: one text, with the reasoning between
+/// `<think>` tags.
+#[derive(Default)]
+pub(super) struct AnswerText {
+    text: String,
+    thinking: bool,
+}
+
+impl AnswerText {
+    /// Adds a piece and returns what the stream sends for it.
+    pub(super) fn reasoning(&mut self, piece: &str) -> String {
+        let opening = if self.thinking { "" } else { "<think>" };
+        self.thinking = true;
+        self.add(format!("{opening}{piece}"))
+    }
+
+    pub(super) fn content(&mut self, piece: &str) -> String {
+        let closing = if self.thinking { "</think>" } else { "" };
+        self.thinking = false;
+        self.add(format!("{closing}{piece}"))
+    }
+
+    fn add(&mut self, piece: String) -> String {
+        self.text.push_str(&piece);
+        piece
+    }
+
+    /// The whole text. Reasoning that nothing followed is closed.
+    pub(super) fn finish(mut self) -> String {
+        if self.thinking {
+            self.content("");
+        }
+        self.text
+    }
+}
+
+/// Takes the place of an execution in its conversation, when the request names
+/// one. Everything else that asks a chat model has no question to repeat.
+fn claim_turn(
+    ctx: &HandlerContext,
+    sub: &Subscription,
+    session: Option<&str>,
+    turn_id: Option<&str>,
+    repeat_of: Option<&str>,
+) -> std::result::Result<Option<RunningTurn>, TurnRefusal> {
+    if (turn_id, repeat_of) == (None, None) {
+        return Ok(None);
+    }
+    match (session, &ctx.session, turn_id) {
+        (Some(session), SessionAuth::UserSession { user_id, .. }, Some(turn_id))
+            if !session.is_empty() =>
+        {
+            let owner = conversation_owner(ctx, user_id);
+            RunningTurn::claim(owner, session, turn_id, repeat_of, &sub.cancelled).map(Some)
+        }
+        _ => Err(TurnRefusal::Unavailable),
+    }
+}
+
+/// Ends a claimed execution that answered whole; `true` when the conversation
+/// holds the answer.
+fn conclude_turn(running: Option<&RunningTurn>, db: &crate::db::DbPool) -> bool {
+    running.is_some_and(|running| {
+        running.conclude(db).unwrap_or_else(|error| {
+            tracing::error!("the end of a chat answer was not noted: {error:#}");
+            false
+        })
+    })
+}
+
+/// Whose conversation the person of this session has in the organization they
+/// work in now.
+pub(super) fn conversation_owner(ctx: &HandlerContext, user_id: &[u8; 16]) -> ConversationOwner {
+    ConversationOwner::new(
+        ctx.org_context.as_ref().map(|org| org.org_id.as_str()),
+        Some(&super::handlers::user_id_to_uuid(user_id)),
+        crate::auth::actor::ActorKind::User,
+        None,
+    )
+}
+
+/// What the browser is told about a question that was not taken. Only a refusal
+/// has something to say to a person; the rest belongs in the log.
+fn turn_failure(error: anyhow::Error) -> String {
+    match error.downcast::<TurnRefusal>() {
+        Ok(refusal) => refusal.to_string(),
+        Err(error) => {
+            tracing::error!("chat question not stored: {error:#}");
+            "chat question not stored".to_string()
+        }
+    }
+}
+
 fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscription>) {
     use crate::api::openai::types::{
         ChatCompletionRequest, Message, MessageContent, StreamOptions,
     };
 
-    let stream_req = match req {
+    let no_answer = || {
+        MessageBody::ChatStreamEndBody(ChatStreamEnd {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            text: None,
+            ttft_ms: 0,
+            prefill_tps: 0.0,
+            decode_tps: 0.0,
+            total_ms: 0,
+            documents: Vec::new(),
+            stored: false,
+        })
+    };
+    let mut stream_req = match req {
         MessageBody::ChatStreamRequestBody(r) => r,
         _ => {
-            let _ = push_end(
-                &sub,
-                Some(MessageBody::ChatStreamEndBody(ChatStreamEnd {
-                    prompt_tokens: 0,
-                    completion_tokens: 0,
-                    text: None,
-                    ttft_ms: 0,
-                    prefill_tps: 0.0,
-                    decode_tps: 0.0,
-                    total_ms: 0,
-                    documents: Vec::new(),
-                })),
-            );
+            let _ = push_end(&sub, Some(no_answer()));
+            return;
+        }
+    };
+
+    // Only one question of its author can be executed again; Core adds the rest
+    // of the conversation itself.
+    let question = matches!(stream_req.messages.as_slice(), [message] if message.role == "user");
+    let claimed = claim_turn(
+        &ctx,
+        &sub,
+        stream_req.session_id.as_deref().filter(|_| question),
+        stream_req.turn_id.as_deref(),
+        stream_req.repeat_of.as_deref(),
+    );
+    let mut running = match claimed {
+        Ok(running) => running,
+        Err(refusal) => {
+            let _ = push_chunk(&sub, chat_delta(format!("[routing error] {refusal}")));
+            let _ = push_end(&sub, Some(no_answer()));
             return;
         }
     };
@@ -75,8 +217,30 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         tracing::info!(
             model_id = %stream_req.model_id,
             flow_id = ?stream_req.flow_id,
+            attachments = stream_req.attachments.len(),
             "chat stream request received"
         );
+        let wording = stream_req
+            .messages
+            .first()
+            .map(|message| Wording::new(&message.content, &stream_req.attachments));
+        let attachments = match attach(&mut stream_req) {
+            Ok(files) => files,
+            Err(refusal) => {
+                tracing::warn!("chat_stream: {refusal}");
+                let _ = push_chunk(&sub, chat_delta(format!("[routing error] {refusal}")));
+                let _ = push_end(&sub, Some(no_answer()));
+                return;
+            }
+        };
+        if let Some(running) = &mut running {
+            if let Err(error) = running.ask(&ctx.state.db, wording.as_ref()) {
+                let failure = turn_failure(error);
+                let _ = push_chunk(&sub, chat_delta(format!("[routing error] {failure}")));
+                let _ = push_end(&sub, Some(no_answer()));
+                return;
+            }
+        }
         let messages: Vec<Message> = stream_req
             .messages
             .iter()
@@ -158,13 +322,32 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             Some(u) => crate::flow_engine::dispatcher::FlowActor::user(u.user_id.clone()),
             None => crate::flow_engine::dispatcher::FlowActor::system(),
         };
+        let announce = sub.clone();
+        let context = crate::compliance::ai_gateway::AiGatewayContext {
+            run_recorded: Some(crate::flow_engine::progress_broker::RunRecorded::new(
+                move |run_id| {
+                    let _ = push_chunk(
+                        &announce,
+                        MessageBody::ChatStreamChunkBody(ChatStreamChunk {
+                            delta: String::new(),
+                            run_id: Some(run_id.to_string()),
+                        }),
+                    );
+                },
+            )),
+            attachments,
+            turn: running
+                .as_ref()
+                .map(|running| (running.turn().clone(), sub.cancelled.clone())),
+            ..Default::default()
+        };
         let route_result = match router
             .route_chat_completion_stream(
                 request,
                 user,
                 crate::flow_engine::dispatcher::FlowOrigin::Chat,
                 actor,
-                None,
+                Some(context),
                 flow_selector,
             )
             .await
@@ -172,25 +355,9 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!("chat_stream: route_chat_completion_stream failed: {:#}", e);
-                let _ = push_chunk(
-                    &sub,
-                    MessageBody::ChatStreamChunkBody(ChatStreamChunk {
-                        delta: format!("[routing error] {}", e),
-                    }),
-                );
-                let _ = push_end(
-                    &sub,
-                    Some(MessageBody::ChatStreamEndBody(ChatStreamEnd {
-                        prompt_tokens: 0,
-                        completion_tokens: 0,
-                        text: None,
-                        ttft_ms: 0,
-                        prefill_tps: 0.0,
-                        decode_tps: 0.0,
-                        total_ms: 0,
-                        documents: Vec::new(),
-                    })),
-                );
+                drop(running);
+                let _ = push_chunk(&sub, chat_delta(format!("[routing error] {}", e)));
+                let _ = push_end(&sub, Some(no_answer()));
                 return;
             }
         };
@@ -204,25 +371,17 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         let mut perf: Option<crate::api::openai::types::GenPerf> = None;
         // Suma wszystkich wyslanych delt - ChatStreamEnd.text pozwala
         // frontendowi odtworzyc odpowiedz gdy zlozone delty sa puste.
-        let mut full_text = String::new();
-        // State machine: backend (vLLM/parser) wydziela chain-of-thought do
-        // `delta.reasoning_content`, content do `delta.content`. Frontend
-        // (chat.js) parsuje `<think>...</think>` jako collapsed block, więc
-        // bridge musi opakować reasoning w te tagi. Otwieramy `<think>` na
-        // pierwszym reasoning chunku, zamykamy `</think>` przy przejściu
-        // na content lub na finish (gdyby reasoning był ostatni).
-        let mut in_thinking = false;
+        let mut answer = AnswerText::default();
+        // A stream that only stops, without saying how it ended, is no whole
+        // answer.
+        let mut whole = false;
         while let Some(chunk_res) = stream.next().await {
             let chunk = match chunk_res {
                 Ok(c) => c,
                 Err(e) => {
-                    let payload = format!("\n[stream error] {}", e);
-                    full_text.push_str(&payload);
-                    let _ = push_chunk_async(
-                        &sub,
-                        MessageBody::ChatStreamChunkBody(ChatStreamChunk { delta: payload }),
-                    )
-                    .await;
+                    let payload = answer.content(&format!("\n[stream error] {e}"));
+                    let _ = push_chunk_async(&sub, chat_delta(payload)).await;
+                    whole = false;
                     break;
                 }
             };
@@ -230,6 +389,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             if let Some(u) = chunk.usage.as_ref() {
                 prompt_tokens = u.prompt_tokens;
                 final_completion_tokens = Some(u.completion_tokens);
+                whole = true;
             }
             if let Some(p) = chunk.perf {
                 perf = Some(p);
@@ -242,41 +402,13 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     .filter(|s| !s.is_empty());
                 let content = choice.delta.content.as_deref().filter(|s| !s.is_empty());
 
-                if let Some(r) = reasoning {
-                    let payload = if in_thinking {
-                        r.to_string()
-                    } else {
-                        in_thinking = true;
-                        format!("<think>{}", r)
-                    };
-                    full_text.push_str(&payload);
-                    if push_chunk_async(
-                        &sub,
-                        MessageBody::ChatStreamChunkBody(ChatStreamChunk { delta: payload }),
-                    )
-                    .await
-                    .is_err()
-                    {
-                        return;
-                    }
-                    completion_tokens = completion_tokens.saturating_add(1);
-                }
-
-                if let Some(c) = content {
-                    let payload = if in_thinking {
-                        in_thinking = false;
-                        format!("</think>{}", c)
-                    } else {
-                        c.to_string()
-                    };
-                    full_text.push_str(&payload);
-                    if push_chunk_async(
-                        &sub,
-                        MessageBody::ChatStreamChunkBody(ChatStreamChunk { delta: payload }),
-                    )
-                    .await
-                    .is_err()
-                    {
+                whole |= choice.finish_reason.is_some();
+                let pieces = [
+                    reasoning.map(|piece| answer.reasoning(piece)),
+                    content.map(|piece| answer.content(piece)),
+                ];
+                for payload in pieces.into_iter().flatten() {
+                    if push_chunk_async(&sub, chat_delta(payload)).await.is_err() {
                         return;
                     }
                     completion_tokens = completion_tokens.saturating_add(1);
@@ -285,29 +417,31 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         }
         // Cleanup: gdy reasoning był ostatni (brak content po nim), domknij
         // tag żeby front miał poprawny `<think>...</think>` parować.
-        if in_thinking {
-            full_text.push_str("</think>");
-            let _ = push_chunk_async(
-                &sub,
-                MessageBody::ChatStreamChunkBody(ChatStreamChunk {
-                    delta: "</think>".to_string(),
-                }),
-            )
-            .await;
+        if answer.thinking {
+            let _ = push_chunk_async(&sub, chat_delta(answer.content(""))).await;
         }
+        let full_text = answer.finish();
 
+        drop(stream);
         let perf = perf.unwrap_or_default();
         let documents = match (&ctx.session, stream_req.session_id.as_deref()) {
             (SessionAuth::UserSession { user_id, .. }, Some(session_id)) => {
                 super::documents::session_documents(
                     &ctx.state.db,
+                    ctx.org_context.as_ref().map(|org| org.org_id.as_str()),
                     &super::handlers::user_id_to_uuid(user_id),
                     session_id,
                     &started,
+                    None,
                 )
             }
             _ => Vec::new(),
         };
+        // The run is over before the browser learns it, so the next question or a
+        // repeat it sends at once finds nothing running.
+        let answered = whole && !(full_text.is_empty() && documents.is_empty());
+        let stored = answered && conclude_turn(running.as_ref(), &ctx.state.db);
+        drop(running);
         let _ = push_end_async(
             &sub,
             Some(MessageBody::ChatStreamEndBody(ChatStreamEnd {
@@ -325,6 +459,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                 decode_tps: perf.decode_tps,
                 total_ms: perf.total_ms,
                 documents,
+                stored,
             })),
         )
         .await;
@@ -347,7 +482,7 @@ inventory::submit! {
 // =============================================================================
 
 fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscription>) {
-    use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin, FlowRequestMeta};
+    use crate::flow_engine::dispatcher::{DispatchError, FlowActor, FlowOrigin, FlowRequestMeta};
     use crate::flow_engine::envelope::EnvelopeDelta;
 
     let invoke = match req {
@@ -359,8 +494,34 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     finish_reason: "error".into(),
                     error: Some("bad request body".into()),
                     text: None,
+                    stored: false,
                 })),
             );
+            return;
+        }
+    };
+
+    // Only a run started by hand in the Flow Builder names the graph its
+    // author agreed to; everything else here is the dashboard chat.
+    let manual = invoke.graph_sha256.is_some();
+    let chat = !manual && invoke.service_type == "chat";
+    let claimed = claim_turn(
+        &ctx,
+        &sub,
+        invoke.session_id.as_deref().filter(|_| chat),
+        invoke.turn_id.as_deref(),
+        None,
+    );
+    let mut running = match claimed {
+        Ok(running) => running,
+        Err(refusal) => {
+            let end = FlowInvokeEnd {
+                finish_reason: "error".into(),
+                error: Some(refusal.to_string()),
+                text: None,
+                stored: false,
+            };
+            let _ = push_end(&sub, Some(MessageBody::FlowInvokeEndBody(end)));
             return;
         }
     };
@@ -402,11 +563,17 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     finish_reason: "error".into(),
                     error: Some("flow dispatcher unavailable".into()),
                     text: None,
+                    stored: false,
                 })),
             );
             return;
         };
 
+        // A question that was written; a spoken one is known once it was heard.
+        let written = match invoke.inputs.as_slice() {
+            [FlowInputValue::Text(text)] => Some(Wording::new(text, &[])),
+            _ => None,
+        };
         let blobs = fd.blobs();
         let mut envelope = match flow_envelope_from_inputs(
             invoke.inputs,
@@ -426,6 +593,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                         finish_reason: "error".into(),
                         error: Some(format!("input build failed: {e}")),
                         text: None,
+                        stored: false,
                     })),
                 );
                 return;
@@ -433,11 +601,11 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         };
 
         // Cancel wiązany z subskrypcją: rozłączenie klienta / barge-in anuluje flow.
-        let cancel = CancellationToken::new();
-        // §2.5 - the dashboard chat surface. The actor is the session principal
-        // resolved above; an unauthenticated subscription has none, and stamping
-        // `system` for it is the honest answer (it can only reach flows the
-        // dispatcher's `user_id = None` path allows).
+        let cancel = sub.cancelled.child_token();
+        // §2.5 - the actor is the session principal resolved above; an
+        // unauthenticated subscription has none, and stamping `system` for it is
+        // the honest answer (it can only reach flows the dispatcher's
+        // `user_id = None` path allows).
         let actor = match actor_id.as_deref() {
             Some(uid) => FlowActor::user(uid),
             None => FlowActor::system(),
@@ -447,13 +615,26 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         // client-supplied per-connection frame id: two connections both at frame
         // 7 would collide, and a client picks it, so it can never be the key the
         // audit trail joins on.
-        let correlation_key = uuid::Uuid::new_v4().to_string();
+        let correlation_key = running.as_ref().map_or_else(
+            || uuid::Uuid::new_v4().to_string(),
+            |running| running.turn().run_id().to_string(),
+        );
         let mut meta = FlowRequestMeta::new(
             format!("flowinvoke-{correlation_key}"),
-            FlowOrigin::Chat,
+            if manual {
+                FlowOrigin::Dashboard
+            } else {
+                FlowOrigin::Chat
+            },
             actor,
         );
-        if invoke.service_type == "chat" {
+        if let (true, SessionAuth::UserSession { role, .. }) = (manual, &ctx.session) {
+            // The access rules of the flow and of what its blocks use read it;
+            // without it an administrator is checked as an ordinary user.
+            meta.user_role = role.clone();
+        }
+        // The assistant belongs to a conversation, not to the saved graph.
+        if chat {
             if let Some(uid) = actor_id.as_deref() {
                 match crate::db::repository::get_user_assistant(&ctx.state.db, uid) {
                     Ok(Some(assistant)) => envelope.set_assistant(&assistant),
@@ -465,11 +646,27 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                             finish_reason: "error".into(),
                             error: Some("Cannot load chat assistant".into()),
                             text: None,
+                            stored: false,
                         })));
                         return;
                     }
                 }
             }
+        }
+        if let Some(running) = &mut running {
+            if let Err(error) = running.ask(&ctx.state.db, written.as_ref()) {
+                let _ = push_end(
+                    &sub,
+                    Some(MessageBody::FlowInvokeEndBody(FlowInvokeEnd {
+                        finish_reason: "error".into(),
+                        error: Some(turn_failure(error)),
+                        text: None,
+                        stored: false,
+                    })),
+                );
+                return;
+            }
+            running.turn().bind(&mut meta);
         }
         meta.session_id = invoke.session_id.clone();
         meta.user_id = actor_id.clone();
@@ -489,25 +686,46 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         // Without a sink the run publishes nothing and never reaches the event
         // log; the run gets a scope of its own, not the client's session id.
         crate::routing::start_recording(&mut meta, Some(&ctx.state.db), None);
+        let announce = sub.clone();
+        meta.run_recorded = Some(crate::flow_engine::progress_broker::RunRecorded::new(
+            move |run_id| {
+                let _ = push_chunk(
+                    &announce,
+                    MessageBody::FlowInvokeChunkBody(FlowInvokeChunk::Run {
+                        run_id: run_id.to_string(),
+                    }),
+                );
+            },
+        ));
 
         // flow_id ma priorytet - odpala dokładnie ten flow który user wybrał
         // (np. w trybie audio). Bez niego rozwiązanie przez model/service_type.
-        let dispatch = if let Some(fid) = invoke.flow_id {
-            fd.dispatch_by_flow_id_streaming(fid, envelope, meta).await
-        } else {
-            fd.try_dispatch_streaming(&invoke.model, &invoke.service_type, envelope, meta)
-                .await
+        let dispatch = match (invoke.flow_id, invoke.graph_sha256) {
+            (Some(fid), graph) => {
+                fd.dispatch_by_flow_id_streaming(fid, graph.as_deref(), envelope, meta)
+                    .await
+            }
+            (None, None) => {
+                fd.try_dispatch_streaming(&invoke.model, &invoke.service_type, envelope, meta)
+                    .await
+            }
+            // A model name may resolve to any flow, so the consent would bind nothing.
+            (None, Some(_)) => Err(DispatchError::Internal(
+                "a confirmed graph needs its flow_id".into(),
+            )),
         };
         let exec = match dispatch {
             Ok(e) => e,
             Err(e) => {
                 let error = dispatch_failure_text(&e);
+                drop(running);
                 let _ = push_end(
                     &sub,
                     Some(MessageBody::FlowInvokeEndBody(FlowInvokeEnd {
                         finish_reason: "error".into(),
                         error: Some(error),
                         text: None,
+                        stored: false,
                     })),
                 );
                 return;
@@ -523,6 +741,18 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             .and_then(|v| v.as_str())
             .filter(|t| !t.is_empty())
         {
+            if let Some(running) = &running {
+                // The chat shows the transcript without the spaces around it, and
+                // a repeat sends what the chat shows.
+                let noted = crate::db::repository::note_heard_question(
+                    &ctx.state.db,
+                    running.turn(),
+                    text.trim(),
+                );
+                if let Err(error) = noted {
+                    tracing::warn!("a spoken question cannot be repeated: {error:#}");
+                }
+            }
             if push_chunk_async(
                 &sub,
                 MessageBody::FlowInvokeChunkBody(FlowInvokeChunk::Transcript {
@@ -566,16 +796,18 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     }
                 }
                 Err(e) => {
+                    cancel.cancel();
+                    drop(running);
                     let _ = push_end_async(
                         &sub,
                         Some(MessageBody::FlowInvokeEndBody(FlowInvokeEnd {
                             finish_reason: "error".into(),
                             error: Some(format!("stream error: {e}")),
                             text: None,
+                            stored: false,
                         })),
                     )
                     .await;
-                    cancel.cancel();
                     return;
                 }
             };
@@ -588,23 +820,41 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             }
         }
 
-        let (finish_reason, error) = match exec.outcome.await {
-            Ok(outcome) => (
-                format!("{:?}", outcome.finish_reason).to_lowercase(),
-                outcome.error,
-            ),
-            Err(_) => ("stop".into(), None),
-        };
-        let _ = push_end_async(
-            &sub,
-            Some(MessageBody::FlowInvokeEndBody(FlowInvokeEnd {
-                finish_reason,
-                error,
-                text: Some(full_text),
-            })),
-        )
-        .await;
+        let mut end = flow_invoke_end(exec.outcome.await.ok(), full_text);
+        let answered = end.text.as_deref().is_some_and(|text| !text.is_empty());
+        end.stored = answered && conclude_turn(running.as_ref(), &ctx.state.db);
+        drop(running);
+        let _ = push_end_async(&sub, Some(MessageBody::FlowInvokeEndBody(end))).await;
     });
+}
+
+/// How a run ended, as its caller reads it. `None` is a run whose finalizer went
+/// away before it reported: it may have stopped anywhere, so it is neither a
+/// success nor a refusal, and `flow.outcome_lost` lets the client say so. Only a
+/// run without an error hands its text over.
+fn flow_invoke_end(
+    outcome: Option<crate::flow_engine::envelope::FlowExecutionOutcome>,
+    text: String,
+) -> FlowInvokeEnd {
+    let (finish_reason, error) = match outcome {
+        Some(outcome) => (
+            format!("{:?}", outcome.finish_reason).to_lowercase(),
+            outcome.error,
+        ),
+        None => {
+            tracing::warn!("flow invoke: the run ended without reporting its outcome");
+            (
+                "error".into(),
+                Some("flow.outcome_lost: the run ended without reporting its result".into()),
+            )
+        }
+    };
+    FlowInvokeEnd {
+        finish_reason,
+        text: error.is_none().then_some(text),
+        error,
+        stored: false,
+    }
 }
 
 /// Buduje FlowEnvelope z multimodalnych wejść: pierwsze → payload, kolejne →
@@ -2130,12 +2380,15 @@ fn project_studio_chat_stream_handler(
         // Text payload against it; the search flow, whose payload ends with
         // the question, drops it with `turn_in_payload`), and the question
         // survives even when the generation fails mid-stream.
+        let owner = crate::db::models::ConversationOwner::user(&org_id, &caller_id);
         let db_persist = db.clone();
+        let owner_for_persist = owner.clone();
         let session_for_persist = chat.session_id.clone();
         let user_text = message.clone();
         let persisted = tokio::task::spawn_blocking(move || {
             crate::db::repository::append_project_chat_message(
                 &db_persist,
+                &owner_for_persist,
                 &session_for_persist,
                 "user",
                 &user_text,
@@ -2253,6 +2506,7 @@ fn project_studio_chat_stream_handler(
         let dispatch = fd
             .dispatch_by_flow_id_streaming(
                 search_flow_id,
+                None,
                 envelope,
                 meta,
             )
@@ -2385,6 +2639,7 @@ fn project_studio_chat_stream_handler(
             }
             crate::db::repository::append_project_chat_message(
                 &db_persist,
+                &owner,
                 &session_for_persist,
                 "assistant",
                 &assistant_text,
@@ -5358,15 +5613,17 @@ inventory::submit! {
 // =============================================================================
 
 /// The text a stream edge reports for a failed flow dispatch. An SLA refusal or
-/// timeout, or a busy model service, keeps its stable `sla.overloaded: ...` /
-/// `sla.timeout: ...` / `backend.busy: ...` text as
-/// the whole message so a client can recognise it and back off; any other
-/// failure keeps its "dispatch failed" prefix.
+/// timeout, a busy model service or a graph changed since it was confirmed keeps
+/// its stable `sla.overloaded: ...` / `sla.timeout: ...` / `backend.busy: ...` /
+/// `flow.changed: ...` text as the whole message so a client can recognise it;
+/// any other failure keeps its "dispatch failed" prefix.
 fn dispatch_failure_text(e: &crate::flow_engine::dispatcher::DispatchError) -> String {
     use crate::flow_engine::dispatcher::DispatchError;
     match e {
         DispatchError::Overloaded { .. }
         | DispatchError::BackendBusy { .. }
+        | DispatchError::GraphChanged { .. }
+        | DispatchError::Protection(_)
         | DispatchError::TimedOut { .. } => e.to_string(),
         _ => format!("dispatch failed: {e}"),
     }
@@ -5375,6 +5632,44 @@ fn dispatch_failure_text(e: &crate::flow_engine::dispatcher::DispatchError) -> S
 #[cfg(test)]
 mod tests {
     use super::super::subscription::find_stream_handler;
+
+    #[test]
+    fn files_go_only_under_the_one_message_of_the_person_who_sent_them() {
+        use super::{attach, ChatStreamRequest, Refusal};
+        use tentaflow_protocol::{ChatAttachment, ChatMessage};
+        let request = |roles: &[&str]| ChatStreamRequest {
+            model_id: String::new(),
+            messages: roles
+                .iter()
+                .map(|role| ChatMessage {
+                    role: role.to_string(),
+                    content: "pytanie".into(),
+                    reasoning_content: None,
+                })
+                .collect(),
+            temperature: None,
+            max_tokens: None,
+            flow_id: None,
+            session_id: None,
+            attachments: vec![ChatAttachment {
+                name: "a.txt".into(),
+                content: b"plik".to_vec(),
+            }],
+            turn_id: None,
+            repeat_of: None,
+        };
+        for roles in [&["system"][..], &["user", "user"], &[]] {
+            let mut request = request(roles);
+            assert_eq!(attach(&mut request).unwrap_err(), Refusal::Message);
+        }
+        let mut sent = request(&["user"]);
+        let files = attach(&mut sent).unwrap();
+        assert_eq!(
+            sent.messages[0].content,
+            "pytanie\n\n--- a.txt ---\nplik\n--- EOF ---"
+        );
+        assert_eq!(files.held(&[&sent.messages[0].content]), files);
+    }
 
     #[tokio::test]
     async fn p0_cross_user_resume_attack_rejected() {
@@ -5429,6 +5724,100 @@ mod tests {
             }
             other => panic!("expected End(SubscribeResumeAck rejected), got {:?}", other),
         }
+    }
+
+    /// A run started by hand in the Flow Builder names the graph its author agreed
+    /// to: it is no conversation, and it never starts on another graph.
+    #[tokio::test]
+    async fn a_manual_run_is_a_dashboard_run_of_the_confirmed_graph_only() {
+        use super::super::subscription::{
+            SubscriptionEvent, SubscriptionKey, SubscriptionRegistry,
+        };
+        use sha2::{Digest, Sha256};
+        use tentaflow_protocol::{FlowInputValue, FlowInvokeRequest, MessageBody};
+
+        const GRAPH: &str = r#"{"nodes":[{"id":"t","type":"trigger"},{"id":"o","type":"output"}],
+            "edges":[{"from":"t","to":"o","from_port":"text","to_port":"text"}]}"#;
+        let state = super::super::state::AppState::for_test();
+        {
+            let conn = state.db.write().unwrap();
+            conn.execute(
+                "INSERT INTO flows (id, name, flow_json, status) VALUES ('f', 'f', ?1, 'active')",
+                [GRAPH],
+            )
+            .unwrap();
+            // The account of `test_handler_context`; a conversation reads its assistant.
+            conn.execute(
+                "INSERT INTO user_accounts (id, username, password_hash) VALUES (?1, 'author', 'x')",
+                [uuid::Uuid::from_bytes([7u8; 16]).to_string()],
+            )
+            .unwrap();
+        }
+        let subscriptions = SubscriptionRegistry::new();
+        let run = |key: u64, graph_sha256: Option<String>| {
+            let (sub, mut rx) = subscriptions.create(SubscriptionKey::new(0, key), None);
+            let ctx = super::super::test_handler_context(state.clone(), Some("user"), None);
+            let request = FlowInvokeRequest {
+                flow_id: Some("f".into()),
+                model: String::new(),
+                service_type: "chat".into(),
+                inputs: vec![FlowInputValue::Text("hello".into())],
+                language: None,
+                session_id: None,
+                output_audio: false,
+                stt_model: None,
+                tts_model: None,
+                graph_sha256,
+                turn_id: None,
+            };
+            async move {
+                super::flow_invoke_handler(MessageBody::FlowInvokeRequestBody(request), ctx, sub);
+                loop {
+                    match rx.recv().await {
+                        Some(SubscriptionEvent::Chunk(_)) => {}
+                        Some(SubscriptionEvent::End(Some(MessageBody::FlowInvokeEndBody(end)))) => {
+                            return end
+                        }
+                        other => panic!("not an end of the run: {other:?}"),
+                    }
+                }
+            }
+        };
+
+        let confirmed = hex::encode(Sha256::digest(GRAPH.as_bytes()));
+        let manual = run(1, Some(confirmed)).await;
+        assert_eq!(
+            (manual.error, manual.text.as_deref()),
+            (None, Some("hello"))
+        );
+        assert_eq!(run(2, None).await.error, None);
+        let refused = run(3, Some("0".repeat(64))).await;
+        assert!(refused.error.unwrap().starts_with("flow.changed"));
+        assert_eq!(refused.text, None);
+
+        let conn = state.db.read().unwrap();
+        let mut rows = conn
+            .prepare("SELECT origin FROM flow_executions WHERE flow_id = 'f' ORDER BY id")
+            .unwrap();
+        let origins: Vec<String> = rows
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            origins,
+            ["dashboard", "chat"],
+            "the refused graph never ran"
+        );
+    }
+
+    /// The finalizer of a run can die before it reports. What was streamed until
+    /// then is no answer.
+    #[test]
+    fn a_run_that_lost_its_outcome_is_an_error_without_text() {
+        let end = super::flow_invoke_end(None, "half of an answer".into());
+        assert_eq!((end.finish_reason.as_str(), end.text), ("error", None));
+        assert!(end.error.unwrap().starts_with("flow.outcome_lost"));
     }
 
     // ---- Code Studio streams (§12.2) ----

@@ -230,6 +230,7 @@ pub fn resolve_ggml_source(
 /// (jak `InferenceManager`). Deploy drugiego embedded STT podmienia
 /// active_engine + active_deploy_params.
 pub struct SttManager {
+    pub(crate) artifact: Option<crate::inference::artifact::Version>,
     engines: Vec<Box<dyn SttEngine>>,
     active_engine: Option<usize>,
     active_deploy_params: WhisperDeployParams,
@@ -241,6 +242,7 @@ impl SttManager {
         Self {
             engines,
             active_engine: None,
+            artifact: None,
             active_deploy_params: WhisperDeployParams::default(),
         }
     }
@@ -301,10 +303,12 @@ impl SttManager {
                 .ok_or_else(|| anyhow::anyhow!("Brak dostępnego backendu STT"))?
         };
 
+        let version=crate::inference::artifact::Version::load(model_path).await?;
         let info = self.engines[engine_idx]
             .load_model(model_path, device, &deploy_params)
             .await?;
         self.active_engine = Some(engine_idx);
+        self.artifact = Some(version);
         self.active_deploy_params = deploy_params;
         Ok(info)
     }
@@ -322,6 +326,7 @@ impl SttManager {
         if let Some(idx) = self.active_engine {
             self.engines[idx].unload_model().await?;
             self.active_engine = None;
+            self.artifact = None;
             self.active_deploy_params = WhisperDeployParams::default();
         }
         Ok(())

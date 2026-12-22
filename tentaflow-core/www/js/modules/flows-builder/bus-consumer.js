@@ -3,23 +3,21 @@
 // Description: Text of a `bus_consume` flow's consumer status (`busConsumer` on
 //       the flow list and detail responses), shared by the flow list chip, the
 //       canvas badge and the inspector banner so all three say the same thing.
-//       The status is per node: the answering node is named.
+//       The status is per node: it is always the one of the node that answers.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { getNodeName } from '/js/modules/flows-builder/node-i18n.js';
 
 const STATES = new Set(['running', 'waiting', 'refused', 'halted']);
 
-// The node id the status carries is a 64-character mesh id; eight characters
-// tell nodes apart and fit a phone.
-const NODE_ID_SHORT = 8;
 const HALT_DETAIL_MAX = 200;
 
 /**
  * `{ state, text, reason, detail }` for a status, or `null` when there is none.
  * `text` is the short label ("Odbiór wstrzymany"), `reason` says why in words
  * (so a phone, which has no hover, can show it), and `detail` is both joined
- * with the node ("brak konta usługowego, na węźle fb2b1369").
+ * with the node ("brak konta usługowego, na tym węźle").
  */
 export function busConsumerText(status) {
   if (!status || !STATES.has(status.state)) return null;
@@ -36,10 +34,7 @@ export function busConsumerText(status) {
   }
   const reason = why.join(' - ');
   const parts = reason ? [reason] : [];
-  if (status.nodeId) {
-    const node = String(status.nodeId);
-    parts.push(I18n.t('flows_config.consumer_on_node', { node: node.length > NODE_ID_SHORT ? node.slice(0, NODE_ID_SHORT) : node }));
-  }
+  if (status.nodeId) parts.push(I18n.t('flows_config.consumer_on_node'));
   return { state: status.state, text, reason, detail: parts.length ? `${text}: ${parts.join(', ')}` : text };
 }
 
@@ -66,6 +61,8 @@ export function explainServiceAccountError(message) {
   } catch {
     return english;
   }
+  // A block nobody named is cited by its type.
+  if (params.node) params.node = getNodeName(params.node, params.node);
   const key = `flows_config.sa_error.${kind}`;
   const localised = I18n.t(key, params);
   return localised && localised !== key ? localised : english;

@@ -95,7 +95,7 @@ export function bucketsPage(ctx) {
     },
     async refresh() {
       if (!data) return;
-      try { if (await load()) ctx.notice(''); } catch (err) { ctx.refused(err); }
+      try { if (await load()) ctx.notice(''); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
     },
     stop() { readings.stop(); ctx.body.removeEventListener('click', onClick); },
   };

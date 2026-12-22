@@ -46,7 +46,12 @@ import { drawTopics } from '/js/modules/tentabus/topics.js';
 import { openTopicCreator } from '/js/modules/tentabus/topic-creator.js';
 import { openTopicDelete } from '/js/modules/tentabus/topic-delete.js';
 import { openMessagePreview } from '/js/modules/tentabus/message-preview.js';
-import { drawTopicDetail, effectiveSection, topicDetailLoader } from '/js/modules/tentabus/topic-detail.js';
+import { accessHere, drawTopicDetail, effectiveSection, topicDetailLoader } from '/js/modules/tentabus/topic-detail.js';
+import { nodeEnvironment } from '/js/modules/tentabus/topic-environment.js';
+import { protectableFormat, protectionState, protectionRefusal } from '/js/modules/tentabus/topic-protection.js';
+import { whileShown } from '/js/lib/session-rights.js';
+import { connectData, permission } from '/js/modules/governance/api.js';
+import { problem } from '/js/modules/governance/widgets.js';
 import { openSettingsWindow } from '/js/modules/tentabus/topic-settings.js';
 import { subjectRows, keyRows, openAccessGrant, openAccessChange, openAccessRemove, openKeyIssue, openKeyRights, openKeyRevoke, openGoneKeyClear } from '/js/modules/tentabus/topic-access.js';
 import { policyRows, topicFormat, fieldSource, previewAvailable } from '/js/modules/tentabus/topic-hiding.js';
@@ -56,14 +61,14 @@ import { openHashKeyRotate, rotatedNotice } from '/js/modules/tentabus/topic-hid
 import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows, fillPlan, openFillCopies } from '/js/modules/tentabus/partitions.js';
 import { openRebalanceWindow, blockerText } from '/js/modules/tentabus/rebalance-window.js';
 import { leaderReturnEnabled, leaderReturnKey, leaderReturnValue, leastLoadedNode, isOlderNode, markSilent } from '/js/modules/tentabus/leader-balance.js';
-import { nodeLabel, nodeTitle, nodeNamer, rememberNodes } from '/js/modules/tentabus/node-label.js';
+import { nodeLabel, nodeNameOnly, nodeTitle, nodeNamer, rememberNodes } from '/js/modules/tentabus/node-label.js';
 import { drawReplication, collectFailovers } from '/js/modules/tentabus/replication.js';
 import { drawConsumers, consumerKey, consumerRows } from '/js/modules/tentabus/consumers.js';
 import { drawConsumerDetail, positionRows, consumerDlq } from '/js/modules/tentabus/consumer-detail.js';
 import { loadConsumerSla } from '/js/modules/tentabus/consumer-sla.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { openOffsetMove, movedText } from '/js/modules/tentabus/offset-move.js';
-import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, atPartitionLeader, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
+import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, groupLabel, canRetry, messageName, receiversText, retryAllDoneNotice, atPartitionLeader, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
 import { openUnprocessedView, openRetryOne, openDiscardOne, openRetryAll } from '/js/modules/tentabus/unprocessed-windows.js';
 import { drawBridges } from '/js/modules/tentabus/bridges.js';
 import { drawBridgeDetail } from '/js/modules/tentabus/bridge-detail.js';
@@ -304,8 +309,14 @@ const state = {
   capabilities: NO_CAPABILITIES,
   // The platform role: the automatic-return switch is a platform setting, changed by the platform administrator only.
   platformAdmin: false,
+  // Whether the reader manages the organization's data protection (`compliance.policy.manage`): nobody else learns of its rules.
+  managesProtection: false,
+  // The anonymization rules of this instance and whether this node can run them - see `loadProtection`; `null` until they answer.
+  protection: null,
   // The switch's update is in flight: a poll must not put the old value back.
   leaderReturnPending: false,
+  // This node's environment (Dev, Test, Prod): it serves only the topics of its own. '' until it is known.
+  nodeEnvironment: '',
   tab: DEFAULT_TAB,
   view: null, // null | { kind: 'topic-detail', name, section } | { kind: 'consumer-detail', group, topic, section } | { kind: 'schema-detail', subject }
 
@@ -603,11 +614,20 @@ const TentaBusScreen = {
     } catch {
       state.capabilities = NO_CAPABILITIES;
     }
-    state.platformAdmin = await ApiBinary.one('authMeRequest').then((me) => String(me?.role ?? '').toLowerCase() === 'admin', () => false);
+    const me = await ApiBinary.one('authMeRequest').catch(() => null);
+    state.platformAdmin = String(me?.role ?? '').toLowerCase() === 'admin';
+    state.managesProtection = permission(me, 'policy.manage');
     const root = byId('tb-root');
     if (!root) return;
     root.innerHTML = shellHtml();
     wireShell(root);
+    whileShown(root, me, ['compliance.policy.manage'], (reader) => {
+      state.managesProtection = permission(reader, 'policy.manage');
+      state.protection = null;
+      protectionTurn += 1;
+      loadProtection();
+      renderPanel();
+    });
 
     // Before the first draw: the statistics tab hands its question to the
     // stream while it is drawn.
@@ -645,6 +665,9 @@ const TentaBusScreen = {
     state.detailNotice = null;
     state.access = freshAccess();
     accessTurn += 1;
+    state.managesProtection = false;
+    state.protection = null;
+    protectionTurn += 1;
     state.justMoved = new Set();
     state.replicationNotice = null;
     state.groups = null;
@@ -688,7 +711,7 @@ function shellHtml() {
         <tf-button variant="secondary" icon="refresh" id="tb-refresh">${escapeHtml(T('shell.refresh'))}</tf-button>
       </div>
     </div>
-    <tf-tabs id="tb-tabs" variant="underline" scroll-align="center" value="${escapeAttr(state.tab)}">
+    <tf-tabs id="tb-tabs" variant="underline" scroll-align="center" scroll-arrows value="${escapeAttr(state.tab)}">
       ${MAIN_TABS.map((id) => `<tf-tab id="${id}" icon="${TAB_ICONS[id]}">${escapeHtml(T(`shell.tabs.${id}`))}</tf-tab>`).join('')}
     </tf-tabs>
     <div id="tb-panel" class="tb-panel"></div>
@@ -740,7 +763,7 @@ function paintCrumbs() {
     } else if (state.view?.kind === 'consumer-detail') {
       items.push({ label: tabLabel, act: 'groups', href: href({ tab: 'groups' }) });
       // The page's own title once loaded: a key's group by its key, not its raw `k:<id>` name.
-      items.push({ label: state.consumer?.detail ? consumerLabel(Bridge.groupsWithBridgeLabels([state.consumer.detail], bridgesWithRoutes())[0]) : (Bridge.groupsWithBridgeLabels([{ group: state.view.group }], bridgesWithRoutes())[0].displayLabel || state.view.group) });
+      items.push({ label: state.consumer?.detail ? consumerLabel(Bridge.groupsWithBridgeLabels([state.consumer.detail], bridgesWithRoutes())[0]) : groupLabel(state.view.group, bridgesWithRoutes(), state.stats?.groups) });
     } else if (state.view?.kind === 'schema-detail') {
       items.push({ label: tabLabel, act: 'schemas', href: href({ tab: 'schemas' }) });
       items.push({ label: state.view.subject });
@@ -939,6 +962,7 @@ async function refreshAll() {
   if (state.view?.kind === 'bridge-detail') loadBridgeDetail({ force: true });
   if (state.view?.kind === 'topic-detail') {
     loadTopicDetail(state.view.name);
+    loadProtection();
     if (state.detail?.access?.canAdmin) loadTopicAccess(state.view.name);
   } else if (state.view?.kind === 'consumer-detail') {
     state.consumerMoved = new Set();
@@ -1227,6 +1251,11 @@ const journalContext = {
   call: (kind, payload) => busCall(kind, payload),
   topics: () => userTopics(state.topics).map((t) => t.name).sort(),
   nodeName: statsNodeName,
+  listNodeName: (nodeId, label = '') => {
+    if (!nodeId) return statsNodeName(nodeId, label);
+    rememberNodes(state.shell.nodes);
+    return nodeNameOnly({ nodeId, label }) || T('journal.node_unnamed');
+  },
   describeError: (err) => describeBridgeError(err),
   canManageBridges: () => !state.bridges.denied && canAdmin(),
   openBridges: () => pickTab({ kind: 'tab', tab: 'bridges' }),
@@ -1343,18 +1372,27 @@ async function refreshLeaderReturn(instanceId) {
 // A read from another node (a leader's own replica list, another node's leadership changes) must not hold the 10 s cycle for long.
 const REMOTE_READ_MS = 8000;
 
+// An administrator can change the node's environment while the panel is open, so it is read with every read of the topics.
+// A failed read keeps the last answer.
+async function syncNodeEnvironment() {
+  const now = await nodeEnvironment();
+  if (now) state.nodeEnvironment = now;
+}
+
 // The topic list moves with the other nodes' work (a topic created there appears here), so every replica cycle reads it again.
-// A failed read keeps the list the screen has; `true` when the list changed.
+// A failed read keeps the list the screen has; `true` when the list, or which of its topics this node serves, changed.
 async function syncTopicList(instanceId) {
+  const signature = (list) => JSON.stringify([state.nodeEnvironment, ...list.map((t) => [t.name, t.partitions, t.environment])]);
+  const shown = signature(state.topics);
   let fresh;
   try {
-    fresh = userTopics((await busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) })).topics);
+    const [list] = await Promise.all([busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) }), syncNodeEnvironment()]);
+    fresh = userTopics(list.topics);
   } catch {
     return false;
   }
   if (state.instanceId !== instanceId) return false;
-  const signature = (list) => JSON.stringify(list.map((t) => [t.name, t.partitions]));
-  if (signature(fresh) === signature(state.topics)) return false;
+  if (signature(fresh) === shown) return false;
   state.topics = fresh;
   state.topicsError = null;
   return true;
@@ -1473,9 +1511,9 @@ async function loadTopics() {
   try {
     // The broker's own `__*` topics (unprocessed-message stores, metrics) are
     // never shown as topics: every list, count and picker reads this one.
-    const topics = userTopics((await busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) })).topics);
+    const [list] = await Promise.all([busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) }), syncNodeEnvironment()]);
     if (state.instanceId !== instanceId) return;
-    state.topics = topics;
+    state.topics = userTopics(list.topics);
     state.topicsError = null;
   } catch (err) {
     if (state.instanceId !== instanceId) return;
@@ -1496,6 +1534,7 @@ const topicsContext = {
       error: state.topicsError,
       errorKind: state.topicsError ? loadErrorKind(state.topicsError) : null,
       stats: state.stats,
+      nodeEnvironment: state.nodeEnvironment,
       instanceLabel: state.instanceLabel,
       canAdmin: canAdmin(),
       notice: state.topicsNotice,
@@ -1512,7 +1551,7 @@ const topicsContext = {
 };
 
 const describeBusDetail = (err) => busRefusalDetail(err?.message);
-const describeBusError = (err) => Bridge.bridgeErrorText(err?.message, hintNodeName) || schemaKindMismatchText(err?.message) || busRefusalText(err?.message) || mapBusErrorMessage(err?.message, T, hintNodeName);
+const describeBusError = (err) => protectionRefusal(err?.message, state.managesProtection) || Bridge.bridgeErrorText(err?.message, hintNodeName) || schemaKindMismatchText(err?.message) || busRefusalText(err?.message) || mapBusErrorMessage(err?.message, T, hintNodeName);
 
 function topicByName(name) {
   return state.topics.find((t) => t.name === name) || null;
@@ -1659,6 +1698,7 @@ function openTopicDetail(name, section = DEFAULT_SECTION) {
   state.view = { kind: 'topic-detail', name, section: TOPIC_SECTIONS.includes(section) ? section : DEFAULT_SECTION };
   renderPanel();
   loadTopicDetail(name);
+  loadProtection();
   ensureBridgeDetails();
   ensureUnprocessed();
   if (state.view.section === 'journal') loadTopicJournal(name);
@@ -1682,7 +1722,9 @@ function closeTopicDetail() {
 // A failed reload keeps the page it already shows (the header says the data
 // is old); only a topic never loaded, or one deleted since, shows the failure.
 const loadTopicDetail = topicDetailLoader({
-  fetch: (instanceId, name) => busCall('busTopicDetailRequest', { instanceId: requireInstanceId(instanceId), name }),
+  fetch: async (instanceId, name) => (await Promise.all([
+    busCall('busTopicDetailRequest', { instanceId: requireInstanceId(instanceId), name }), syncNodeEnvironment(),
+  ]))[0],
   context: () => ({ instanceId: state.instanceId, name: state.view?.name }),
   apply({ detail, error }) {
     if (!error) {
@@ -1733,12 +1775,46 @@ async function loadSchemaProblem(topic) {
   }
 }
 
+let protectionTurn = 0;
+
+// The organization's anonymization rules for this instance. They are kept outside the bus, in its data protection
+// settings, so only someone who manages those asks for them; a failure is said as a failure, never as "no rule".
+async function loadProtection() {
+  if (!state.managesProtection) return;
+  const { instanceId } = state;
+  const turn = ++protectionTurn;
+  let next;
+  try {
+    const data = await connectData();
+    // The session may have moved to another organization, whose rules say nothing about this topic.
+    if (data.orgId !== state.capabilities.orgId) throw new Error(I18n.t('governance.session_changed'));
+    const { releases, detector } = await data.send('Policy');
+    next = { rules: releases.filter((r) => r.destination === 'bus' && r.scope === instanceId), detector, error: '' };
+  } catch (err) {
+    next = { rules: [], detector: null, error: problem(err) };
+  }
+  if (turn !== protectionTurn || state.instanceId !== instanceId) return;
+  state.protection = next;
+  renderPanel();
+}
+
+// What the open topic's page says about it; `null` for a reader who may not know.
+function topicProtection() {
+  const topic = state.detail?.topic;
+  if (!state.managesProtection || !topic) return null;
+  return {
+    state: protectionState(state.protection, topic),
+    error: state.protection?.error || '',
+    supported: Boolean(protectableFormat(topic)),
+  };
+}
+
 /** The section the open topic's page shows (a closed one falls back). */
 function currentSection() {
   // Until the topic answers (or when it is gone) nothing is known to be
   // closed, so the address keeps the section that was asked for.
   if (!state.detail) return state.view.section;
-  return effectiveSection(state.view.section, state.detail.access);
+  return effectiveSection(state.view.section, accessHere(state.detail, state.nodeEnvironment));
 }
 
 // Which journal bridges the topic can be recorded in; only its administrators with `bus.bridge` see them.
@@ -1833,6 +1909,8 @@ const detailContext = {
       bridges: state.bridges.denied ? null : state.bridges.list,
       bridgeDetails: state.bridgeDetails,
       hidingData: state.hiding.topic === state.view.name ? state.hiding : null,
+      nodeEnvironment: state.nodeEnvironment,
+      protection: topicProtection(),
       journalData: { ...state.topicJournal, details: state.bridgeDetails, rows: state.bridges.list },
       schemaProblem: state.schemaCheck.topic === state.view.name ? state.schemaCheck.problem : null,
       instanceId: state.instanceId,
@@ -1855,6 +1933,15 @@ const detailContext = {
       renderPanel();
       ensureUnprocessed();
       if (section === 'journal') loadTopicJournal(name);
+      if (section === 'hiding') loadProtection();
+    } else if (action.kind === 'protection-reload') {
+      state.protection = null;
+      renderPanel();
+      loadProtection();
+    } else if (action.kind === 'protection-open' || action.kind === 'protection-settings') {
+      // The rule is edited in one place; the link only names the topic, the reader saves there.
+      const rule = action.kind === 'protection-open' ? { bus: state.instanceId, topic: name } : {};
+      Router.navigate('data-protection', { tab: 'policy', orgId: state.capabilities.orgId, ...rule });
     } else if (action.kind === 'journal-open') openJournalOfTopic(name, action.bridgeId);
     else if (action.kind === 'journal-add-rule') addRuleForJournalKey(name, action.bridgeId);
     else if (action.kind === 'journal-add-bridge') openBridgeCreator('message_log');
@@ -2170,7 +2257,7 @@ function openHidingWindow(name, action) {
   const directory = ({ kind, query }) => busCall('busSubjectDirectoryRequest', { instanceId, kind, query });
   const loadRecordSchema = recordSchemaLoader(instanceId);
   if (action.kind === 'hiding-preview') {
-    if (!detail.access.canRead || !previewAvailable(source)) return;
+    if (!accessHere(detail, state.nodeEnvironment).canRead || !previewAvailable(source)) return;
     openHidingPreview({
       instanceId,
       topic: name,
@@ -2645,6 +2732,7 @@ const consumerContext = {
     const v = state.view;
     return {
       group: v.group,
+      label: groupLabel(v.group, bridgesWithRoutes(), state.stats?.groups),
       topic: v.topic,
       section: v.section,
       data: state.consumer,
@@ -2722,7 +2810,7 @@ async function toggleConsumerPause(group, topic, pause) {
   // with copies, a change of leading node lets the consumer read again.
   const copies = (Number(topicByName(topic)?.replicationFactor) || 1) > 1;
   const text = [
-    T(pause ? 'consumer.paused_text' : 'consumer.resumed_text', { group: Bridge.groupsWithBridgeLabels([{ group }], bridgesWithRoutes())[0].displayLabel || group, topic }),
+    T(pause ? 'consumer.paused_text' : 'consumer.resumed_text', { group: groupLabel(group, bridgesWithRoutes(), state.stats?.groups), topic }),
     pause && copies ? T('consumer.paused_copies') : '',
   ].filter(Boolean).join(' ');
   if (consumerSurface() === surface && surface !== 'other') {
@@ -2975,7 +3063,8 @@ function openUnprocessedWindow(kind, topic, key) {
       maxAttempts,
       nowMs,
       bridges: bridgesWithRoutes(),
-      onRetry: canAdmin && !rec.atWrite ? () => openUnprocessedWindow('retry', topic, key) : null,
+      groups: state.stats?.groups,
+      onRetry: canAdmin && canRetry(rec) ? () => openUnprocessedWindow('retry', topic, key) : null,
       onDiscard: canAdmin ? () => openUnprocessedWindow('discard', topic, key) : null,
     });
     return;
@@ -2984,7 +3073,7 @@ function openUnprocessedWindow(kind, topic, key) {
   const coords = { instanceId: requireInstanceId(instanceId), sourceTopic: topic, partition: rec.dlqPartition, offset: rec.dlqOffset };
   const what = messageName(rec, nowMs);
   if (kind === 'retry') {
-    const consumers = topicConsumers(labelledStats(), topic);
+    const consumers = topicConsumers(overviewStats(), topic);
     openRetryOne({
       rec,
       topic,
@@ -2992,6 +3081,7 @@ function openUnprocessedWindow(kind, topic, key) {
       maxAttempts,
       nowMs,
       bridges: bridgesWithRoutes(),
+      groups: state.stats?.groups,
       retry: async () => Number((await dlqCall('busDlqRetryRequest', coords))?.accepted),
       describeError: describeBusError,
       describeDetail: describeBusDetail,
@@ -3005,6 +3095,7 @@ function openUnprocessedWindow(kind, topic, key) {
       topic,
       discard: () => dlqCall('busDlqDiscardRequest', coords),
       bridges: bridgesWithRoutes(),
+      groups: state.stats?.groups,
       describeError: describeBusError,
       onDone: () => afterUnprocessedChange(topic, surface, { tone: 'success', title: T('unprocessed.discard.done_title'), text: T('unprocessed.discard.done_text', { what }) }),
     });
@@ -3020,7 +3111,7 @@ function openUnprocessedRetryAll(topic, from) {
   const total = Number(findTopicStats(state.stats?.topics, topic)?.dlqDepth) || 0;
   const plan = retryAllPlan({ total, records: entry.records, hasMore: entry.hasMore });
   if (plan.retryable === 0) return;
-  const consumers = topicConsumers(labelledStats(), topic);
+  const consumers = topicConsumers(overviewStats(), topic);
   openRetryAll({
     topic,
     plan,
@@ -3279,14 +3370,9 @@ const bridgesContext = {
 // The environment of each topic as the list said it: a route to a topic of another environment never runs.
 const bridgeTopicEnvironment = (name) => (state.topics || []).find((t) => t.name === name)?.environment || '';
 
-// This node's environment, which a bridge created here takes: asked once per opening, never guessed.
-async function nodeEnvironmentNow() {
-  const resp = await ApiBinary.one('environmentGetKindRequest').catch(() => null);
-  return String(resp?.kind || '');
-}
-
 async function openBridgeCreator(initialKind = null) {
-  const nodeEnvironment = await nodeEnvironmentNow();
+  // A bridge created here takes this node's environment: asked once per opening, never guessed.
+  const environment = await nodeEnvironment();
   openBridgeWizard({
     instanceLabel: state.instanceLabel,
     api: bridgeCall,
@@ -3296,7 +3382,7 @@ async function openBridgeCreator(initialKind = null) {
     instanceId: () => requireInstanceId(state.instanceId),
     topics: userTopics(state.topics).map((t) => t.name).sort(),
     topicEnvironment: bridgeTopicEnvironment,
-    nodeEnvironment,
+    nodeEnvironment: environment,
     existingNames: (state.bridges.list || []).map((b) => b.name),
     blockers: state.bridges.blockers,
     nodeName: bridgeNodeName,
@@ -3489,10 +3575,10 @@ const bridgeContext = {
     else if (kind === 'password') openPasswordWindow({ ...common, onDone: done('password') });
     else if (kind === 'certificate') openCertificateWindow({ ...common, onDone: done('certificate') });
     // The engine compares a topic's environment with the node's own, so the route window is told that one.
-    else if (kind === 'route-add') nodeEnvironmentNow().then((nodeEnvironment) => openRouteWindow({ ...common, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment, onDone: done('route_added') }));
+    else if (kind === 'route-add') nodeEnvironment().then((environment) => openRouteWindow({ ...common, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_added') }));
     else if (kind === 'route-edit') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
-      if (route) nodeEnvironmentNow().then((nodeEnvironment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment, onDone: done('route_changed') }));
+      if (route) nodeEnvironment().then((environment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_changed') }));
     } else if (kind === 'cursor-move') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
       if (route) {

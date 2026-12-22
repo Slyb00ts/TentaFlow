@@ -5,9 +5,11 @@
 
 use super::models::*;
 use super::DbPool;
+use crate::flow_engine::chat_turn::{ChatTurn, Stopped, TurnRefusal, Wording};
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashMap};
+use tokio_util::sync::CancellationToken;
 
 /// Pozyskuje polaczenie z puli (writer pod pelne read+write).
 /// The `DbError` stays in the chain, so a caller can tell an unavailable
@@ -350,9 +352,13 @@ const API_KEY_PEPPER_RETIRED_KEY: &str = "api_key_pepper_retired";
 /// Whether a setting is kept by the system itself and refused when written
 /// through the settings API: the retired peppers are collected when a pepper is
 /// replaced, and an operator's value would replace the list the keys issued
-/// under earlier peppers depend on.
+/// under earlier peppers depend on. The node's environment changes only by its
+/// own switch (`EnvironmentSetKindRequest`), which confirms Prod and moves the
+/// sync ledger and TentaBus along: the row written alone would leave them
+/// working in the old environment until a restart.
 pub fn is_system_managed_setting_key(key: &str) -> bool {
     key == API_KEY_PEPPER_RETIRED_KEY
+        || key == crate::services::environment::NODE_ENVIRONMENT_SETTING_KEY
 }
 
 /// A fleet that rotates peppers more often than this has bigger problems; past
@@ -5188,9 +5194,10 @@ fn compliance_retention_policy_fields(
 /// transaction. Called from `create_organization` right after
 /// `ensure_org_defaults` seeds the rows, so a freshly created org's compliance
 /// config reaches the outbox. The migration-backfill path for pre-existing orgs
-/// deliberately does NOT capture here: those seeded rows are deterministically
-/// identical on every node and are re-emitted by the baseline reset / reseed,
-/// not by per-row capture during a migration (no HLC clock during migration).
+/// deliberately does NOT capture here: those seeded rows are the same on every
+/// node (but for an activity, which older databases hold in force and newer ones
+/// as a draft) and are re-emitted by the baseline reset / reseed, not by per-row
+/// capture during a migration (no HLC clock during migration).
 pub(crate) fn capture_seeded_compliance_defaults(
     tx: &rusqlite::Transaction<'_>,
     org_id: &str,
@@ -5496,20 +5503,20 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
              FROM temp.reseed_versions;
          DROP TABLE temp.reseed_versions;",
     )?;
-    // The only update the reseed states about a node is its operator flag,
-    // which has a place of its own in the order.
-    tx.execute(
-        &format!(
-            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
-             FROM core_resource_versions AS v WHERE c.rowid > ?1 \
-               AND c.resource_type = 'core.sync_node' AND c.action = 'update' \
-               AND v.resource_type = ?2 AND v.resource_id = c.resource_id"
-        ),
-        rusqlite::params![
-            first_capture,
-            crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE
-        ],
-    )?;
+    // The only update the reseed states about these rows is the one that
+    // carries the field with a place of its own in the order.
+    for (kind, slot) in crate::sync::core_materializer::FIELD_VERSION_SLOTS {
+        let row = crate::sync::core_registry::descriptor_for_kind(kind).resource_type;
+        tx.execute(
+            &format!(
+                "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+                 FROM core_resource_versions AS v WHERE c.rowid > ?1 \
+                   AND c.resource_type = ?2 AND c.action = 'update' \
+                   AND v.resource_type = ?3 AND v.resource_id = c.resource_id"
+            ),
+            rusqlite::params![first_capture, row, slot],
+        )?;
+    }
     Ok(())
 }
 
@@ -5694,8 +5701,10 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                 }
             }
             K::OrgMembership => {
-                let mut stmt =
-                    tx.prepare("SELECT org_id, user_id, role_id, granted_by FROM org_memberships")?;
+                let mut stmt = tx.prepare(
+                    "SELECT org_id, user_id, role_id, granted_by, compliance_permissions_json \
+                     FROM org_memberships",
+                )?;
                 let rows = stmt
                     .query_map([], |r| {
                         Ok((
@@ -5703,25 +5712,57 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, String>(3)?,
+                            r.get::<_, Option<String>>(4)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                for (org_id, user_id, role_id, granted_by) in rows {
+                for (org_id, user_id, role_id, granted_by, compliance) in rows {
+                    let id =
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id);
                     let mut fields = BTreeMap::new();
                     fields.insert("org_id".to_string(), field_string(&org_id));
                     fields.insert("user_id".to_string(), field_string(&user_id));
                     fields.insert("role_id".to_string(), field_string(&role_id));
                     fields.insert("granted_by".to_string(), field_string(&granted_by));
+                    // Nobody makes these writes now, and the row may name an
+                    // account that is gone, which the journal refuses.
+                    let actor: Option<String> = None;
+                    // The member's own compliance rights are ordered apart from
+                    // the row, so they are stated apart, at the time they were
+                    // set (`reseed_at_stored_versions`). They go first and with
+                    // the row, so no node holds the membership without them.
+                    // Without a version nobody ever set them, and there is
+                    // nothing to state.
+                    let set_at = crate::sync::core_materializer::stored_resource_version(
+                        &tx,
+                        crate::sync::core_materializer::COMPLIANCE_VERSION_RESOURCE_TYPE,
+                        &id,
+                    )?;
+                    if set_at.is_some() {
+                        let mut stated = fields.clone();
+                        stated.insert(
+                            crate::services::org::repo::COMPLIANCE_PERMISSIONS.to_string(),
+                            field_optional_string(compliance.as_deref()),
+                        );
+                        record_core_capture_for_org_tx(
+                            &tx,
+                            descriptor.kind,
+                            &org_id,
+                            id.as_str(),
+                            Update,
+                            stated,
+                            actor.clone(),
+                        )?;
+                        emitted += 1;
+                    }
                     record_core_capture_for_org_tx(
                         &tx,
                         descriptor.kind,
                         &org_id,
-                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
+                        id,
                         Insert,
                         fields,
-                        // Nobody made this write now, and the row may name an
-                        // account that is gone, which the journal refuses.
-                        None,
+                        actor,
                     )?;
                     emitted += 1;
                 }
@@ -6737,11 +6778,17 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     emitted += 1;
                 }
             }
+            K::ComplianceChange => {
+                emitted += crate::compliance::governance::replication::baseline(&tx)?;
+            }
             K::ComplianceProcessingActivity => {
                 let mut stmt = tx.prepare(
                     "SELECT activity_id, org_id, slug, name_translations, purpose_translations, \
                             controller_role, owner_user_id, system_scope, addon_id, status \
-                     FROM compliance_processing_activities",
+                     FROM compliance_processing_activities a WHERE a.revision=0 OR EXISTS (\
+                        SELECT 1 FROM compliance_record_history h WHERE h.org_id=a.org_id \
+                        AND h.kind='activity' AND h.entry_id=a.activity_id AND h.revision=1 \
+                        AND h.before_json IS NOT NULL)",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -10021,31 +10068,52 @@ pub fn enqueue_mailbox(pool: &DbPool, entry: &NewAgentMailboxEntry<'_>) -> Resul
 }
 
 /// A client-provided conversation id alone cannot establish ownership.
-pub fn session_has_pending_result(pool: &DbPool, session: &str, user: &str) -> Result<bool> {
+pub fn session_has_pending_result(
+    pool: &DbPool,
+    session: &str,
+    org_id: Option<&str>,
+    user: &str,
+) -> Result<bool> {
     let conn = acquire_read(pool)?;
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_mailbox m JOIN agent_runs r ON r.id=m.run_id
          WHERE m.target_session_id=?1 AND m.delivered_at IS NULL AND r.user_id=?2
-         AND r.status='completed')",
-        rusqlite::params![session, user],
+         AND r.org_id IS ?3 AND r.status='completed')",
+        rusqlite::params![session, user, org_id],
         |row| row.get(0),
     )?)
 }
+
+/// Entries still to be read by the run `?2`. When it executes a question of the
+/// chat, it also reads what the executions of that conversation were given that
+/// never answered, or that answered the same question: a result that reached a
+/// stopped answer reached nobody, and the answer a repeat replaces was made of
+/// the results it was given.
+const MAILBOX_TO_READ: &str = "(delivered_at IS NULL OR delivered_run_id IN (\
+     SELECT given.run_id FROM conversation_turns own JOIN conversation_turns given \
+       ON given.org_id = own.org_id AND given.owner = own.owner \
+      AND given.session_id = own.session_id AND given.id < own.id \
+     WHERE own.run_id = ?2 AND (given.outcome IS NOT 'answered' \
+       OR given.question_id = own.question_id)))";
 
 /// Undelivered entries addressed to a chat session, oldest first - drained by
 /// `agent_context` when it primes a run for that session.
 pub fn list_undelivered_mailbox_for_session(
     pool: &DbPool,
     session_id: &str,
+    turn: Option<&ChatTurn>,
 ) -> Result<Vec<DbAgentMailbox>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {AGENT_MAILBOX_COLS} FROM agent_mailbox \
-         WHERE target_session_id = ?1 AND delivered_at IS NULL \
+         WHERE target_session_id = ?1 AND {MAILBOX_TO_READ} \
          ORDER BY created_at, id"
     ))?;
     let rows = stmt
-        .query_map(rusqlite::params![session_id], row_to_agent_mailbox)?
+        .query_map(
+            rusqlite::params![session_id, turn.map(ChatTurn::run_id)],
+            row_to_agent_mailbox,
+        )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -10055,30 +10123,34 @@ pub fn list_undelivered_mailbox_for_session(
 pub fn list_undelivered_mailbox_for_agent(
     pool: &DbPool,
     agent_id: &str,
+    turn: Option<&ChatTurn>,
 ) -> Result<Vec<DbAgentMailbox>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {AGENT_MAILBOX_COLS} FROM agent_mailbox \
-         WHERE target_agent_id = ?1 AND delivered_at IS NULL \
+         WHERE target_agent_id = ?1 AND {MAILBOX_TO_READ} \
          ORDER BY created_at, id"
     ))?;
     let rows = stmt
-        .query_map(rusqlite::params![agent_id], row_to_agent_mailbox)?
+        .query_map(
+            rusqlite::params![agent_id, turn.map(ChatTurn::run_id)],
+            row_to_agent_mailbox,
+        )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-/// Stamps a mailbox entry delivered once its payload has been injected into a
-/// run's context. Idempotent: a second mark on an already-delivered row leaves
-/// `delivered_at` unchanged.
-pub fn mark_mailbox_delivered(pool: &DbPool, id: &str) -> Result<bool> {
-    let conn = acquire(pool)?;
-    let rows = conn.execute(
-        "UPDATE agent_mailbox SET delivered_at = datetime('now') \
-         WHERE id = ?1 AND delivered_at IS NULL",
-        rusqlite::params![id],
+/// Stamps a mailbox entry delivered once its payload has been injected into the
+/// context of `run`. `delivered_at` keeps the first delivery; the run is the
+/// latest one, so whether its result reached anybody depends on what became of
+/// the last one that read it.
+pub fn mark_mailbox_delivered(pool: &DbPool, id: &str, run: &str) -> Result<()> {
+    acquire(pool)?.execute(
+        "UPDATE agent_mailbox SET delivered_at = coalesce(delivered_at, datetime('now')), \
+         delivered_run_id = ?2 WHERE id = ?1",
+        rusqlite::params![id, run],
     )?;
-    Ok(rows > 0)
+    Ok(())
 }
 
 /// Stamps every undelivered entry of one finished run delivered: its result
@@ -12825,7 +12897,7 @@ pub fn create_user_account_with_rights(
 /// The first membership of an account that has just been activated: the backfill
 /// of v236 passed it over. One that has or had a membership anywhere gets none,
 /// since somebody has already decided about it.
-fn add_first_membership_tx(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<bool> {
+fn add_first_membership_tx(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<()> {
     let undecided: Option<String> = tx
         .query_row(
             "SELECT role FROM user_accounts WHERE id = ?1 \
@@ -12837,16 +12909,16 @@ fn add_first_membership_tx(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Res
             |row| row.get(0),
         )
         .optional()?;
-    let Some(role) = undecided else {
-        return Ok(false);
-    };
-    Ok(crate::services::org::repo::add_membership_tx(
-        tx,
-        crate::services::org::DEFAULT_ORG_ID,
-        user_id,
-        first_org_role(&role),
-        "system",
-    )?)
+    if let Some(role) = undecided {
+        crate::services::org::repo::add_membership_tx(
+            tx,
+            crate::services::org::DEFAULT_ORG_ID,
+            user_id,
+            first_org_role(&role),
+            "system",
+        )?;
+    }
+    Ok(())
 }
 
 /// Pobiera uzytkownika po nazwie z tabeli user_accounts.
@@ -12931,7 +13003,7 @@ pub fn update_user_account(
             |row| row.get(0),
         )
         .optional()?;
-    let mut joined = false;
+    let mut admission_changed = false;
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET display_name = ?1, email = ?2, is_active = ?3, \
          updated_at = datetime('now') WHERE id = ?4",
@@ -12948,12 +13020,16 @@ pub fn update_user_account(
         )?;
         if was_active != Some(is_active) {
             bump_every_sync_permission_epoch_with_conn(&tx)?;
-            joined = is_active && add_first_membership_tx(&tx, id)?;
+            if is_active {
+                add_first_membership_tx(&tx, id)?;
+            }
+            admission_changed = true;
         }
     }
     tx.commit()?;
     drop(conn);
-    if joined {
+    // Also for a barred account: a page it left open is told only this way.
+    if admission_changed {
         crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
     }
     Ok(())
@@ -13122,14 +13198,24 @@ fn add_user_to_group_tx(
 pub fn remove_user_from_group(pool: &DbPool, group_id: &str, user_id: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    remove_user_from_group_tx(&tx, group_id, user_id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn remove_user_from_group_tx(
+    tx: &rusqlite::Transaction<'_>,
+    group_id: &str,
+    user_id: &str,
+) -> Result<()> {
     let rows_affected = tx.execute(
         "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
-        bump_every_sync_permission_epoch_with_conn(&tx)?;
+        bump_every_sync_permission_epoch_with_conn(tx)?;
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
             group_member_resource_id(group_id, user_id),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -13137,8 +13223,55 @@ pub fn remove_user_from_group(pool: &DbPool, group_id: &str, user_id: &str) -> R
             None,
         )?;
     }
-    tx.commit()?;
     Ok(())
+}
+
+/// Makes `group_ids` the groups of a person, with audit `iam.user.groups`. All
+/// of it or nothing: a group taken away that stayed would leave its rights with
+/// the person, and whoever took it away has to be told. `false` when these were
+/// the groups already.
+pub fn set_user_groups(
+    pool: &DbPool,
+    user_id: &str,
+    group_ids: &[String],
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<bool> {
+    use std::collections::BTreeSet;
+    let wanted: BTreeSet<&str> = group_ids.iter().map(String::as_str).collect();
+    with_writer_tx(pool, |tx| {
+        let held: BTreeSet<String> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT group_id FROM group_members WHERE user_id = ?1")?;
+            let ids = stmt.query_map([user_id], |row| row.get(0))?;
+            ids.collect::<rusqlite::Result<_>>()?
+        };
+        let held: BTreeSet<&str> = held.iter().map(String::as_str).collect();
+        let added: Vec<&str> = wanted.difference(&held).copied().collect();
+        let removed: Vec<&str> = held.difference(&wanted).copied().collect();
+        if added.is_empty() && removed.is_empty() {
+            return Ok(false);
+        }
+        for group_id in &added {
+            add_user_to_group_tx(tx, group_id, user_id)
+                .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
+        }
+        for group_id in &removed {
+            remove_user_from_group_tx(tx, group_id, user_id)
+                .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
+        }
+        log_audit_tx(
+            tx,
+            actor_user_id,
+            None,
+            "iam.user.groups",
+            Some(&format!("user:{user_id}")),
+            Some(&serde_json::json!({ "added": added, "removed": removed }).to_string()),
+            None,
+            node_id,
+        )?;
+        Ok(true)
+    })
 }
 
 /// Pobiera grupy do ktorych nalezy uzytkownik.
@@ -13648,8 +13781,8 @@ pub fn get_group_by_id(pool: &DbPool, id: &str) -> Result<Option<UserGroup>> {
     Ok(result)
 }
 
-/// Usuwa grupe uzytkownikow (kaskadowo czlonkostwa).
-pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
+/// Usuwa grupe uzytkownikow (kaskadowo czlonkostwa). `false` when there is no such group.
+pub fn delete_group(pool: &DbPool, id: &str) -> Result<bool> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
     let rows_affected = tx.execute(
@@ -13674,7 +13807,7 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
         )?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(rows_affected > 0)
 }
 
 // =============================================================================
@@ -16908,344 +17041,6 @@ pub fn get_trusted_node_approved_at(pool: &DbPool, node_id: &str) -> Result<Opti
     .map_err(Into::into)
 }
 
-// =============================================================================
-// Voice profiles - CRUD dla speaker recognition (bulletproof identification)
-// =============================================================================
-
-/// Tworzy nowy profil glosowy. Zwraca id utworzonego profilu.
-pub fn create_voice_profile(pool: &DbPool, params: &NewVoiceProfile<'_>) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO voice_profiles
-            (name, first_name, last_name, nickname,
-             centroid, sample_count, reliability_score, source, metadata_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        rusqlite::params![
-            params.name,
-            params.first_name,
-            params.last_name,
-            params.nickname,
-            params.centroid,
-            params.sample_count,
-            params.reliability_score,
-            params.source,
-            params.metadata_json,
-        ],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-fn row_to_voice_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbVoiceProfile> {
-    Ok(DbVoiceProfile {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        first_name: row.get(2)?,
-        last_name: row.get(3)?,
-        nickname: row.get(4)?,
-        centroid: row.get(5)?,
-        sample_count: row.get(6)?,
-        reliability_score: row.get(7)?,
-        source: row.get(8)?,
-        metadata_json: row.get(9)?,
-        enrolled_at: row.get(10)?,
-        last_seen_at: row.get(11)?,
-        total_utterances: row.get(12)?,
-    })
-}
-
-const VOICE_PROFILE_COLUMNS: &str =
-    "id, name, first_name, last_name, nickname, centroid, sample_count,
-     reliability_score, source, metadata_json, enrolled_at, last_seen_at,
-     total_utterances";
-
-/// Lista wszystkich profili (posortowana po last_seen malejaco, null na koncu)
-pub fn list_voice_profiles(pool: &DbPool) -> Result<Vec<DbVoiceProfile>> {
-    let conn = acquire_read(pool)?;
-    let sql = format!(
-        "SELECT {} FROM voice_profiles
-         ORDER BY COALESCE(last_seen_at, '0') DESC, name ASC",
-        VOICE_PROFILE_COLUMNS
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map([], row_to_voice_profile)?;
-    let mut result = Vec::new();
-    for row in rows {
-        result.push(row?);
-    }
-    Ok(result)
-}
-
-/// Pobiera profil po id
-pub fn get_voice_profile(pool: &DbPool, id: i64) -> Result<Option<DbVoiceProfile>> {
-    let conn = acquire_read(pool)?;
-    let sql = format!(
-        "SELECT {} FROM voice_profiles WHERE id = ?1",
-        VOICE_PROFILE_COLUMNS
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let row = stmt
-        .query_row(rusqlite::params![id], row_to_voice_profile)
-        .optional()?;
-    Ok(row)
-}
-
-/// Pobiera profil po nazwie (unique constraint)
-pub fn get_voice_profile_by_name(pool: &DbPool, name: &str) -> Result<Option<DbVoiceProfile>> {
-    let conn = acquire_read(pool)?;
-    let sql = format!(
-        "SELECT {} FROM voice_profiles WHERE name = ?1",
-        VOICE_PROFILE_COLUMNS
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let row = stmt
-        .query_row(rusqlite::params![name], row_to_voice_profile)
-        .optional()?;
-    Ok(row)
-}
-
-/// Aktualizuje centroid + sample_count + reliability po dodaniu/usunieciu sample
-pub fn update_voice_profile_stats(
-    pool: &DbPool,
-    id: i64,
-    centroid: &[u8],
-    sample_count: i64,
-    reliability_score: f32,
-) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE voice_profiles
-         SET centroid = ?2, sample_count = ?3, reliability_score = ?4
-         WHERE id = ?1",
-        rusqlite::params![id, centroid, sample_count, reliability_score],
-    )?;
-    Ok(())
-}
-
-/// Oznacza profil jako aktywny (last_seen, +1 utterance). Wolane przy kazdym match.
-pub fn touch_voice_profile(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE voice_profiles
-         SET last_seen_at = datetime('now'),
-             total_utterances = total_utterances + 1
-         WHERE id = ?1",
-        rusqlite::params![id],
-    )?;
-    Ok(())
-}
-
-/// Usuwa profil (cascade usuwa samples przez FK ON DELETE CASCADE).
-pub fn delete_voice_profile(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM voice_profiles WHERE id = ?1",
-        rusqlite::params![id],
-    )?;
-    Ok(())
-}
-
-/// Zmiana czesci osobowych + display name profilu.
-/// Caller ma obowiazek wyliczyc `name` z first/last/nickname (lub podac explicit).
-pub fn update_voice_profile_identity(
-    pool: &DbPool,
-    id: i64,
-    name: &str,
-    first_name: &str,
-    last_name: Option<&str>,
-    nickname: Option<&str>,
-) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE voice_profiles
-         SET name = ?2, first_name = ?3, last_name = ?4, nickname = ?5
-         WHERE id = ?1",
-        rusqlite::params![id, name, first_name, last_name, nickname],
-    )?;
-    Ok(())
-}
-
-/// Zmiana samego display-name (rzadko uzywane; preferowany update_voice_profile_identity)
-pub fn rename_voice_profile(pool: &DbPool, id: i64, new_name: &str) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE voice_profiles SET name = ?2 WHERE id = ?1",
-        rusqlite::params![id, new_name],
-    )?;
-    Ok(())
-}
-
-/// Dodaje sample do profilu. Caller powinien potem przeliczyc centroid.
-pub fn add_voice_profile_sample(pool: &DbPool, params: &NewVoiceProfileSample<'_>) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO voice_profile_samples
-            (profile_id, embedding, duration_ms, snr_db, intra_similarity, meeting_id, source)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        rusqlite::params![
-            params.profile_id,
-            params.embedding,
-            params.duration_ms,
-            params.snr_db,
-            params.intra_similarity,
-            params.meeting_id,
-            params.source,
-        ],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-/// Lista samples dla profilu - wszystkie, do multi-sample matchingu
-pub fn list_voice_profile_samples(
-    pool: &DbPool,
-    profile_id: i64,
-) -> Result<Vec<DbVoiceProfileSample>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, profile_id, embedding, duration_ms, snr_db, intra_similarity,
-                meeting_id, source, created_at
-         FROM voice_profile_samples
-         WHERE profile_id = ?1
-         ORDER BY id ASC",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![profile_id], |row| {
-        Ok(DbVoiceProfileSample {
-            id: row.get(0)?,
-            profile_id: row.get(1)?,
-            embedding: row.get(2)?,
-            duration_ms: row.get(3)?,
-            snr_db: row.get(4)?,
-            intra_similarity: row.get(5)?,
-            meeting_id: row.get(6)?,
-            source: row.get(7)?,
-            created_at: row.get(8)?,
-        })
-    })?;
-    let mut result = Vec::new();
-    for row in rows {
-        result.push(row?);
-    }
-    Ok(result)
-}
-
-/// Usuwa pojedynczy sample (np. odrzucony po spadku reliability)
-pub fn delete_voice_profile_sample(pool: &DbPool, sample_id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM voice_profile_samples WHERE id = ?1",
-        rusqlite::params![sample_id],
-    )?;
-    Ok(())
-}
-
-/// Tworzy nowy temp speaker dla meetingu (lub zwraca istniejacy przez UNIQUE constraint)
-pub fn upsert_voice_temp_speaker(
-    pool: &DbPool,
-    meeting_id: &str,
-    temp_label: &str,
-    embeddings_blob: &[u8],
-    sample_count: i64,
-    total_duration_ms: i64,
-) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO voice_temp_speakers
-            (meeting_id, temp_label, embeddings_blob, sample_count, total_duration_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(meeting_id, temp_label) DO UPDATE SET
-            embeddings_blob = excluded.embeddings_blob,
-            sample_count = excluded.sample_count,
-            total_duration_ms = excluded.total_duration_ms",
-        rusqlite::params![
-            meeting_id,
-            temp_label,
-            embeddings_blob,
-            sample_count,
-            total_duration_ms
-        ],
-    )?;
-    let id = conn.query_row(
-        "SELECT id FROM voice_temp_speakers WHERE meeting_id = ?1 AND temp_label = ?2",
-        rusqlite::params![meeting_id, temp_label],
-        |row| row.get(0),
-    )?;
-    Ok(id)
-}
-
-/// Lista temp speakers dla meetingu (do post-meeting LLM assignment)
-pub fn list_voice_temp_speakers(
-    pool: &DbPool,
-    meeting_id: &str,
-) -> Result<Vec<DbVoiceTempSpeaker>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, meeting_id, temp_label, embeddings_blob, sample_count,
-                total_duration_ms, assigned_profile_id, created_at
-         FROM voice_temp_speakers
-         WHERE meeting_id = ?1
-         ORDER BY temp_label ASC",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![meeting_id], |row| {
-        Ok(DbVoiceTempSpeaker {
-            id: row.get(0)?,
-            meeting_id: row.get(1)?,
-            temp_label: row.get(2)?,
-            embeddings_blob: row.get(3)?,
-            sample_count: row.get(4)?,
-            total_duration_ms: row.get(5)?,
-            assigned_profile_id: row.get(6)?,
-            created_at: row.get(7)?,
-        })
-    })?;
-    let mut result = Vec::new();
-    for row in rows {
-        result.push(row?);
-    }
-    Ok(result)
-}
-
-/// Przypisuje temp speakera do profilu (np. po LLM detection "Cześć, tu Jan")
-pub fn assign_temp_speaker_to_profile(
-    pool: &DbPool,
-    temp_speaker_id: i64,
-    profile_id: i64,
-) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE voice_temp_speakers SET assigned_profile_id = ?2 WHERE id = ?1",
-        rusqlite::params![temp_speaker_id, profile_id],
-    )?;
-    Ok(())
-}
-
-/// Zwraca nastepny wolny numer dla auto-promocji KNOWN_SPEAKER_XX.
-/// Szuka w voice_profiles najwyzszego uzytego numeru gdzie first_name pasuje
-/// wzorcowi 'KNOWN_SPEAKER_%' i zwraca max+1 (albo 0 gdy brak).
-pub fn next_known_speaker_number(pool: &DbPool) -> Result<i64> {
-    let conn = acquire_read(pool)?;
-    let max_num: Option<i64> = conn
-        .query_row(
-            "SELECT MAX(CAST(SUBSTR(first_name, 15) AS INTEGER))
-             FROM voice_profiles
-             WHERE first_name LIKE 'KNOWN_SPEAKER_%'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    Ok(max_num.map(|n| n + 1).unwrap_or(0))
-}
-
-/// Czysci temp speakers starsze niz X dni (housekeeping)
-pub fn cleanup_old_voice_temp_speakers(pool: &DbPool, older_than_days: i64) -> Result<usize> {
-    let conn = acquire(pool)?;
-    let n = conn.execute(
-        "DELETE FROM voice_temp_speakers
-         WHERE created_at < datetime('now', ?1)",
-        rusqlite::params![format!("-{} days", older_than_days)],
-    )?;
-    Ok(n)
-}
-
 /// Repository dla transkrypcji spotkan. Sesja = jedna rozmowa identyfikowana
 /// przez `meeting_key` (np. UUID z bota lub hash URL spotkania). Wpisy sa
 /// trwale zachowane w SQLite - przezywaja restart procesu.
@@ -17280,9 +17075,7 @@ pub mod transcripts {
         pub backend_stt_model: Option<String>,
         pub backend_tts_model: Option<String>,
         pub backend_summarization_model: Option<String>,
-        pub backend_diarization_model: Option<String>,
         pub backend_streaming_latency_ms: Option<i64>,
-        pub backend_enrolled_speakers: Option<i64>,
         pub backend_total_participants: Option<i64>,
         /// Effective pipeline of this session, written once at spawn so a
         /// FlowInvoke turn resolves models by session key instead of by env
@@ -17299,10 +17092,8 @@ pub mod transcripts {
         pub id: i64,
         pub session_id: i64,
         pub timestamp_ms: i64,
+        /// Empty when nobody could tell who spoke.
         pub speaker: String,
-        pub profile_id: Option<i64>,
-        pub confidence: Option<f32>,
-        pub is_enrolled: bool,
         pub text: String,
         pub model: String,
     }
@@ -17341,8 +17132,7 @@ pub mod transcripts {
          s.quic_port, s.vnc_port, s.novnc_port, s.bot_endpoint_id, s.platform, s.owner_user_id, \
          s.lifecycle_stage, s.lifecycle_details, s.lifecycle_updated_at, \
          s.backend_stt_model, s.backend_tts_model, s.backend_summarization_model, \
-         s.backend_diarization_model, s.backend_streaming_latency_ms, \
-         s.backend_enrolled_speakers, s.backend_total_participants, \
+         s.backend_streaming_latency_ms, s.backend_total_participants, \
          s.stt_alias, s.llm_alias, s.tts_alias, s.flow_id, s.assistant";
 
     fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
@@ -17370,15 +17160,13 @@ pub mod transcripts {
             backend_stt_model: row.get(20)?,
             backend_tts_model: row.get(21)?,
             backend_summarization_model: row.get(22)?,
-            backend_diarization_model: row.get(23)?,
-            backend_streaming_latency_ms: row.get(24)?,
-            backend_enrolled_speakers: row.get(25)?,
-            backend_total_participants: row.get(26)?,
-            stt_alias: row.get(27)?,
-            llm_alias: row.get(28)?,
-            tts_alias: row.get(29)?,
-            flow_id: row.get(30)?,
-            assistant: row.get(31)?,
+            backend_streaming_latency_ms: row.get(23)?,
+            backend_total_participants: row.get(24)?,
+            stt_alias: row.get(25)?,
+            llm_alias: row.get(26)?,
+            tts_alias: row.get(27)?,
+            flow_id: row.get(28)?,
+            assistant: row.get(29)?,
         })
     }
 
@@ -17391,15 +17179,12 @@ pub mod transcripts {
         let conn = pool.write().unwrap();
         conn.execute(
             "INSERT INTO meeting_transcripts
-             (session_id, timestamp_ms, speaker, profile_id, confidence, is_enrolled, text, model)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (session_id, timestamp_ms, speaker, text, model)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![
                 session_id,
                 entry.timestamp_ms as i64,
                 entry.speaker,
-                entry.profile_id,
-                entry.confidence,
-                entry.is_enrolled as i64,
                 entry.text,
                 entry.model,
             ],
@@ -17500,8 +17285,7 @@ pub mod transcripts {
     pub fn list_transcripts(pool: &DbPool, session_id: i64) -> Result<Vec<TranscriptRow>> {
         let conn = pool.read().unwrap();
         let mut stmt = conn.prepare_cached(
-            "SELECT id, session_id, timestamp_ms, speaker, profile_id, confidence,
-                    is_enrolled, text, model
+            "SELECT id, session_id, timestamp_ms, speaker, text, model
              FROM meeting_transcripts
              WHERE session_id = ?1
              ORDER BY timestamp_ms ASC, id ASC",
@@ -17512,11 +17296,8 @@ pub mod transcripts {
                 session_id: row.get(1)?,
                 timestamp_ms: row.get(2)?,
                 speaker: row.get(3)?,
-                profile_id: row.get(4)?,
-                confidence: row.get(5)?,
-                is_enrolled: row.get::<_, i64>(6)? != 0,
-                text: row.get(7)?,
-                model: row.get(8)?,
+                text: row.get(4)?,
+                model: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -17707,9 +17488,7 @@ pub mod transcripts {
         stt: &str,
         tts: &str,
         summarization: &str,
-        diarization: &str,
         streaming_latency_ms: Option<i64>,
-        enrolled_speakers: Option<i64>,
         total_participants: Option<i64>,
     ) -> Result<()> {
         let conn = pool.write().unwrap();
@@ -17718,10 +17497,8 @@ pub mod transcripts {
              SET backend_stt_model = ?2,
                  backend_tts_model = ?3,
                  backend_summarization_model = ?4,
-                 backend_diarization_model = ?5,
-                 backend_streaming_latency_ms = ?6,
-                 backend_enrolled_speakers = ?7,
-                 backend_total_participants = ?8,
+                 backend_streaming_latency_ms = ?5,
+                 backend_total_participants = ?6,
                  last_activity_at = datetime('now')
              WHERE meeting_key = ?1",
             rusqlite::params![
@@ -17729,9 +17506,7 @@ pub mod transcripts {
                 stt,
                 tts,
                 summarization,
-                diarization,
                 streaming_latency_ms,
-                enrolled_speakers,
                 total_participants,
             ],
         )?;
@@ -20938,7 +20713,16 @@ pub mod resource_permissions {
             access_level,
         )?;
         tx.commit()?;
+        rule_committed(resource_type);
         Ok(())
+    }
+
+    /// Tells the open pages of S3 about a rule of a bucket, whichever handler
+    /// wrote it.
+    fn rule_committed(resource_type: &str) {
+        if resource_type == super::s3::S3_BUCKET_ACL_TYPE {
+            super::s3::s3_access_changed();
+        }
     }
 
     /// The one write path for a TentaBus topic rule (`resource_type =
@@ -21080,6 +20864,7 @@ pub mod resource_permissions {
         let tx = conn.unchecked_transaction()?;
         clear_tx(&tx, resource_type, resource_id, subject_type, subject_id)?;
         tx.commit()?;
+        rule_committed(resource_type);
         Ok(())
     }
 
@@ -21149,6 +20934,7 @@ pub mod resource_permissions {
             action,
         )?;
         tx.commit()?;
+        rule_committed(resource_type);
         Ok(())
     }
 
@@ -23064,6 +22850,30 @@ pub fn camera_recording_identity(
     Ok(row)
 }
 
+/// The name the camera was registered under. Process-wide like
+/// [`camera_recording_identity`], for a caller that already holds the camera.
+#[cfg(feature = "camera")]
+pub fn camera_display_name(pool: &DbPool, camera_id: &str) -> Result<Option<String>> {
+    let conn = acquire_read(pool)?;
+    Ok(conn
+        .query_row(
+            "SELECT display_name FROM cameras WHERE camera_id = ?1 AND removed_at IS NULL",
+            rusqlite::params![camera_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Names of every registered camera by id, for a list of its recordings.
+#[cfg(feature = "camera")]
+pub fn camera_display_names(pool: &DbPool) -> Result<HashMap<String, String>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt =
+        conn.prepare("SELECT camera_id, display_name FROM cameras WHERE removed_at IS NULL")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Per-camera depth-mapping configuration. When `enabled`, the depth loop feeds
 /// a world point cloud (reconstructed from a metric depth model) into the shared
 /// SLAM map under `robot_id`. `fov_deg` is the horizontal field of view used to
@@ -24546,34 +24356,402 @@ fn row_to_conversation_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbCo
     })
 }
 
-/// Append a batch of messages to a session in one transaction. `seq` is the
-/// next per-session value (`MAX(seq)+1`) and increments across the batch, so a
-/// turn keeps its message order. UNIQUE(session_id, seq) makes a retried turn a
-/// no-op (`INSERT OR IGNORE`) instead of duplicating rows. Returns the number
-/// of rows actually inserted.
-pub fn insert_conversation_messages(
+/// Position of the next message in the owner's conversation.
+fn next_conversation_seq(
+    conn: &rusqlite::Connection,
+    owner: &ConversationOwner,
+    session_id: &str,
+) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(seq), -1) + 1 FROM conversation_messages
+         WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id],
+        |r| r.get(0),
+    )
+}
+
+/// Stores an execution of a question before its run starts and returns the
+/// question: the run of `turn` for a new one, or the question that the execution
+/// `repeat_of` executed. `wording` is `None` for a question Core has only heard.
+///
+/// Only the last question of a conversation is repeated: an answer given in the
+/// middle of it would contradict what was said after it.
+pub(crate) fn start_conversation_turn(
     pool: &DbPool,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn: &ChatTurn,
+    wording: Option<&Wording>,
+    repeat_of: Option<&str>,
+    stopped: &CancellationToken,
+) -> Result<std::result::Result<String, TurnRefusal>> {
+    let digest = |question: &str| wording.map(|wording| wording.digest(question));
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if stopped.is_cancelled() {
+        return Ok(Err(TurnRefusal::Stopped));
+    }
+    // An answer outlives the record of its execution, so both are asked.
+    let taken: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM conversation_turns
+             WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 AND turn_id = ?4)
+           OR EXISTS(SELECT 1 FROM conversation_messages
+             WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 AND turn_id = ?4)",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id, turn.id()],
+        |row| row.get(0),
+    )?;
+    if taken {
+        return Ok(Err(TurnRefusal::Taken));
+    }
+    let question = match repeat_of {
+        None => turn.run_id().to_owned(),
+        Some(repeated) => {
+            let asked: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT question_id, digest FROM conversation_turns
+                     WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 AND turn_id = ?4
+                       AND question_id = (SELECT question_id FROM conversation_turns
+                           WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3
+                           ORDER BY id DESC LIMIT 1)",
+                    rusqlite::params![owner.org_id(), owner.principal(), session_id, repeated],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            match asked {
+                Some((question, Some(asked))) => {
+                    if digest(&question) != Some(asked) {
+                        return Ok(Err(TurnRefusal::Changed));
+                    }
+                    question
+                }
+                // Nothing was understood in it, so nobody can ask it again.
+                Some((_, None)) | None => return Ok(Err(TurnRefusal::Unavailable)),
+            }
+        }
+    };
+    tx.execute(
+        "INSERT INTO conversation_turns
+            (run_id, turn_id, question_id, org_id, owner, session_id, digest, created_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        rusqlite::params![
+            turn.run_id(),
+            turn.id(),
+            question,
+            owner.org_id(),
+            owner.principal(),
+            session_id,
+            digest(&question),
+            chrono::Utc::now().timestamp_millis(),
+        ],
+    )?;
+    tx.commit()?;
+    Ok(Ok(question))
+}
+
+/// Notes what a heard question says, once its transcript is known. It may then
+/// be repeated in writing.
+pub(crate) fn note_heard_question(pool: &DbPool, turn: &ChatTurn, text: &str) -> Result<()> {
+    acquire(pool)?.execute(
+        "UPDATE conversation_turns SET digest = ?2 WHERE run_id = ?1 AND digest IS NULL",
+        rusqlite::params![
+            turn.run_id(),
+            Wording::new(text, &[]).digest(turn.question_id())
+        ],
+    )?;
+    Ok(())
+}
+
+/// Makes the answer of `turn` the one that stands: the messages the earlier
+/// executions of its question left are replaced by it.
+fn settle_conversation_turn(
+    tx: &rusqlite::Transaction<'_>,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn: &ChatTurn,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE conversation_messages SET superseded_by = ?4
+         WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3
+           AND question_id = ?5 AND turn_id IS NOT ?4 AND superseded_by IS NULL",
+        rusqlite::params![
+            owner.org_id(),
+            owner.principal(),
+            session_id,
+            turn.id(),
+            turn.question_id()
+        ],
+    )?;
+    tx.execute(
+        "UPDATE conversation_turns SET outcome = 'answered' WHERE run_id = ?1",
+        [turn.run_id()],
+    )?;
+    Ok(())
+}
+
+/// Ends an execution whose answer was given whole and returns whether the
+/// conversation holds that answer. One that no block of the flow stored still
+/// replaces the earlier answer: its reader has seen the new one, and the next
+/// question must not be answered from the old.
+pub(crate) fn conclude_conversation_turn(
+    pool: &DbPool,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn: &ChatTurn,
+    stopped: &CancellationToken,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let stored: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM conversation_messages
+             WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 AND turn_id = ?4
+               AND role = 'assistant')",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id, turn.id()],
+        |row| row.get(0),
+    )?;
+    if !stored && !stopped.is_cancelled() {
+        settle_conversation_turn(&tx, owner, session_id, turn)?;
+        tx.commit()?;
+    }
+    Ok(stored)
+}
+
+/// Notes that the answer of `turn` was not kept because its author may no longer
+/// read a document it was made from.
+pub(crate) fn withhold_conversation_turn(pool: &DbPool, turn: &ChatTurn) -> Result<()> {
+    acquire(pool)?.execute(
+        "UPDATE conversation_turns SET outcome = 'withheld' WHERE run_id = ?1 AND outcome IS NULL",
+        [turn.run_id()],
+    )?;
+    Ok(())
+}
+
+/// What a conversation knows about one execution of its questions.
+#[derive(Debug, Clone)]
+pub(crate) enum TurnRecord {
+    /// Its question has no whole answer yet.
+    Unanswered,
+    /// Its answer was not kept (see [`withhold_conversation_turn`]), and no other
+    /// execution answered the question.
+    Withheld,
+    Answered(StandingAnswer),
+}
+
+/// The answer that stands for a question, whichever execution gave it.
+#[derive(Debug, Clone)]
+pub(crate) struct StandingAnswer {
+    pub turn_id: String,
+    /// `None` once the record of the execution is no longer kept.
+    pub run_id: Option<String>,
+    /// When the execution was started and when the next one of the conversation
+    /// was, in milliseconds.
+    pub started: Option<(i64, Option<i64>)>,
+    /// The messages of the question and its answer. Empty when no block of the
+    /// flow stored them.
+    pub messages: Vec<DbConversationMessage>,
+}
+
+/// What became of the named executions of the owner's conversation, in their
+/// order; `None` for one it knows nothing about. `texts` says whether the
+/// messages are to come with their content.
+///
+/// `last_word` reads through the writer: whatever was being stored when the
+/// executions were stopped is then either in the answer or never will be.
+pub(crate) fn conversation_turn_records(
+    pool: &DbPool,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn_ids: &[String],
+    texts: bool,
+    last_word: bool,
+) -> Result<Vec<Option<TurnRecord>>> {
+    if last_word {
+        turn_records(&*acquire(pool)?, owner, session_id, turn_ids, texts)
+    } else {
+        turn_records(&*acquire_read(pool)?, owner, session_id, turn_ids, texts)
+    }
+}
+
+fn turn_records(
+    conn: &rusqlite::Connection,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn_ids: &[String],
+    texts: bool,
+) -> Result<Vec<Option<TurnRecord>>> {
+    struct Execution {
+        turn_id: String,
+        run_id: String,
+        question_id: String,
+        outcome: Option<String>,
+        created_ms: i64,
+    }
+    let (org_id, principal) = (owner.org_id(), owner.principal());
+    let conversation = rusqlite::params![org_id, principal, session_id];
+    // One snapshot for both tables, also when a save lands between the reads.
+    let tx = conn.unchecked_transaction()?;
+    let executions: Vec<Execution> = tx
+        .prepare_cached(
+            "SELECT turn_id, run_id, question_id, outcome, created_ms FROM conversation_turns
+             WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 ORDER BY id",
+        )?
+        .query_map(conversation, |row| {
+            Ok(Execution {
+                turn_id: row.get(0)?,
+                run_id: row.get(1)?,
+                question_id: row.get(2)?,
+                outcome: row.get(3)?,
+                created_ms: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    // An answer outlives the record of its execution.
+    let mut questions: HashMap<String, String> = tx
+        .prepare_cached(
+            "SELECT DISTINCT turn_id, question_id FROM conversation_messages
+             WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3
+               AND turn_id IS NOT NULL AND question_id IS NOT NULL",
+        )?
+        .query_map(conversation, |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    questions.extend(
+        executions
+            .iter()
+            .map(|turn| (turn.turn_id.clone(), turn.question_id.clone())),
+    );
+    questions.retain(|turn_id, _| turn_ids.contains(turn_id));
+
+    let asked: std::collections::BTreeSet<_> = questions.values().collect();
+    let mut answers: HashMap<String, (String, Vec<DbConversationMessage>)> = HashMap::new();
+    let mut stmt = tx.prepare_cached(
+        "SELECT id, session_id, seq, role, CASE WHEN ?5 THEN content END,
+                CASE WHEN ?5 THEN reasoning_content END, tool_calls, tool_call_id, name,
+                payload_ref, payload_kind, node_id, created_at, citations_json, document_access,
+                question_id, turn_id
+         FROM conversation_messages
+         WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3 AND superseded_by IS NULL
+           AND question_id IN (SELECT value FROM json_each(?4))
+         ORDER BY seq",
+    )?;
+    let asked = serde_json::to_string(&asked)?;
+    let mut rows = stmt.query(rusqlite::params![
+        org_id, principal, session_id, asked, texts
+    ])?;
+    while let Some(row) = rows.next()? {
+        let message = row_to_conversation_message(row)?;
+        let (standing, messages) = answers.entry(row.get(15)?).or_default();
+        // A flow may store the question apart from the answer, so only the
+        // answer says which execution it is.
+        if message.role == "assistant" {
+            *standing = row.get(16)?;
+        }
+        messages.push(message);
+    }
+
+    let describe = |turn_id: &String| {
+        let question = questions.get(turn_id)?;
+        let ended = |turn: &&Execution, outcome: &str| turn.outcome.as_deref() == Some(outcome);
+        let (standing, messages) = match answers.get(question) {
+            Some((standing, messages)) if !standing.is_empty() => {
+                (Some(standing.clone()), messages.clone())
+            }
+            _ => {
+                let last = executions
+                    .iter()
+                    .rev()
+                    .find(|turn| turn.question_id == *question && ended(turn, "answered"));
+                (last.map(|turn| turn.turn_id.clone()), Vec::new())
+            }
+        };
+        let Some(standing) = standing else {
+            let asked = executions.iter().find(|turn| turn.turn_id == *turn_id);
+            return Some(match asked.filter(|turn| ended(turn, "withheld")) {
+                Some(_) => TurnRecord::Withheld,
+                None => TurnRecord::Unanswered,
+            });
+        };
+        let place = executions.iter().position(|turn| turn.turn_id == standing);
+        Some(TurnRecord::Answered(StandingAnswer {
+            run_id: place.map(|at| executions[at].run_id.clone()),
+            started: place.map(|at| {
+                let next = executions.get(at + 1).map(|turn| turn.created_ms);
+                (executions[at].created_ms, next)
+            }),
+            turn_id: standing,
+            messages,
+        }))
+    };
+    Ok(turn_ids.iter().map(describe).collect())
+}
+
+/// The stored executions, each with whether its answer was given.
+pub(crate) fn conversation_turn_runs(pool: &DbPool) -> Result<Vec<(String, bool)>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt =
+        conn.prepare("SELECT run_id, outcome IS 'answered' FROM conversation_turns ORDER BY id")?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Forgets the executions older than the term their runs are kept for on the
+/// Events log: `cutoffs` names it per organization, and `others` holds for a
+/// conversation of any other one. Returns how many were removed.
+pub(crate) fn purge_conversation_turns(
+    pool: &DbPool,
+    cutoffs: &[(String, i64)],
+    others: i64,
+) -> Result<usize> {
+    Ok(acquire(pool)?.execute(
+        "DELETE FROM conversation_turns WHERE created_ms < COALESCE(
+            (SELECT json_extract(value, '$[1]') FROM json_each(?1)
+             WHERE json_extract(value, '$[0]') = conversation_turns.org_id), ?2)",
+        rusqlite::params![serde_json::to_string(cutoffs)?, others],
+    )?)
+}
+
+/// Append a batch of messages to the owner's conversation in one transaction.
+/// `seq` is the next value of that conversation (`MAX(seq)+1`) and increments
+/// across the batch, so a turn keeps its message order.
+/// UNIQUE(org_id, owner, session_id, seq) makes a retried turn a no-op
+/// (`INSERT OR IGNORE`) instead of duplicating rows. Returns the number of rows
+/// actually inserted.
+///
+/// The answer of an execution of a question replaces those of the executions
+/// before it in the same transaction, so a repeat that fails leaves the earlier
+/// answer as it was. A run that was stopped stores nothing: `stopped` is looked
+/// at under the writer, so a stop that came first always wins.
+pub(crate) fn insert_conversation_messages(
+    pool: &DbPool,
+    owner: &ConversationOwner,
     session_id: &str,
     messages: &[NewConversationMessage<'_>],
+    turn: Option<&ChatTurn>,
+    stopped: &CancellationToken,
 ) -> Result<usize> {
     if messages.is_empty() {
         return Ok(0);
     }
     let mut conn = acquire(pool)?;
-    let tx = conn.transaction()?;
-    let mut next_seq: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(seq), -1) + 1 FROM conversation_messages WHERE session_id = ?1",
-        rusqlite::params![session_id],
-        |r| r.get(0),
-    )?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if stopped.is_cancelled() {
+        return Err(Stopped.into());
+    }
+    if let Some(turn) = turn.filter(|_| messages.iter().any(|m| m.role == "assistant")) {
+        settle_conversation_turn(&tx, owner, session_id, turn)?;
+    }
+    let mut next_seq = next_conversation_seq(&tx, owner, session_id)?;
     let mut inserted = 0usize;
     for m in messages {
         let affected = tx.execute(
             "INSERT OR IGNORE INTO conversation_messages
-                (session_id, seq, role, content, reasoning_content, tool_calls,
-                 tool_call_id, name, payload_ref, payload_kind, node_id, document_access)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                (org_id, owner, session_id, seq, role, content, reasoning_content, tool_calls,
+                 tool_call_id, name, payload_ref, payload_kind, node_id, document_access,
+                 turn_id, question_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             rusqlite::params![
+                owner.org_id(),
+                owner.principal(),
                 session_id,
                 next_seq,
                 m.role,
@@ -24586,6 +24764,8 @@ pub fn insert_conversation_messages(
                 m.payload_kind,
                 m.node_id,
                 m.document_access,
+                turn.map(ChatTurn::id),
+                turn.map(ChatTurn::question_id),
             ],
         )?;
         inserted += affected;
@@ -24595,76 +24775,174 @@ pub fn insert_conversation_messages(
     Ok(inserted)
 }
 
-/// Last `limit` messages for a session in chronological order (`seq` ASC).
-/// Empty vec when the session has no history.
-pub fn recent_conversation_messages(
+/// The messages of a conversation (`?1`-`?3`) as the execution `?4` of the
+/// question `?5` reads them. An answer that a repeat replaced is not part of it,
+/// and neither is the question being repeated with the answer it had: the model
+/// would copy that answer instead of giving another one.
+const CURRENT_MESSAGES: &str = "org_id = ?1 AND owner = ?2 AND session_id = ?3
+    AND superseded_by IS NULL AND (?5 IS NULL OR question_id IS NOT ?5 OR turn_id = ?4)";
+
+/// Last `limit` messages of the owner's conversation in chronological order
+/// (`seq` ASC). Empty vec when it has no history.
+pub(crate) fn recent_conversation_messages(
     pool: &DbPool,
+    owner: &ConversationOwner,
     session_id: &str,
     limit: u32,
+    turn: Option<&ChatTurn>,
 ) -> Result<Vec<DbConversationMessage>> {
     let conn = acquire_read(pool)?;
     // Take the newest `limit` rows (seq DESC) then flip to chronological order
     // so the caller receives oldest-first without loading the whole session.
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
                 citations_json, document_access
          FROM (
             SELECT * FROM conversation_messages
-            WHERE session_id = ?1
+            WHERE {CURRENT_MESSAGES}
             ORDER BY seq DESC
-            LIMIT ?2
+            LIMIT ?6
          )
          ORDER BY seq ASC",
-    )?;
+    ))?;
     let rows = stmt
         .query_map(
-            rusqlite::params![session_id, limit],
+            rusqlite::params![
+                owner.org_id(),
+                owner.principal(),
+                session_id,
+                turn.map(ChatTurn::id),
+                turn.map(ChatTurn::question_id),
+                limit
+            ],
             row_to_conversation_message,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-/// The first message of a session and its newest `newest` messages, oldest
-/// first: what a reader of a whole conversation needs when the conversation
-/// may be longer than it can read. The first message is the question the
-/// conversation started from, so it is never left out.
-pub fn conversation_messages_with_first(
+/// The first message of the owner's conversation and its newest `newest`
+/// messages, oldest first: what a reader of a whole conversation needs when the
+/// conversation may be longer than it can read. The first message is the
+/// question the conversation started from, so it is never left out.
+///
+/// `seq` is the place among the messages the reader may see: a gap has to mean
+/// that messages were left out here, not that an answer was replaced.
+pub(crate) fn conversation_messages_with_first(
     pool: &DbPool,
+    owner: &ConversationOwner,
     session_id: &str,
     newest: u32,
+    turn: Option<&ChatTurn>,
 ) -> Result<Vec<DbConversationMessage>> {
     let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
+    let mut stmt = conn.prepare_cached(&format!(
+        "WITH own AS (
+            SELECT *, row_number() OVER (ORDER BY seq) - 1 AS place FROM conversation_messages
+            WHERE {CURRENT_MESSAGES}
+         )
+         SELECT id, session_id, place, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
                 citations_json, document_access
-         FROM conversation_messages
-         WHERE session_id = ?1
-           AND (seq IN (SELECT seq FROM conversation_messages WHERE session_id = ?1
-                        ORDER BY seq DESC LIMIT ?2)
-                OR seq = (SELECT MIN(seq) FROM conversation_messages WHERE session_id = ?1))
-         ORDER BY seq ASC",
-    )?;
+         FROM own
+         WHERE place = 0 OR place >= (SELECT COUNT(*) FROM own) - ?6
+         ORDER BY place ASC",
+    ))?;
     let rows = stmt
         .query_map(
-            rusqlite::params![session_id, newest],
+            rusqlite::params![
+                owner.org_id(),
+                owner.principal(),
+                session_id,
+                turn.map(ChatTurn::id),
+                turn.map(ChatTurn::question_id),
+                newest
+            ],
             row_to_conversation_message,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-/// Number of messages stored for a session.
-pub fn count_conversation_messages(pool: &DbPool, session_id: &str) -> Result<u64> {
+/// How many messages [`recent_conversation_messages`] can read of the owner's
+/// conversation.
+pub(crate) fn count_conversation_messages(
+    pool: &DbPool,
+    owner: &ConversationOwner,
+    session_id: &str,
+    turn: Option<&ChatTurn>,
+) -> Result<u64> {
     let conn = acquire_read(pool)?;
     let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM conversation_messages WHERE session_id = ?1",
-        rusqlite::params![session_id],
+        &format!("SELECT COUNT(*) FROM conversation_messages WHERE {CURRENT_MESSAGES}"),
+        rusqlite::params![
+            owner.org_id(),
+            owner.principal(),
+            session_id,
+            turn.map(ChatTurn::id),
+            turn.map(ChatTurn::question_id),
+        ],
         |r| r.get(0),
     )?;
     Ok(n as u64)
+}
+
+/// Conversations of agent runs stored without an owner, as (session, owner).
+/// A run is its own session under an id Core minted. A run that names no
+/// organization proves none, so its messages stay as they are.
+pub(crate) fn run_conversation_owners(pool: &DbPool) -> Result<Vec<(String, ConversationOwner)>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.org_id, r.user_id FROM agent_runs r
+         WHERE r.org_id <> '' AND r.user_id <> ''
+           AND r.id IN (SELECT session_id FROM conversation_messages WHERE owner IS NULL)",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let owner = ConversationOwner::user(&row.get::<_, String>(1)?, &row.get::<_, String>(2)?);
+        Ok((row.get(0)?, owner))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Gives the messages of `session_id` stored before owners were recorded to
+/// `owner`. Turns the owner stored since then stay after them. Nothing changes
+/// when one of the messages carries a document grant of somebody else: the
+/// conversation is then not one person's. Returns whether anything was given.
+pub(crate) fn settle_conversation_owner(
+    pool: &DbPool,
+    owner: &ConversationOwner,
+    session_id: &str,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let (last, foreign): (Option<i64>, bool) = tx.query_row(
+        "SELECT MAX(seq), COALESCE(MAX(document_access IS NOT NULL AND CASE
+                    WHEN json_valid(document_access) THEN
+                        json_extract(document_access, '$.org') IS NOT ?1
+                        OR 'user:' || json_extract(document_access, '$.user') IS NOT ?2
+                    ELSE 1 END), 0)
+         FROM conversation_messages WHERE owner IS NULL AND session_id = ?3",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some(last) = last.filter(|_| !foreign) else {
+        return Ok(false);
+    };
+    let first_since: Option<i64> = tx.query_row(
+        "SELECT MIN(seq) FROM conversation_messages
+         WHERE org_id = ?1 AND owner = ?2 AND session_id = ?3",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id],
+        |row| row.get(0),
+    )?;
+    let shift = first_since.map_or(0, |first| last + 1 - first);
+    tx.execute(
+        "UPDATE conversation_messages SET org_id = ?1, owner = ?2, seq = seq - ?4
+         WHERE owner IS NULL AND session_id = ?3",
+        rusqlite::params![owner.org_id(), owner.principal(), session_id, shift],
+    )?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Appends ONE project-chat (ps-chat) message to a session and returns its row
@@ -24674,6 +24952,7 @@ pub fn count_conversation_messages(pool: &DbPool, session_id: &str) -> Result<u6
 /// turn-batch writer has no business carrying.
 pub fn append_project_chat_message(
     pool: &DbPool,
+    owner: &ConversationOwner,
     session_id: &str,
     role: &str,
     content: &str,
@@ -24682,16 +24961,15 @@ pub fn append_project_chat_message(
 ) -> Result<i64> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    let next_seq: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(seq), -1) + 1 FROM conversation_messages WHERE session_id = ?1",
-        rusqlite::params![session_id],
-        |r| r.get(0),
-    )?;
+    let next_seq = next_conversation_seq(&tx, owner, session_id)?;
     tx.execute(
         "INSERT INTO conversation_messages \
-            (session_id, seq, role, content, citations_json, payload_kind, payload_ref) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 'project_chat', ?6)",
+            (org_id, owner, session_id, seq, role, content, citations_json, payload_kind, \
+             payload_ref) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'project_chat', ?8)",
         rusqlite::params![
+            owner.org_id(),
+            owner.principal(),
             session_id,
             next_seq,
             role,

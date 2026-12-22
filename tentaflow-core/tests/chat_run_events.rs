@@ -2,11 +2,7 @@
 //!
 //! The AI entry points stamp their meta and call
 //! `FlowRequestMeta::record_to_event_log`; without a progress sink a run
-//! publishes nothing. The content of every step comes from the engine itself:
-//! the flow is fed a real prompt and the executor reports what the nodes
-//! received and produced. The checks here are what that call has to guarantee: the run is recorded under a scope of its own (never
-//! the client's session id), under its organisation, with its step content in
-//! full, while a bus run still stores no bodies.
+//! publishes nothing. The run is scoped to its organisation and carries sizes and timing only.
 //!
 //! Own test binary because `progress_log::start` publishes a process-wide log.
 
@@ -27,7 +23,7 @@ use tentaflow_core::flow_engine::node_adapters::{
     LlmNodeAdapter, OutputNodeAdapter, TriggerNodeAdapter,
 };
 use tentaflow_core::flow_engine::progress_broker::{
-    begin_run, global_broker, session_scope_key, RunDescriptor,
+    begin_run, global_broker, session_scope_key, RunDescriptor, RunRecorded,
 };
 use tentaflow_core::routing::direct_run::DirectRun;
 
@@ -113,9 +109,7 @@ async fn run_chat(db: &DbPool, meta: &FlowRequestMeta) {
     .expect("flow runs");
 }
 
-/// Chat step content is stored in full: the step row is there and carries
-/// the bodies.
-fn assert_step_bodies_kept(rows: &[StoredEvent]) {
+fn assert_step_privacy(rows: &[StoredEvent]) {
     let io: Vec<_> = rows
         .iter()
         .filter(|r| r.kind == EventKind::StepIo)
@@ -124,6 +118,7 @@ fn assert_step_bodies_kept(rows: &[StoredEvent]) {
     for row in io {
         let EventPayload::StepIo {
             z,
+            metadata_only,
             input_bytes,
             output_bytes,
             ..
@@ -131,11 +126,8 @@ fn assert_step_bodies_kept(rows: &[StoredEvent]) {
         else {
             unreachable!()
         };
-        let body = events::step_io::unpack(z).expect("unpack");
-        assert!(
-            body.input.contains(PROMPT) || body.output.contains(PROMPT),
-            "the prompt the flow was given is stored: {body:?}"
-        );
+        assert!(*metadata_only && z.is_empty());
+        assert!(row.call_id.is_some());
         assert!(*input_bytes + *output_bytes > 0);
     }
 }
@@ -175,7 +167,12 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     let mut session_watcher = global_broker().subscribe(SESSION);
 
     // Two principals, one conversation id.
-    let a = chat_meta("chat-run-a", "user-a", "org-a");
+    let mut a = chat_meta("chat-run-a", "user-a", "org-a");
+    // What the chat tells the browser: the very id the rows are read by below.
+    let (told, announced) = std::sync::mpsc::channel();
+    a.run_recorded = Some(RunRecorded::new(move |run_id| {
+        let _ = told.send(run_id.to_string());
+    }));
     let b = chat_meta("chat-run-b", "user-b", "org-b");
     assert_ne!(
         a.progress_scope(),
@@ -186,7 +183,7 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     run_chat(&db, &a).await;
     run_chat(&db, &b).await;
 
-    let rows_a = rows_after_end(&pool, "chat-run-a").await;
+    let rows_a = rows_after_end(&pool, &announced.try_recv().expect("run announced")).await;
     assert_eq!(
         rows_a.first().map(|r| r.kind),
         Some(EventKind::RequestStarted)
@@ -196,7 +193,7 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     assert!(rows_a
         .iter()
         .all(|r| r.actor_id.as_deref() == Some("user-a")));
-    assert_step_bodies_kept(&rows_a);
+    assert_step_privacy(&rows_a);
 
     let rows_b = rows_after_end(&pool, "chat-run-b").await;
     assert_eq!(
@@ -208,7 +205,7 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
         "the second principal's run is recorded, not suppressed: {rows_b:?}"
     );
     assert!(rows_b.iter().all(|r| r.org_id.as_deref() == Some("org-b")));
-    assert_step_bodies_kept(&rows_b);
+    assert_step_privacy(&rows_b);
 
     // A bus run is the one origin that never keeps step content: its records
     // may carry data the publisher's field policies hide.
@@ -261,9 +258,7 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     );
     assert!(other_view.try_recv().is_err());
 
-    // A run whose future is dropped in the middle of an `llm` step (a timeout, a
-    // client that went away) still keeps the prompt that step had reported, and
-    // closes as cancelled.
+    // A dropped request may already have reported its input when cancellation closes it.
     db.write()
         .expect("db lock")
         .execute(
@@ -316,10 +311,8 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     let EventPayload::StepIo { z, .. } = &io.payload else {
         unreachable!()
     };
-    assert!(events::step_io::unpack(z)
-        .expect("unpack")
-        .input
-        .contains(PROMPT));
+    assert!(z.is_empty());
+    assert!(io.call_id.is_some());
 
     // An addon block inside a chat run calls a model: the worker's provenance
     // names the chat run as parent, so the call is one more step of that run.
@@ -376,9 +369,8 @@ async fn chat_runs_are_recorded_under_their_own_scope_and_organisation() {
     let EventPayload::StepIo { z, .. } = &child_io.payload else {
         unreachable!()
     };
-    let body = events::step_io::unpack(z).expect("unpack");
-    assert!(body.input.contains("the addon's own prompt"));
-    assert!(body.output.contains("the addon's answer"));
+    assert!(z.is_empty());
+    assert!(child_io.call_id.is_some());
     assert!(rows_host.iter().all(|r| r.origin == "chat"));
 
     let bus_parent = tentaflow_core::flow_engine::dispatchers::ParentRun::new(

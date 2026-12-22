@@ -11,6 +11,7 @@ use async_trait::async_trait;
 
 use tentaflow_protocol::{DocRegion, OcrSpan};
 
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::page_detect::resolve_image;
@@ -145,7 +146,7 @@ impl NodeAdapter for OcrNodeAdapter {
             .documents
             .infer(&model, &image, &mime, TASK, ctx.provenance())
             .await
-            .map_err(|e| anyhow!("{NODE_TYPE}: OCR zawiódł: {e}"))?;
+            .map_err(|e| dispatcher_failure(&format!("{NODE_TYPE}: OCR zawiódł"), e))?;
 
         let text = Self::spans_to_text(&result.regions);
 

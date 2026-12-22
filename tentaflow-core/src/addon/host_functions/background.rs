@@ -40,7 +40,8 @@ pub fn tool_run_in_background_v1(
     let state = caller.data();
     // The run acts in the organization of the worker that asked for it.
     let org_id = crate::addon::worker_org(state.org_id.as_deref());
-    match run_own_tool(&state.addon_id, org_id, &tool, params) {
+    let behalf = state.call_provenance.lasting_behalf();
+    match run_own_tool(&state.addon_id, org_id, &tool, params, behalf) {
         Spawn::Started => {
             audit_log(
                 state,

@@ -51,6 +51,7 @@ anyhow = { workspace = true }
 hex = { workspace = true, default-features = true }
 uuid = { workspace = true, features = ["v4"] }
 bytemuck = { workspace = true }
+sha2 = { workspace = true }
 # Dekodowanie base64 z DomEvent::VideoFrame - JS→Rust przez CDP binding nosi
 # tylko JSON, więc binarne klatki idą jako base64; tu wracamy do bajtów
 # zanim payload trafi do CBOR.

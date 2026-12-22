@@ -28,6 +28,18 @@ pub use repo::{
 pub const DEFAULT_ORG_ID: &str = "org-default";
 pub const DEFAULT_ORG_SLUG: &str = "default";
 
+/// The roles every node creates and extends with its own migrations. Nothing
+/// else edits them, so their permissions are those of the build that runs here:
+/// a list that arrives from another node can only be one an older build wrote,
+/// and storing it would undo the migrations that came after.
+pub(crate) const BUILT_IN_ROLE_IDS: [&str; 5] = [
+    "role-org-admin",
+    "role-org-operator",
+    "role-org-viewer",
+    "role-dpo",
+    "role-supervisor",
+];
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct Organization {
     pub org_id: String,

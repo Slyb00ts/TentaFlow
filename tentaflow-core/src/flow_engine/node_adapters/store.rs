@@ -240,6 +240,31 @@ impl NodeAdapter for StoreNodeAdapter {
 
         // Faza 1: pełna walidacja chunków PRZED jakimkolwiek zapisem.
         let prepared = Self::parse_chunks(envelope, &doc_id)?;
+        let source = if let Some(scope) = target.knowledge.filter(|scope|
+            scope.kind() == crate::services::knowledge::KnowledgeKind::Project
+                && namespace == crate::project_studio::ingest::VECTOR_NAMESPACE)
+        {
+            // A flow may override document metadata. Only the authoritative binding can
+            // associate a vector with a version in the project's inventory.
+            let expected = crate::compliance::governance::catalog::asset_id(
+                &org, "project_file", scope.source_id(), &doc_id,
+            )?;
+            let source = ctx.settle.lineage.lock().inputs.iter()
+                .find(|input| input.asset_id == expected)
+                .cloned()
+                .ok_or_else(|| anyhow!("store: document has no bound version"))?;
+            let (db, _) = ctx.evidence.as_ref().ok_or_else(|| anyhow!("store: evidence unavailable"))?;
+            Some((db,source))
+        } else {
+            None
+        };
+        let bind = || -> Result<()> {
+            if let Some((db,source)) = &source {
+                crate::compliance::governance::passages::index(db, &org, source,
+                    prepared.iter().map(|chunk| (chunk.chunk_index,chunk.text.as_str())))?;
+            }
+            Ok(())
+        };
         let dim = prepared[0].vector.len() as u32;
 
         let verify_only = envelope
@@ -267,6 +292,7 @@ impl NodeAdapter for StoreNodeAdapter {
                 Err(e) => return Err(anyhow!("store: verifying the stored document: {e}")),
             };
             if stored {
+                bind()?;
                 return Ok(Self::answer(envelope, &namespace, &doc_id, &prepared, 0, false));
             }
         }
@@ -465,7 +491,7 @@ impl NodeAdapter for StoreNodeAdapter {
             sparse,
             &items,
             target.vectors_home().as_deref(),
-        ) {
+        ).map_err(anyhow::Error::from).and_then(|_| bind()) {
             // Cleanup-on-failure: batch jest transakcyjny po stronie quoty i
             // robi jeden insert, ale gdyby częściowo zapisał (błąd backendu po
             // wstawieniu części doków), kasujemy wszystkie ref_id dokumentu -

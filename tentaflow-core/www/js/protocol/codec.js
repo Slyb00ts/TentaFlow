@@ -1443,10 +1443,30 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ChatStreamRequest (simplified: 1 user message). */
-  chatStreamRequest(correlationId, { modelId, userMessage, flowId, sessionId }, sequence = 1) {
+  /**
+   * MessageBody::ChatStreamRequest (simplified: 1 user message). `attachments` are the files
+   * attached to it, `{ name, bytes: Uint8Array }`, checked and put into the prompt by the server.
+   * `turnId` is the UUID the sender gives this execution of the question, and `repeatOf` that of
+   * the one whose answer it is to replace.
+   */
+  chatStreamRequest(correlationId, { modelId, userMessage, flowId, sessionId, attachments = [], turnId, repeatOf }, sequence = 1) {
     assertReady();
-    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null);
+    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null, attachments, turnId ?? null, repeatOf ?? null);
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /**
+   * MessageBody::ChatTurnsRequest - what became of the executions `turnIds` of a conversation.
+   * `stop` ends those still at work first; `texts` asks for the answers themselves.
+   */
+  chatTurnsRequest(correlationId, { sessionId, turnIds, stop = false, texts = false }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeChatTurnsRequest(sessionId, turnIds, stop, texts);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -1458,12 +1478,14 @@ export const encode = {
   /**
    * MessageBody::FlowInvokeRequest - uniwersalny most do flow engine
    * (audio-only wariant dla chat audio). `audio` to Uint8Array WAV.
+   * `graphSha256` names the saved graph a person agreed to run by hand, `turnId` an execution of
+   * a question of the chat (see `chatStreamRequest`).
    */
   flowInvokeRequest(
     correlationId,
     {
       flowId, model, serviceType, mime, sampleRate, audio, language, sessionId,
-      outputAudio, sttModel, ttsModel, text,
+      outputAudio, sttModel, ttsModel, text, graphSha256, turnId,
     },
     sequence = 1,
   ) {
@@ -1481,6 +1503,8 @@ export const encode = {
       sttModel ?? undefined,
       ttsModel ?? undefined,
       text ?? undefined,
+      graphSha256 ?? undefined,
+      turnId ?? undefined,
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -3165,6 +3189,23 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  governanceRequest(correlationId, { orgId, action, fields }, sequence = 1) {
+    assertReady();
+    const data = fields === undefined ? action : { [action]: camelToSnakePayload(fields) };
+    const body = requests.encodeGovernanceRequest(orgId, data);
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
+    );
+  },
+
+  eventsTreeRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeEventsTreeRequest(eventsFilter(payload), payload.parentRunId ?? null, payload.conversationRunId ?? null);
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
+    );
+  },
+
   // Zdarzenia (Zarzadzanie -> Zdarzenia) - MessageBody::EventsBody
   // -------------------------------------------------------------------------
 
@@ -3179,27 +3220,7 @@ export const encode = {
    */
   eventsBrowseRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const rawCursor = payload?.cursor ?? null;
-    const cursor = rawCursor
-      ? {
-          at_ms: Number(rawCursor.atMs ?? rawCursor.at_ms ?? 0),
-          run_id: String(rawCursor.runId ?? rawCursor.run_id ?? ''),
-          seq: Number(rawCursor.seq ?? 0),
-        }
-      : null;
-    const origins = payload?.origins ?? null;
-    const filter = {
-      origins: Array.isArray(origins) ? origins.map(String) : null,
-      actor_id: payload?.actorId ?? payload?.actor_id ?? null,
-      org_id: payload?.orgId ?? payload?.org_id ?? null,
-      session_id: payload?.sessionId ?? payload?.session_id ?? null,
-      correlation_id: payload?.correlationId ?? payload?.correlation_id ?? null,
-      from_ms: payload?.fromMs ?? payload?.from_ms ?? null,
-      to_ms: payload?.toMs ?? payload?.to_ms ?? null,
-      search: payload?.search ?? null,
-      cursor,
-      limit: payload?.limit ?? 0,
-    };
+    const filter = eventsFilter(payload);
     const body = requests.encodeEventsBrowseRequest(JSON.stringify(filter));
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -5588,6 +5609,13 @@ export const encode = {
       String(payload.annotationsJson ?? payload.annotations_json ?? '[]'),
       Boolean(payload.approve ?? false),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MlStudioBody(InviteCandidatesRequest) - people the project owner may invite. payload: { projectId }. */
+  mlStudioInviteCandidatesRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeMlStudioInviteCandidatesRequest(String(payload.projectId ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
@@ -8079,6 +8107,44 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       String(payload.fileId ?? payload.file_id ?? ''),
       Number(payload.maxBytes ?? payload.max_bytes ?? 262144),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MessageBody::ProjectStudioBody(SourceFileIndexedTextRequest) - fragments of a file as the index holds them. payload: { projectId, fileId, revision ('' for the first part), offset, limit (0 = only check the access) }. */
+  projectStudioSourceFileIndexedTextRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioSourceFileIndexedTextRequest(
+      String(payload.projectId ?? ''),
+      String(payload.fileId ?? ''),
+      String(payload.revision ?? ''),
+      Number(payload.offset ?? 0),
+      Number(payload.limit ?? 0),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MessageBody::ProjectStudioBody(SourceFileOriginalRequest) - bytes of a file as it was added. payload: { projectId, fileId, revision ('' for the first range), offset, maxBytes (0 = only check the access) }. */
+  projectStudioSourceFileOriginalRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioSourceFileOriginalRequest(
+      String(payload.projectId ?? ''),
+      String(payload.fileId ?? ''),
+      String(payload.revision ?? ''),
+      BigInt(payload.offset ?? 0),
+      Number(payload.maxBytes ?? 0),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MessageBody::ProjectStudioBody(SourceFilePageRequest) - one page of a PDF or a picture, drawn by the server. payload: { projectId, fileId, revision ('' for the first page), page (from 0) }. */
+  projectStudioSourceFilePageRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioSourceFilePageRequest(
+      String(payload.projectId ?? ''),
+      String(payload.fileId ?? ''),
+      String(payload.revision ?? ''),
+      Number(payload.page ?? 0),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -11630,6 +11696,10 @@ export const encode = {
   s3ObjectHeadRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectHeadRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::ObjectOpenableRequest
+  s3ObjectOpenableRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectOpenableRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::ObjectPresignRequest
   s3ObjectPresignRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectPresignRequest, payload, correlationId, sequence);
@@ -14202,5 +14272,29 @@ export function makeCorrelationIdGenerator(start = null) {
     const value = next;
     next = next + 1n;
     return value;
+  };
+}
+
+function eventsFilter(payload) {
+  const rawCursor = payload?.cursor ?? null;
+  const cursor = rawCursor
+    ? {
+        at_ms: Number(rawCursor.atMs ?? rawCursor.at_ms ?? 0),
+        run_id: String(rawCursor.runId ?? rawCursor.run_id ?? ''),
+        seq: Number(rawCursor.seq ?? 0),
+      }
+    : null;
+  const origins = payload?.origins ?? null;
+  return {
+    origins: Array.isArray(origins) ? origins.map(String) : null,
+    actor_id: payload?.actorId ?? payload?.actor_id ?? null,
+    org_id: payload?.orgId ?? payload?.org_id ?? null,
+    session_id: payload?.sessionId ?? payload?.session_id ?? null,
+    correlation_id: payload?.correlationId ?? payload?.correlation_id ?? null,
+    from_ms: payload?.fromMs ?? payload?.from_ms ?? null,
+    to_ms: payload?.toMs ?? payload?.to_ms ?? null,
+    search: payload?.search ?? null,
+    cursor,
+    limit: payload?.limit ?? 0,
   };
 }

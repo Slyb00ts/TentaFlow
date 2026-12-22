@@ -75,7 +75,7 @@ RUN useradd -m -s /bin/bash sidecar
 COPY tentaflow-containers/agents/docker/teams-bot/pulseaudio.conf /etc/pulse/default.pa
 
 # Model Silero VAD montowany read-only z hosta (manifest [[required_asset]]) -
-# obraz go nie zawiera, diarization jest w routerze, nie w bocie.
+# obraz go nie zawiera.
 RUN mkdir -p /opt/models
 
 # Binary z etapu budowania (skopiowane poza cache mount do /artifacts)

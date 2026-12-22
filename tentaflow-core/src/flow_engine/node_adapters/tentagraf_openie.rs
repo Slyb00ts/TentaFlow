@@ -266,6 +266,7 @@ impl ChatModel for FlowChatModel<'_> {
             max_tokens: request.prompt.max_tokens,
             reasoning_effort: model.reasoning_effort.clone(),
             timeout: self.timeout,
+            task_kind: Some(crate::services::tentagraf::TASK_KIND),
         };
         if let Some(scope) = &self.ctx.knowledge {
             if let Some(doc) = scope.addon_ingest() {

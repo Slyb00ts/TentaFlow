@@ -26,8 +26,9 @@ use crate::api::openai::types::{EmbeddingInput, EmbeddingRequest};
 use crate::db::DbPool;
 use crate::deploy::log_bus::{self, BusMessage, LogLine};
 use crate::routing::router::Router;
+use crate::services::document::chunks::split_into_chunks;
 use crate::services::document::extract::{
-    classify_source, split_into_chunks, SourceKind, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
+    classify_source, SourceKind, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
 };
 use crate::services::ingest_jobs;
 use crate::services::knowledge::project_vector_scope;
@@ -759,7 +760,7 @@ pub fn recover_orphaned_jobs(pool: &DbPool) {
 
 /// Embeds `texts` through the platform executor under the shared
 /// `rag-embeddings` alias. Order of the returned vectors matches `texts`.
-pub async fn embed_texts(router: &Router, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+pub async fn embed_texts(router: &Router, texts: Vec<String>, caller:crate::flow_engine::dispatcher::CallProvenance) -> Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
@@ -780,13 +781,7 @@ pub async fn embed_texts(router: &Router, texts: Vec<String>) -> Result<Vec<Vec<
         user: None,
         extra: serde_json::Map::new(),
     };
-    // §2.5 - project ingest / retrieval embeddings run on behalf of a project,
-    // not of the user who happened to trigger the job.
-    let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-        None,
-        crate::flow_engine::dispatcher::FlowOrigin::Project,
-        crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
-    );
+    let mut rctx = crate::services::runtime::context::ExecutionContext::from_provenance(caller);
     let response = executor
         .execute_embeddings(request, &mut rctx)
         .await
@@ -1402,6 +1397,9 @@ fn extract_file(dir_path: &Path, work: &FileWork) -> Result<ExtractOutcome> {
             let blob_path = dir_path.join("files").join(&work.sha256);
             let bytes =
                 std::fs::read(&blob_path).map_err(|e| anyhow!("blob {} read: {e}", work.sha256))?;
+            if crate::compliance::governance::digest(&bytes)!=work.sha256 {
+                return Err(anyhow!("source version changed"));
+            }
             let content = String::from_utf8_lossy(&bytes);
             Ok(ExtractOutcome::Chunks(chunk_code(&work.path, &content)))
         }
@@ -2044,7 +2042,7 @@ fn announce_queue_wait(tx: &tokio::sync::broadcast::Sender<BusMessage>, job_id: 
     );
 }
 
-fn require_ingest_access(
+pub(super) fn require_ingest_access(
     pool: &DbPool,
     org_id: &str,
     project_id: &str,
@@ -2079,6 +2077,7 @@ async fn run_reembed_job(task: IngestTask, tx: tokio::sync::broadcast::Sender<Bu
     let IngestTask {
         router,
         project_pool,
+        org_id,
         project_id,
         job_id,
         ..
@@ -2092,7 +2091,7 @@ async fn run_reembed_job(task: IngestTask, tx: tokio::sync::broadcast::Sender<Bu
         0,
     );
     let (status, error) =
-        match super::tentagraf::reembed(&router, &project_pool, &project_id, false).await {
+        match super::tentagraf::reembed(&router, &project_pool,&org_id,&job_id, &project_id, false).await {
             Ok(report) => {
                 if let Some(report) = report {
                     emit_line(
@@ -2245,7 +2244,7 @@ async fn run_job(
         // A graph whose vectors came from another embedding model (an imported
         // archive) refuses every write until they are recomputed; doing it
         // first costs embeddings only.
-        match super::tentagraf::reembed(&router, &project_pool, &project_id, true).await {
+        match super::tentagraf::reembed(&router, &project_pool,&org_id,&job_id, &project_id, true).await {
             Ok(Some(report)) => emit_line(
                 &tx,
                 &job_id,
@@ -2275,7 +2274,7 @@ async fn run_job(
     let mut graph_failed = 0u32;
     let mut dense_rewritten = 0u32;
     let mut cancelled = false;
-    let mut summary_targets: Vec<super::summary::SummaryTarget> = Vec::new();
+    let mut to_summarize: Vec<String> = Vec::new();
     // One outage spans files: a backend that is down for the first file is
     // still down for the next, and the budget bounds the whole outage.
     let mut outage = BackendOutage::default();
@@ -2393,13 +2392,6 @@ async fn run_job(
                         progress,
                     );
                 }
-                summary_targets.push(super::summary::SummaryTarget {
-                    file_id: work.file_id.clone(),
-                    source_id: source_id.clone(),
-                    path: work.path.clone(),
-                    sha256: work.sha256.clone(),
-                    chunk_count: chunks,
-                });
                 let _ = repository::record_file_progress(
                     &project_pool,
                     &job_id,
@@ -2407,8 +2399,9 @@ async fn run_job(
                     "ready",
                     "",
                     chunks,
-                    chunks,
+                    !run.graph_only || stored.dense_rewritten,
                 );
+                to_summarize.push(work.file_id.clone());
                 emit_line(
                     &tx,
                     &job_id,
@@ -2426,7 +2419,7 @@ async fn run_job(
                     "skipped",
                     &reason,
                     0,
-                    0,
+                    false,
                 );
                 emit_line(
                     &tx,
@@ -2448,7 +2441,7 @@ async fn run_job(
                     "error",
                     &message,
                     0,
-                    0,
+                    false,
                 );
                 emit_line(
                     &tx,
@@ -2495,27 +2488,14 @@ async fn run_job(
 
     // Summaries trail the ingest: the source is searchable the moment it is
     // `ready`, and a slow model must not hold the job (or its worker slot) open.
-    if !summary_targets.is_empty() {
-        // The summaries are written for whoever added the source.
-        let attribution = repository::get_source(&project_pool, &source_id)
-            .ok()
-            .flatten()
-            .map(|source| {
-                crate::auth::acl::UserContext::new(source.created_by, "user")
-                    .with_org(org_id.clone())
-            });
-        let reasoning_effort = super::rag_settings::summary_reasoning_effort(&project_pool);
-        tokio::spawn(super::summary::summarize_targets(
+    if !to_summarize.is_empty() {
+        tokio::spawn(super::summary::summarize_files(
             core_db,
-            Arc::new(super::summary::RouterModel {
-                router,
-                attribution,
-                reasoning_effort,
-            }),
+            router,
             project_pool,
             org_id,
             project_id,
-            summary_targets,
+            to_summarize,
         ));
     }
 }
@@ -2876,16 +2856,13 @@ async fn ingest_file_via_flow(
         flow_depth: 0,
     };
 
-    // §2.5 - the acting identity is the project: an ingest job outlives the
-    // session that queued it, so the project id is the honest actor.
-    let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-        None,
-        crate::flow_engine::dispatcher::FlowOrigin::Project,
-        crate::flow_engine::dispatcher::FlowActor::system_component(format!(
-            "project:{project_id}"
-        )),
-    );
-    rctx.org_id = Some(org_id.to_string());
+    let digest=crate::compliance::governance::digest(&request.document_bytes);
+    if digest!=work.sha256 {return FileResult::Error("source version changed".into())}
+    let provenance=match file_provenance(core_db,router,project_pool,job_id,org_id,project_id,source_id,work,&digest,None) {
+        Ok(provenance)=>provenance,
+        Err(_)=>return FileResult::Error("source evidence unavailable".into())
+    };
+    let mut rctx=crate::services::runtime::context::ExecutionContext::from_provenance(provenance);
 
     let fut = executor.execute_ingest(request, &mut rctx);
     tokio::pin!(fut);
@@ -2925,6 +2902,25 @@ async fn ingest_file_via_flow(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_provenance(core_db:&DbPool,router:&Router,project_pool:&DbPool,job_id:&str,org_id:&str,
+    project_id:&str,source_id:&str,work:&FileWork,digest:&str,url_text:Option<&str>)->Result<crate::flow_engine::dispatcher::CallProvenance>{
+    use crate::compliance::governance::{catalog,discovery::{Document,IngestFile},jobs::Lineage};
+    use crate::flow_engine::dispatcher::{FlowOrigin,CallProvenance};
+    let node=router.local_node_id();
+    let source=IngestFile{project:project_id,source:source_id,file:&work.file_id,job:job_id,org:org_id,node:&node};
+    let (actor,mut input)=source.resolve(core_db,project_pool,digest,url_text.is_some())?;
+    if let Some(text)=url_text{
+        Document{db:core_db,node:&node,org:org_id,origin:FlowOrigin::Project,actor:&actor,input:&input,mime:"text/plain",retry:false}
+            .classify(||Ok(text.as_bytes().to_vec()))?;
+        let conn=core_db.read().map_err(|_|anyhow!("source assessment unavailable"))?;
+        input=catalog::input(&conn,org_id,&input.asset_id,&input.version_id,"chunks")?;
+    }
+    let mut caller=CallProvenance::new(FlowOrigin::Project,actor).with_org(Some(org_id.into()));
+    caller.lineage=Some(Lineage{session:Some(job_id.into()),inputs:vec![input],..Default::default()});
+    Ok(caller)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3005,6 +3001,12 @@ async fn process_file(
         ExtractOutcome::Chunks(chunks) => chunks,
     };
 
+    let url_text=matches!(work.payload,WorkPayload::Url(_)).then(||chunks.iter().map(|c|c.text.as_str()).collect::<Vec<_>>().join("\n"));
+    let digest=url_text.as_deref().map(|t|crate::compliance::governance::digest(t.as_bytes())).unwrap_or_else(||work.sha256.clone());
+    let provenance=match file_provenance(core_db,router,project_pool,job_id,org_id,project_id,source_id,work,&digest,url_text.as_deref()) {
+        Ok(provenance)=>provenance,
+        Err(_)=>return FileResult::Error("source evidence unavailable".into())
+    };
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
     for batch in chunks.chunks(EMBED_BATCH) {
         if cancel.load(Ordering::Relaxed)
@@ -3014,7 +3016,7 @@ async fn process_file(
             return FileResult::Cancelled;
         }
         let texts: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
-        match embed_texts(router, texts).await {
+        match embed_texts(router, texts, provenance.clone()).await {
             Ok(mut vecs) => vectors.append(&mut vecs),
             Err(e) => return model_call_failure(format!("{e:#}")),
         }
@@ -3022,6 +3024,9 @@ async fn process_file(
 
     // Shared with the blocking store task; TentaGraf reads them afterwards.
     let chunks = Arc::new(chunks);
+    let Some(input) = provenance.lineage.as_ref().and_then(|line|line.inputs.first()).cloned() else {
+        return FileResult::Error("unbound source for indexed passages".into());
+    };
     let vectors = Arc::new(vectors);
     // A TentaGraf build of an indexed file writes the dense index again only
     // when the stored fragments are not the ones this file produces today.
@@ -3089,6 +3094,18 @@ async fn process_file(
             Err(e) => return FileResult::Error(e.to_string()),
         }
     }
+    let indexed = {
+        let chunks = chunks.clone();
+        let db = core_db.clone();
+        let org = org_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            crate::compliance::governance::passages::index(&db,&org,&input,
+                chunks.iter().map(|chunk|(chunk.index,chunk.text.as_str())))
+        }).await
+    };
+    if !matches!(indexed, Ok(Ok(()))) {
+        return FileResult::Error("unable to bind indexed passages".into());
+    }
     let count = chunks.len() as u32;
     // Fragments written again leave the graph row of the previous text behind
     // unless this run builds the graph anew; every exit below that does not
@@ -3127,7 +3144,7 @@ async fn process_file(
         core_db,
         router,
         project_pool,
-        org_id,
+        provenance,
         project_id,
         model_hint.as_deref(),
         &work.file_id,
@@ -3267,6 +3284,8 @@ pub(crate) mod access_test_support {
         }
     }
 
+    /// A model container of this node, set up the way data protection lets text through: on
+    /// loopback, with the version an administrator bound to it.
     pub fn advertise_model(state: &Arc<AppState>, category: &str, model: &str, endpoint: &str) {
         use crate::config::{ConnectionType, ServiceBackend};
         use crate::services::backend::client::BackendClient;
@@ -3275,7 +3294,7 @@ pub(crate) mod access_test_support {
         use crate::services_repo::services::{DeployMethod, NewService, ServiceStatus};
         let mut service = NewService::minimal(
             "project-access-test",
-            DeployMethod::External,
+            DeployMethod::Docker,
             Transport::HttpDirect,
         );
         service.category = category.into();
@@ -3298,6 +3317,17 @@ pub(crate) mod access_test_support {
                 },
             )
             .expect("service model");
+            conn.execute(
+                "INSERT INTO compliance_model_versions
+                   (org_id, service_id, model_id, model_version, source, actor_id, updated_at)
+                 VALUES (?1, ?2, ?3, 'v1', 'provider', 'admin', '2026-01-01')",
+                rusqlite::params![
+                    crate::services::org::DEFAULT_ORG_ID,
+                    service_id.to_string(),
+                    model
+                ],
+            )
+            .expect("model version");
             service_id
         };
         let node_id = state.local_node_id.to_string();

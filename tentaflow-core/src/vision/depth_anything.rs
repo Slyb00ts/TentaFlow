@@ -24,9 +24,13 @@ use burn::tensor::{Tensor, TensorData};
 use burn_store::{BurnpackStore, ModuleSnapshot};
 use tracing::info;
 
+use crate::inference::artifact::Version;
 use crate::paths;
 use crate::vision::burn_backend::{self, VisionBackend, VisionDevice};
 use crate::vision::burn_depth_anything::Model;
+
+/// The name of the model in its service manifest (`depth-native.toml`).
+pub const MODEL: &str = "depth-anything-v2-metric-indoor-small";
 
 /// Fixed square input the exported DA-V2 graph expects (37×14 - the DINOv2 patch
 /// grid the model was traced at; the vendored codegen's reshape is patched to 37²).
@@ -39,6 +43,7 @@ const STD: [f32; 3] = [0.229, 0.224, 0.225];
 /// Loaded DA-V2 metric model + backend device. `infer` keeps `&mut self` so the
 /// global engine holds it behind a single mutex (one model, serial GPU access).
 pub struct DepthAnything {
+    version: Version,
     model: Model<VisionBackend>,
     device: VisionDevice,
 }
@@ -61,7 +66,11 @@ impl DepthAnything {
             weights.display(),
             std::any::type_name::<VisionBackend>()
         );
-        Ok(Self { model, device })
+        Ok(Self {
+            version: Version::measure(&weights)?,
+            model,
+            device,
+        })
     }
 
     /// RGB24 (`w`×`h`) → metric depth map (metres) at `RESOLUTION`×`RESOLUTION`,
@@ -139,30 +148,41 @@ fn engine() -> &'static Mutex<Option<DepthAnything>> {
     ENGINE.get_or_init(|| Mutex::new(None))
 }
 
-/// Batched metric depth via the global engine (lazily loaded on first use). One GPU
-/// launch for all frames; results in input order, `(depth_metres_row_major, w, h)`.
-pub fn infer_global_batch(frames: &[(&[u8], u32, u32)]) -> Result<Vec<(Vec<f32>, u32, u32)>> {
+/// Uses the global engine, loading it first when nobody has. Runs on the inference thread only.
+fn with_engine<T>(run: impl FnOnce(&mut DepthAnything) -> Result<T>) -> Result<T> {
     let mut guard = engine()
         .lock()
         .map_err(|_| anyhow!("depth engine poisoned"))?;
     if guard.is_none() {
         *guard = Some(DepthAnything::load()?);
     }
-    guard.as_mut().unwrap().infer_batch(frames)
+    run(guard.as_mut().expect("the engine was loaded above"))
+}
+
+/// Batched metric depth via the global engine (lazily loaded on first use). One GPU
+/// launch for all frames; results in input order, `(depth_metres_row_major, w, h)`.
+pub fn infer_global_batch(frames: &[(&[u8], u32, u32)]) -> Result<Vec<(Vec<f32>, u32, u32)>> {
+    with_engine(|engine| engine.infer_batch(frames))
+}
+
+/// The version of the weights in use, for the record of a call. The weights are opened once per
+/// process and never replaced, so one answer holds until it ends.
+pub(crate) async fn version() -> Result<Version> {
+    static OPENED: tokio::sync::OnceCell<Version> = tokio::sync::OnceCell::const_new();
+    OPENED
+        .get_or_try_init(|| async {
+            burn_backend::run_blocking(|| with_engine(|engine| Ok(engine.version.clone()))).await?
+        })
+        .await
+        .cloned()
 }
 
 /// Pre-load + autotune the model off the hot path (the first forward compiles GPU
 /// kernels, ~20 s on wgpu). Call at startup so the first real frame isn't stalled.
 pub fn prewarm() -> Result<()> {
-    let mut guard = engine()
-        .lock()
-        .map_err(|_| anyhow!("depth engine poisoned"))?;
-    if guard.is_none() {
-        *guard = Some(DepthAnything::load()?);
-    }
     let res = RESOLUTION;
     let dummy = vec![0u8; (res * res * 3) as usize];
-    guard.as_mut().unwrap().infer(&dummy, res, res)?;
+    with_engine(|engine| engine.infer(&dummy, res, res))?;
     info!("[depth_anything] prewarm complete (kernels autotuned)");
     Ok(())
 }

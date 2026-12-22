@@ -3,11 +3,14 @@
 // Opis: Voice Activity Detection - wrapper na tentaflow-voice::SileroVadStreaming
 //       z dodatkowa logika sledzenia Speech/Transition/Silence dla pipeline STT.
 //
+// Bez modelu bot nie slucha: tylko model, ktorego wersje zna Core, moze oceniac
+// mowe uczestnikow, wiec blad ladowania konczy bota.
+//
 // Silero VAD oczekuje blokow 512 probek (32ms @ 16kHz). Chunki od JS moga miec
 // rozmiar 250ms (4000 probek) - dzielimy je na sub-windows i bierzemy max prob.
 // =============================================================================
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tentaflow_voice::SileroVadStreaming;
 
 const SILERO_WINDOW: usize = 512;
@@ -25,16 +28,23 @@ pub enum VadResult {
     Transition,
 }
 
+enum Model {
+    /// Silero VAD streaming inference (pure Rust forward pass)
+    Silero(SileroVadStreaming),
+    /// Speech is whatever is loud, for tests of what follows the detection.
+    #[cfg(test)]
+    Loudness,
+}
+
 /// Detektor VAD - Silero ONNX (pure Rust, bez ort) + logika Speech/Transition
 pub struct VadDetector {
-    /// Silero VAD streaming inference (pure Rust forward pass)
-    silero: Option<SileroVadStreaming>,
+    model: Model,
+
+    /// The model could not process a part of the last chunk.
+    failed: bool,
 
     /// Prog prawdopodobienstwa mowy (0.0-1.0)
     speech_threshold: f32,
-
-    /// Fallback prog RMS gdy Silero niedostepny (raw i16)
-    rms_threshold: f32,
 
     /// Liczba kolejnych chunkow ciszy
     silence_chunks: u32,
@@ -58,57 +68,46 @@ pub struct VadDetector {
 const I16_TO_F32_SCALE: f32 = 1.0 / 32768.0;
 
 impl VadDetector {
-    /// Tworzy nowy detektor VAD.
-    ///
-    /// `model_path` - sciezka do silero_vad.onnx. Jesli None albo blad ladowania,
-    /// fallback na prosty detektor RMS.
+    /// Tworzy nowy detektor VAD z modelu `model_path` (silero_vad.onnx).
     pub fn new(
         model_path: Option<&str>,
         chunk_duration_ms: u32,
         silence_threshold_ms: u32,
-        rms_threshold: f32,
     ) -> Result<Self> {
-        let silence_chunks_threshold = silence_threshold_ms.div_ceil(chunk_duration_ms);
+        let path = model_path.context("Brak sciezki do modelu Silero VAD")?;
+        let silero = SileroVadStreaming::from_file(path)
+            .map_err(|e| anyhow::anyhow!("Nie zaladowano Silero VAD: {e}"))?;
+        tracing::info!(path, "Silero VAD (pure Rust) zaladowany");
+        Ok(Self::with_model(
+            Model::Silero(silero),
+            chunk_duration_ms,
+            silence_threshold_ms,
+        ))
+    }
 
-        let silero = if let Some(path) = model_path {
-            match SileroVadStreaming::from_file(path) {
-                Ok(m) => {
-                    tracing::info!(path, "Silero VAD (pure Rust) zaladowany");
-                    Some(m)
-                }
-                Err(e) => {
-                    tracing::warn!("Nie zaladowano Silero VAD: {} - fallback RMS", e);
-                    None
-                }
-            }
-        } else {
-            tracing::warn!("Brak sciezki do modelu Silero VAD - uzywam RMS fallback");
-            None
-        };
+    #[cfg(test)]
+    pub fn by_loudness(chunk_duration_ms: u32, silence_threshold_ms: u32) -> Self {
+        Self::with_model(Model::Loudness, chunk_duration_ms, silence_threshold_ms)
+    }
 
-        Ok(Self {
-            silero,
+    fn with_model(model: Model, chunk_duration_ms: u32, silence_threshold_ms: u32) -> Self {
+        Self {
+            model,
+            failed: false,
             speech_threshold: 0.5,
-            rms_threshold,
             silence_chunks: 0,
-            silence_chunks_threshold,
+            silence_chunks_threshold: silence_threshold_ms.div_ceil(chunk_duration_ms),
             was_speech: false,
             f32_buf: Vec::with_capacity(8192),
             tail_buf: vec![0.0_f32; SILERO_WINDOW],
-        })
+        }
     }
 
     /// Przetwarza chunk audio (raw i16 mono 16kHz) i zwraca wynik VAD.
     /// Dla chunkow wiekszych niz 512 probek bierzemy MAX probability
     /// po wszystkich sub-windows (512 sampli kazdy).
     pub fn process_chunk(&mut self, samples: &[i16]) -> VadResult {
-        let is_speech = if self.silero.is_some() {
-            self.run_silero(samples)
-        } else {
-            calculate_rms(samples) > self.rms_threshold
-        };
-
-        if is_speech {
+        if self.hears_speech(samples) {
             self.silence_chunks = 0;
             self.was_speech = true;
             VadResult::Speech
@@ -126,31 +125,41 @@ impl VadDetector {
         }
     }
 
+    /// Whether the model failed on the last chunk, which then counted as silence.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     /// Resetuje stan detektora - nowy meeting/utwor
     pub fn reset(&mut self) {
         self.silence_chunks = 0;
         self.was_speech = false;
-        if let Some(ref mut s) = self.silero {
-            s.reset();
+        match &mut self.model {
+            Model::Silero(silero) => silero.reset(),
+            #[cfg(test)]
+            Model::Loudness => {}
         }
     }
 
     /// Uruchamia Silero VAD na chunku. Dzieli chunk na sub-windows 512 sampli
     /// (wymagany rozmiar Silero) i zwraca true jesli max prob > threshold.
-    fn run_silero(&mut self, samples: &[i16]) -> bool {
+    fn hears_speech(&mut self, samples: &[i16]) -> bool {
         // Split-borrow: rozdzielamy pola zeby silero (&mut) i f32_buf (&) mogly
-        // wspolistniec - Rust nie pozwala na to przez self.silero.as_mut() + self.f32_buf.
+        // wspolistniec.
         let Self {
-            silero,
+            model,
+            failed,
             f32_buf,
             tail_buf,
             speech_threshold,
             ..
         } = self;
+        *failed = false;
 
-        let silero = match silero.as_mut() {
-            Some(s) => s,
-            None => return false,
+        let silero = match model {
+            Model::Silero(silero) => silero,
+            #[cfg(test)]
+            Model::Loudness => return samples.iter().any(|sample| sample.abs() > 100),
         };
 
         // Konwersja i16 → f32 [-1, 1] do reusable bufora. clear() zachowuje
@@ -172,6 +181,7 @@ impl VadDetector {
                 }
                 Err(e) => {
                     tracing::warn!("Silero predict blad: {}", e);
+                    *failed = true;
                     return false;
                 }
             }
@@ -187,26 +197,20 @@ impl VadDetector {
             for slot in tail_buf[tail_len..].iter_mut() {
                 *slot = 0.0;
             }
-            if let Ok(prob) = silero.predict(tail_buf.as_slice()) {
-                any_window_processed = true;
-                if prob > max_prob {
-                    max_prob = prob;
+            match silero.predict(tail_buf.as_slice()) {
+                Ok(prob) => {
+                    any_window_processed = true;
+                    if prob > max_prob {
+                        max_prob = prob;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Silero predict blad: {}", e);
+                    *failed = true;
                 }
             }
         }
 
         any_window_processed && max_prob > *speech_threshold
     }
-}
-
-/// Prosty detektor RMS (fallback gdy brak modelu Silero)
-fn calculate_rms(samples: &[i16]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-    let sum_sq: f64 = samples
-        .iter()
-        .map(|&s| (s as f64).powi(2))
-        .sum();
-    (sum_sq / samples.len() as f64).sqrt() as f32
 }

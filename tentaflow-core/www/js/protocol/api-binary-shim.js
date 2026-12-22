@@ -4,13 +4,17 @@
 //       per-page. WS otwiera sie natychmiast po `init()` (nawet przed login) -
 //       anonymous WS. Reconnect wbudowany w klienta; overlay dostaje notify
 //       przez callbacki (onDisconnected/onReconnectScheduled/onReconnectAttempt).
+//       Strona dziala w jednej sesji: gdy przegladarka przejdzie w innej karcie
+//       do innej sesji albo sie wyloguje, ta strona konczy swoja.
 // =============================================================================
 
 import { codecReady } from './codec.js';
 import { BinaryWsClient } from './binary-ws-client.js';
+import {
+  SESSION_STORAGE_KEY, dropSessionToken, followStoredToken, keepSessionToken, sessionToken, tokenExpired, tokenSubject,
+} from './session-token.js';
 import { I18n } from '../i18n.js';
 
-const JWT_STORAGE_KEY = 'tentaflow_jwt';
 // Deadline for a whole call through the shim, not just for its round trip. The
 // client's own timer starts AFTER the frame is encoded, so a transport that
 // stalls while connecting used to leave the caller's promise pending forever -
@@ -60,7 +64,47 @@ const _sessionListeners = new Set();
 let _sessionGeneration = 0;
 function notifySessionChanged() {
   _sessionGeneration += 1;
-  for (const listener of _sessionListeners) listener();
+  for (const listener of _sessionListeners) {
+    // One screen that fails to clear itself must not keep the others, or the token, in place.
+    try { listener(); } catch (e) { console.error('[api-binary] session listener threw:', e); }
+  }
+}
+
+// The page of an ended session waits to be replaced (lib/start-over.js) and asks for nothing any more.
+let _retired = false;
+
+/**
+ * Whether the browser is still in the session of this page. Another tab may have signed out or signed somebody
+ * else in; the session of this page then ends here, whatever noticed it first.
+ */
+function followBrowserSession() {
+  if (_retired) return false;
+  const before = sessionToken();
+  if (followStoredToken()) {
+    if (_client && sessionToken() !== before) _client.jwtToken = sessionToken();
+    return true;
+  }
+  _retired = true;
+  ApiBinary.clearSession();
+  emit({ type: 'session-ended', info: { expired: tokenExpired(before) } });
+  return false;
+}
+
+if (typeof window !== 'undefined') {
+  // `key` is null when the whole storage was cleared. The value is read anew: the event may be older than this page.
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === null || ev.key === SESSION_STORAGE_KEY) followBrowserSession();
+  });
+  // A frozen tab and a page taken back from the back/forward cache were told nothing meanwhile.
+  window.addEventListener('pageshow', followBrowserSession);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) followBrowserSession();
+  });
+  // Work left unsaved asks before the page goes; the work of an ended session is gone already, and a question
+  // would keep its page open. Registered before any screen, so this one is asked first.
+  window.addEventListener('beforeunload', (ev) => {
+    if (_retired) ev.stopImmediatePropagation();
+  }, true);
 }
 
 /** Emit lifecycle event do overlay + innych subskrybentow. */
@@ -73,10 +117,9 @@ function emit(event) {
 function buildClient() {
   const wsScheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${wsScheme}//${window.location.host}/ws/api`;
-  const jwtToken = localStorage.getItem(JWT_STORAGE_KEY);
 
   return new BinaryWsClient(url, {
-    jwtToken,
+    jwtToken: sessionToken(),
     onOpen: () => emit({ type: 'open' }),
     onDisconnected: (info) => emit({ type: 'disconnected', info }),
     onReconnectScheduled: (info) => emit({ type: 'reconnect-scheduled', info }),
@@ -89,8 +132,11 @@ function buildClient() {
     // the user, so a panel torn down by them flushes its `__ui` under that
     // user's key; only then is the token removed.
     onAuthRejected: (info) => {
+      // Another tab may hold a newer session already: this page follows it, and never deletes its token.
+      const rejected = sessionToken();
+      if (!followBrowserSession() || sessionToken() !== rejected) return;
       notifySessionChanged();
-      localStorage.removeItem(JWT_STORAGE_KEY);
+      dropSessionToken();
       emit({ type: 'auth-rejected', info });
     },
   });
@@ -104,7 +150,7 @@ function buildClient() {
 export async function initTransport() {
   await codecReady;
   try {
-    return await getClient();
+    return await openClient();
   } catch (e) {
     if (!_client) {
       _client = buildClient();
@@ -115,7 +161,17 @@ export async function initTransport() {
   }
 }
 
+/** The client of the session the caller asked in, never of the next one: a request must not change its author. */
 async function getClient() {
+  const session = _sessionGeneration;
+  const client = followBrowserSession() ? await openClient() : null;
+  if (!client || session !== _sessionGeneration) {
+    throw Object.assign(new Error('the session of this page has ended'), { code: 'SessionEnded' });
+  }
+  return client;
+}
+
+async function openClient() {
   if (_client && _client.connected) return _client;
   if (_connectingPromise) return _connectingPromise;
 
@@ -252,40 +308,27 @@ export const ApiBinary = {
    */
   async setJwt(token) {
     notifySessionChanged();
-    if (token) {
-      localStorage.setItem(JWT_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(JWT_STORAGE_KEY);
-    }
+    keepSessionToken(token);
     _connectingPromise = null;
     if (_client) {
       _client.close();
       _client = null;
     }
-    // Otworz nowy client z (lub bez) JWT.
+    // Otworz nowy client z JWT.
     await initTransport();
   },
 
   getJwt() {
-    return localStorage.getItem(JWT_STORAGE_KEY);
+    return sessionToken();
   },
 
   hasJwt() {
-    return !!localStorage.getItem(JWT_STORAGE_KEY);
+    return !!sessionToken();
   },
 
   /** `sub` of the current token, or 'anonymous': the user that keys per-user browser state. */
   jwtSubject() {
-    try {
-      const token = ApiBinary.getJwt();
-      if (!token) return 'anonymous';
-      const part = token.split('.')[1] ?? '';
-      const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
-      const sub = JSON.parse(json).sub;
-      return typeof sub === 'string' && sub ? sub : 'anonymous';
-    } catch {
-      return 'anonymous';
-    }
+    return tokenSubject(ApiBinary.getJwt()) || 'anonymous';
   },
 
   async client() {
@@ -294,13 +337,18 @@ export const ApiBinary = {
 
   clearSession() {
     notifySessionChanged();
-    localStorage.removeItem(JWT_STORAGE_KEY);
+    dropSessionToken();
     _connectingPromise = null;
     if (_client) {
       _client.close();
       _client = null;
     }
     // Anonimowe WS otworzy sie przy nastepnym request lub initTransport().
+  },
+
+  /** Nothing is asked through this page any more; it waits to be replaced. */
+  retire() {
+    _retired = true;
   },
 
   /** Recznie wymus reconnect (np. z przycisku "Połącz teraz" paska połączenia). */
@@ -320,7 +368,7 @@ export const ApiBinary = {
     return _sessionGeneration;
   },
 
-  /** Subscribe do lifecycle events (open/disconnected/reconnect-*). */
+  /** Subscribe do lifecycle events (open/disconnected/reconnect-*, auth-rejected, session-ended). */
   onLifecycle(cb) {
     _lifecycleListeners.add(cb);
     return () => _lifecycleListeners.delete(cb);

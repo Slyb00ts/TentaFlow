@@ -2,15 +2,21 @@
 # Plik: server.py
 # Opis: Realny serwer treningowy LLM (Hugging Face). FastAPI wystawia /train,
 #       /status/{job_id}, /health i pobranie artefaktu. Trening (SFT/LoRA/QLoRA/
-#       DPO) biegnie w tle na osobnym wątku; postęp raportowany przez
-#       TrainerCallback do współdzielonego słownika statusów w pamięci.
-# Przykład: POST /train {"base_model":"Qwen/Qwen3.5-0.8B","method":"lora",
+#       DPO) biegnie w podprocesie torchrun; postęp raportowany przez
+#       TrainerCallback do pliku statusu, który czyta serwer.
+#       Model bazowy i nauczyciel są ładowane wyłącznie z podanego commitu
+#       Hugging Face, a status powtarza commit i skrót wykonywanego żądania.
+# Przykład: POST /train {"base_model":"Qwen/Qwen3.5-0.8B",
+#           "base_revision":"<commit, 40 znaków>","method":"lora",
 #           "objective":"sft","train_data":[{"text":"..."}],"output_dir":"/out"}
 # =============================================================================
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import math
 import os
 import re
 import shutil
@@ -20,13 +26,14 @@ import tempfile
 import threading
 import traceback
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from fnmatch import fnmatch
 from typing import Any, Optional
 
 import torch
 from datasets import Dataset
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field, ValidationError
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
@@ -35,6 +42,15 @@ from transformers import (
 )
 
 app = FastAPI(title="TentaFlow ML Training", version="1.0.0")
+
+# The logger uvicorn sets up for the server, so these lines stand beside its own. In a worker they
+# go to its `.train.log`.
+LOG = logging.getLogger("uvicorn.error")
+
+# What TentaFlow Core relies on from this number on: a job loads its base model and its teacher
+# only from the commits it was given, runs exactly the request whose digest it repeats, and names
+# the loaded commits in its status. Both sides change together (`CONTRACT` in train_llm.rs).
+CONTRACT = 2
 
 # Wszystkie artefakty muszą lądować pod jednym, zaufanym katalogiem. Dowolne
 # `output_dir` z requestu jest sprowadzane do podkatalogu pod ARTIFACTS_ROOT,
@@ -80,7 +96,7 @@ _CANCEL_GRACE_S = 30
 _PROCS: dict[str, dict[str, Any]] = {}
 
 # Ustawiane TYLKO w trybie workera (podproces torchrun). W trybie serwera puste.
-# Worker pisze snapshot statusu do pliku - ranga > 0 nic nie pisze (jeden plik).
+# Snapshot statusu pisze pierwsza ranga KAŻDEGO węzła do pliku swojego serwera.
 _STATUS_FILE: Optional[str] = None
 _RANK = int(os.environ.get("RANK", "0"))
 _LOCAL_RANK = int(os.environ.get("LOCAL_RANK", "0"))
@@ -150,18 +166,8 @@ def _sanitize_output_dir(output_dir: str) -> str:
     candidate = os.path.realpath(os.path.join(ARTIFACTS_ROOT, relative))
     root_prefix = ARTIFACTS_ROOT + os.sep
     if candidate != ARTIFACTS_ROOT and not candidate.startswith(root_prefix):
-        raise ValueError(
-            f"output_dir escapes ARTIFACTS_ROOT ({ARTIFACTS_ROOT}): {output_dir}"
-        )
+        raise ValueError("output_dir escapes the artifacts root")
     return candidate
-
-
-def _validate_base_model(base_model: str) -> None:
-    """base_model musi być niepustym repo-id HF, nie lokalną ścieżką z `..`."""
-    if not base_model or not base_model.strip():
-        raise ValueError("base_model must be a non-empty string")
-    if ".." in base_model:
-        raise ValueError("base_model must not contain '..'")
 
 
 def _pick_device() -> str:
@@ -190,6 +196,119 @@ def _compute_dtype():  # noqa: ANN201
     return torch.float32
 
 
+# A Hugging Face repository, never a path of this machine, and a commit, never a branch or a tag:
+# only these two together always name the same files.
+_REPOSITORY = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)?$"
+_COMMIT = r"^[0-9a-f]{40}$"
+
+# What a model is loaded from. Weights in other formats would only take disk space and time.
+_MODEL_FILES = ("*.json", "*.safetensors", "*.model", "*.txt", "*.tiktoken", "*.jinja", "*.py")
+_TORCH_FILES = ("pytorch_model*.bin",)
+_SKIPPED_FILES = ("*/*", "consolidated*")
+
+
+class JobError(Exception):
+    """A failure whose text is written here, so a client may read it."""
+
+
+class OriginError(JobError):
+    """The job cannot run on exactly the data or the model version it was given."""
+
+
+def _failure(work: str, exc: BaseException) -> str:
+    """What a client may learn about a failure. The message of a library can quote records, inputs
+    and paths, so neither the client nor the log gets it: the log has its type and the places it
+    passed through."""
+    if isinstance(exc, JobError):
+        reason = str(exc)
+    # Metal has no type of its own for this, only these words.
+    elif isinstance(exc, torch.cuda.OutOfMemoryError) or "MPS backend out of memory" in str(exc):
+        reason = f"{work} ran out of memory"
+    else:
+        reason = f"{work} failed ({type(exc).__name__})"
+    traceback.print_tb(exc.__traceback__)
+    LOG.error("%s", reason)
+    return reason
+
+
+def _content_id(path: str, git: bool) -> str:
+    """The identity a commit gives a file: the git blob id, or SHA-256 for a file kept in LFS."""
+    seed = hashlib.sha1(usedforsecurity=False) if git else hashlib.sha256()
+    if git:
+        seed.update(b"blob %d\0" % os.path.getsize(path))
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, lambda: seed).hexdigest()
+
+
+def _check_files(repo: str, revision: str, root: str) -> None:
+    """Compares every file a model is loaded from with the identity its commit gives it. The cache
+    outlives jobs, so a damaged or replaced file would otherwise pass for the recorded version."""
+    listed: Optional[dict[str, str]] = None
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name)
+        if not any(fnmatch(name, pattern) for pattern in _MODEL_FILES + _TORCH_FILES):
+            continue
+        if os.path.islink(path):
+            expected = os.path.basename(os.readlink(path))
+        else:
+            # A cache without links (Windows) does not keep the identities, the Hub repeats them.
+            if listed is None:
+                from huggingface_hub import HfApi
+
+                listed = {
+                    item.path: item.lfs.sha256 if item.lfs else item.blob_id
+                    for item in HfApi().list_repo_tree(repo, revision=revision)
+                    if hasattr(item, "blob_id")
+                }
+            expected = listed.get(name, "")
+        if len(expected) not in (40, 64) or expected != _content_id(path, len(expected) == 40):
+            raise OriginError(f"{name} of {repo} differs from revision {revision}")
+
+
+def _pinned(repo: str, revision: str) -> str:
+    """Directory with the model as it is in exactly this commit. Everything is loaded from it, so
+    nothing asks the Hub again for what a branch points at now."""
+    from huggingface_hub import snapshot_download
+
+    try:
+        root = snapshot_download(
+            repo,
+            revision=revision,
+            allow_patterns=list(_MODEL_FILES),
+            ignore_patterns=list(_SKIPPED_FILES),
+        )
+        if not any(name.endswith(".safetensors") for name in os.listdir(root)):
+            snapshot_download(
+                repo,
+                revision=revision,
+                allow_patterns=list(_TORCH_FILES),
+                ignore_patterns=list(_SKIPPED_FILES),
+            )
+        if os.path.basename(root) != revision:
+            raise OriginError(f"{repo} answered with another commit than {revision}")
+        # Every rank of a node reads the same files, so one of them checks for all. A refusal ends
+        # its process and torchrun stops the others.
+        if _LOCAL_RANK == 0:
+            _check_files(repo, revision, root)
+    except OriginError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise OriginError(
+            f"revision {revision} of {repo} is not available ({type(exc).__name__})"
+        ) from exc
+    # transformers would follow an adapter to its own base model and load that one unpinned.
+    if os.path.exists(os.path.join(root, "adapter_config.json")):
+        raise OriginError(f"{repo} is an adapter of another model")
+    if ALLOW_REMOTE_CODE:
+        for name in ("config.json", "tokenizer_config.json"):
+            path = os.path.join(root, name)
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as fh:
+                    if "--" in json.dumps(json.load(fh).get("auto_map")):
+                        raise OriginError(f"{repo} runs code of another repository")
+    return root
+
+
 @dataclass
 class JobState:
     job_id: str
@@ -199,8 +318,11 @@ class JobState:
     train_loss: Optional[float] = None
     eval_loss: Optional[float] = None
     error: Optional[str] = None
-    output_dir: str = ""
     artifact_path: Optional[str] = None
+    # SHA-256 of the request body this job runs, and the commits its models were loaded from.
+    request_sha256: Optional[str] = None
+    base_revision: Optional[str] = None
+    teacher_revision: Optional[str] = None
     # Żądanie anulowania (`POST /cancel/{job_id}`) - reaper wie, że rc procesu
     # torchrun opisuje ubicie, nie awarię.
     cancel_requested: bool = False
@@ -215,6 +337,9 @@ class JobState:
             "eval_loss": self.eval_loss,
             "error": self.error,
             "artifact_path": self.artifact_path,
+            "request_sha256": self.request_sha256,
+            "base_revision": self.base_revision,
+            "teacher_revision": self.teacher_revision,
         }
 
 
@@ -238,7 +363,9 @@ class ExportState:
 
 class ExportRequest(BaseModel):
     adapter_path: str
-    base_model: str
+    # The base model the adapter was trained on: merging it with other weights gives another model.
+    base_model: str = Field(pattern=_REPOSITORY)
+    base_revision: str = Field(pattern=_COMMIT)
     outtype: str = "f16"  # f16 | q8_0
     export_id: Optional[str] = None
 
@@ -271,14 +398,16 @@ class DistConfig(BaseModel):
 
 class TrainRequest(BaseModel):
     job_id: Optional[str] = None
-    base_model: str
+    base_model: str = Field(pattern=_REPOSITORY)
+    base_revision: str = Field(pattern=_COMMIT)
     train_data: list[dict[str, Any]] = Field(min_length=1)
     eval_data: Optional[list[dict[str, Any]]] = None
     method: str = "lora"  # lora | qlora | dora | full
     objective: str = "sft"  # sft | dpo | kd
     # KD (knowledge distillation): repo-id modelu-nauczyciela (zwykle większy,
     # mocniejszy). Wymagane gdy objective=="kd"; ignorowane dla sft/dpo.
-    teacher_model: Optional[str] = None
+    teacher_model: Optional[str] = Field(default=None, pattern=_REPOSITORY)
+    teacher_revision: Optional[str] = Field(default=None, pattern=_COMMIT)
     hyperparams: Hyperparams = Field(default_factory=Hyperparams)
     output_dir: str
     merge_adapter: bool = False
@@ -296,9 +425,10 @@ def _update(job_id: str, **changes: Any) -> None:
         for key, value in changes.items():
             setattr(st, key, value)
         snap = st.snapshot()
-    # W trybie workera flush snapshotu do pliku statusu (czyta go serwer). Tylko
-    # ranga 0 pisze - pozostałe procesy DDP liczą to samo, jeden plik wystarcza.
-    if _STATUS_FILE and _RANK == 0:
+    # W trybie workera flush snapshotu do pliku statusu (czyta go serwer). Pisze
+    # pierwsza ranga każdego węzła: serwer węzła bez rangi 0 też musi wiedzieć,
+    # czym skończył się jego udział, inaczej uzna udany trening za błąd.
+    if _STATUS_FILE and _LOCAL_RANK == 0:
         try:
             tmp = f"{_STATUS_FILE}.tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -333,6 +463,10 @@ class ProgressCallback(TrainerCallback):
             changes["train_loss"] = float(logs["train_loss"])
         if "eval_loss" in logs:
             changes["eval_loss"] = float(logs["eval_loss"])
+        for name, loss in changes.items():
+            # No model worth keeping comes out of it, and JSON has no such number.
+            if not math.isfinite(loss):
+                raise JobError(f"{name} is not a finite number (step {int(state.global_step)})")
         if changes:
             _update(self.job_id, **changes)
 
@@ -374,7 +508,7 @@ def _format_record(record: dict[str, Any], tokenizer) -> str:  # noqa: ANN001
             )
         return f"{prompt}\n{response}"
 
-    raise ValueError(
+    raise JobError(
         "record must contain one of: 'text', 'prompt'+'response', "
         "'question'+'answer', or 'messages'"
     )
@@ -465,6 +599,26 @@ def _load_model(base_model: str, method: str):  # noqa: ANN001
     )
 
 
+def _require_targets(trainer, pad_token_id: Optional[int]) -> None:  # noqa: ANN001
+    """Refuses records that leave a causal model nothing to predict: it predicts every token after
+    the first, and the collator masks padding, which is often the end token too. The loss of such
+    a record is NaN, and Metal stops on its empty tensor."""
+    for kind, dataset in (
+        ("training", trainer.train_dataset),
+        ("evaluation", trainer.eval_dataset),
+    ):
+        if dataset is None:
+            continue
+        empty = sum(
+            all(token == pad_token_id for token in row["input_ids"][1:]) for row in dataset
+        )
+        if empty:
+            raise JobError(
+                f"{empty} of {len(dataset)} {kind} records leave nothing to predict "
+                f"after truncation to {trainer.args.max_seq_length} tokens"
+            )
+
+
 def _run_sft(req: TrainRequest, job_id: str) -> str:
     from trl import SFTConfig, SFTTrainer
 
@@ -495,6 +649,8 @@ def _run_sft(req: TrainRequest, job_id: str) -> str:
         bf16=use_bf16,
         fp16=(_DEVICE == "cuda" and not use_bf16),
         logging_steps=1,
+        # Otherwise the Trainer reports the average of earlier losses in place of a NaN.
+        logging_nan_inf_filter=False,
         save_strategy="no",
         report_to=[],
         # tqdm pisze pasek postępu na stderr; gdy supervisor zamknie/zapcha pipe
@@ -516,6 +672,7 @@ def _run_sft(req: TrainRequest, job_id: str) -> str:
         peft_config=peft_config,
         callbacks=[ProgressCallback(job_id)],
     )
+    _require_targets(trainer, tokenizer.pad_token_id)
     trainer.train()
     return _save_artifact(trainer, tokenizer, req)
 
@@ -529,7 +686,7 @@ def _run_dpo(req: TrainRequest, job_id: str) -> str:
     # DPO wymaga par preferencji: {prompt, chosen, rejected}.
     for r in req.train_data:
         if not {"prompt", "chosen", "rejected"} <= set(r):
-            raise ValueError("DPO records must contain 'prompt', 'chosen', 'rejected'")
+            raise JobError("DPO records must contain 'prompt', 'chosen', 'rejected'")
     train_ds = Dataset.from_list(
         [
             {"prompt": r["prompt"], "chosen": r["chosen"], "rejected": r["rejected"]}
@@ -560,6 +717,8 @@ def _run_dpo(req: TrainRequest, job_id: str) -> str:
         bf16=use_bf16,
         fp16=(_DEVICE == "cuda" and not use_bf16),
         logging_steps=1,
+        # Otherwise the Trainer reports the average of earlier losses in place of a NaN.
+        logging_nan_inf_filter=False,
         save_strategy="no",
         report_to=[],
         # tqdm pisze pasek postępu na stderr; gdy supervisor zamknie/zapcha pipe
@@ -600,10 +759,6 @@ def _run_kd(req: TrainRequest, job_id: str) -> str:
     Student = base_model (+LoRA/QLoRA); teacher = req.teacher_model (większy)."""
     from trl import GKDConfig, GKDTrainer
 
-    if not req.teacher_model or not req.teacher_model.strip():
-        raise ValueError("KD requires 'teacher_model' (repo-id modelu-nauczyciela)")
-    _validate_base_model(req.teacher_model)
-
     tokenizer = _load_tokenizer(req.base_model)
     model = _load_model(req.base_model, req.method)
 
@@ -631,6 +786,8 @@ def _run_kd(req: TrainRequest, job_id: str) -> str:
         bf16=use_bf16,
         fp16=(_DEVICE == "cuda" and not use_bf16),
         logging_steps=1,
+        # Otherwise the Trainer reports the average of earlier losses in place of a NaN.
+        logging_nan_inf_filter=False,
         save_strategy="no",
         report_to=[],
         disable_tqdm=True,
@@ -695,30 +852,54 @@ def _run_objective(req: TrainRequest, job_id: str) -> str:
     raise ValueError(f"unknown objective: {req.objective}")
 
 
-def worker_main(spec_path: str, status_path: str, job_id: str) -> int:
+def _name_origin(req: TrainRequest) -> None:
+    """The saved model names the repository and commit it grew from, not a directory of this
+    machine. An export reads them back, so an adapter is only ever merged with its own base."""
+    for folder in (req.output_dir, os.path.join(req.output_dir, "merged")):
+        for name, origin in (
+            (
+                "adapter_config.json",
+                {"base_model_name_or_path": req.base_model, "revision": req.base_revision},
+            ),
+            ("config.json", {"_name_or_path": req.base_model}),
+        ):
+            path = os.path.join(folder, name)
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as fh:
+                config = json.load(fh)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(config | origin, fh, indent=2)
+
+
+def worker_main(spec_path: str, status_path: str, job_id: str, request_sha256: str) -> int:
     """Wejście PODPROCESU `torchrun` (jedna ranga = jeden GPU). Uruchamiany przez
     `python server.py worker ...`. Trener HF sam robi DDP z env RANK/LOCAL_RANK/
-    WORLD_SIZE ustawionych przez torchrun. Status pisze do pliku tylko ranga 0."""
+    WORLD_SIZE ustawionych przez torchrun. Status pisze pierwsza ranga węzła."""
     global _STATUS_FILE
     _STATUS_FILE = status_path
-    with open(spec_path, "r", encoding="utf-8") as fh:
-        req = TrainRequest(**json.load(fh))
     with _JOBS_LOCK:
-        _JOBS[job_id] = JobState(job_id=job_id, output_dir=req.output_dir)
+        _JOBS[job_id] = JobState(job_id=job_id)
     rc = 0
     try:
-        artifact = _run_objective(req, job_id)
+        with open(spec_path, "rb") as fh:
+            raw = fh.read()
+        if hashlib.sha256(raw).hexdigest() != request_sha256:
+            raise OriginError("training request changed on disk")
+        req = TrainRequest.model_validate_json(raw)
+        req.output_dir = _sanitize_output_dir(req.output_dir)
+        models = {"base_model": _pinned(req.base_model, req.base_revision)}
+        loaded = {"base_revision": os.path.basename(models["base_model"])}
+        if req.objective == "kd":
+            models["teacher_model"] = _pinned(req.teacher_model, req.teacher_revision)
+            loaded["teacher_revision"] = os.path.basename(models["teacher_model"])
+        _update(job_id, **loaded)
+        artifact = _run_objective(req.model_copy(update=models), job_id)
+        if _RANK == 0:
+            _name_origin(req)
         _update(job_id, status="succeeded", artifact_path=artifact)
-    except torch.cuda.OutOfMemoryError as exc:  # noqa: PERF203
-        torch.cuda.empty_cache()
-        _update(job_id, status="failed", error=f"CUDA OOM: {exc}")
-        rc = 1
     except Exception as exc:  # noqa: BLE001
-        _update(
-            job_id,
-            status="failed",
-            error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
-        )
+        _update(job_id, status="failed", error=_failure("training", exc))
         rc = 1
     finally:
         try:
@@ -741,24 +922,11 @@ def _update_export(export_id: str, **changes: Any) -> None:
             setattr(st, key, value)
 
 
-def _resolve_base_path(base_model: str) -> str:
-    """Zwraca lokalną ścieżkę modelu bazowego dla konwertera.
-
-    Najpierw próbuje `from_pretrained(base_model)` (jak trening - model jest w
-    cache HF_HOME, więc to działa offline). Gdy się nie uda, rozwija repo-id przez
-    `snapshot_download(local_files_only=True)` i zwraca ścieżkę katalogu. Sam
-    `base_model` (repo-id lub katalog) jest zwracany, bo `from_pretrained` go
-    przyjmuje - pełną ścieżkę zwracamy tylko gdy fallback był konieczny.
-    """
-    try:
-        AutoModelForCausalLM.from_pretrained(
-            base_model, torch_dtype=torch.float16, trust_remote_code=ALLOW_REMOTE_CODE
-        )
-        return base_model
-    except Exception:
-        from huggingface_hub import snapshot_download
-
-        return snapshot_download(base_model, local_files_only=True)
+def _tool_error(tool: str, run: subprocess.CompletedProcess) -> JobError:
+    """What the tool said names paths, so it stays in the log. It reads only the merged model,
+    never the training data."""
+    LOG.error("%s said:\n%s", tool, run.stderr[-1500:])
+    return JobError(f"{tool} failed (exit code {run.returncode})")
 
 
 def _export_worker(req: ExportRequest, export_id: str) -> None:
@@ -772,16 +940,23 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
     try:
         if not is_safetensors:
             if not os.path.isdir(LLAMA_CPP_DIR):
-                raise RuntimeError(
-                    f"narzędzia konwersji GGUF niedostępne (LLAMA_CPP_DIR={LLAMA_CPP_DIR})"
-                )
+                raise JobError("narzędzia konwersji GGUF niedostępne (LLAMA_CPP_DIR)")
             convert_script = os.path.join(LLAMA_CPP_DIR, "convert_hf_to_gguf.py")
             if not os.path.exists(convert_script):
-                raise RuntimeError(
-                    f"narzędzia konwersji GGUF niedostępne (LLAMA_CPP_DIR={LLAMA_CPP_DIR})"
-                )
+                raise JobError("narzędzia konwersji GGUF niedostępne (LLAMA_CPP_DIR)")
 
-        base_path = _resolve_base_path(req.base_model)
+        with open(
+            os.path.join(req.adapter_path, "adapter_config.json"), encoding="utf-8"
+        ) as fh:
+            trained = json.load(fh)
+        if (trained.get("base_model_name_or_path"), trained.get("revision")) != (
+            req.base_model,
+            req.base_revision,
+        ):
+            raise OriginError(
+                f"adapter was not trained on revision {req.base_revision} of {req.base_model}"
+            )
+        base_path = _pinned(req.base_model, req.base_revision)
 
         out_dir = os.path.join(ARTIFACTS_ROOT, "exports", export_id)
         os.makedirs(out_dir, exist_ok=True)
@@ -851,12 +1026,12 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
             text=True,
         )
         if r.returncode != 0 or not os.path.exists(convert_path):
-            raise RuntimeError("GGUF convert failed: " + r.stderr[-1500:])
+            raise _tool_error("GGUF conversion", r)
 
         if is_kquant:
             quant_bin = _find_quantize_bin()
             if quant_bin is None:
-                raise RuntimeError(
+                raise JobError(
                     "llama-quantize niedostępny - zbuduj go (cmake --target "
                     "llama-quantize) lub ustaw LLAMA_QUANTIZE_BIN; f16/q8_0 nie "
                     "wymagają binarki"
@@ -872,18 +1047,14 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
             except OSError:
                 pass
             if q.returncode != 0 or not os.path.exists(gguf_path):
-                raise RuntimeError("llama-quantize failed: " + q.stderr[-1500:])
+                raise _tool_error("llama-quantize", q)
 
         size = os.path.getsize(gguf_path)
         _update_export(
             export_id, status="succeeded", gguf_path=gguf_path, size_bytes=size
         )
     except Exception as exc:  # noqa: BLE001
-        _update_export(
-            export_id,
-            status="failed",
-            error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
-        )
+        _update_export(export_id, status="failed", error=_failure("export", exc))
     finally:
         if work is not None:
             shutil.rmtree(work, ignore_errors=True)
@@ -895,6 +1066,8 @@ def health() -> dict[str, Any]:
     cuda = torch.cuda.is_available()
     return {
         "status": "ok",
+        "engine": "ml-training",
+        "contract": CONTRACT,
         "cuda": cuda,
         "gpus": torch.cuda.device_count() if cuda else 0,
     }
@@ -949,33 +1122,24 @@ def _local_route_to(master_addr: str) -> tuple[Optional[str], Optional[str]]:
     return (local_ip, iface)
 
 
-def _build_torchrun_cmd(
-    req: TrainRequest, spec_path: str, status_path: str, job_id: str, nproc: int
-) -> list[str]:
+def _build_torchrun_cmd(req: TrainRequest, worker: list[str], job_id: str, nproc: int) -> list[str]:
     """Buduje komendę torchrun: single-node (--standalone) lub multi-node
     (--nnodes/--node-rank/--rdzv-endpoint c10d) dla treningu rozproszonego.
     Non-CUDA (macOS MPS / CPU): brak GPU/DDP - worker leci BEZPOSREDNIO (single-
     process), bo torch.distributed.run zaklada wielo-GPU i psuje sie na MPS/CPU."""
     if _DEVICE != "cuda":
-        return [
-            sys.executable,
-            os.path.abspath(__file__),
-            "worker",
-            "--spec", spec_path,
-            "--status", status_path,
-            "--job", job_id,
-        ]
+        return [sys.executable, *worker]
     cmd = [sys.executable, "-m", "torch.distributed.run"]
     d = req.dist
     if d and d.nnodes > 1:
         if not d.master_addr:
-            raise ValueError("dist.master_addr wymagany dla nnodes>1")
+            raise JobError("dist.master_addr wymagany dla nnodes>1")
         # rdzv-id MUSI być wspólny między węzłami (run_id), nie lokalny job_id.
         # Walidacja: tylko [A-Za-z0-9._-], max 128 - chroni torchrun/log przed
         # śmieciowym/wstrzykniętym wejściem (rdzv_id bywa z zewnątrz).
         rdzv_id = d.rdzv_id or job_id
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", rdzv_id or ""):
-            raise ValueError(f"invalid rdzv_id: {rdzv_id!r}")
+            raise JobError("invalid rdzv_id")
         cmd += [
             "--nnodes", str(d.nnodes),
             "--node-rank", str(d.node_rank),
@@ -993,23 +1157,19 @@ def _build_torchrun_cmd(
             cmd += ["--local-addr", local_ip]
     else:
         cmd += ["--standalone", "--nnodes", "1", "--nproc-per-node", str(nproc)]
-    cmd += [
-        os.path.abspath(__file__),
-        "worker",
-        "--spec", spec_path,
-        "--status", status_path,
-        "--job", job_id,
-    ]
-    return cmd
+    return cmd + worker
 
 
 def _apply_snapshot(st: "JobState", snap: dict[str, Any]) -> None:
-    for key in ("status", "step", "total_steps", "train_loss", "eval_loss", "error", "artifact_path"):
+    for key in (
+        "status", "step", "total_steps", "train_loss", "eval_loss", "error", "artifact_path",
+        "base_revision", "teacher_revision",
+    ):
         if key in snap and snap[key] is not None:
             setattr(st, key, snap[key])
 
 
-def _tail(path: str, n: int = 4000) -> str:
+def _tail(path: str, n: int) -> str:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             return fh.read()[-n:]
@@ -1038,27 +1198,41 @@ def _reap_train(job_id: str) -> None:
                 st.status = "cancelled"
                 st.error = None
             elif st.status == "running":
-                # Proces padł nie zostawiając terminalnego statusu → błąd z logu.
+                # Proces padł nie zostawiając terminalnego statusu. Jego wyjście nazywa
+                # ścieżki tej maszyny, więc klient dostaje tylko kod.
                 st.status = "failed"
-                st.error = f"worker torchrun zakończył się rc={rc}\n{_tail(info['log_path'])}"
+                st.error = f"training process ended without a result (exit code {rc})"
+                LOG.error("job %s: %s, see %s", job_id, st.error, info["log_path"])
         if not info.get("released"):
             _TRAIN_SLOT.release()
             info["released"] = True
 
 
+async def _body(request: Request) -> bytes:
+    return await request.body()
+
+
 @app.post("/train")
-def train(req: TrainRequest) -> dict[str, Any]:
+def train(raw: bytes = Depends(_body)) -> dict[str, Any]:
+    # The digest covers the body as it came, so the sender can compare it with what it sent: the
+    # data, both models with their commits and the parameters in one.
+    request_sha256 = hashlib.sha256(raw).hexdigest()
+    try:
+        req = TrainRequest.model_validate_json(raw)
+    except ValidationError as exc:
+        # Only the names: the values may be training data.
+        fields = sorted({".".join(map(str, e["loc"][:2])) or "body" for e in exc.errors()})
+        raise HTTPException(422, f"invalid request: {', '.join(fields)}") from None
     if req.method not in ("lora", "qlora", "dora", "full"):
-        raise HTTPException(400, f"invalid method: {req.method}")
+        raise HTTPException(400, "invalid method (allowed: lora, qlora, dora, full)")
     if req.objective not in ("sft", "dpo", "kd"):
-        raise HTTPException(400, f"invalid objective: {req.objective}")
-    if req.objective == "kd" and not (req.teacher_model or "").strip():
-        raise HTTPException(400, "objective 'kd' requires 'teacher_model'")
+        raise HTTPException(400, "invalid objective (allowed: sft, dpo, kd)")
+    if req.objective == "kd" and not (req.teacher_model and req.teacher_revision):
+        raise HTTPException(400, "objective 'kd' requires 'teacher_model' and 'teacher_revision'")
 
     # Walidacja wejścia PRZED zajęciem slotu/utworzeniem joba - błędne żądanie
     # nie może uruchomić treningu ani zablokować kolejki.
     try:
-        _validate_base_model(req.base_model)
         req.output_dir = _sanitize_output_dir(req.output_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -1072,21 +1246,29 @@ def train(req: TrainRequest) -> dict[str, Any]:
     try:
         with _JOBS_LOCK:
             if job_id in _JOBS and _JOBS[job_id].status == "running":
-                raise HTTPException(409, f"job {job_id} already running")
+                raise HTTPException(409, "this job is already running")
 
         os.makedirs(req.output_dir, exist_ok=True)
         spec_path = os.path.join(req.output_dir, ".train_spec.json")
         status_path = os.path.join(req.output_dir, ".train_status.json")
         log_path = os.path.join(req.output_dir, ".train.log")
-        with open(spec_path, "w", encoding="utf-8") as fh:
-            json.dump(req.model_dump(), fh)
+        with open(spec_path, "wb") as fh:
+            fh.write(raw)
         nproc = _resolve_nproc(req)
         nnodes = req.dist.nnodes if req.dist else 1
         world = nproc * nnodes
         # Wstępny status na dysku, żeby /status działał zanim ranga 0 cokolwiek napisze.
         with open(status_path, "w", encoding="utf-8") as fh:
             json.dump({"job_id": job_id, "status": "running", "step": 0, "total_steps": 0}, fh)
-        cmd = _build_torchrun_cmd(req, spec_path, status_path, job_id, nproc)
+        worker = [
+            os.path.abspath(__file__),
+            "worker",
+            "--spec", spec_path,
+            "--status", status_path,
+            "--job", job_id,
+            "--sha256", request_sha256,
+        ]
+        cmd = _build_torchrun_cmd(req, worker, job_id, nproc)
         env = dict(os.environ)
         env["TOKENIZERS_PARALLELISM"] = "false"
         # Multi-node: przypnij NCCL/Gloo do interfejsu, którym REALNIE dosięgamy
@@ -1107,9 +1289,7 @@ def train(req: TrainRequest) -> dict[str, Any]:
         log_fh = open(log_path, "w", encoding="utf-8")  # noqa: SIM115
         proc = subprocess.Popen(cmd, stdout=log_fh, stderr=subprocess.STDOUT, env=env)
         with _JOBS_LOCK:
-            st = JobState(job_id=job_id, output_dir=req.output_dir)
-            st.total_steps = 0
-            _JOBS[job_id] = st
+            _JOBS[job_id] = JobState(job_id=job_id, request_sha256=request_sha256)
             _PROCS[job_id] = {
                 "proc": proc,
                 "status_path": status_path,
@@ -1123,9 +1303,14 @@ def train(req: TrainRequest) -> dict[str, Any]:
         raise
     except BaseException as exc:
         _TRAIN_SLOT.release()
-        raise HTTPException(500, f"failed to launch training: {exc}") from exc
+        raise HTTPException(500, _failure("training launch", exc)) from exc
 
-    return {"job_id": job_id, "status": "running", "world_size": world}
+    return {
+        "job_id": job_id,
+        "status": "running",
+        "world_size": world,
+        "request_sha256": request_sha256,
+    }
 
 
 @app.get("/status/{job_id}")
@@ -1134,8 +1319,8 @@ def status(job_id: str) -> dict[str, Any]:
         st = _JOBS.get(job_id)
         info = _PROCS.get(job_id)
         if st is None:
-            raise HTTPException(404, f"unknown job: {job_id}")
-        # Status pisze ranga 0 do pliku - wczytaj najświeższy snapshot. Po statusie
+            raise HTTPException(404, "unknown job")
+        # Status pisze ranga tego węzła do pliku - wczytaj najświeższy snapshot. Po statusie
         # terminalnym (ustawia go reaper) plik nie ma już nic do powiedzenia i nie
         # może cofnąć joba do `running`.
         if info and st.status == "running":
@@ -1161,7 +1346,7 @@ def cancel(job_id: str) -> dict[str, Any]:
         st = _JOBS.get(job_id)
         info = _PROCS.get(job_id)
         if st is None:
-            raise HTTPException(404, f"unknown job: {job_id}")
+            raise HTTPException(404, "unknown job")
         if st.status != "running":
             return {"job_id": job_id, "status": st.status, "cancelled": False}
         st.cancel_requested = True
@@ -1181,28 +1366,20 @@ def model_path(job_id: str) -> dict[str, Any]:
     with _JOBS_LOCK:
         st = _JOBS.get(job_id)
         if st is None:
-            raise HTTPException(404, f"unknown job: {job_id}")
+            raise HTTPException(404, "unknown job")
         if st.status != "succeeded" or not st.artifact_path:
-            raise HTTPException(409, f"job {job_id} has no artifact (status={st.status})")
+            raise HTTPException(409, f"the job has no artifact (status={st.status})")
         return {"job_id": job_id, "artifact_path": st.artifact_path}
 
 
 @app.post("/export")
 def export(req: ExportRequest) -> dict[str, Any]:
     if req.outtype not in _ALLOWED_OUTTYPES:
-        raise HTTPException(
-            400, f"invalid outtype: {req.outtype} (allowed: {_ALLOWED_OUTTYPES})"
-        )
-    try:
-        _validate_base_model(req.base_model)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(400, f"invalid outtype (allowed: {', '.join(_ALLOWED_OUTTYPES)})")
     if not req.adapter_path or not os.path.isdir(req.adapter_path):
-        raise HTTPException(400, f"adapter_path is not a directory: {req.adapter_path}")
+        raise HTTPException(400, "adapter_path is not a directory")
     if not os.path.exists(os.path.join(req.adapter_path, "adapter_config.json")):
-        raise HTTPException(
-            400, f"adapter_path has no adapter_config.json: {req.adapter_path}"
-        )
+        raise HTTPException(400, "adapter_path has no adapter_config.json")
 
     export_id = req.export_id or uuid.uuid4().hex
 
@@ -1213,7 +1390,7 @@ def export(req: ExportRequest) -> dict[str, Any]:
     try:
         with _EXPORTS_LOCK:
             if export_id in _EXPORTS and _EXPORTS[export_id].status == "running":
-                raise HTTPException(409, f"export {export_id} already running")
+                raise HTTPException(409, "this export is already running")
             _EXPORTS[export_id] = ExportState(export_id=export_id)
 
         thread = threading.Thread(
@@ -1236,7 +1413,7 @@ def export_status(export_id: str) -> dict[str, Any]:
     with _EXPORTS_LOCK:
         st = _EXPORTS.get(export_id)
         if st is None:
-            raise HTTPException(404, f"unknown export: {export_id}")
+            raise HTTPException(404, "unknown export")
         return st.snapshot()
 
 
@@ -1250,5 +1427,6 @@ if __name__ == "__main__":
     parser.add_argument("--spec", required=True)
     parser.add_argument("--status", required=True)
     parser.add_argument("--job", required=True)
+    parser.add_argument("--sha256", required=True)
     _args = parser.parse_args()
-    sys.exit(worker_main(_args.spec, _args.status, _args.job))
+    sys.exit(worker_main(_args.spec, _args.status, _args.job, _args.sha256))

@@ -56,6 +56,10 @@ pub use store::{
     ReembedReport,
 };
 
+/// How the task register names the model calls that write or read the graph. They are chat
+/// requests, but a file being indexed is not an answer to anyone.
+pub(crate) const TASK_KIND: &str = "knowledge.graph";
+
 /// Errors of TentaGraf operations. Callers distinguish the variants:
 /// `EmbeddingMismatch` / `StaleEmbeddings` call for a re-embedding job,
 /// `Unreadable` is a model-quality verdict, the rest are failures.

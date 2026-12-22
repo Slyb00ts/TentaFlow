@@ -1,17 +1,17 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/document_parse.rs
 // Opis: DocumentParseNodeAdapter - JAWNY blok parsowania strony dokumentu na
-//       markdown przez powierzchnię document-parse (`ctx.documents.parse` →
-//       `execute_documents`). Model/alias jest WIDOCZNY w `node.config['model']`
-//       (np. `paddle-ocr-mlx` na Apple, `nemotron-parse` na NVIDIA). Backend
-//       (embedded MLX / docker HTTP / mesh-forward) dobiera resolver z
-//       failoverem - ale WYBÓR SILNIKA jest na diagramie (per gałąź switcha
-//       platformy), nie ukryty. Input: Image → output: Text(markdown).
+//       markdown (`ctx.documents.parse` → `execute_documents`). Czyta ją model
+//       czatu z obrazem (np. `nemotron-parse`) albo parser `paddle-ocr-mlx`
+//       wdrożony na tym Macu. Model/alias jest WIDOCZNY w
+//       `node.config['model']`, więc wybór silnika jest na diagramie, a resolver
+//       robi tylko failover aliasu. Input: Image → output: Text(markdown).
 // =============================================================================
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
@@ -92,7 +92,7 @@ impl NodeAdapter for DocumentParseNodeAdapter {
             .documents
             .parse(&model, &bytes, &mime, ctx.provenance())
             .await
-            .map_err(|e| anyhow!("document_parse: {e}"))?;
+            .map_err(|e| dispatcher_failure("document_parse", e))?;
 
         let mut out = (**envelope).clone();
         out.payload = FlowValue::Text(markdown);

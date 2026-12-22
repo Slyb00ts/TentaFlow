@@ -261,7 +261,6 @@ impl DashboardServer {
                             db: db.clone(),
                             port_allocator: pa,
                             iroh: qm.clone(),
-                            router: router.clone(),
                             addon_manager: am.clone(),
                         },
                     )

@@ -12,7 +12,7 @@
 // Nazwy klas wyciągamy z `categories` w COCO json (kolejność po id rosnąco).
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path,PathBuf};
 use std::time::Duration;
 
 use base64::Engine;
@@ -88,11 +88,11 @@ async fn run_training(
     variant: &str,
     hyperparams: &tentaflow_protocol::MlStudioRecogHyperparams,
 ) -> anyhow::Result<()> {
-    let endpoint = resolve_endpoint()?;
+    let (_,endpoint) = resolve_endpoint()?;
 
     let dataset = repository::get_dataset(owner_user_id, dataset_id)?
         .ok_or_else(|| anyhow::anyhow!("dataset not found"))?;
-    let raw = repository::get_dataset_raw(owner_user_id, dataset_id)?;
+    let raw = crate::compliance::governance::training::checked_bytes(owner_user_id,dataset_id,run_id)?;
 
     // Dwa źródła datasetu COCO:
     //  - "coco_path": raw to ŚCIEŻKA do katalogu COCO na dysku (duże zbiory),
@@ -762,14 +762,6 @@ fn cache_complete(dir: &Path) -> bool {
     cache_complete_marker(dir).is_file()
 }
 
-/// sha256 surowych bajtów (content-hash blobu, np. datasetu JSONL dla LLM).
-pub fn blob_content_hash(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(bytes);
-    hex::encode(h.finalize())
-}
-
 /// Pakuje pojedynczy blob do zip-a (jedna pozycja `name`) - do transferu mesh
 /// blobów nie-katalogowych (dataset LLM). Współdzieli format z `zip_dir`.
 pub fn zip_single_file(name: &str, bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
@@ -931,33 +923,28 @@ fn finish_failed_mesh_push(run_id: &str, err: &anyhow::Error, log_msg: &str) {
             ..Default::default()
         },
     );
+    let _ = repository::set_training_run_error(run_id, &err.to_string());
     let _ = repository::update_training_run_status(run_id, "failed");
 }
 
 /// Wariant generyczny: transfer GOTOWEGO zip-a (np. spakowany blob JSONL dla LLM)
-/// + start treningu na B. Współdzieli pasek postępu/stall i `MlTrainStart`.
-pub fn spawn_mesh_push_and_train(
-    iroh: std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-    target: String,
-    run_id: String,
+/// + start treningu na B. Współdzieli pasek postępu/stall i `MlTrainStart`. `false` oznacza,
+/// że run został już domknięty z powodem.
+pub(super) async fn push_blob_and_train(
+    iroh: &crate::mesh::iroh_manager::IrohMeshManager,
+    target: &str,
+    run_id: &str,
     zip_bytes: Vec<u8>,
-    dataset_hash: String,
-    spec_json: String,
-) {
-    tokio::spawn(async move {
-        if let Err(err) = mesh_push_and_train(
-            &iroh,
-            &target,
-            &run_id,
-            zip_bytes,
-            &dataset_hash,
-            &spec_json,
-        )
-        .await
-        {
-            finish_failed_mesh_push(&run_id, &err, "mesh blob push/train failed");
+    dataset_hash: &str,
+    spec_json: &str,
+) -> bool {
+    match mesh_push_and_train(iroh, target, run_id, zip_bytes, dataset_hash, spec_json).await {
+        Ok(()) => true,
+        Err(err) => {
+            finish_failed_mesh_push(run_id, &err, "mesh blob push/train failed");
+            false
         }
-    });
+    }
 }
 
 async fn mesh_push_and_train(
@@ -1083,11 +1070,25 @@ async fn mesh_push_and_train(
             error: None,
         },
     );
+    // The transfer takes minutes, and what the data were found to hold meanwhile may forbid it.
+    let db = crate::db::global_pool().ok_or_else(|| anyhow::anyhow!("core db unavailable"))?;
+    crate::compliance::governance::training::still_cleared(&db, run_id)?;
     let cmd = MeshCommandType::MlTrainStart {
         run_id: run_id.to_string(),
         spec_json: spec_json.to_string(),
     };
-    let resp = iroh.send_command_and_wait(target, cmd, 30).await?;
+    let resp = match iroh.send_command_and_wait(target, cmd, 30).await {
+        Ok(resp) => resp,
+        Err(error) => {
+            // The node may have taken the order although its answer never came.
+            let cancel = MeshCommandType::MlTrainCancel {
+                run_id: run_id.to_string(),
+            };
+            let _ = iroh.send_command_and_wait(target, cancel, 30).await;
+            crate::compliance::governance::training::lost(run_id);
+            return Err(error);
+        }
+    };
     if !resp.ok {
         anyhow::bail!(resp
             .error
@@ -1115,6 +1116,7 @@ pub fn mesh_dataset_chunk(
     total: u32,
     data_b64: &str,
 ) -> anyhow::Result<bool> {
+    anyhow::ensure!(valid_dataset_hash(hash) && total>0 && seq<total && total<=65536,"invalid training dataset part");
     let cache = mesh_dataset_cache(hash);
     // Dedup: dataset (po content-hashu) KOMPLETNIE zmaterializowany na tym węźle
     // (marker .complete) - wspólny zasób / wcześniejszy transfer. Częściowe
@@ -1153,68 +1155,73 @@ pub fn mesh_dataset_chunk(
     Ok(false)
 }
 
-/// A-side: pakuje katalog datasetu COCO do zip-a w pamięci (do transferu mesh).
+// The sender and the receiver must enumerate exactly the same files, including pixels.
+// The local completion marker is written by the mesh cache after unpacking.
+fn dataset_files(dir:&Path)->anyhow::Result<Vec<(String,PathBuf)>>{
+    let mut files=Vec::new();
+    for entry in walkdir::WalkDir::new(dir).follow_links(false) {
+        let entry=entry?;
+        let kind=entry.file_type();
+        if kind.is_dir(){continue}
+        anyhow::ensure!(kind.is_file(), "COCO contains a non-regular file");
+        let file=entry.path();
+        let relative=file.strip_prefix(dir)?.to_str().ok_or_else(||anyhow::anyhow!("invalid COCO path"))?;
+        if relative==".complete"{continue}
+        let relative=relative.replace(std::path::MAIN_SEPARATOR,"/");
+        anyhow::ensure!(!relative.contains('\\'),"ambiguous COCO path");
+        files.push((relative,file.to_owned()));
+    }
+    files.sort_unstable_by(|a,b|a.0.cmp(&b.0));
+    anyhow::ensure!(files.iter().any(|(name,_)|name.ends_with("/_annotations.coco.json")),"missing COCO annotations");
+    Ok(files)
+}
+
 pub fn zip_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
-    use std::io::Write;
     let mut cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(&mut cursor);
     let opts: zip::write::FileOptions<()> =
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    fn add(
-        zip: &mut zip::ZipWriter<&mut std::io::Cursor<Vec<u8>>>,
-        opts: &zip::write::FileOptions<()>,
-        base: &Path,
-        cur: &Path,
-    ) -> anyhow::Result<()> {
-        for e in std::fs::read_dir(cur)? {
-            let p = e?.path();
-            let rel = p.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
-            if p.is_dir() {
-                add(zip, opts, base, &p)?;
-            } else {
-                zip.start_file(rel, *opts)?;
-                zip.write_all(&std::fs::read(&p)?)?;
-            }
-        }
-        Ok(())
+    for (name,file) in dataset_files(dir)? {
+        zip.start_file(name,opts)?;
+        std::io::copy(&mut std::fs::File::open(file)?,&mut zip)?;
     }
-    add(&mut zip, &opts, dir, dir)?;
     zip.finish()?;
     Ok(cursor.into_inner())
 }
 
-/// Fingerprint zawartości datasetu COCO: sha256 po posortowanych parach
-/// (nazwa_splitu, bajty `_annotations.coco.json`). Służy do wykrycia WSPÓLNEGO
-/// zasobu między nodami - gdy A i B widzą te same pliki (np. wspólny NAS), hash
-/// się zgadza i transfer jest zbędny. Obrazów nie hashujemy (drogie) - adnotacje
-/// COCO niosą file_name+rozmiary, więc jednoznacznie identyfikują zbiór.
-pub fn coco_content_hash(dir: &Path) -> anyhow::Result<String> {
-    use sha2::{Digest, Sha256};
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
-    for e in std::fs::read_dir(dir)? {
-        let split = e?.path();
-        let annot = split.join("_annotations.coco.json");
-        if annot.is_file() {
-            let name = split
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-            entries.push((name, std::fs::read(&annot)?));
-        }
+pub fn coco_content_hash(dir:&Path)->anyhow::Result<String>{
+    use sha2::{Digest,Sha256};
+    let mut hash=Sha256::new();
+    hash.update(b"TentaFlow.COCO\0");
+    for (name,file) in dataset_files(dir)?{
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name.as_bytes());
+        hash.update(crate::hub::model_store::sha256_of(&file)?.as_bytes());
     }
-    if entries.is_empty() {
-        anyhow::bail!("brak _annotations.coco.json w {}", dir.display());
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut hasher = Sha256::new();
-    for (name, bytes) in &entries {
-        hasher.update(name.as_bytes());
-        hasher.update([0u8]);
-        hasher.update((bytes.len() as u64).to_le_bytes());
-        hasher.update(bytes);
-    }
-    Ok(hex::encode(hasher.finalize()))
+    Ok(hex::encode(hash.finalize()))
+}
+
+pub(super) fn valid_dataset_hash(hash:&str)->bool{
+    hash.len()==64 && hash.bytes().all(|v|v.is_ascii_hexdigit())
+}
+
+pub(super) fn expected_hash(spec:&serde_json::Value)->anyhow::Result<&str>{
+    spec["dataset_hash"].as_str().filter(|v|valid_dataset_hash(v)).ok_or_else(||anyhow::anyhow!("missing dataset fingerprint"))
+}
+
+pub(super) async fn verified_directory(spec:&serde_json::Value)->anyhow::Result<String>{
+    let expected=expected_hash(spec)?;
+    let source=spec["dataset_dir"].as_str().ok_or_else(||anyhow::anyhow!("missing dataset directory"))?;
+    let dir=if let Some(hash)=source.strip_prefix("mesh:") {
+        anyhow::ensure!(hash==expected,"dataset reference mismatch");
+        let path=mesh_dataset_cache(hash);
+        anyhow::ensure!(cache_complete(&path),"incomplete mesh dataset");
+        path
+    } else {PathBuf::from(source)};
+    let path=dir.to_str().ok_or_else(||anyhow::anyhow!("invalid dataset path"))?.to_owned();
+    let actual=tokio::task::spawn_blocking(move||coco_content_hash(&dir)).await??;
+    anyhow::ensure!(expected==actual,"COCO dataset changed");
+    Ok(path)
 }
 
 /// B-side (odbiorca komendy mesh `MlTrainStart`): startuje trening na LOKALNYM
@@ -1227,46 +1234,7 @@ pub fn coco_content_hash(dir: &Path) -> anyhow::Result<String> {
 pub async fn mesh_train_start(run_id: &str, spec_json: &str) -> anyhow::Result<()> {
     let spec: serde_json::Value =
         serde_json::from_str(spec_json).map_err(|e| anyhow::anyhow!("spec_json invalid: {}", e))?;
-    let dataset_dir_raw = spec
-        .get("dataset_dir")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("spec bez dataset_dir"))?;
-    // "mesh:<hash>" → dataset przyniesiony przez mesh, w cache content-addr.
-    let resolved;
-    let dataset_dir: &str = if let Some(hash) = dataset_dir_raw.strip_prefix("mesh:") {
-        let c = mesh_dataset_cache(hash);
-        if !c.is_dir() {
-            anyhow::bail!(
-                "dataset mesh nie zmaterializowany na tym nodzie (hash {})",
-                hash
-            );
-        }
-        resolved = c.to_string_lossy().to_string();
-        &resolved
-    } else {
-        dataset_dir_raw
-    };
-    if !std::path::Path::new(dataset_dir).is_dir() {
-        anyhow::bail!(
-            "dataset niedostępny na tym nodzie ({}). Transfer datasetu przez mesh \
-             (blob) dla nie-wspólnego zasobu nie jest jeszcze zaimplementowany - \
-             użyj wspólnego zasobu (NAS) widocznego na obu nodach.",
-            dataset_dir
-        );
-    }
-    // Wykrycie wspólnego zasobu: hash zawartości MUSI zgadzać się z oczekiwanym
-    // (policzonym przez A). Brak hasha w spec → starsza ścieżka, pomijamy.
-    if let Some(expected) = spec.get("dataset_hash").and_then(|v| v.as_str()) {
-        let actual = coco_content_hash(std::path::Path::new(dataset_dir))?;
-        if actual != expected {
-            anyhow::bail!(
-                "dataset na tym nodzie to NIE ten sam zasób (hash mismatch: oczekiwano {}, jest {}). \
-                 Transfer przez mesh dla nie-wspólnego zasobu niezaimplementowany.",
-                &expected[..expected.len().min(12)],
-                &actual[..actual.len().min(12)]
-            );
-        }
-    }
+    let dataset_dir = crate::ml_studio::train_recognition::verified_directory(&spec).await?;
     let class_names = spec.get("class_names").cloned().unwrap_or(json!([]));
     let variant = spec
         .get("variant")
@@ -1278,7 +1246,7 @@ pub async fn mesh_train_start(run_id: &str, spec_json: &str) -> anyhow::Result<(
         .ok_or_else(|| anyhow::anyhow!("spec bez output_dir"))?;
     let hyperparams = spec.get("hyperparams").cloned().unwrap_or(json!({}));
 
-    let endpoint = resolve_endpoint()?;
+    let (_,endpoint) = resolve_endpoint()?;
     let base = endpoint.trim_end_matches('/').to_string();
     let train_body = json!({
         "dataset_dir": dataset_dir,
@@ -1342,38 +1310,48 @@ pub async fn mesh_train_status(run_id: &str) -> anyhow::Result<String> {
 
 /// Detekcja na obrazie przez serwis rfdetr-training (`POST /detect`). Zwraca
 /// (detections_json, width, height). `image_b64` to zakodowane base64 zdjęcie.
-pub async fn run_detect(
+pub(crate) async fn run_detect(
+    job: super::infer::images::ImageJob,
+    model_id: String,
     checkpoint_path: String,
     class_names: Vec<String>,
     variant: String,
     threshold: f64,
     image_b64: String,
-) -> anyhow::Result<(String, u32, u32)> {
-    let endpoint = resolve_endpoint()?;
-    let url = format!("{}/detect", endpoint.trim_end_matches('/'));
-    let body = json!({
-        "checkpoint_path": checkpoint_path,
-        "class_names": class_names,
-        "variant": variant,
-        "threshold": threshold,
-        "image_b64": image_b64,
-    });
-    let value: serde_json::Value = tokio::task::spawn_blocking(move || {
-        let http = http_agent();
-        let mut resp = http
-            .post(&url)
-            .send_json(&body)
-            .map_err(|e| anyhow::anyhow!("POST {} failed: {}", url, e))?;
-        resp.body_mut()
-            .read_json::<serde_json::Value>()
-            .map_err(|e| anyhow::anyhow!("decode /detect response: {}", e))
-    })
-    .await??;
-
-    let detections = value.get("detections").cloned().unwrap_or(json!([]));
-    let width = value.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    let height = value.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    Ok((detections.to_string(), width, height))
+) -> anyhow::Result<(String,u32,u32)> {
+    use crate::inference::artifact::Version;
+    use crate::services::runtime::protection;
+    anyhow::ensure!(!image_b64.is_empty() && image_b64.len()<=32*1024*1024,"invalid recognition image size");
+    anyhow::ensure!(threshold.is_finite() && (0.0..=1.0).contains(&threshold),"invalid threshold");
+    let (access,url,hash,body)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let image=base64::engine::general_purpose::STANDARD.decode(&image_b64)?;
+        let context=job.evaluate(&image)?;
+        let file=crate::dispatch::ml_studio::contained_artifact_file(std::path::Path::new(&checkpoint_path))
+            .map_err(|_|anyhow::anyhow!("local model checkpoint unavailable"))?;
+        let hash=crate::hub::model_store::sha256_of(&file)?;
+        let labels=serde_json::to_vec(&(&variant,&class_names))?;
+        let version=Version::with_label_digest(&hash,&labels);
+        let (service,url)=resolve_endpoint()?;
+        let access=protection::service_media(&job.db,&job.node,context,"mlstudio.evaluate.vision",(service,&url),&model_id,Some(version))?;
+        let body=json!({
+            "checkpoint_path":checkpoint_path,"checkpoint_sha256":hash,
+            "class_names":class_names,"variant":variant,"threshold":threshold,"image_b64":image_b64,
+        });
+        Ok((access,format!("{}/detect",url.trim_end_matches('/')),hash,body))
+    }).await??;
+    let result: anyhow::Result<_>=async {
+        let http=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+            .timeout(HTTP_TIMEOUT).build()?;
+        let response=http.post(url).json(&body).send().await?;
+        anyhow::ensure!(response.status().is_success(),"local detection failed");
+        let value:serde_json::Value=response.json().await?;
+        anyhow::ensure!(value["checkpoint_sha256"].as_str()==Some(hash.as_str()) && value["detections"].is_array(),"unverified checkpoint response");
+        let size=|name:&str|value[name].as_u64().and_then(|n|u32::try_from(n).ok()).filter(|n|*n>0)
+            .ok_or_else(||anyhow::anyhow!("invalid image dimensions"));
+        Ok((value["detections"].to_string(),size("width")?,size("height")?))
+    }.await;
+    access.complete(result.is_ok())?;
+    result
 }
 
 /// Exports a trained RF-DETR checkpoint to ONNX through the local
@@ -1391,7 +1369,7 @@ pub async fn run_export(
     const EXPORT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
     const EXPORT_POLL: Duration = Duration::from_secs(3);
 
-    let endpoint = resolve_endpoint()?;
+    let (_,endpoint) = resolve_endpoint()?;
     let base = endpoint.trim_end_matches('/').to_string();
     let body = json!({
         "checkpoint_path": checkpoint_path,
@@ -1463,7 +1441,7 @@ pub async fn run_export(
     }
 }
 
-fn resolve_endpoint() -> anyhow::Result<String> {
+fn resolve_endpoint() -> anyhow::Result<(i64,String)> {
     let pool = crate::db::global_pool()
         .ok_or_else(|| anyhow::anyhow!("core service registry unavailable"))?;
     let conn = pool.read().map_err(|_| anyhow::anyhow!("core db read"))?;
@@ -1472,8 +1450,9 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let svc = svcs.into_iter().next().ok_or_else(|| {
         anyhow::anyhow!("Serwis rfdetr-training niedostępny - wdróż go w Serwisach")
     })?;
-    svc.endpoint_url
-        .ok_or_else(|| anyhow::anyhow!("serwis rfdetr-training bez endpointu"))
+    let endpoint=svc.endpoint_url
+        .ok_or_else(|| anyhow::anyhow!("serwis rfdetr-training bez endpointu"))?;
+    Ok((svc.id,endpoint))
 }
 
 #[derive(serde::Deserialize)]
@@ -1529,4 +1508,25 @@ fn get_status(url: &str) -> anyhow::Result<StatusResponse> {
     resp.body_mut()
         .read_json()
         .map_err(|e| anyhow::anyhow!("decode /status response: {}", e))
+}
+
+#[cfg(test)]
+mod version_integrity {
+    use super::*;
+    #[test]
+    fn changing_only_image_bytes_invalidates_a_mesh_dataset() -> anyhow::Result<()> {
+        let local=tempfile::tempdir()?;
+        let remote=tempfile::tempdir()?;
+        let split=local.path().join("train");
+        std::fs::create_dir(&split)?;
+        std::fs::write(split.join("_annotations.coco.json"),br#"{"images":[{"file_name":"frame.jpg"}]}"#)?;
+        std::fs::write(split.join("frame.jpg"),b"image-a")?;
+        let expected=coco_content_hash(local.path())?;
+        unpack_coco(&zip_dir(local.path())?, remote.path())?;
+        std::fs::write(cache_complete_marker(remote.path()),b"ok")?;
+        assert_eq!(expected,coco_content_hash(remote.path())?);
+        std::fs::write(remote.path().join("train/frame.jpg"),b"image-b")?;
+        assert_ne!(expected,coco_content_hash(remote.path())?);
+        Ok(())
+    }
 }

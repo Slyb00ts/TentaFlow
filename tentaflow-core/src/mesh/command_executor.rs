@@ -25,9 +25,6 @@ pub struct ServiceActionContext {
     pub db: DbPool,
     pub port_allocator: Arc<PortAllocator>,
     pub iroh: Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-    /// Router inferencji tego węzła - używany przez `MlChat`, by odpalić model
-    /// FT wdrożony lokalnie (na tym węźle) na zlecenie innego węzła mesh.
-    pub router: Arc<crate::routing::router::Router>,
     /// Owning robot-control addons live here; the `RobotControl` handler resolves
     /// the local robot addon and dispatches the sanitized action through it.
     pub addon_manager: Arc<crate::addon::AddonManager>,
@@ -772,22 +769,6 @@ impl MeshCommandExecutor {
                 self.handle_ml_dataset_chunk(dataset_hash, seq, total, data_b64)
                     .await
             }
-            MeshCommandType::MlDetect {
-                checkpoint_path,
-                class_names_json,
-                variant,
-                threshold,
-                image_b64,
-            } => {
-                self.handle_ml_detect(
-                    checkpoint_path,
-                    class_names_json,
-                    variant,
-                    threshold,
-                    image_b64,
-                )
-                .await
-            }
             MeshCommandType::MlExport {
                 export_id,
                 spec_json,
@@ -808,11 +789,6 @@ impl MeshCommandExecutor {
                     Err(e) => CommandResponse::fail(format!("mesh export status: {}", e)),
                 }
             }
-            MeshCommandType::MlChat {
-                model_name,
-                message,
-                max_tokens,
-            } => self.handle_ml_chat(model_name, message, max_tokens).await,
             MeshCommandType::MlArtifactPushTo {
                 src_path,
                 target_node_id,
@@ -950,10 +926,12 @@ impl MeshCommandExecutor {
                 plate: None,
                 adr: None,
             };
-            crate::db::repository::list_recordings(&db, None, &repo_filters, limit)
+            let rows = crate::db::repository::list_recordings(&db, None, &repo_filters, limit)?;
+            let names = crate::db::repository::camera_display_names(&db)?;
+            anyhow::Ok((rows, names))
         })
         .await;
-        let rows = match result {
+        let (rows, names) = match result {
             Ok(Ok(rows)) => rows,
             Ok(Err(e)) => return CommandResponse::fail(format!("list recordings: {e}")),
             Err(e) => return CommandResponse::fail(format!("recordings list task failed: {e}")),
@@ -961,6 +939,7 @@ impl MeshCommandExecutor {
         let items: Vec<RemoteRecordingItem> = rows
             .into_iter()
             .map(|r| RemoteRecordingItem {
+                camera_name: names.get(&r.camera_id).cloned(),
                 recording_ref: r.recording_ref,
                 kind: r.kind,
                 camera_id: r.camera_id,
@@ -1231,77 +1210,6 @@ impl MeshCommandExecutor {
             }
             Err(e) => CommandResponse::ok(MeshCommandResponsePayload::MlArtifactPushResult {
                 target_path: String::new(),
-                error: Some(e.to_string()),
-            }),
-        }
-    }
-
-    /// Owner side: zapytanie do modelu FT wdrożonego NA TYM węźle (alias w lokalnym
-    /// routingu). Inicjator (Node A) przysyła `model_name` + tekst; odpalamy
-    /// inferencję lokalnym Routerem i zwracamy odpowiedź. Pozwala UŻYĆ z A modelu z B.
-    async fn handle_ml_chat(
-        &self,
-        model_name: String,
-        message: String,
-        max_tokens: u32,
-    ) -> CommandResponse {
-        let Some(ctx) = self.service_action_ctx().await else {
-            return CommandResponse::fail("service action context not configured");
-        };
-        match crate::ml_studio::infer::run_local_chat(
-            &ctx.router,
-            &model_name,
-            &message,
-            max_tokens,
-            // A peer's request: no local person to attribute it to.
-            None,
-        )
-        .await
-        {
-            Ok(answer) => CommandResponse::ok(MeshCommandResponsePayload::MlChatResult {
-                answer,
-                error: None,
-            }),
-            Err(e) => CommandResponse::ok(MeshCommandResponsePayload::MlChatResult {
-                answer: String::new(),
-                error: Some(e.to_string()),
-            }),
-        }
-    }
-
-    /// Owner side: detekcja NA TYM nodzie modelem, którego checkpoint żyje tutaj
-    /// (np. wytrenowanym lokalnie). Inicjator (Node A) wysyła checkpoint + klasy +
-    /// obraz; my wołamy lokalny serwis i zwracamy wynik. Umożliwia testowanie z A.
-    async fn handle_ml_detect(
-        &self,
-        checkpoint_path: String,
-        class_names_json: String,
-        variant: String,
-        threshold: f64,
-        image_b64: String,
-    ) -> CommandResponse {
-        let class_names: Vec<String> = serde_json::from_str(&class_names_json).unwrap_or_default();
-        match crate::ml_studio::train_recognition::run_detect(
-            checkpoint_path,
-            class_names,
-            variant,
-            threshold,
-            image_b64,
-        )
-        .await
-        {
-            Ok((detections_json, width, height)) => {
-                CommandResponse::ok(MeshCommandResponsePayload::MlDetectResult {
-                    detections_json,
-                    width,
-                    height,
-                    error: None,
-                })
-            }
-            Err(e) => CommandResponse::ok(MeshCommandResponsePayload::MlDetectResult {
-                detections_json: "[]".to_string(),
-                width: 0,
-                height: 0,
                 error: Some(e.to_string()),
             }),
         }

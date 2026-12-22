@@ -278,9 +278,11 @@ pub fn trigger_memory_unload() {
 /// sie znowu przy nastepnej kategorii, a jedno miejsce nie ma z czym sie
 /// rozjechac.
 ///
-/// `llm_model` names the model to release from `InferenceManager`, which keeps
-/// several resident at once; the other categories are keyed by engine id.
-pub(crate) async fn unload_engine(category: &str, engine_id: &str, llm_model: Option<&str>) {
+/// `model` names the model to release where the engine may hold the model of
+/// another service: `InferenceManager` keeps several resident at once, and the
+/// document parser holds the one deployed last. The other categories are keyed
+/// by engine id.
+pub(crate) async fn unload_engine(category: &str, engine_id: &str, model: Option<&str>) {
     use crate::services::manifest::Category;
 
     let Some(parsed) = Category::from_category_tag(category) else {
@@ -299,7 +301,7 @@ pub(crate) async fn unload_engine(category: &str, engine_id: &str, llm_model: Op
     // pamieci.
     match parsed {
         Category::Llm => {
-            let Some(model) = llm_model else {
+            let Some(model) = model else {
                 warn!(
                     "model_residency: unload LLM '{}' without a resolvable model name",
                     engine_id
@@ -337,11 +339,20 @@ pub(crate) async fn unload_engine(category: &str, engine_id: &str, llm_model: Op
             #[cfg(feature = "inference-llamacpp")]
             crate::inference::llama_aux::unload(engine_id).await;
         }
+        // Z silnikow vision tylko parser dokumentow oddaje tu model: trzyma w
+        // procesie pare GB wag i to on dostaje strony, dopoki jest zaladowany.
+        Category::Vision => {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let Some(model) =
+                model.filter(|_| engine_id == crate::vision::DOCUMENT_PARSER_ENGINE)
+            {
+                crate::vision::paddle_ocr_mlx::unregister_as_document_parser(model);
+            }
+        }
         // Bez silnika osadzonego w procesie core: model (jesli jest) zyje w
         // kontenerze albo w osobnym procesie, ktory konczy sciezka zatrzymania
         // wyzej. Nie ma tu czego zwalniac.
-        Category::Vision
-        | Category::ImageGen
+        Category::ImageGen
         | Category::VideoGen
         | Category::MusicGen
         | Category::Model3dGen
