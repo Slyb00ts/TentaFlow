@@ -137,3 +137,18 @@ test('an administrator of the store alone looks at the nodes and changes none', 
   assert.match(page(), /serwer-1 działa/);
   assert.deepEqual(['add-node', 'node-off', 'node-settings'].filter((act) => has(act)), []);
 });
+
+test('who stops being an administrator loses the nodes and the open question with the right, not at the next click', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')] });
+  store.bucket('wyniki');
+  await openScreen({ tab: 'nodes' });
+  await click('node-off');
+  assert.equal(Boolean(top()), true);
+  // Asked by the page that is open, and by the one that starts over in its place.
+  for (let i = 0; i < 2; i += 1) store.refuseNext('s3HostListRequest', { code: 'not_administrator', params: {} });
+  await refresh();
+  await quiet();
+  assert.equal(Boolean(top()), false, 'a question whose buckets are not theirs to see any more does not wait on the screen');
+  assert.match(page(), /tylko administrator magazynu/);
+  assert.doesNotMatch(page(), /serwer-1|wyniki/);
+});

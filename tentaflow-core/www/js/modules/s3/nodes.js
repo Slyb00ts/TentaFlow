@@ -34,7 +34,6 @@ export function nodesPage(ctx) {
 
   function draw() {
     ctx.mainFrame('nodes');
-    if (!store.admin) { ctx.failed(localError('role', { permission: 's3.admin' })); return; }
     if (!store.hosts.length) { ctx.draw(`none:${store.manage}:${store.candidates.length}`, () => notSetUp(store)); return; }
     ctx.draw('nodes', () => `${text(T('node.what'))}<div class="s3p-bar"><b data-role="together"></b><span class="s3p-space"></span><span data-role="add"></span></div>
       <div class="section-card"><div class="tb-vrows s3p-nodes" data-role="nodes"></div></div>`);
@@ -45,8 +44,14 @@ export function nodesPage(ctx) {
     patchHtml(at('nodes'), store.hosts.map(row).join(''));
   }
 
-  const load = () => readings.read(() => ctx.store(true), (next) => { store = next; draw(); });
-  const again = () => { load().catch((err) => ctx.refused(err)); };
+  const load = () => readings.read(() => ctx.store(true), (next) => {
+    // The store answers anybody; that the nodes are not theirs to see is a refusal like any other.
+    if (!next.admin) throw localError('role', { permission: 's3.admin' });
+    store = next;
+    draw();
+  });
+  const refused = (err) => { if (!ctx.lost(err)) ctx.refused(err); };
+  const again = () => { load().catch(refused); };
 
   async function onClick(e) {
     const b = e.target.closest?.('[data-act]');
@@ -81,7 +86,7 @@ export function nodesPage(ctx) {
     },
     async refresh() {
       if (!store) return;
-      try { await load(); } catch (err) { ctx.refused(err); }
+      try { await load(); } catch (err) { refused(err); }
     },
     stop() { readings.stop(); ctx.body.removeEventListener('click', onClick); },
   };
