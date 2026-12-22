@@ -33,6 +33,11 @@ const inBucket = { instanceId, bucket: 'cmc-dicom' };
 const file = { ...inBucket, key: 'eksport/ą b/<img src=x>.csv' };
 const scope = { buckets: ['a'], prefixes: ['a/his/'], actions: ['read', 'write'], createBuckets: false, sourceIps: ['10.20.0.0/16'] };
 
+const nodeSettings = {
+  volumePath: '/srv/tentaflow-s3', bind: '0.0.0.0:9000', plainBind: null, region: 'us-east-1', tlsCertPath: null, tlsKeyPath: null, publicUrl: 'https://s3.example.org',
+  durability: 'strict', accessLogRetentionDays: 30, accessLogArchiveDays: 365, enabled: true,
+};
+
 const REQUESTS = {
   s3BucketListRequest: { instanceId },
   s3BucketDeleteRequest: { instanceId, name: 'a' },
@@ -48,6 +53,9 @@ const REQUESTS = {
   s3AclListRequest: inBucket,
   s3NodeStatusRequest: { instanceId },
   s3HostListRequest: { instanceId },
+  s3HostSwitchRequest: { instanceId, on: false },
+  s3NodeCheckRequest: { instanceId, settings: null },
+  s3NodeSettingsSetRequest: { instanceId, settings: nodeSettings },
   s3InstanceOverviewRequest: { instanceId },
   s3CertificateGetRequest: { instanceId, nodeId: 'n1' },
   s3KeyListRequest: { instanceId },

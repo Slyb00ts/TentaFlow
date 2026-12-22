@@ -807,7 +807,8 @@ pub(super) fn overview(
 ) -> Result<S3Payload, ProtocolError> {
     require_files(ctx, instance_id)?;
     let mut addresses = Vec::new();
-    for h in hosts(ctx, instance_id)? {
+    let serving = super::hosts::serving(ctx, instance_id)?;
+    for h in super::hosts::hosts(ctx, instance_id)? {
         let settings = app::node_settings(&ctx.state.db, instance_id, &h.node_id);
         let Some(s) = settings.map_err(db_err)? else {
             continue;
@@ -816,7 +817,7 @@ pub(super) fn overview(
         addresses.push(S3Address {
             url: app::console::public_base(&s, &format!("https://{}", s.bind), &name),
             region: s.region,
-            running: h.online && (!h.local || app::running(instance_id).is_some()),
+            running: serving.contains_key(&h.node_id),
             name,
             node_id: h.node_id,
         });

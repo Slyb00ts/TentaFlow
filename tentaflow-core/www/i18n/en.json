@@ -22777,7 +22777,8 @@
     "title": "Data storage",
     "tab": {
       "buckets": "Buckets",
-      "keys": "Keys"
+      "keys": "Keys",
+      "nodes": "Nodes"
     },
     "section": {
       "files": "Files",
@@ -22803,7 +22804,8 @@
       "full": "running out of space",
       "off": "access is blocked",
       "silent": "node does not answer",
-      "away": "unavailable for now"
+      "away": "unavailable for now",
+      "stopped": "storage not working"
     },
     "size": {
       "used_of": "{used} of {limit}",
@@ -22848,7 +22850,8 @@
       "pick": "Choose a storage.",
       "none": "There is no storage yet. An administrator installs it in the applications.",
       "unknown": "There is no storage at this address.",
-      "apps": "Open applications"
+      "apps": "Open applications",
+      "off": "The storage is installed but turned off. An administrator turns it on in Addons."
     },
     "leave": {
       "title": "Leave this page?",
@@ -22871,7 +22874,8 @@
       "incomplete": "A part of the storage does not answer for now, so not every bucket is on the list. Try again in a few minutes. If it lasts, tell the storage administrator.",
       "unsure_title": "No bucket can be seen right now",
       "unsure": "The list fills up by itself once the whole storage answers again.",
-      "what": "A bucket is a separate set of files with its own access and space limit."
+      "what": "A bucket is a separate set of files with its own access and space limit.",
+      "node_stopped": "The storage on node {name} is not working. Files in {n} {n|bucket|buckets} are unavailable now. The Nodes tab shows why."
     },
     "bucket": {
       "new": "New bucket",
@@ -23575,7 +23579,25 @@
       "cleanup_changed": "Somebody changed the cleanup of this bucket in the meantime. Check the changes and save again.",
       "tags_changed": "Somebody changed the labels in the meantime. Check the changes and save again.",
       "cors_changed": "Somebody changed the access from web pages in the meantime. Check the changes and save again.",
-      "part_silent": "A part of the storage does not answer for now. Try again in a few minutes. If it lasts, tell the storage administrator."
+      "part_silent": "A part of the storage does not answer for now. Try again in a few minutes. If it lasts, tell the storage administrator.",
+      "folder_path": "Enter the full path of the folder, for example /srv/tentaflow-s3.",
+      "folder_is_file": "{folder} is a file, not a folder. Choose another place.",
+      "folder_no_access": "The program cannot write to {folder}. Choose another folder or give the account {account} the right to write on this node.",
+      "folder_unreadable": "The folder {folder} cannot be checked. Choose another one or ask the administrator of this node to check the disk.",
+      "folder_reserved": "The program itself uses this folder ({folder}). Choose a folder outside it.",
+      "folder_in_use": "Another storage on this node already uses the folder {folder}. Choose another one.",
+      "folder_other_store": "The folder {folder} holds the files of another storage. Choose another one.",
+      "folder_without_store": "The folder {folder} does not hold the files of this storage, although it should. Check that the disk is connected and unlocked.",
+      "folder_full": "Only {size} is free there, and at least {need} is needed. Choose another disk.",
+      "port_taken": "Another program already uses port {port}. Enter another one, for example 9001.",
+      "port_forbidden": "The system does not let the program use port {port}. Enter a number from 1024 to 65535.",
+      "port_wrong": "A port is a number from 1 to 65535.",
+      "address_wrong": "This node does not have the address {address}. Choose another option.",
+      "public_address": "Enter the address as https://name or https://name:port.",
+      "certificate_pair": "Give both files: the certificate and its key. You can also leave both fields empty.",
+      "certificate_unreadable": "The certificate or the key cannot be read. Check both paths and that the files belong together.",
+      "keys_pending": "This node waits for the keys from node {name} and turns on by itself once it has them. Check that {name} works.",
+      "start_failed": "The storage on this node did not start. Try to turn it on again. If that does not help, report it to the platform administrator."
     },
     "field": {
       "name": "name",
@@ -23613,3 +23635,56 @@
     }
   }
 }
+    },
+    "node": {
+      "what": "The storage keeps its files on these nodes. Each bucket lies entirely on one of them.",
+      "together": "{total} in total, {free} free, on {n} {n|node|nodes}",
+      "none_works": "The storage is not working now",
+      "see_nodes": "The Nodes tab shows why. You can turn it on there too.",
+      "to_nodes": "Go to nodes",
+      "add": "Add a node",
+      "add_none": "To add another node, pair it in Mesh first.",
+      "unnamed": "unnamed node",
+      "state_ok": "working",
+      "state_off": "turned off",
+      "state_broken": "not working",
+      "state_silent": "not responding",
+      "disk": "{used} used, {free} free",
+      "buckets": "{n} {n|bucket|buckets}",
+      "turn_on": "Turn on",
+      "turn_off": "Turn off",
+      "settings": "Settings",
+      "save": "Save",
+      "setup_title": "The storage is not turned on yet",
+      "setup": "Choose a node and a folder for the files. The rest is set for you.",
+      "setup_other": "An administrator will turn it on.",
+      "on_title": "Turn on the storage",
+      "on_text": "Choose where the storage should keep its files.",
+      "add_title": "Add a node",
+      "add_text": "The storage gets more room. New buckets can then lie on this node as well.",
+      "settings_title": "Storage on node {name}",
+      "node": "Node",
+      "on_node": "Node:",
+      "folder": "Folder for the files",
+      "folder_fixed": "It already holds buckets, so it cannot be changed here.",
+      "folder_new": "The folder is created when you turn it on.",
+      "room": "{free} free of {total}.",
+      "checking": "Checking this node…",
+      "look_again": "Check again",
+      "port": "Port",
+      "port_hint": "Programs connect through this port.",
+      "reach": "Who can connect",
+      "reach_all": "any computer in the network",
+      "reach_here": "only programs on this node",
+      "reach_one": "through the address {address}",
+      "address": "Address for programs",
+      "address_hint": "An empty field means the name of the node and the port.",
+      "cert": "Certificate file",
+      "cert_key": "Certificate key file",
+      "cert_hint": "Paths on this node. Empty fields mean its own certificate.",
+      "turned_on": "The storage works on node {name}.",
+      "turned_off": "The storage on node {name} is turned off.",
+      "off_title": "Turn off the storage on node {name}?",
+      "off_text": "People and programs lose access to the files on this node. The files stay on the disk and come back when you turn it on again.",
+      "off_buckets": "{n|This bucket stops|These buckets stop} being available:",
+      "off_none": "There are no buckets on this node yet."

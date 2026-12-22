@@ -2,14 +2,16 @@
 
 import { patchHtml } from '/js/lib/dom-patch.js';
 import { T } from '/js/modules/s3/format.js';
-import { kindText, roomOf, roomText, silentNodes, stateOf } from '/js/modules/s3/bucket-model.js';
+import { kindText, roomOf, roomText, silentNodes, stateOf, stoppedNodes } from '/js/modules/s3/bucket-model.js';
 import { nodeAdvice } from '/js/modules/s3/errors.js';
 import { placeText } from '/js/modules/s3/rights.js';
 import { openNewBucket } from '/js/modules/s3/bucket-new.js';
+import { openNodeWindow } from '/js/modules/s3/node-window.js';
+import { notSetUp } from '/js/modules/s3/nodes.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { GO, bar, btn, chip, emptyState, esc, fillTable, finds, goCell, nameCell, table, warning } from '/js/modules/s3/ui.js';
 
-const STATES = { ok: 'ok', full: 'warn', silent: 'warn', off: 'err' };
+const STATES = { ok: 'ok', full: 'warn', silent: 'warn', stopped: 'warn', off: 'err' };
 /** The state of a bucket; a silent node is named a node only to the one who runs the store. */
 export const stateChip = (state, admin = true) => chip(STATES[state], T(state === 'silent' && !admin ? 'state.away' : `state.${state}`), { dot: true });
 
@@ -25,6 +27,8 @@ export function bucketsPage(ctx) {
   let data = null;
   let query = '';
   let page = 1;
+  /** The window that turns the store on opens by itself once; whoever closes it finds the button. */
+  let offered = false;
   const at = (role) => ctx.body.querySelector(`[data-role="${role}"]`);
 
   async function read() {
@@ -50,7 +54,10 @@ export function bucketsPage(ctx) {
   });
 
   function warnings() {
-    if (data.admin) return silentNodes(data.buckets, data.store, data.away).map((n) => warning(`${T('buckets.node_silent', { name: n.name, n: n.buckets })} ${nodeAdvice()}`)).join('');
+    if (data.admin) {
+      return silentNodes(data.buckets, data.store, data.away).map((n) => warning(`${T('buckets.node_silent', { name: n.name, n: n.buckets })} ${nodeAdvice()}`)).join('')
+        + stoppedNodes(data.buckets, data.store, data.away).map((n) => warning(T('buckets.node_stopped', { name: n.name, n: n.buckets }))).join('');
+    }
     // Nobody else is told node names: "vm-s3-2" says nothing to them, what to do does.
     return data.incomplete || data.away.length ? warning(T('buckets.incomplete')) : '';
   }
@@ -58,9 +65,21 @@ export function bucketsPage(ctx) {
   // A word nobody explains to a doctor otherwise: said once, above the list.
   const intro = `<p class="s3p-text s3p-intro">${esc(T('buckets.what'))}</p>`;
 
+  const turnOn = () => openNodeWindow(ctx, { nodes: data.store.candidates, first: true, onDone: () => load().catch(() => {}) });
+
   function draw() {
-    const { buckets, admin } = data;
+    const { buckets, admin, store } = data;
     ctx.mainFrame('buckets');
+    if (!buckets.length && !store.addresses.length) {
+      ctx.draw(`setup:${store.manage}:${store.candidates.length}`, () => notSetUp(store));
+      if (store.manage && store.candidates.length && !offered) turnOn();
+      offered = true;
+      return;
+    }
+    if (admin && !buckets.length && !store.addresses.some((a) => a.running)) {
+      ctx.draw('nowhere', () => emptyState('database', T('node.none_works'), T('node.see_nodes'), btn(T('node.to_nodes'), { variant: 'primary', act: 'nodes' })));
+      return;
+    }
     if (!buckets.length) {
       // A silent node may hold a bucket somebody shared: "nobody gave you anything" would be a guess.
       const unsure = !admin && (data.incomplete || data.away.length > 0);
@@ -83,7 +102,10 @@ export function bucketsPage(ctx) {
   const load = () => readings.read(read, (next) => { data = next; draw(); });
 
   const onClick = (e) => {
-    if (e.target.closest?.('[data-act="new-bucket"]')) openNewBucket(ctx, { onMade: () => load().catch(() => {}) });
+    const act = e.target.closest?.('[data-act]')?.dataset.act;
+    if (act === 'new-bucket') openNewBucket(ctx, { onMade: () => load().catch(() => {}) });
+    if (act === 'add-node') turnOn();
+    if (act === 'nodes') ctx.go({ tab: 'nodes' });
   };
 
   return {

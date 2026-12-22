@@ -164,6 +164,7 @@ mod tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         };
         let settings_key = super::super::settings_key(&super::super::local_node_id());
         crate::db::repository::upsert_addon_config_value(
@@ -294,6 +295,7 @@ mod volume_location_tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         }
     }
 

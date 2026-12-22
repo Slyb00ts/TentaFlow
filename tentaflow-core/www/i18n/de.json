@@ -22777,7 +22777,8 @@
     "title": "Datenspeicher",
     "tab": {
       "buckets": "Buckets",
-      "keys": "Schlüssel"
+      "keys": "Schlüssel",
+      "nodes": "Knoten"
     },
     "section": {
       "files": "Dateien",
@@ -22803,7 +22804,8 @@
       "full": "Speicher wird knapp",
       "off": "Zugriff unterbrochen",
       "silent": "Knoten antwortet nicht",
-      "away": "vorübergehend nicht verfügbar"
+      "away": "vorübergehend nicht verfügbar",
+      "stopped": "Speicher läuft nicht"
     },
     "size": {
       "used_of": "{used} von {limit}",
@@ -22848,7 +22850,8 @@
       "pick": "Wählen Sie einen Speicher.",
       "none": "Es gibt noch keinen Speicher. Ein Administrator installiert ihn unter den Anwendungen.",
       "unknown": "Unter dieser Adresse gibt es keinen Speicher.",
-      "apps": "Anwendungen öffnen"
+      "apps": "Anwendungen öffnen",
+      "off": "Der Speicher ist installiert, aber ausgeschaltet. Ein Administrator schaltet ihn unter Addons ein."
     },
     "leave": {
       "title": "Diese Seite verlassen?",
@@ -22871,7 +22874,8 @@
       "incomplete": "Ein Teil des Speichers antwortet vorübergehend nicht, daher fehlen einige Buckets in der Liste. Versuchen Sie es in einigen Minuten erneut. Wenn es länger dauert, melden Sie es dem Speicheradministrator.",
       "unsure_title": "Im Moment ist kein Bucket zu sehen",
       "unsure": "Die Liste füllt sich von selbst, sobald der ganze Speicher wieder antwortet.",
-      "what": "Ein Bucket ist eine eigene Sammlung von Dateien mit eigenem Zugriff und Speicherlimit."
+      "what": "Ein Bucket ist eine eigene Sammlung von Dateien mit eigenem Zugriff und Speicherlimit.",
+      "node_stopped": "Der Speicher auf dem Knoten {name} läuft nicht. Dateien in {n} {n|Bucket|Buckets} sind gerade nicht verfügbar. Warum, sehen Sie im Reiter Knoten."
     },
     "bucket": {
       "new": "Neuer Bucket",
@@ -23575,7 +23579,25 @@
       "cleanup_changed": "Jemand hat das Aufräumen dieses Buckets inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
       "tags_changed": "Jemand hat die Etiketten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
       "cors_changed": "Jemand hat den Zugriff von Webseiten inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
-      "part_silent": "Ein Teil des Speichers antwortet vorübergehend nicht. Versuchen Sie es in einigen Minuten erneut. Wenn es länger dauert, melden Sie es dem Speicheradministrator."
+      "part_silent": "Ein Teil des Speichers antwortet vorübergehend nicht. Versuchen Sie es in einigen Minuten erneut. Wenn es länger dauert, melden Sie es dem Speicheradministrator.",
+      "folder_path": "Geben Sie den vollständigen Pfad des Ordners ein, zum Beispiel /srv/tentaflow-s3.",
+      "folder_is_file": "{folder} ist eine Datei, kein Ordner. Wählen Sie einen anderen Ort.",
+      "folder_no_access": "Das Programm darf in {folder} nicht schreiben. Wählen Sie einen anderen Ordner oder geben Sie dem Konto {account} auf diesem Knoten das Schreibrecht.",
+      "folder_unreadable": "Der Ordner {folder} lässt sich nicht prüfen. Wählen Sie einen anderen oder bitten Sie den Administrator dieses Knotens, die Festplatte zu prüfen.",
+      "folder_reserved": "Diesen Ordner nutzt das Programm selbst ({folder}). Wählen Sie einen Ordner außerhalb.",
+      "folder_in_use": "Den Ordner {folder} nutzt schon ein anderer Speicher auf diesem Knoten. Wählen Sie einen anderen.",
+      "folder_other_store": "Im Ordner {folder} liegen Dateien eines anderen Speichers. Wählen Sie einen anderen.",
+      "folder_without_store": "Im Ordner {folder} fehlen die Dateien dieses Speichers, obwohl sie dort sein sollten. Prüfen Sie, ob die Festplatte angeschlossen und entsperrt ist.",
+      "folder_full": "Dort sind nur {size} frei, mindestens {need} werden gebraucht. Wählen Sie eine andere Festplatte.",
+      "port_taken": "Den Port {port} nutzt schon ein anderes Programm. Geben Sie einen anderen ein, zum Beispiel 9001.",
+      "port_forbidden": "Das System lässt das Programm den Port {port} nicht nutzen. Geben Sie eine Zahl von 1024 bis 65535 ein.",
+      "port_wrong": "Ein Port ist eine Zahl von 1 bis 65535.",
+      "address_wrong": "Dieser Knoten hat die Adresse {address} nicht. Wählen Sie eine andere Möglichkeit.",
+      "public_address": "Geben Sie die Adresse als https://name oder https://name:port ein.",
+      "certificate_pair": "Geben Sie beide Dateien an: das Zertifikat und seinen Schlüssel. Sie können auch beide Felder leer lassen.",
+      "certificate_unreadable": "Das Zertifikat oder der Schlüssel lässt sich nicht lesen. Prüfen Sie beide Pfade und ob die Dateien zusammengehören.",
+      "keys_pending": "Dieser Knoten wartet auf die Schlüssel vom Knoten {name} und schaltet sich von selbst ein, sobald er sie hat. Prüfen Sie, ob {name} läuft.",
+      "start_failed": "Der Speicher auf diesem Knoten ist nicht gestartet. Versuchen Sie, ihn noch einmal einzuschalten. Hilft das nicht, melden Sie es dem Plattformadministrator."
     },
     "field": {
       "name": "Name",
@@ -23613,3 +23635,56 @@
     }
   }
 }
+    },
+    "node": {
+      "what": "Auf diesen Knoten liegen die Dateien des Speichers. Jeder Bucket liegt vollständig auf einem davon.",
+      "together": "Insgesamt {total}, {free} frei, auf {n} {n|Knoten|Knoten}",
+      "none_works": "Der Speicher läuft gerade nicht",
+      "see_nodes": "Im Reiter Knoten sehen Sie, warum. Dort schalten Sie ihn auch ein.",
+      "to_nodes": "Zu den Knoten",
+      "add": "Knoten hinzufügen",
+      "add_none": "Um einen weiteren Knoten hinzuzufügen, koppeln Sie ihn zuerst in Mesh.",
+      "unnamed": "Knoten ohne Namen",
+      "state_ok": "läuft",
+      "state_off": "ausgeschaltet",
+      "state_broken": "läuft nicht",
+      "state_silent": "antwortet nicht",
+      "disk": "Belegt {used}, frei {free}",
+      "buckets": "{n} {n|Bucket|Buckets}",
+      "turn_on": "Einschalten",
+      "turn_off": "Ausschalten",
+      "settings": "Einstellungen",
+      "save": "Speichern",
+      "setup_title": "Der Speicher ist noch nicht eingeschaltet",
+      "setup": "Wählen Sie einen Knoten und einen Ordner für die Dateien. Der Rest stellt sich selbst ein.",
+      "setup_other": "Ein Administrator schaltet ihn ein.",
+      "on_title": "Speicher einschalten",
+      "on_text": "Wählen Sie, wo der Speicher seine Dateien ablegen soll.",
+      "add_title": "Knoten hinzufügen",
+      "add_text": "Der Speicher bekommt mehr Platz. Neue Buckets können dann auch auf diesem Knoten liegen.",
+      "settings_title": "Speicher auf dem Knoten {name}",
+      "node": "Knoten",
+      "on_node": "Knoten:",
+      "folder": "Ordner für die Dateien",
+      "folder_fixed": "Darin liegen schon Buckets, deshalb lässt er sich hier nicht ändern.",
+      "folder_new": "Der Ordner entsteht beim Einschalten.",
+      "room": "{free} von {total} frei.",
+      "checking": "Dieser Knoten wird geprüft…",
+      "look_again": "Erneut prüfen",
+      "port": "Port",
+      "port_hint": "Über diesen Port verbinden sich Programme.",
+      "reach": "Wer sich verbinden kann",
+      "reach_all": "jeder Computer im Netz",
+      "reach_here": "nur Programme auf diesem Knoten",
+      "reach_one": "über die Adresse {address}",
+      "address": "Adresse für Programme",
+      "address_hint": "Ein leeres Feld bedeutet den Namen des Knotens und den Port.",
+      "cert": "Zertifikatsdatei",
+      "cert_key": "Schlüsseldatei des Zertifikats",
+      "cert_hint": "Pfade auf diesem Knoten. Leere Felder bedeuten sein eigenes Zertifikat.",
+      "turned_on": "Der Speicher läuft auf dem Knoten {name}.",
+      "turned_off": "Der Speicher auf dem Knoten {name} ist ausgeschaltet.",
+      "off_title": "Speicher auf dem Knoten {name} ausschalten?",
+      "off_text": "Personen und Programme verlieren den Zugriff auf die Dateien dieses Knotens. Die Dateien bleiben auf der Festplatte und sind nach dem Einschalten wieder da.",
+      "off_buckets": "{n|Dieser Bucket ist|Diese Buckets sind} dann nicht mehr verfügbar:",
+      "off_none": "Auf diesem Knoten gibt es noch keine Buckets."

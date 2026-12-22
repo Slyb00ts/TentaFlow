@@ -86,6 +86,7 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3p .tb-vr-hint { font-size: 12px; color: var(--tf-text-2); }
 .s3p .tb-vr-value:has(tf-progress-bar) + .tb-vr-hint { margin-top: 8px; }
 .s3p .tb-vr-action { display: flex; flex-wrap: wrap; gap: 6px; }
+.s3p .tb-vr-value + .s3p-hint, .s3p .s3p-hint + .tb-vr-hint { margin-top: 6px; }
 .s3p .tb-vrows + tf-disclosure { margin-top: 14px; }
 .s3p .tb-vr-value tf-progress-bar { display: block; max-width: 320px; margin-top: 8px; }
 .s3p-tag { display: inline-block; padding: 2px 8px; margin: 0 6px 4px 0; border: 1px solid var(--tf-border); border-radius: 999px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
@@ -178,6 +179,9 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
   .s3p .tb-vrow:has(> .tb-vr-action) { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; }
   .s3p .tb-vrow > .tb-vr-label, .s3p .tb-vrow > .tb-vr-label + div { grid-column: 1; }
   .s3p .tb-vrow > .tb-vr-action { grid-column: 2; grid-row: 1 / span 2; }
+  /* Two buttons beside the state of a node would leave its words a narrow column. */
+  .s3p .s3p-nodes > .tb-vrow:has(> .tb-vr-action) { grid-template-columns: minmax(0, 1fr); }
+  .s3p .s3p-nodes > .tb-vrow > .tb-vr-action { grid-column: 1; grid-row: auto; margin-top: 6px; }
   .s3-window [slot="footer"] { flex-wrap: wrap; }
   .s3-window .s3p-copy.is-wide { grid-template-columns: minmax(0, 1fr); }
   .s3-window [slot="footer"] > tf-button { flex: 0 1 auto; }

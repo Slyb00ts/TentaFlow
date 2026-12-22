@@ -11600,6 +11600,18 @@ export const encode = {
   s3HostListRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3HostListRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::NodeCheckRequest
+  s3NodeCheckRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3NodeCheckRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::NodeSettingsSetRequest
+  s3NodeSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3NodeSettingsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::HostSwitchRequest
+  s3HostSwitchRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3HostSwitchRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::InstanceOverviewRequest
   s3InstanceOverviewRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3InstanceOverviewRequest, payload, correlationId, sequence);

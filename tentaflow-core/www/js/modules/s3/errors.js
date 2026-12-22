@@ -16,10 +16,13 @@ export const REASONS = [
   'settings_unreadable', 'policy_invalid', 'invalid', 'bucket_name_taken', 'bucket_name_invalid', 'bucket_not_empty',
   'bucket_state', 'refused_by_settings', 'past_project_end', 'not_in_project', 'key_inactive', 'key_changed',
   'writes_paused', 'busy', 'not_running', 'node_unreachable', 'bucket_unreachable', 'internal',
+  'folder_path', 'folder_is_file', 'folder_no_access', 'folder_unreadable', 'folder_reserved', 'folder_in_use', 'folder_other_store',
+  'folder_without_store', 'folder_full', 'port_taken', 'port_forbidden', 'address_wrong', 'public_address', 'certificate_pair',
+  'certificate_unreadable', 'keys_pending', 'start_failed',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
-export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'file_gone', 'unreachable_name'];
+export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'file_gone', 'unreachable_name', 'port_wrong'];
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */
@@ -71,12 +74,12 @@ function wordsOf(code, p) {
       const where = p.index != null && p.index !== '' ? ` ${T('error.invalid_index', { n: Number(p.index) + 1 })}` : '';
       return T('error.invalid_field', { field: T(`field.${field}`) }) + where;
     }
-    default: return T(`error.${code}`, { ...p, size: p.size ? fmtSize(p.size) : '' });
+    default: return T(`error.${code}`, { ...p, size: p.size ? fmtSize(p.size) : '', need: p.need ? fmtSize(p.need) : '' });
   }
 }
 
 /** Codes whose sentence is too general to act on: the server's own words stand under it. */
-const DETAILED = new Set(['internal', 'storage_refused', 'policy_invalid', 'settings_unreadable']);
+const DETAILED = new Set(['internal', 'storage_refused', 'policy_invalid', 'settings_unreadable', 'folder_unreadable', 'certificate_unreadable', 'start_failed']);
 
 /** `{ code, text, tech }`: the sentence to show, and the technical text for the details when the sentence does not say enough. */
 export function explain(err) {

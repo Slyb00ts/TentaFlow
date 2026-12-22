@@ -49,10 +49,19 @@ pub struct S3NodeSettings {
     /// WORM archive bucket (S3-4, default 365). Absent in older settings.
     #[serde(default = "default_archive_days")]
     pub access_log_archive_days: u32,
+    /// `false` = an administrator turned the store off on this node: the
+    /// settings and the files stay, and the node serves nothing until it is
+    /// turned on again. Absent in older settings.
+    #[serde(default = "turned_on")]
+    pub enabled: bool,
 }
 
 fn default_archive_days() -> u32 {
     365
+}
+
+fn turned_on() -> bool {
+    true
 }
 
 /// Scope of one access key (plan §7.3 step 2). Empty lists mean no limit on
@@ -423,6 +432,28 @@ pub struct S3HostInfo {
     /// `None` = it did not say. A new bucket for patient data is placed by it.
     #[serde(default)]
     pub volume_encryption: Option<String>,
+    /// Empty when the answering node knows no name for it.
+    #[serde(default)]
+    pub name: String,
+    /// Turned on by an administrator (`S3NodeSettings::enabled`).
+    #[serde(default = "turned_on")]
+    pub enabled: bool,
+    /// Whether it serves the instance now; `None` = it did not say.
+    #[serde(default)]
+    pub running: Option<bool>,
+    /// Why it does not serve although it is turned on.
+    #[serde(default)]
+    pub problem: Option<ErrorReason>,
+    /// The folder it keeps the files in.
+    #[serde(default)]
+    pub volume_path: String,
+    /// The size of the disk that folder is on; `None` = it did not say.
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    /// The buckets it keeps, in the answer to `HostListRequest`: what stops
+    /// being available when it is turned off.
+    #[serde(default)]
+    pub buckets: Vec<String>,
 }
 
 /// A key or bucket of the instance recorded for another organization than
@@ -935,6 +966,9 @@ pub enum S3Payload {
         instance_id: String,
         running: bool,
         error: Option<String>,
+        /// `error` for a person: why the store does not run yet.
+        #[serde(default)]
+        problem: Option<ErrorReason>,
     },
     AccessLogVerifyRequest {
         instance_id: String,
@@ -1457,6 +1491,14 @@ pub enum S3Payload {
     HostListResponse {
         instance_id: String,
         hosts: Vec<S3HostInfo>,
+        /// The nodes the store can be turned on for the first time: this one
+        /// and the paired ones it is connected to, without the hosts.
+        #[serde(default)]
+        candidates: Vec<S3NodeRef>,
+        /// Whether the caller may turn the store on and off on them, which
+        /// takes an organization admin too.
+        #[serde(default)]
+        manage: bool,
     },
     /// Keeps the keys of a removed instance on the answering node although
     /// another host purged its own (`S3RemovedInstanceKeys::pending_purge`).
@@ -1919,6 +1961,41 @@ pub enum S3Payload {
         bucket_id: String,
         request: Box<S3Payload>,
     },
+    /// Whether the store could keep its files on the answering node with
+    /// these settings; `None` = with the ones the node has, or, for a node
+    /// that is no host yet, with ones it proposes. Changes nothing, also not
+    /// on the disk. Needs `s3.admin` and organization admin.
+    NodeCheckRequest {
+        instance_id: String,
+        settings: Option<S3NodeSettings>,
+    },
+    NodeCheckResponse {
+        instance_id: String,
+        node_id: String,
+        /// What was checked.
+        settings: S3NodeSettings,
+        /// The folder is there; one that is not is made when the store is
+        /// turned on.
+        folder_exists: bool,
+        /// Of the disk the folder is or will be on; `None` = not known.
+        free_bytes: Option<u64>,
+        total_bytes: Option<u64>,
+        /// What keeps the store from working with them; `None` = nothing.
+        problem: Option<ErrorReason>,
+    },
+    /// Turns the store on the answering node, which has settings for it, off
+    /// or on again. Settings and files stay. Needs `s3.admin` and
+    /// organization admin.
+    HostSwitchRequest {
+        instance_id: String,
+        on: bool,
+    },
+    HostSwitchResponse {
+        instance_id: String,
+        running: bool,
+        /// Why it does not run although it is turned on.
+        problem: Option<ErrorReason>,
+    },
 }
 
 #[cfg(test)]
@@ -2011,5 +2088,24 @@ mod s3_secret_tests {
             } => assert!(!revoke_sessions),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Settings stored before a host could be turned off, and the answer of
+    /// a node that does not know of it: the host is on.
+    #[test]
+    fn a_host_of_an_older_node_is_turned_on() {
+        let settings: S3NodeSettings = serde_json::from_str(
+            r#"{"volume_path":"/srv/s3","bind":"0.0.0.0:9000","plain_bind":null,
+                "region":"us-east-1","tls_cert_path":null,"tls_key_path":null,
+                "durability":"strict","access_log_retention_days":30}"#,
+        )
+        .unwrap();
+        assert!(settings.enabled);
+        let host: S3HostInfo = serde_json::from_str(
+            r#"{"node_id":"n2","since_ms":0,"local":false,"online":true,"free_bytes":5}"#,
+        )
+        .unwrap();
+        assert!(host.enabled);
+        assert_eq!(host.running, None, "whether it works is not guessed");
     }
 }

@@ -28,10 +28,15 @@ const sum = (value) => [...JSON.stringify(value)].reduce((a, c) => (a * 31 + c.c
 
 export const person = (id, name, login) => ({ userId: id, displayName: name, username: login, isActive: true });
 
+/** What a node proposes to keep files with. */
+const PROPOSED = { volumePath: '/srv/tentaflow-s3', bind: '0.0.0.0:9000', plainBind: null, region: 'us-east-1', tlsCertPath: null, tlsKeyPath: null, publicUrl: null, enabled: true };
+
 /** `admin`: an administrator of the store; `directory`: also of the platform, who may read people and groups. */
-export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [], nodes = null, templates = null } = {}) {
+export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [], nodes = null, candidates = [], templates = null } = {}) {
   // One node unless a test needs more: `{ nodeId, name, freeBytes, volumeEncryption }`.
-  const hosts = (nodes || [{ nodeId: NODE, name: 'vm-s3-1', freeBytes: 5 * 1024 ** 3 }]).map((h) => ({ online: true, ...h }));
+  const hosts = (nodes || [{ nodeId: NODE, name: 'vm-s3-1', freeBytes: 5 * 1024 ** 3 }]).map((h) => ({ online: true, enabled: true, running: true, problem: null, settings: PROPOSED, ...h }));
+  const serves = (h) => h.online && h.enabled && h.running;
+  const listed = ({ settings, ...h }) => ({ ...h, volumePath: settings.volumePath, buckets: [...buckets.values()].filter((b) => (b.node) === h.nodeId).map((b) => b.name) });
   const buckets = new Map();
   const log = [];
   const gates = [];
@@ -55,7 +60,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
   };
   const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
-  const infoOf = (b) => ({ name: b.name, homeNode: NODE, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
+  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
@@ -80,8 +85,25 @@ export function createStore({ admin = true, directory = true, users = [], groups
     projectStudioProjectsListRequest: () => ({ projects: [] }),
     iamListUsersRequest: () => { if (!directory) throw refuse('role'); return { users: users.map((u) => ({ id: u.userId, ...u })) }; },
     iamListGroupsRequest: () => { if (!directory) throw refuse('role'); return { groups }; },
-    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts }; },
-    s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: true, region: 'us-east-1' })), pathStyle: true }),
+    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts: hosts.map(listed), candidates, manage: directory }; },
+    s3NodeCheckRequest({ settings }, { targetNodeId }) {
+      const checked = settings || hosts.find((h) => h.nodeId === targetNodeId)?.settings || PROPOSED;
+      return { nodeId: targetNodeId, settings: checked, folderExists: false, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4, problem: store.wrongWith(checked, targetNodeId) };
+    },
+    s3NodeSettingsSetRequest({ settings }, { targetNodeId }) {
+      const wrong = store.wrongWith(settings, targetNodeId);
+      if (wrong) throw refuse(wrong.code, wrong.params);
+      const at = candidates.findIndex((n) => n.nodeId === targetNodeId);
+      if (at >= 0) hosts.push({ ...candidates.splice(at, 1)[0], online: true, enabled: true, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4 });
+      Object.assign(hosts.find((h) => h.nodeId === targetNodeId), { settings, running: true, problem: null });
+      return { running: true, error: null, problem: null };
+    },
+    s3HostSwitchRequest({ on }, { targetNodeId }) {
+      const problem = on ? store.wrongWith(PROPOSED, targetNodeId) : null;
+      Object.assign(hosts.find((h) => h.nodeId === targetNodeId), { enabled: on, running: on && !problem, problem });
+      return { running: on && !problem, problem };
+    },
+    s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: serves(h), region: 'us-east-1' })), pathStyle: true }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
     s3SpaceTemplateListRequest: () => ({ templates: templates || [{ id: 'other', quotaBytes: null }] }),
     s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },
@@ -202,12 +224,12 @@ export function createStore({ admin = true, directory = true, users = [], groups
   };
 
   /** A request, answered on arrival; a gate keeps the answer on its way. */
-  async function dispatch(kind, payload = {}) {
-    log.push([kind, structuredClone(payload)]);
+  async function dispatch(kind, payload = {}, options = {}) {
+    log.push([kind, structuredClone(payload), options.targetNodeId]);
     const gate = gates.find((g) => g.kind === kind && !g.taken);
     if (!answers[kind]) throw new Error(`the fake store has no ${kind}`);
     let answer; let refusal = gate?.reason ? Object.assign(new Error('raw'), { reason: gate.reason }) : null;
-    if (!refusal) try { answer = structuredClone(answers[kind](payload)); } catch (err) { refusal = err; }
+    if (!refusal) try { answer = structuredClone(answers[kind](payload, options)); } catch (err) { refusal = err; }
     if (gate) { gate.taken = true; await gate.wait; }
     if (refusal) throw refusal;
     return answer;
@@ -232,7 +254,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
     b.files.set(key, [{ versionId: `v${version}`, marker: true, at: tick(), by }, ...versionsOf(b, key)]);
   }
   const store = {
-    log, links, keys, put, mark, slowPurge: false,
+    log, links, keys, hosts, put, mark, slowPurge: false,
+    /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */
+    wrongWith: () => null,
     /** One write through the S3 address, under its conditions; the code of a refusal, or nothing. */
     receive(bucket, key, content, headers) {
       const [top] = versionsOf(bucketOf(bucket), key);
@@ -248,9 +272,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
       sending.wait = new Promise((resolve) => { release = resolve; });
       return async () => { release(); await quiet(); };
     },
-    bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false } = {}) {
+    bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE } = {}) {
       const b = {
-        name, broken, files: new Map(),
+        name, broken, node, files: new Map(),
         config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false },
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
@@ -269,6 +293,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
     /** Refuses the next question of that kind, and does nothing of it. */
     refuseNext(kind, reason) { gates.push({ kind, reason, taken: false, wait: null }); },
     asked: (kind) => log.filter(([k]) => k === kind).map(([, p]) => p),
+    /** The nodes the questions of that kind were sent to. */
+    askedOf: (kind) => log.filter(([k]) => k === kind).map(([, , node]) => node),
   };
   Object.assign(sending, { store, wait: null });
   return store;

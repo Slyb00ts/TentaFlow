@@ -257,16 +257,7 @@ impl Volume {
     /// system.
     #[cfg(unix)]
     pub fn free_bytes(&self) -> io::Result<u64> {
-        use std::os::unix::ffi::OsStrExt;
-        let path = std::ffi::CString::new(self.root.as_os_str().as_bytes())?;
-        // SAFETY: `statvfs` is plain data, and the call writes it before it
-        // returns 0.
-        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        #[allow(clippy::unnecessary_cast)]
-        Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+        Ok(space(&self.root)?.free)
     }
 
     pub fn root(&self) -> &Path {
@@ -902,6 +893,32 @@ pub fn check_layout(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The room on the file system of a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// What an ordinary process may still write.
+    pub free: u64,
+    pub total: u64,
+}
+
+#[cfg(unix)]
+pub fn space(path: &Path) -> io::Result<Space> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `statvfs` is plain data, and the call writes it before it
+    // returns 0.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(clippy::unnecessary_cast)]
+    let bytes = |blocks| (blocks as u64).saturating_mul(st.f_frsize as u64);
+    Ok(Space {
+        free: bytes(st.f_bavail),
+        total: bytes(st.f_blocks),
+    })
 }
 
 /// The identity of the volume at `root`, `None` when it has none.

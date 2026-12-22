@@ -78,9 +78,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
     S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3DefaultRetention,
-    S3ForeignOrgEntry, S3HostInfo, S3InstanceKeyInfo, S3KeyGrant, S3LifecycleReport, S3Payload,
-    S3PendingPurge, S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys,
-    S3SecuritySettings, S3SpaceSpec, S3UnreadableSettings, S3Usage, S3VolumeOrphan,
+    S3ForeignOrgEntry, S3InstanceKeyInfo, S3KeyGrant, S3LifecycleReport, S3Payload, S3PendingPurge,
+    S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings,
+    S3SpaceSpec, S3UnreadableSettings, S3Usage, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -88,6 +88,9 @@ use super::HandlerContext;
 use crate::db::repository::{self, s3 as repo};
 use crate::s3::{self as app, keys, PACKAGE_ID};
 
+mod hosts;
+#[cfg(test)]
+mod hosts_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
@@ -420,24 +423,6 @@ fn push_to_peers(ctx: &HandlerContext) -> Result<(), ProtocolError> {
     })
 }
 
-/// The hosts of the instance as this node knows them.
-fn hosts(ctx: &HandlerContext, instance_id: &str) -> Result<Vec<S3HostInfo>, ProtocolError> {
-    let connected = connected_nodes(ctx)?;
-    let here = app::local_node_id();
-    Ok(repo::s3_hosts(&ctx.state.db, instance_id)
-        .map_err(db_err)?
-        .into_iter()
-        .map(|(node_id, since_ms)| S3HostInfo {
-            local: node_id == here,
-            online: node_id == here || connected.contains(&node_id),
-            node_id,
-            since_ms,
-            free_bytes: None,
-            volume_encryption: None,
-        })
-        .collect())
-}
-
 fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
     let node_id = app::local_node_id();
@@ -460,7 +445,7 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
         }
         None => (Vec::new(), None, Vec::new()),
     };
-    let hosts = hosts(ctx, instance_id)?;
+    let hosts = hosts::hosts(ctx, instance_id)?;
     // Owner decision P20: what the S3 API refuses, for a platform
     // administrator to clean up.
     let (foreign_org_keys, foreign_org_buckets) =
@@ -495,41 +480,6 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
         volume_foreign,
         foreign_org_keys,
         foreign_org_buckets,
-    })
-}
-
-/// Starts the instance on this node; the error also when it is not served
-/// for a reason of its own (the node waits for the instance's keys).
-fn start_here(
-    ctx: &HandlerContext,
-    instance_id: &str,
-    data_dir: &std::path::Path,
-) -> (bool, Option<String>) {
-    match super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, data_dir)) {
-        Ok(true) => (true, None),
-        Ok(false) => (false, app::last_error(instance_id)),
-        Err(e) => (false, Some(format!("{e:#}"))),
-    }
-}
-
-fn node_settings_set(
-    ctx: &HandlerContext,
-    instance_id: &str,
-    settings: &tentaflow_protocol::s3::S3NodeSettings,
-) -> Result<S3Payload, ProtocolError> {
-    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
-    let me = user_id(ctx)?;
-    let node_id = app::local_node_id();
-    app::set_node_settings(&ctx.state.db, instance_id, &node_id, settings, me)
-        .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
-    let data_dir =
-        crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
-            .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
-    let (running, error) = start_here(ctx, instance_id, &data_dir);
-    Ok(S3Payload::NodeSettingsSetResponse {
-        instance_id: instance_id.to_string(),
-        running,
-        error,
     })
 }
 
@@ -2526,7 +2476,7 @@ fn volume_claim(
     .map_err(db_err)?;
     tentaflow_s3::store::volume::claim(root, &held.instance_id, (instance_id.to_string(), node_id))
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-    let (running, error) = start_here(ctx, instance_id, &data_dir);
+    let (running, error) = hosts::start_here(ctx, instance_id, &data_dir);
     Ok(S3Payload::VolumeClaimResponse {
         instance_id: instance_id.to_string(),
         previous_instance_id: held.instance_id,
@@ -2689,97 +2639,6 @@ fn removed_instance_keys_purge_stop(
 
 // ---- hosts of an instance (S3-8) ------------------------------------------------
 
-fn host_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
-    let mut hosts = hosts(ctx, instance_id)?;
-    // Another host asks only what this node alone can tell: its own volume.
-    if !ctx.origin.is_local() {
-        hosts.retain(|h| h.local);
-    }
-    let online = hosts.iter().filter(|h| h.online);
-    let free = free_space(instance_id, online.map(|h| h.node_id.clone()).collect())?;
-    let disks = disk_encryption(ctx, instance_id, &hosts)?;
-    for h in &mut hosts {
-        h.free_bytes = free.get(&h.node_id).copied();
-        h.volume_encryption = disks.get(&h.node_id).cloned();
-    }
-    Ok(S3Payload::HostListResponse {
-        instance_id: instance_id.to_string(),
-        hosts,
-    })
-}
-
-/// How long a host is waited for to say whether its volume is encrypted.
-const DISK_ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Whether the volume of each host that answers is encrypted: this node
-/// looks at its own, and asks the others the same question (console 04b:
-/// patient data goes to an encrypted volume). A host that does not answer
-/// in time is left out, never guessed.
-fn disk_encryption(
-    ctx: &HandlerContext,
-    instance_id: &str,
-    hosts: &[S3HostInfo],
-) -> Result<BTreeMap<String, String>, ProtocolError> {
-    let mut out = BTreeMap::new();
-    if let Some(run) = app::running(instance_id) {
-        let volume = app::volume_crypt::detect(run.engine.volume().root());
-        out.insert(app::local_node_id(), volume.state.as_str().to_string());
-    }
-    let others: Vec<String> = hosts
-        .iter()
-        .filter(|h| h.online && !h.local)
-        .map(|h| h.node_id.clone())
-        .collect();
-    if !ctx.origin.is_local() || others.is_empty() {
-        return Ok(out);
-    }
-    let question = MessageBody::S3Body(S3Payload::HostListRequest {
-        instance_id: instance_id.to_string(),
-    });
-    let body = tentaflow_protocol::cbor::encode(&question)
-        .map_err(|e| ProtocolError::internal(format!("message body encode failed: {e}")))?;
-    let asked = others.iter().map(|node| {
-        let ask = super::app_route::forward_to_node(ctx, node, body.clone());
-        tokio::time::timeout(DISK_ASK_LIMIT, ask)
-    });
-    // The limit needs the runtime from the start.
-    let answers = block_on(async { futures::future::join_all(asked).await })?;
-    for (node, answer) in others.into_iter().zip(answers) {
-        let Ok(Ok(MessageBody::S3Body(S3Payload::HostListResponse { hosts, .. }))) = answer else {
-            tracing::info!(peer = %node, "s3: no word about the volume of this host");
-            continue;
-        };
-        let told = hosts.into_iter().find(|h| h.local && h.node_id == node);
-        if let Some(state) = told.and_then(|h| h.volume_encryption) {
-            out.insert(node, state);
-        }
-    }
-    Ok(out)
-}
-
-/// The free space of these nodes, without those that do not say. A host
-/// remembers what the others said for a moment, as it places buckets by it.
-fn free_space(
-    instance_id: &str,
-    nodes: BTreeSet<String>,
-) -> Result<BTreeMap<String, u64>, ProtocolError> {
-    let run = app::running(instance_id);
-    let free = block_on(async {
-        if let Some(run) = run {
-            return run.platform.free_space(&nodes).await;
-        }
-        let local = app::local_node_id();
-        let ask = nodes.iter().filter(|n| **n != local).map(|n| async move {
-            let free = app::cluster::free_space(instance_id, n).await.ok()?;
-            Some((n.clone(), free))
-        });
-        let answers = futures::future::join_all(ask).await;
-        answers.into_iter().flatten().collect()
-    })?;
-    Ok(free.into_iter().collect())
-}
-
 /// Removes a host that is gone for good, so nothing waits for it any more.
 /// Its buckets stay registered: the answer names them. A host that still
 /// answers is not removed, it would take its buckets away while they work.
@@ -2791,7 +2650,7 @@ fn host_remove(
 ) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
     confirmed(confirm, node_id, "the node id")?;
-    if hosts(ctx, instance_id)?
+    if hosts::hosts(ctx, instance_id)?
         .iter()
         .any(|h| h.node_id == node_id && h.online)
     {
@@ -3071,7 +2930,9 @@ fn new_bucket_node(
         None if !ctx.origin.is_local() => return Ok(None),
         None => {
             let Some(run) = app::running(instance_id) else {
-                return Ok(None);
+                // This node keeps no files: the console of any node works.
+                let node = hosts::roomiest(ctx, instance_id)?;
+                return Ok(node.filter(|node| *node != local));
             };
             use tentaflow_s3::forward::Placement;
             let place = block_on(tentaflow_s3::Platform::place_new_bucket(
@@ -3266,6 +3127,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
     match payload {
         P::NodeStatusRequest { instance_id, .. }
         | P::NodeSettingsSetRequest { instance_id, .. }
+        | P::NodeCheckRequest { instance_id, .. }
+        | P::HostSwitchRequest { instance_id, .. }
         | P::AccessLogVerifyRequest { instance_id, .. }
         | P::BucketListRequest { instance_id, .. }
         | P::BucketCreateRequest { instance_id, .. }
@@ -3381,6 +3244,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::RemovedInstanceKeysPurgeResponse { .. }
         | P::HostListResponse { .. }
         | P::HostRemoveResponse { .. }
+        | P::NodeCheckResponse { .. }
+        | P::HostSwitchResponse { .. }
         | P::RemovedInstanceKeysPurgeStopResponse { .. }
         | P::ObjectListResponse { .. }
         | P::ObjectVersionListResponse { .. }
@@ -3493,7 +3358,12 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         P::NodeSettingsSetRequest {
             instance_id,
             settings,
-        } => node_settings_set(ctx, instance_id, settings)?,
+        } => hosts::node_settings_set(ctx, instance_id, settings)?,
+        P::NodeCheckRequest {
+            instance_id,
+            settings,
+        } => hosts::node_check(ctx, instance_id, settings.as_ref())?,
+        P::HostSwitchRequest { instance_id, on } => hosts::host_switch(ctx, instance_id, *on)?,
         P::AccessLogVerifyRequest { instance_id } => access_log_verify(ctx, instance_id)?,
         P::BucketListRequest { instance_id } => bucket_list(ctx, instance_id)?,
         P::BucketCreateRequest {
@@ -3680,7 +3550,7 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         P::RemovedInstanceKeysPurgeStopRequest { instance_id } => {
             removed_instance_keys_purge_stop(ctx, instance_id)?
         }
-        P::HostListRequest { instance_id } => host_list(ctx, instance_id)?,
+        P::HostListRequest { instance_id } => hosts::host_list(ctx, instance_id)?,
         P::HostRemoveRequest {
             instance_id,
             node_id,
@@ -3955,6 +3825,8 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::RemovedInstanceKeysPurgeResponse { .. }
         | P::HostListResponse { .. }
         | P::HostRemoveResponse { .. }
+        | P::NodeCheckResponse { .. }
+        | P::HostSwitchResponse { .. }
         | P::RemovedInstanceKeysPurgeStopResponse { .. }
         | P::ObjectListResponse { .. }
         | P::ObjectVersionListResponse { .. }
@@ -4144,6 +4016,8 @@ s3_handler_entry!(
 );
 s3_handler_entry!("S3HostListRequest", "tentaflow_ws_handler_s3_host_list");
 s3_handler_entry!("S3HostRemoveRequest", "tentaflow_ws_handler_s3_host_remove");
+s3_handler_entry!("S3NodeCheckRequest", "tentaflow_ws_handler_s3_node_check");
+s3_handler_entry!("S3HostSwitchRequest", "tentaflow_ws_handler_s3_host_switch");
 s3_handler_entry!("S3ObjectListRequest", "tentaflow_ws_handler_s3_object_list");
 s3_handler_entry!(
     "S3ObjectVersionListRequest",
@@ -5264,6 +5138,7 @@ mod tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         };
         repository::upsert_addon_config_value(
             &state.db,
