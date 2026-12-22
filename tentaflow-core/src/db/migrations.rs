@@ -1504,8 +1504,26 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  );",
             ),
         ),
+        (
+            261,
+            "relay_from_config_file",
+            MigrationStep::Sql(RELAY_FROM_CONFIG_FILE),
+        ),
+        ),
     ]
 }
+
+// v261 - the base schema used to write the public relay into every new database,
+// where it won over config.toml. A value the schema wrote cannot be told from the
+// same one saved in the console, and an empty one meant the default there, so both
+// are set aside: `net::iroh::relay` uses them only while the file has no relay.
+const RELAY_FROM_CONFIG_FILE: &str = r#"
+INSERT OR IGNORE INTO settings(key, value)
+SELECT 'mesh.iroh_relay_url_inherited', 'https://relay.nextapp.pl' FROM settings
+WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://relay.nextapp.pl');
+DELETE FROM settings
+WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://relay.nextapp.pl');
+"#;
 
 fn assistant_and_minutes(conn: &Connection) -> Result<()> {
     for (table, column, definition) in [
@@ -14634,8 +14652,7 @@ INSERT INTO settings(key, value) VALUES
     ('mesh.advertise_hide_link_local', '1'),
     ('mesh.advertise_hide_loopback', '1'),
     ('mesh.advertise_hide_cgnat', '0'),
-    ('mesh.advertise_prefer_same_subnet', '1'),
-    ('mesh.iroh_relay_url', 'https://relay.nextapp.pl');
+    ('mesh.advertise_prefer_same_subnet', '1');
 "#;
 
 const SCHEDULED_JOBS: &str = r#"
@@ -16748,6 +16765,7 @@ mod tests {
                 (242, "knowledge_extraction_usage".into()),
                 (243, "assistant_and_minutes".into()),
                 (244, "meeting_note_exports".into()),
+                (261, "relay_from_config_file".into()),
             ]
         );
         conn.execute(
@@ -16879,7 +16897,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 244);
+        assert_eq!(head, 261);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();

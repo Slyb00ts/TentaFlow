@@ -18,11 +18,11 @@ use crate::mesh::node_info_collector;
 use crate::mesh::peer_store::{HeartbeatMetrics, MeshPeerInfo, MeshPeerStore, NodeInfo};
 use crate::mesh::relay_health::{spawn_relay_health_monitor, RelayHealth};
 use crate::mesh::security::MeshSecurity;
-use crate::net::iroh::load_relay_url;
 use crate::net::iroh::pairing::{
     load_trusted_contact_hints, merge_contact_hints, store_trusted_contact_hints,
     PairingContactHints,
 };
+use crate::net::iroh::{load_relay_url, relay::relay_text};
 use crate::routing::live_metrics;
 use parking_lot::RwLock as PlRwLock;
 use tokio_util::sync::CancellationToken;
@@ -129,15 +129,18 @@ pub async fn start_mesh_pipeline(
     );
 
     // iroh endpoint: LAN mDNS + pkarr-DHT discovery + relay - wszystko wbudowane.
+    // Without a relay the node contacts nothing outside its network, so neither
+    // the DHT nor the router (port mapping) is asked for anything then.
     // mdns_enabled=false na iOS bo Apple blokuje raw multicast bez entitlementa;
     // zamiast tego Swift NWBrowser karmi iroh przez FFI tentaflow_mobile_add_discovered_peer.
     // DHT wylaczony na mobile - mainline bootstrap spowalnia start, a LAN Bonjour
     // + iroh relay wystarczaja do discovery peerow. Na desktop respektujemy
     // `mesh.dht_enabled` z config.toml (default true) - uzytkownicy z ISP
     // blokujacym BitTorrent UDP moga wylaczyc i nie zalewac logow timeout-ami.
-    let enable_dht =
-        cfg!(not(any(target_os = "ios", target_os = "android"))) && mesh_config.dht_enabled;
     let relay_url = load_relay_url(db_pool.as_ref(), Some(mesh_config));
+    let enable_dht = cfg!(not(any(target_os = "ios", target_os = "android")))
+        && mesh_config.dht_enabled
+        && relay_url.is_some();
 
     // Wyczysc stare wpisy `trusted_contact:*` z martwym relay URL zanim
     // IrohMeshManager zacznie reconnect - inaczej dial idzie na DNS NXDOMAIN.
@@ -163,6 +166,7 @@ pub async fn start_mesh_pipeline(
     tracing::info!(
         bind_addr = %bind_addr,
         relay = ?relay_url.as_ref().map(|r| r.to_string()),
+        dht = enable_dht,
         "mesh init: resolved bind + relay (z ustawien GUI / config.toml)"
     );
 
@@ -173,7 +177,7 @@ pub async fn start_mesh_pipeline(
     let relay_health = Arc::new(PlRwLock::new(RelayHealth::initial_pending(
         relay_url_for_health
             .as_ref()
-            .map(|u| u.to_string())
+            .map(relay_text)
             .unwrap_or_default(),
         bind_addr_actual.clone(),
     )));
@@ -219,6 +223,7 @@ pub async fn start_mesh_pipeline(
         None => (None, false),
     };
 
+    let no_relay = relay_url.is_none();
     let iroh_cfg = IrohMeshConfig {
         node_id: app_node_id.clone(),
         bind_addr,
@@ -226,7 +231,7 @@ pub async fn start_mesh_pipeline(
         enable_lan_discovery: mesh_config.mdns_enabled,
         enable_dht_discovery: enable_dht,
         addr_filter,
-        disable_portmapper,
+        disable_portmapper: disable_portmapper || no_relay,
     };
 
     let security_for_mesh = mesh_security.clone();

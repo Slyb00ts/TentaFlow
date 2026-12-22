@@ -117,7 +117,7 @@ fn create_default_config(port: Option<u16>) -> NodeConfig {
             heartbeat_interval_ms: 500,
             peer_timeout_ms: 3000,
             cluster_name: "tentaflow".to_string(),
-            iroh_relay_url: String::new(),
+            iroh_relay_url: tentaflow_core::net::iroh::relay::DEFAULT_RELAY_URL.to_string(),
             trust_expiry_days: 30,
         }),
         inference: Some(InferenceConfig {

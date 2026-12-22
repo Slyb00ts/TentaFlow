@@ -16,7 +16,7 @@ pub mod relay;
 pub use endpoint::{IrohConfig, IrohEndpoint, IrohEndpointError};
 pub use handler::{IrohConnection, IrohStreamError};
 pub use pairing::{initiate_pairing_over_iroh, PairingHandler};
-pub use relay::{load_relay_url, RELAY_URL_SETTING_KEY};
+pub use relay::load_relay_url;
 
 /// ALPN dla komunikacji mesh node-to-node. CBOR `MessageBody` z kind discrim
 /// 0x10-0x18 (heartbeat, gossip, forwarding).

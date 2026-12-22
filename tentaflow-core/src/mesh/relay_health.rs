@@ -17,6 +17,8 @@ use iroh::RelayUrl;
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::net::iroh::relay::relay_text;
+
 /// Snapshot stanu relay widziany przez GUI. Aktualizowany co 30s przez
 /// `spawn_relay_health_monitor`. `bind_addr_actual` jest wstrzykiwany przy
 /// starcie i nie zmienia sie az do restartu mesh pipeline.
@@ -45,8 +47,7 @@ impl RelayHealth {
         }
     }
 
-    /// Stan gdy nie skonfigurowano custom relay (uzywany jest preset N0 albo
-    /// brak relay). GUI dostaje pusty URL i status `disabled`.
+    /// No relay is used. The console gets an empty URL and `disabled`.
     pub fn disabled(bind_addr_actual: String) -> Self {
         Self {
             url: String::new(),
@@ -105,7 +106,7 @@ pub fn spawn_relay_health_monitor(
         return;
     };
 
-    let url_str = url.to_string();
+    let url_str = relay_text(&url);
     *state.write() = RelayHealth::initial_pending(url_str.clone(), bind_addr_actual.clone());
 
     let probe_target = probe_url(&url_str);

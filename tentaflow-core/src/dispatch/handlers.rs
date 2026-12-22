@@ -11519,6 +11519,7 @@ fn bool_to_setting(v: bool) -> &'static str {
 fn load_network_config(
     ctx: &HandlerContext,
 ) -> Result<tentaflow_protocol::NetworkConfig, ProtocolError> {
+    use crate::net::iroh::relay::{parse_relay_url, relay_text, RELAY_URL_SETTING_KEY};
     use network_config_keys::*;
     let pool = &ctx.state.db;
 
@@ -11548,10 +11549,21 @@ fn load_network_config(
         &repository::get_setting(pool, PREFER_SAME_SUBNET).map_err(db_err)?,
         true,
     );
-    let iroh_relay_url =
-        repository::get_setting(pool, crate::net::iroh::relay::RELAY_URL_SETTING_KEY)
-            .map_err(db_err)?
-            .unwrap_or_else(|| crate::net::iroh::relay::DEFAULT_RELAY_URL.to_string());
+    // Nothing chosen in the console: the relay the mesh took from config.toml.
+    let iroh_relay_url = match repository::get_setting(pool, RELAY_URL_SETTING_KEY)
+        .map_err(db_err)?
+    {
+        Some(chosen) => match parse_relay_url(&chosen) {
+            Ok(relay) => relay.as_ref().map(relay_text).unwrap_or_default(),
+            Err(_) => String::new(),
+        },
+        None => ctx
+            .state
+            .mesh_relay_health
+            .as_ref()
+            .map(|health| health.read().url.clone())
+            .unwrap_or_default(),
+    };
 
     // Per-karta exclude - ten sam klucz/format (JSON array) co czyta
     // `load_advertise_filters`, zeby GUI i mesh widzialy to samo.
@@ -11648,13 +11660,19 @@ pub fn network_dispatch(
                 }
             }
 
+            let relay = crate::net::iroh::relay::parse_relay_url(&new_cfg.iroh_relay_url)
+                .map_err(|e| ProtocolError::bad_request(format!("relay address: {e}")))?
+                .as_ref()
+                .map(crate::net::iroh::relay::relay_text)
+                .unwrap_or_default();
+
             // Porownanie stanu z DB -> decyzja czy potrzebny restart silnika iroh.
             // Zmiany filtrow advertise sa stosowane dynamicznie, restart tylko gdy
             // zmieni sie bind_mode / bind_ipv4 / relay URL (wymaga rebuild endpointu).
             let previous = load_network_config(ctx)?;
             let restart_required = previous.bind_mode != new_cfg.bind_mode
                 || previous.bind_ipv4 != new_cfg.bind_ipv4
-                || previous.iroh_relay_url != new_cfg.iroh_relay_url;
+                || previous.iroh_relay_url != relay;
 
             use network_config_keys::*;
             let pool = &ctx.state.db;
@@ -11678,12 +11696,16 @@ pub fn network_dispatch(
                 bool_to_setting(new_cfg.prefer_same_subnet),
             )
             .map_err(db_err)?;
-            repository::set_setting(
-                pool,
-                crate::net::iroh::relay::RELAY_URL_SETTING_KEY,
-                &new_cfg.iroh_relay_url,
-            )
-            .map_err(db_err)?;
+            // Saving something else on this screen is no choice of a relay: until
+            // one is made here, config.toml decides.
+            if previous.iroh_relay_url != relay {
+                repository::set_setting(
+                    pool,
+                    crate::net::iroh::relay::RELAY_URL_SETTING_KEY,
+                    &relay,
+                )
+                .map_err(db_err)?;
+            }
             // Per-karta exclude jako JSON array (zero CSV). Filtrowanie advertise
             // czyta to dynamicznie przez `load_advertise_filters`, bez restartu.
             let excluded_json = serde_json::to_string(&new_cfg.excluded_interfaces)
@@ -13998,5 +14020,87 @@ mod iam_permission_refresh_tests {
                 if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded));
         assert!(ended, "the panel outlived the membership");
         assert!(!registry.get(7).unwrap().lock().has_open_panel_for_addon(ADDON));
+    }
+}
+
+#[cfg(test)]
+mod network_config_handler_tests {
+    //! The relay in Settings -> Mesh: config.toml decides until somebody chooses
+    //! another one there, or none.
+    use super::*;
+    use crate::dispatch::state::AppState;
+    use crate::dispatch::RequestOrigin;
+    use crate::mesh::relay_health::RelayHealth;
+    use crate::net::iroh::relay::RELAY_URL_SETTING_KEY;
+    use tentaflow_protocol::{NetworkConfig, NetworkPayload, SessionAuth};
+
+    const FROM_FILE: &str = "https://relay.szpital.example";
+
+    fn admin_with_relay_from_file() -> HandlerContext {
+        let mut state = AppState::for_test();
+        std::sync::Arc::get_mut(&mut state)
+            .expect("nobody else holds the state yet")
+            .mesh_relay_health = Some(std::sync::Arc::new(parking_lot::RwLock::new(
+            RelayHealth::initial_pending(FROM_FILE.into(), String::new()),
+        )));
+        HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state,
+            origin: RequestOrigin::Local,
+            org_context: None,
+        }
+    }
+
+    fn shown(ctx: &HandlerContext) -> NetworkConfig {
+        match network_dispatch(&MessageBody::NetworkBody(NetworkPayload::ReqConfigGet), ctx) {
+            Ok(MessageBody::NetworkBody(NetworkPayload::ResConfigGet(config))) => config,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn save(ctx: &HandlerContext, config: NetworkConfig) -> Result<bool, ProtocolError> {
+        let request = MessageBody::NetworkBody(NetworkPayload::ReqConfigUpdate(config));
+        match network_dispatch(&request, ctx)? {
+            MessageBody::NetworkBody(NetworkPayload::ResConfigUpdate { restart_required }) => {
+                Ok(restart_required)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn chosen(ctx: &HandlerContext) -> Option<String> {
+        repository::get_setting(&ctx.state.db, RELAY_URL_SETTING_KEY).unwrap()
+    }
+
+    #[test]
+    fn saving_another_option_does_not_choose_a_relay() {
+        let ctx = admin_with_relay_from_file();
+        let mut config = shown(&ctx);
+        assert_eq!(config.iroh_relay_url, FROM_FILE);
+        config.hide_docker = !config.hide_docker;
+        assert!(!save(&ctx, config).unwrap());
+        assert_eq!(chosen(&ctx), None);
+    }
+
+    #[test]
+    fn the_relay_is_switched_off_changed_and_never_taken_unreadable() {
+        let ctx = admin_with_relay_from_file();
+        let with = |url: &str| NetworkConfig { iroh_relay_url: url.into(), ..shown(&ctx) };
+        assert!(save(&ctx, with("")).unwrap(), "takes effect after a restart");
+        assert_eq!(chosen(&ctx).as_deref(), Some(""));
+        assert_eq!(shown(&ctx).iroh_relay_url, "");
+
+        let refused = save(&ctx, with("relay.szpital.example")).unwrap_err();
+        assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
+        assert_eq!(shown(&ctx).iroh_relay_url, "");
+
+        assert!(save(&ctx, with(" https://inny.szpital.example/ ")).unwrap());
+        assert_eq!(shown(&ctx).iroh_relay_url, "https://inny.szpital.example");
     }
 }

@@ -99,11 +99,11 @@ On every TentaFlow node:
 
 ```toml
 [mesh]
-iroh_relay_url     = "https://relay.example.com/"
-iroh_pkarr_dns_url = "https://dns.example.com/pkarr"
+iroh_relay_url = "https://relay.example.com/"
 ```
 
-Restart each node after updating the config.
+Restart each node after updating the config. A relay chosen in the console
+(Settings → Mesh) wins over the file; change it there if one was.
 
 ## Single-hostname variant
 

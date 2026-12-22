@@ -4772,7 +4772,7 @@ pub struct NetworkInterfaceInfo {
 
 /// Perzistowana konfiguracja mesh networking. `bind_mode="auto"` pozwala iroh
 /// bindowac 0.0.0.0, `"custom"` wymusza `bind_ipv4`. Flagi `hide_*` filtruja
-/// adresy wysylane peerom. `iroh_relay_url` pusty = default N0 preset.
+/// adresy wysylane peerom. `iroh_relay_url` pusty = bez przekaznika.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct NetworkConfig {
     /// "auto" | "custom"

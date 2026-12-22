@@ -627,6 +627,20 @@ when the local addresses change. Add names clients will use to reach the node wi
 extra_sans = ["192.168.11.26", "tentaflow.lan"]
 ```
 
+#### Closed networks
+
+A node in a network without internet access needs no relay and no DHT, and where multicast is
+filtered no mDNS either:
+
+```toml
+[mesh]
+iroh_relay_url = ""        # no relay; also turns the DHT and port mapping off
+mdns_enabled = false
+```
+
+The relay can be changed or turned off later in **Settings → Mesh**; what is
+chosen there wins over the file.
+
 ---
 
 ## License

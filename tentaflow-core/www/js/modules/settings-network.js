@@ -3,9 +3,10 @@
 // Opis: Zakladka "Mesh i Siec" w ekranie Ustawienia. Pozwala wybrac tryb bind
 //       QUIC (auto / custom na wybrany interfejs), przegladac wykryte interfejsy
 //       hosta, wlaczac globalne filtry (Docker / link-local / loopback / CGNAT /
-//       prefer-same-subnet) oraz ustawic iroh relay URL. Komunikuje sie z
-//       backendem przez binary protocol (ApiBinary): `networkInterfacesListRequest`
-//       + `networkConfigGetRequest` przy ladowaniu, `networkConfigUpdateRequest`
+//       prefer-same-subnet) oraz zobaczyc, zmienic albo wylaczyc przekaznik.
+//       Komunikuje sie z backendem przez binary protocol (ApiBinary):
+//       `networkInterfacesListRequest`, `networkConfigGetRequest` i
+//       `networkRelayStatusRequest` przy ladowaniu, `networkConfigUpdateRequest`
 //       przy zapisie. Zmiana bind_mode/bind_ipv4/relay_url wymaga restartu mesh
 //       (backend zwraca flage `restartRequired`).
 // =============================================================================
@@ -13,6 +14,11 @@
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import '/js/components/tf-alert.js';
+import '/js/components/tf-button.js';
+import '/js/components/tf-chip.js';
+import '/js/components/tf-input.js';
+import '/js/components/tf-toggle.js';
 
 // Stan modulu - odswiezany przy kazdym wejsciu w zakladke.
 let interfaces = [];
@@ -20,6 +26,16 @@ let config = defaultConfig();
 let filterKind = 'all';      // 'all' | 'lan' | 'vpn' | 'virtual' | 'down'
 let searchQuery = '';
 let pendingRestart = false;
+// The settings could not be read: saving the values on the screen would
+// overwrite the real ones.
+let loadFailed = false;
+// The relay the mesh works with now ({ url, status }); the config holds the one
+// it will work with after a restart.
+let relayInUse = null;
+// The switch and the address are two controls of one value, an empty address
+// meaning "no relay"; the address survives switching off and on again.
+let relayOn = false;
+let relaySaved = '';
 
 function defaultConfig() {
   return {
@@ -30,7 +46,7 @@ function defaultConfig() {
     hideLoopback: true,
     hideCgnat: false,
     preferSameSubnet: true,
-    irohRelayUrl: 'https://relay.nextapp.pl',
+    irohRelayUrl: '',
     // Nazwy kart wykluczonych per-interfejs z advertise mesh.
     excludedInterfaces: [],
   };
@@ -168,15 +184,19 @@ export function bindMeshTab(host, _outerRerender) {
     });
   });
 
-  // Relay URL input.
+  host.querySelector('#relay-on')?.addEventListener('change', (e) => {
+    relayOn = !!e.detail?.checked;
+    rerender();
+  });
+
   host.querySelector('#relay-url')?.addEventListener('input', (e) => {
     // tf-input emituje natywny `input`; czytamy przez `.value` komponentu.
     const target = e.currentTarget;
     config.irohRelayUrl = (target.value || '').trim();
   });
 
-  host.querySelector('#relay-reset')?.addEventListener('click', () => {
-    config.irohRelayUrl = '';
+  host.querySelector('#mesh-retry')?.addEventListener('click', async () => {
+    await loadAll();
     rerender();
   });
 
@@ -184,6 +204,11 @@ export function bindMeshTab(host, _outerRerender) {
   host.querySelector('#mesh-save')?.addEventListener('click', async () => {
     if (config.bindMode === 'custom' && !config.bindIpv4) {
       toast(I18n.t('settings.mesh.save_custom_no_ip'), 'error');
+      return;
+    }
+    if (relayOn && !isRelayAddress(config.irohRelayUrl)) {
+      host.querySelector('#relay-url')?.setAttribute('error', I18n.t('settings.mesh.relay_invalid'));
+      toast(I18n.t('settings.mesh.relay_invalid'), 'error');
       return;
     }
     try {
@@ -195,10 +220,14 @@ export function bindMeshTab(host, _outerRerender) {
         hideLoopback: !!config.hideLoopback,
         hideCgnat: !!config.hideCgnat,
         preferSameSubnet: !!config.preferSameSubnet,
-        irohRelayUrl: config.irohRelayUrl || '',
+        irohRelayUrl: relayOn ? config.irohRelayUrl : '',
         excludedInterfaces: Array.isArray(config.excludedInterfaces) ? config.excludedInterfaces : [],
       });
       pendingRestart = !!(resp?.restartRequired);
+      // The server keeps an address in its own spelling (without the last `/`).
+      const saved = await ApiBinary.one('networkConfigGetRequest').catch(() => null);
+      relaySaved = String(saved?.irohRelayUrl ?? (relayOn ? config.irohRelayUrl : ''));
+      if (relayOn) config.irohRelayUrl = relaySaved;
       toast(I18n.t('settings.mesh.save_success'), 'success');
       rerender();
     } catch (err) {
@@ -207,7 +236,9 @@ export function bindMeshTab(host, _outerRerender) {
   });
 
   host.querySelector('#mesh-defaults')?.addEventListener('click', () => {
-    config = defaultConfig();
+    // The defaults of this screen say nothing about the relay: which one is
+    // used, if any, is a decision of the hospital, not a default.
+    config = { ...defaultConfig(), irohRelayUrl: config.irohRelayUrl };
     rerender();
   });
 
@@ -229,10 +260,13 @@ export function bindMeshTab(host, _outerRerender) {
 
 async function loadAll() {
   try {
-    const [ifacesResp, cfgResp] = await Promise.all([
+    const [ifacesResp, cfgResp, relayResp] = await Promise.all([
       ApiBinary.one('networkInterfacesListRequest').catch(() => ({ interfaces: [] })),
-      ApiBinary.one('networkConfigGetRequest').catch(() => defaultConfig()),
+      ApiBinary.one('networkConfigGetRequest'),
+      ApiBinary.one('networkRelayStatusRequest').catch(() => null),
     ]);
+    loadFailed = false;
+    relayInUse = relayResp;
     interfaces = Array.isArray(ifacesResp?.interfaces) ? ifacesResp.interfaces : [];
     const raw = cfgResp || {};
     config = {
@@ -248,8 +282,11 @@ async function loadAll() {
         ? raw.excludedInterfaces.map(String)
         : [],
     };
+    relaySaved = config.irohRelayUrl;
+    relayOn = relaySaved !== '';
   } catch (err) {
-    toast(`${I18n.t('common.error')}: ${err.message || err}`, 'error');
+    console.error('[settings] network settings:', err);
+    loadFailed = true;
     interfaces = [];
     config = defaultConfig();
   }
@@ -260,6 +297,15 @@ async function loadAll() {
 // ==========================================================================
 
 function renderAll() {
+  if (loadFailed) {
+    return `
+      <div class="settings-mesh-tab">
+        <tf-alert tone="danger" title="${escapeAttr(I18n.t('settings.mesh.load_failed_title'))}" message="${escapeAttr(I18n.t('settings.mesh.load_failed'))}">
+          <div slot="actions"><tf-button size="sm" icon="refresh" id="mesh-retry">${escapeHtml(I18n.t('mesh.pair_progress_retry'))}</tf-button></div>
+        </tf-alert>
+      </div>
+    `;
+  }
   return `
     <div class="settings-mesh-tab">
       ${renderBanner()}
@@ -568,9 +614,34 @@ function renderFiltersSection() {
   `;
 }
 
-// --- Relay URL -----------------------------------------------------------
+// --- Relay ---------------------------------------------------------------
+
+export function isRelayAddress(text) {
+  try {
+    const url = new URL(text);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+/** The relay the mesh works with now, as `{ tone, text }` for a chip. */
+function relayState() {
+  const url = String(relayInUse?.url || '');
+  // Right after a start nobody asked the relay yet; it is not a failure.
+  const asked = Number(relayInUse?.lastCheckUnixSecs ?? 0) > 0;
+  if (url && !asked) return { tone: 'info', text: I18n.t('settings.mesh.relay_state_checking', { url }) };
+  switch (relayInUse?.status) {
+    case 'connected': return { tone: 'ok', text: I18n.t('settings.mesh.relay_state_connected', { url }) };
+    case 'degraded': return { tone: 'warn', text: I18n.t('settings.mesh.relay_state_degraded', { url }) };
+    case 'unreachable': return { tone: 'err', text: I18n.t('settings.mesh.relay_state_unreachable', { url }) };
+    case 'disabled': return { tone: 'offline', text: I18n.t('settings.mesh.relay_state_disabled') };
+    default: return { tone: 'info', text: I18n.t('settings.mesh.relay_state_unknown') };
+  }
+}
 
 function renderRelaySection() {
+  const state = relayState();
   return `
     <div class="tf-section-card">
       <h3>
@@ -578,7 +649,14 @@ function renderRelaySection() {
         ${escapeHtml(I18n.t('settings.mesh.relay_title'))}
       </h3>
       <div class="section-sub">${escapeHtml(I18n.t('settings.mesh.relay_sub'))}</div>
-      <div class="field" style="max-width:560px;">
+      <div class="net-filter-row">
+        <div>
+          <div class="t">${escapeHtml(I18n.t('settings.mesh.relay_on'))}</div>
+          <div class="d"><tf-chip id="relay-state" status="${state.tone}">${escapeHtml(state.text)}</tf-chip></div>
+        </div>
+        <tf-toggle ${relayOn ? 'checked' : ''} id="relay-on" aria-label="${escapeAttr(I18n.t('settings.mesh.relay_on'))}"></tf-toggle>
+      </div>
+      ${relayOn ? `<div class="field" style="max-width:560px;margin-top:14px;">
         <tf-input
           id="relay-url"
           label="${escapeAttr(I18n.t('settings.mesh.relay_label'))}"
@@ -586,12 +664,19 @@ function renderRelaySection() {
           placeholder="${escapeAttr(I18n.t('settings.mesh.relay_placeholder'))}"
           hint="${escapeAttr(I18n.t('settings.mesh.relay_hint'))}"
         ></tf-input>
-      </div>
-      <div class="section-footer">
-        <tf-button variant="ghost" id="relay-reset">${escapeHtml(I18n.t('settings.mesh.relay_reset'))}</tf-button>
-      </div>
+      </div>` : ''}
+      ${renderRelayWaits()}
     </div>
   `;
+}
+
+/** The relay saved is not the one in use yet. */
+function renderRelayWaits() {
+  if (!relayInUse || String(relayInUse.url || '') === relaySaved) return '';
+  const text = relaySaved
+    ? I18n.t('settings.mesh.relay_waits_on', { url: relaySaved })
+    : I18n.t('settings.mesh.relay_waits_off');
+  return `<tf-alert tone="info" id="relay-waits" message="${escapeAttr(text)}" style="display:block;margin-top:14px;"></tf-alert>`;
 }
 
 // --- Save footer + restart banner ----------------------------------------

@@ -122,10 +122,8 @@ impl IrohEndpoint {
             .bind_addr(config.bind_addr)
             .map_err(|e| IrohEndpointError::InvalidBind(format!("{e:?}")))?;
 
-        // Relay: zawsze ustawiamy custom map. `load_relay_url` w wywolawcy
-        // gwarantuje fallback do `relay.nextapp.pl`; jezeli mimo to dostaniemy
-        // None, wylaczamy relay calkowicie zamiast pozwolic iroh wpasc na
-        // staging/canary preset N0.
+        // `Disabled` leaves the endpoint without any relay transport, so a relay
+        // address in the contact of a peer opens nothing either.
         builder = match config.relay_url.clone() {
             Some(url) => builder.relay_mode(RelayMode::Custom(RelayMap::from(url))),
             None => builder.relay_mode(RelayMode::Disabled),

@@ -580,11 +580,9 @@ pub struct MeshConfig {
     #[serde(default = "default_true")]
     pub mdns_enabled: bool,
 
-    /// Wlacz BitTorrent DHT (pkarr-mainline) discovery dla peerow w internecie
-    /// bez wspolnego relay. Defaultowo true. Wylacz (`false`) gdy ISP/router
-    /// blokuje BitTorrent UDP traffic - wtedy mainline floodowac bedzie logi
-    /// ostrzezeniami "os error 10060". mDNS (LAN) i N0 relays (WAN) dzialaja
-    /// dalej bez DHT.
+    /// Find servers over the internet through the BitTorrent DHT. Works only
+    /// together with a relay: a node without one contacts nothing outside.
+    /// Switch it off where the network blocks BitTorrent UDP traffic.
     #[serde(default = "default_true")]
     pub dht_enabled: bool,
 
@@ -608,19 +606,16 @@ pub struct MeshConfig {
     #[serde(default = "default_trust_expiry_days")]
     pub trust_expiry_days: u64,
 
-    /// URL serwera relay iroh uzywanego gdy bezposrednie QUIC hole punching
-    /// nie jest mozliwe (NAT, firewall). Pusty string (domyslnie) oznacza
-    /// uzycie wbudowanego presetu N0 iroh (4 produkcyjne regiony
-    /// `*.relay.n0.iroh-canary.iroh.link`). Niepusta wartosc zastepuje preset
-    /// podanym URL; override mozna tez zrobic wpisem
-    /// `settings.mesh.iroh_relay_url` w DB.
+    /// The iroh relay for servers that cannot reach each other directly (NAT,
+    /// firewall). Empty: no relay, and then the node contacts nothing outside
+    /// its network (the DHT is off as well). A relay chosen in the console wins
+    /// over this one.
     #[serde(default = "default_iroh_relay_url")]
     pub iroh_relay_url: String,
 }
 
-/// Domyslnie pusty string - iroh uzyje wbudowanego presetu N0.
 fn default_iroh_relay_url() -> String {
-    String::new()
+    crate::net::iroh::relay::DEFAULT_RELAY_URL.to_string()
 }
 
 // =============================================================================

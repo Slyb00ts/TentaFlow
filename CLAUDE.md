@@ -203,6 +203,10 @@ non-camera build fail.
 `[server.mtls]` (optional) - Service-to-Core mTLS pinning for `/core/frame/pickup`.
 Production: `pickup_required = true` + at least one `client_cert_fingerprints` (SHA-256 hex).
 
+`[mesh] iroh_relay_url` - a non-empty value is the relay, `""` is no relay (and no DHT, no port
+mapping), a missing key is the default one. The console setting `mesh.iroh_relay_url` wins once
+an administrator changes it there; nothing else writes it.
+
 `[server.tls]` (optional) - `extra_sans = [...]` added to the per-installation HTTPS
 certificate (`api/tls_identity.rs`): generated with rcgen into `<data>/tls/{cert,key}.pem`
 (EC P-256, CN = hostname, SANs = localhost + hostname + every local IP + extras), regenerated
