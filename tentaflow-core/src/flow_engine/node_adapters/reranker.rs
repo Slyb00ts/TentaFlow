@@ -12,7 +12,9 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use tracing::warn;
 
+use crate::compliance::governance::passages;
 use crate::flow_engine::dispatchers::RerankRequest;
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
@@ -577,6 +579,17 @@ impl NodeAdapter for RerankerNodeAdapter {
             .map(|n| n.min(candidates.len()) as u32);
 
         let documents: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
+        // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`. This call reads every
+        // candidate; what the answer reads is known only after the cut.
+        let mut provenance = ctx.provenance();
+        if let Some(lineage) = &mut provenance.lineage {
+            let rows: Vec<_> = candidates.iter().map(|c| c.citation(0.0)).collect();
+            passages::carry(
+                &mut lineage.passages,
+                rows.iter().zip(documents.iter().cloned()),
+                ctx.knowledge.as_ref().map(|scope| scope.handle().to_string()).as_deref(),
+            );
+        }
         let req = RerankRequest {
             model,
             query,
@@ -585,8 +598,7 @@ impl NodeAdapter for RerankerNodeAdapter {
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
             flow_depth: ctx.subflow_depth,
-            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
-            provenance: ctx.provenance(),
+            provenance,
         };
 
         // Bug 2 (resilience): gdy dispatch rerankera zawiedzie (wszystkie
@@ -606,7 +618,7 @@ impl NodeAdapter for RerankerNodeAdapter {
                     reserve,
                 ));
             }
-            Err(e) => return Err(anyhow!("reranker adapter: dispatcher failed: {e}")),
+            Err(e) => return Err(dispatcher_failure("reranker adapter: dispatcher failed", e)),
         };
 
         ctx.usage_sink.record(&node.id, response.usage);

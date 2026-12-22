@@ -20,6 +20,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::flow_engine::dispatchers::TtsRequest;
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{
     ArtifactProvenance, AudioStreamChunk, EnvelopeDelta, EnvelopeDeltaKind, FinishReason,
     FlowEnvelope, FlowValue, NodeInput,
@@ -231,7 +232,7 @@ impl NodeAdapter for TtsNodeAdapter {
             .tts
             .synthesize(req)
             .await
-            .map_err(|e| anyhow!("tts adapter: dispatcher failed: {e}"))?;
+            .map_err(|e| dispatcher_failure("tts adapter: dispatcher failed", e))?;
 
         let mut out: FlowEnvelope = (**envelope).clone();
         out.payload = FlowValue::Audio {
@@ -349,7 +350,7 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
                             }
                         }
                         Err(e) => {
-                            let _ = audio_tx.send(Err(anyhow!("{e}"))).await;
+                            let _ = audio_tx.send(Err(e)).await;
                             break;
                         }
                     }

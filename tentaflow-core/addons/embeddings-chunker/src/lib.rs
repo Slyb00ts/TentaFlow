@@ -6,6 +6,10 @@
 
 use tentaflow_addon_sdk::prelude::*;
 
+// Core cuts documents with the same file, so both cut a text in the same places.
+#[path = "../../../src/services/document/chunks.rs"]
+mod chunks;
+
 // =============================================================================
 // Konfiguracja addonu
 // =============================================================================
@@ -197,19 +201,19 @@ fn handle_embed_chunks(params: &Value, config: &EmbeddingConfig) -> Value {
         .and_then(|v| v.as_str())
         .unwrap_or("document");
 
-    let chunk_size = params
-        .get("chunk_size")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as usize)
-        .unwrap_or(config.chunk_size);
+    let tokens = |name: &str, configured: usize| {
+        params
+            .get(name)
+            .and_then(|v| v.as_u64())
+            .map_or(configured, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    let chunk_size = tokens("chunk_size", config.chunk_size);
+    if chunk_size == 0 {
+        return json!({"ok": false, "error": "Parametr 'chunk_size' musi być większy od 0"});
+    }
+    let chunk_overlap = tokens("chunk_overlap", config.chunk_overlap);
 
-    let chunk_overlap = params
-        .get("chunk_overlap")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as usize)
-        .unwrap_or(config.chunk_overlap);
-
-    let chunks = split_into_chunks(text, chunk_size, chunk_overlap);
+    let chunks = fragments(text, chunk_size, chunk_overlap);
     let total_chunks = chunks.len();
     let mut results = Vec::with_capacity(total_chunks);
 
@@ -314,120 +318,33 @@ fn generate_embedding(text: &str, mode: &str, config: &EmbeddingConfig) -> Resul
 }
 
 // =============================================================================
-// Algorytm chunkowania tekstu
+// Podział tekstu na fragmenty
 // =============================================================================
 
-/// Dzieli tekst na chunki po zdaniach z overlap.
-/// Przyblizona tokenizacja: 1 token ~ 4 znaki.
-fn split_into_chunks(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
+/// The sizes of the configuration are in tokens, and a token is about this many characters.
+const CHARS_PER_TOKEN: usize = 4;
 
-    // Zamien rozmiary tokenowe na przyblizone znakowe (1 token ~ 4 znaki)
-    let chunk_size_chars = chunk_size_tokens * 4;
-    let overlap_chars = overlap_tokens * 4;
-
-    // Rozdziel tekst na zdania
-    let sentences = split_into_sentences(text);
-
-    if sentences.is_empty() {
-        return vec![text.to_string()];
-    }
-
-    let mut chunks: Vec<String> = Vec::new();
-    let mut current_chunk = String::new();
-    let mut sentence_index = 0;
-
-    while sentence_index < sentences.len() {
-        let sentence = &sentences[sentence_index];
-
-        // Jesli dodanie zdania nie przekroczy limitu - dodaj
-        if current_chunk.len() + sentence.len() <= chunk_size_chars || current_chunk.is_empty() {
-            if !current_chunk.is_empty() && !current_chunk.ends_with(' ') {
-                current_chunk.push(' ');
-            }
-            current_chunk.push_str(sentence);
-            sentence_index += 1;
-        } else {
-            // Chunk pelny - zapisz i zacznij nowy z overlap
-            chunks.push(current_chunk.trim().to_string());
-
-            // Overlap: wez koniec poprzedniego chunka
-            let prev_chunk = chunks.last().unwrap();
-            if overlap_chars > 0 && prev_chunk.len() > overlap_chars {
-                let overlap_start = prev_chunk.len() - overlap_chars;
-                // Zacznij od granicy slowa
-                let adjusted_start = prev_chunk[overlap_start..]
-                    .find(' ')
-                    .map(|pos| overlap_start + pos + 1)
-                    .unwrap_or(overlap_start);
-                current_chunk = prev_chunk[adjusted_start..].to_string();
-            } else {
-                current_chunk = String::new();
-            }
-        }
-    }
-
-    // Ostatni chunk
-    let trimmed = current_chunk.trim().to_string();
-    if !trimmed.is_empty() {
-        chunks.push(trimmed);
-    }
-
-    // Jesli nie udalo sie podzielic - zwroc calosc
-    if chunks.is_empty() {
-        chunks.push(text.to_string());
-    }
-
-    chunks
+/// Cuts `text` into fragments of `size` tokens, each repeating the last `overlap` tokens of the
+/// one before. An overlap as long as a whole fragment has no room in it and is left out.
+fn fragments(text: &str, size: usize, overlap: usize) -> Vec<String> {
+    let [size, overlap] = [size, overlap].map(|tokens| tokens.saturating_mul(CHARS_PER_TOKEN));
+    chunks::split_into_chunks(text, size, if overlap < size { overlap } else { 0 })
 }
 
-/// Rozdziela tekst na zdania po znakach konca zdania (. ! ? \n\n)
-fn split_into_sentences(text: &str) -> Vec<String> {
-    let mut sentences = Vec::new();
-    let mut current = String::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let chars: Vec<char> = text.chars().collect();
-    let len = chars.len();
-    let mut i = 0;
-
-    while i < len {
-        let ch = chars[i];
-
-        // Podwojny newline - granica akapitu
-        if ch == '\n' && i + 1 < len && chars[i + 1] == '\n' {
-            if !current.trim().is_empty() {
-                current.push(ch);
-                current.push(chars[i + 1]);
-                sentences.push(current.trim().to_string());
-                current = String::new();
-            }
-            i += 2;
-            continue;
-        }
-
-        current.push(ch);
-
-        // Koniec zdania: . ! ? po ktorych jest spacja lub koniec tekstu
-        if (ch == '.' || ch == '!' || ch == '?')
-            && (i + 1 >= len || chars[i + 1] == ' ' || chars[i + 1] == '\n')
-        {
-            let trimmed = current.trim().to_string();
-            if !trimmed.is_empty() {
-                sentences.push(trimmed);
-                current = String::new();
+    /// Sizes used to be counted in bytes, so a Polish letter where the overlap began stopped the
+    /// addon.
+    #[test]
+    fn sizes_are_counted_in_characters() {
+        let text = "Żółć: ul. Łąkowa 7,\r\nGrażyna  Brzęczyszczykiewicz.\n".repeat(9);
+        for (size, overlap) in [(30, 3), (30, 30), (1, usize::MAX)] {
+            for fragment in fragments(&text, size, overlap) {
+                assert!(fragment.chars().count() <= size * CHARS_PER_TOKEN);
+                assert!(text.contains(&fragment), "changed {fragment:?}");
             }
         }
-
-        i += 1;
     }
-
-    // Reszta tekstu
-    let trimmed = current.trim().to_string();
-    if !trimmed.is_empty() {
-        sentences.push(trimmed);
-    }
-
-    sentences
 }

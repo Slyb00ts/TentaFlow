@@ -12,9 +12,8 @@ use async_trait::async_trait;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::document::extract::{
-    split_into_chunks, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
-};
+use crate::services::document::chunks::split_into_chunks;
+use crate::services::document::extract::{CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS};
 
 const NODE_TYPE: &str = "chunk";
 

@@ -275,6 +275,7 @@ impl SourceRequest {
                     &input,
                     vector,
                     &self.selection,
+                    &Default::default(),
                 ))?;
                 ensure!(
                     run_async(sources.current(&manager, &viewer, &grants, false))?,

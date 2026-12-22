@@ -61,16 +61,12 @@ public struct BatchProcessedImages: Sendable {
 }
 
 public struct PaddleOCRVLImageProcessor {
-    // OPENAI_CLIP_MEAN / STD (referencja PaddleOCR-VL).
-    public static let imageMean: (Float, Float, Float) = (0.48145466, 0.4578275, 0.40821073)
-    public static let imageStd: (Float, Float, Float) = (0.26862954, 0.26130258, 0.27577711)
     public static let mergeSize: Int = 2
 
     public let imageSize: Int
     public let dynamicResolution: Bool
     public let patchSize: Int
-    public let minPixels: Int
-    public let maxPixels: Int
+    public let preprocessor: PaddleOCRVLPreprocessorConfig
 
     private let context = CIContext()
 
@@ -78,22 +74,23 @@ public struct PaddleOCRVLImageProcessor {
         imageSize: Int = 448,
         dynamicResolution: Bool = false,
         patchSize: Int = 14,
-        minPixels: Int = 56 * 56,
-        maxPixels: Int = 14 * 14 * 4 * 1280
+        preprocessor: PaddleOCRVLPreprocessorConfig = PaddleOCRVLPreprocessorConfig()
     ) {
         self.imageSize = imageSize
         self.dynamicResolution = dynamicResolution
         self.patchSize = patchSize
-        self.minPixels = minPixels
-        self.maxPixels = maxPixels
+        self.preprocessor = preprocessor
     }
 
-    public init(mode: ProcessingMode) {
-        self.imageSize = mode.imageSize
-        self.dynamicResolution = mode.dynamicResolution
-        self.patchSize = 14
-        self.minPixels = 56 * 56
-        self.maxPixels = 14 * 14 * 4 * 1280
+    public init(
+        mode: ProcessingMode,
+        preprocessor: PaddleOCRVLPreprocessorConfig = PaddleOCRVLPreprocessorConfig()
+    ) {
+        self.init(
+            imageSize: mode.imageSize,
+            dynamicResolution: mode.dynamicResolution,
+            preprocessor: preprocessor
+        )
     }
 
     public func process(imageAt path: String) throws -> ProcessedImages {
@@ -105,16 +102,18 @@ public struct PaddleOCRVLImageProcessor {
         guard let ciImage = CIImage(contentsOf: url) else {
             throw PaddleOCRVLError.imageLoadFailed(url.path)
         }
-        return process(ciImage)
+        return try process(ciImage)
     }
 
-    public func process(_ image: CIImage) -> ProcessedImages {
+    public func process(_ image: CIImage) throws -> ProcessedImages {
         let originalWidth = Int(image.extent.width)
         let originalHeight = Int(image.extent.height)
 
-        let (targetWidth, targetHeight) = smartResize(width: originalWidth, height: originalHeight)
+        let (targetWidth, targetHeight) = try smartResize(width: originalWidth, height: originalHeight)
         let targetSize = CGSize(width: CGFloat(targetWidth), height: CGFloat(targetHeight))
-        let resizedImage = resizeDirectly(image, to: targetSize)
+        // Rendered as it is, a transparent background is black, and black print on it is gone.
+        let onPaper = image.composited(over: CIImage(color: .white).cropped(to: image.extent))
+        let resizedImage = resizeDirectly(onPaper, to: targetSize)
         let pixelValues = normalizeAndConvert(resizedImage)
 
         let gridH = targetHeight / patchSize
@@ -132,22 +131,41 @@ public struct PaddleOCRVLImageProcessor {
         )
     }
 
-    /// Resize aspect-preserving do wielokrotnosci patch*merge (28), z capem
-    /// maxPixels. Gwarantuje gridH/gridW parzyste (warunek spatial-merge 2x2).
-    private func smartResize(width: Int, height: Int) -> (Int, Int) {
-        let factor = patchSize * Self.mergeSize  // 28
-        let currentPixels = width * height
-
-        var scale: Double = 1.0
-        if currentPixels > maxPixels {
-            scale = sqrt(Double(maxPixels) / Double(currentPixels))
-        } else if currentPixels < minPixels {
-            scale = sqrt(Double(minPixels) / Double(currentPixels))
+    /// Resize aspect-preserving do wielokrotnosci patch*merge (28), z liczba pikseli w
+    /// granicach modelu - port `smart_resize` z image_processing_paddleocr_vl.py.
+    /// Gwarantuje gridH/gridW parzyste (warunek spatial-merge 2x2).
+    private func smartResize(width: Int, height: Int) throws -> (Int, Int) {
+        guard width > 0, height > 0 else {
+            throw PaddleOCRVLError.imageLoadFailed("empty image")
+        }
+        let factor = Double(patchSize * Self.mergeSize)  // 28
+        var w = Double(width)
+        var h = Double(height)
+        if h < factor {
+            w = (w * factor / h).rounded(.toNearestOrEven)
+            h = factor
+        }
+        if w < factor {
+            h = (h * factor / w).rounded(.toNearestOrEven)
+            w = factor
+        }
+        guard max(w, h) / min(w, h) <= 200 else {
+            throw PaddleOCRVLError.imageLoadFailed("the sides differ more than 200 times")
         }
 
-        let newWidth = max(factor, Int((Double(width) * scale / Double(factor)).rounded()) * factor)
-        let newHeight = max(factor, Int((Double(height) * scale / Double(factor)).rounded()) * factor)
-        return (newWidth, newHeight)
+        let (minPixels, maxPixels) = (Double(preprocessor.minPixels), Double(preprocessor.maxPixels))
+        var newWidth = (w / factor).rounded(.toNearestOrEven) * factor
+        var newHeight = (h / factor).rounded(.toNearestOrEven) * factor
+        if newWidth * newHeight > maxPixels {
+            let beta = sqrt(w * h / maxPixels)
+            newWidth = (w / beta / factor).rounded(.down) * factor
+            newHeight = (h / beta / factor).rounded(.down) * factor
+        } else if newWidth * newHeight < minPixels {
+            let beta = sqrt(minPixels / (w * h))
+            newWidth = (w * beta / factor).rounded(.up) * factor
+            newHeight = (h * beta / factor).rounded(.up) * factor
+        }
+        return (Int(newWidth), Int(newHeight))
     }
 
     private func resizeWithPadding(_ image: CIImage, to size: CGSize) -> CIImage {
@@ -193,8 +211,8 @@ public struct PaddleOCRVLImageProcessor {
 
     private func normalizeAndConvert(_ image: CIImage) -> MLXArray {
         let rawArray = asMLXArrayRaw(image)
-        let mean = MLXArray([Self.imageMean.0, Self.imageMean.1, Self.imageMean.2])
-        let std = MLXArray([Self.imageStd.0, Self.imageStd.1, Self.imageStd.2])
+        let mean = MLXArray(preprocessor.imageMean)
+        let std = MLXArray(preprocessor.imageStd)
         let normalized = (rawArray - mean) / std
         return normalized.asType(.bfloat16)
     }
@@ -235,8 +253,8 @@ public struct PaddleOCRVLImageProcessor {
         return BatchProcessedImages(items: items)
     }
 
-    public func processBatch(_ images: [CIImage]) -> BatchProcessedImages {
-        let items = images.map { process($0) }
+    public func processBatch(_ images: [CIImage]) throws -> BatchProcessedImages {
+        let items = try images.map { try process($0) }
         return BatchProcessedImages(items: items)
     }
 }

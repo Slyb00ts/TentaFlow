@@ -1102,19 +1102,22 @@ pub fn generated_delete(
     reply(DocumentsPayload::GeneratedDeleteResponse { deleted })
 }
 
-/// Documents a chat answer created, for `ChatStreamEnd`. A failure here only
-/// costs the attachment card, never the answer.
+/// Documents a chat answer created, for `ChatStreamEnd`: those made in its
+/// conversation from `since` up to `until`, when the next question was asked. A
+/// failure here only costs the attachment card, never the answer.
 pub(crate) fn session_documents(
     db: &DbPool,
+    org_id: Option<&str>,
     user_id: &str,
     session_id: &str,
     since: &str,
+    until: Option<&str>,
 ) -> Vec<GeneratedDocument> {
-    match store::generated_in_session(db, user_id, session_id, since) {
+    let org = org_id.unwrap_or(DEFAULT_ORG_ID);
+    match store::generated_in_session(db, org, user_id, session_id, since, until) {
         Ok(rows) if rows.is_empty() => Vec::new(),
         Ok(rows) => {
-            let org = rows[0].org_id.clone();
-            let names = purpose_names(db, &org);
+            let names = purpose_names(db, org);
             rows.into_iter()
                 .map(|d| generated_wire(d, &names))
                 .collect()

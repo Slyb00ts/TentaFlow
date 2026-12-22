@@ -1,15 +1,14 @@
 // =============================================================================
 // Plik: services/document/extract.rs
 // Opis: Czysto-rustowa ekstrakcja tekstu z dokumentów biurowych (XLSX/DOCX/PPTX)
-//       do markdown GFM oraz klasyfikacja typu pliku (mime + magic-bytes) i
-//       chunking. Portowane z addona WASM `addons/rag` do core, by ingest RAG
+//       do markdown GFM oraz klasyfikacja typu pliku (mime + magic-bytes).
+//       Portowane z addona WASM `addons/rag` do core, by ingest RAG
 //       działał na każdym urządzeniu (telefon) bez Pythona. Reużywane przez
 //       node-adaptery document_router / excel_extract / word_extract /
-//       pptx_extract / chunk.
+//       pptx_extract. Podział na fragmenty jest w chunks.rs.
 // Przykład:
 //     let kind = classify_source(mime, &bytes);
 //     let md = xlsx_to_markdown(&bytes)?;
-//     let chunks = split_into_chunks(&md, CHUNK_SIZE_CHARS, CHUNK_OVERLAP_CHARS);
 // =============================================================================
 
 use std::io::{Cursor, Read};
@@ -274,7 +273,7 @@ pub fn xlsx_to_markdown(bytes: &[u8]) -> Result<String, String> {
 /// Local-name tagu XML bez prefiksu namespace (`w:p` → `p`).
 /// Text of a character or predefined entity reference (`&#233;`, `&amp;`).
 /// The reader reports these as separate events instead of inside the text.
-fn reference_text(reference: &quick_xml::events::BytesRef) -> Option<String> {
+pub(crate) fn reference_text(reference: &quick_xml::events::BytesRef) -> Option<String> {
     if let Ok(Some(c)) = reference.resolve_char_ref() {
         return Some(c.to_string());
     }
@@ -282,7 +281,7 @@ fn reference_text(reference: &quick_xml::events::BytesRef) -> Option<String> {
     quick_xml::escape::resolve_predefined_entity(&name).map(str::to_string)
 }
 
-fn local_name(name: &[u8]) -> &[u8] {
+pub(crate) fn local_name(name: &[u8]) -> &[u8] {
     match name.iter().rposition(|&b| b == b':') {
         Some(p) => &name[p + 1..],
         None => name,
@@ -573,133 +572,4 @@ pub fn pptx_to_markdown(bytes: &[u8]) -> Result<String, String> {
         return Err("Prezentacja pptx nie zawiera tekstu".to_string());
     }
     Ok(out)
-}
-
-/// Dzieli markdown na chunki po zdaniach/akapitach z overlap. Pojedyncze zdanie
-/// dłuższe niż `chunk_size` jest twardo łamane PRZED składaniem, by żaden chunk
-/// nie przekroczył limitu kontekstu embeddingu. Portowane z addona RAG.
-pub fn split_into_chunks(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
-    if text.trim().is_empty() {
-        return Vec::new();
-    }
-    let sentences = split_into_sentences(text);
-    if sentences.is_empty() {
-        return vec![text.trim().to_string()];
-    }
-
-    let seg_max = chunk_size.saturating_sub(overlap + 1).max(1);
-    let segments: Vec<String> = sentences
-        .iter()
-        .flat_map(|s| hard_split(s, seg_max))
-        .collect();
-
-    let mut chunks: Vec<String> = Vec::new();
-    let mut current = String::new();
-
-    for sentence in &segments {
-        if current.chars().count() + sentence.chars().count() <= chunk_size || current.is_empty() {
-            if !current.is_empty() && !current.ends_with(' ') {
-                current.push(' ');
-            }
-            current.push_str(sentence);
-        } else {
-            chunks.push(current.trim().to_string());
-            current = overlap_tail(chunks.last().unwrap(), overlap);
-            if !current.is_empty() && !current.ends_with(' ') {
-                current.push(' ');
-            }
-            current.push_str(sentence);
-        }
-    }
-
-    let tail = current.trim().to_string();
-    if !tail.is_empty() {
-        chunks.push(tail);
-    }
-    if chunks.is_empty() {
-        chunks.push(text.trim().to_string());
-    }
-    chunks
-}
-
-/// Twardo łamie nadwymiarowy segment na kawałki <= chunk_size (granice w
-/// znakach, UTF-8 safe).
-fn hard_split(segment: &str, chunk_size: usize) -> Vec<String> {
-    if chunk_size == 0 || segment.chars().count() <= chunk_size {
-        return vec![segment.to_string()];
-    }
-    let chars: Vec<char> = segment.chars().collect();
-    chars
-        .chunks(chunk_size)
-        .map(|c| c.iter().collect::<String>())
-        .collect()
-}
-
-/// Zwraca ogon poprzedniego chunka (overlap) zaczynający się od granicy słowa.
-fn overlap_tail(prev: &str, overlap: usize) -> String {
-    if overlap == 0 {
-        return String::new();
-    }
-    let chars: Vec<char> = prev.chars().collect();
-    if chars.len() <= overlap {
-        return prev.to_string();
-    }
-    let start = chars.len() - overlap;
-    let tail: String = chars[start..].iter().collect();
-    match tail.find(' ') {
-        Some(pos) => tail[pos + 1..].to_string(),
-        None => tail,
-    }
-}
-
-/// Rozdziela tekst na zdania po (. ! ?) i granicach akapitów (podwójny newline).
-fn split_into_sentences(text: &str) -> Vec<String> {
-    let mut sentences = Vec::new();
-    let mut current = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    let len = chars.len();
-    let mut i = 0;
-
-    while i < len {
-        let ch = chars[i];
-        if ch == '\n' && i + 1 < len && chars[i + 1] == '\n' {
-            if !current.trim().is_empty() {
-                sentences.push(current.trim().to_string());
-                current.clear();
-            }
-            i += 2;
-            continue;
-        }
-        current.push(ch);
-        if (ch == '.' || ch == '!' || ch == '?')
-            && (i + 1 >= len || chars[i + 1] == ' ' || chars[i + 1] == '\n')
-        {
-            let trimmed = current.trim().to_string();
-            if !trimmed.is_empty() {
-                sentences.push(trimmed);
-                current.clear();
-            }
-        }
-        i += 1;
-    }
-    let trimmed = current.trim().to_string();
-    if !trimmed.is_empty() {
-        sentences.push(trimmed);
-    }
-    sentences
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_into_chunks_never_exceeds_size_for_oversized_sentence() {
-        let long = "a".repeat(5000);
-        let chunks = split_into_chunks(&long, 1000, 100);
-        assert!(!chunks.is_empty());
-        for c in &chunks {
-            assert!(c.chars().count() <= 1000, "chunk len {}", c.chars().count());
-        }
-    }
 }

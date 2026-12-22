@@ -2,6 +2,8 @@
 // File: tf-detail-header.js
 // Description: <tf-detail-header> - addon/entity detail header with large icon,
 //              title, subtitle, version chip, title-actions, badges and actions slots.
+//              `heading` is the level under which the title is announced on a
+//              page that has no other heading for the entity.
 // Example:
 //   <tf-detail-header title="Eureka" subtitle="MF Public Data" icon="database" version="1.0.0">
 //     <span slot="badges"><tf-chip class="ok">Active</tf-chip></span>
@@ -10,7 +12,7 @@
 // =============================================================================
 
 class TfDetailHeader extends HTMLElement {
-  static get observedAttributes() { return ['title', 'subtitle', 'icon', 'version']; }
+  static get observedAttributes() { return ['title', 'subtitle', 'icon', 'version', 'heading']; }
 
   constructor() {
     super();
@@ -76,15 +78,16 @@ class TfDetailHeader extends HTMLElement {
     topRow.appendChild(titleEl);
     topRow.appendChild(versionEl);
     // slot="status" sits next to the title (entity state), while slot="badges"
-    // stays the metadata row underneath.
-    if (statusSlot) {
-      statusSlot.removeAttribute('slot');
-      topRow.appendChild(statusSlot);
+    // stays the metadata row underneath. The title's own actions follow the
+    // state as one piece, so a narrow row never leaves a lone button on a line.
+    const side = document.createElement('span');
+    side.className = 'tf-detail-title-side';
+    for (const slot of [statusSlot, titleActionsSlot]) {
+      if (!slot) continue;
+      slot.removeAttribute('slot');
+      side.appendChild(slot);
     }
-    if (titleActionsSlot) {
-      titleActionsSlot.removeAttribute('slot');
-      topRow.appendChild(titleActionsSlot);
-    }
+    if (side.firstChild) topRow.appendChild(side);
 
     const subtitleEl = document.createElement('div');
     subtitleEl.className = 'tf-detail-subtitle';
@@ -131,6 +134,14 @@ class TfDetailHeader extends HTMLElement {
     const version = this.getAttribute('version') || '';
 
     this._titleEl.textContent = title;
+    const heading = this.getAttribute('heading');
+    if (heading) {
+      this._titleEl.setAttribute('role', 'heading');
+      this._titleEl.setAttribute('aria-level', heading);
+    } else {
+      this._titleEl.removeAttribute('role');
+      this._titleEl.removeAttribute('aria-level');
+    }
     this._subtitleEl.textContent = subtitle;
     this._subtitleEl.style.display = subtitle ? '' : 'none';
 

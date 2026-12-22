@@ -159,6 +159,7 @@ fn load_fixed_input(path: &Path) -> Result<Arc<Runnable>> {
 }
 
 pub struct AdrOcr {
+    pub(crate) version: crate::inference::artifact::Version,
     /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort (GPU).
     /// Wewnętrznie współbieżna, więc `read_adr`/`read_row` biorą `&self`.
     #[cfg(feature = "vision-ort")]
@@ -185,6 +186,7 @@ impl AdrOcr {
         }
         let alphabet_raw = std::fs::read_to_string(&alphabet_path)
             .with_context(|| format!("adr-ocr: alfabet {}", alphabet_path.display()))?;
+        let version = crate::inference::artifact::Version::with_classes(&model_path, alphabet_raw.as_bytes())?;
         let alphabet: Vec<char> = alphabet_raw.trim().chars().collect();
         if alphabet.is_empty() {
             return Err(anyhow!(
@@ -236,7 +238,7 @@ impl AdrOcr {
                 alphabet.len(),
                 pool.len()
             );
-            Ok(Self { pool, alphabet })
+            Ok(Self { pool, alphabet, version })
         }
 
         #[cfg(not(feature = "vision-ort"))]
@@ -247,7 +249,7 @@ impl AdrOcr {
                 model_path.display(),
                 alphabet.len()
             );
-            Ok(Self { model, alphabet })
+            Ok(Self { model, alphabet, version })
         }
     }
 

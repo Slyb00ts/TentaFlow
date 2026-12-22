@@ -12,6 +12,9 @@
 //   scroll-align (center - an overflowing strip keeps the active tab centred,
 //   also after a resize or a counter widening the tabs, as the phone main
 //   tabs do; the default only scrolls it just inside the edge),
+//   scroll-arrows (the strip keeps its scroll arrows on a phone too,
+//   with room taken from the labels; without it a phone gets only a short fade,
+//   which is no hint when the cut falls between two tabs),
 //   orientation (vertical - a section menu: one tab per row, full width, the
 //   active one marked on its leading edge; arrows Up/Down move along it and
 //   the strip never scrolls sideways).
@@ -88,10 +91,11 @@ class TfTab extends HTMLElement {
   attributeChangedCallback(name, prev, next) {
     if (!this._btn || prev === next) return;
     this._update();
-    // A counter or label changes the tab's width: a centring strip re-centres.
+    // A counter or label changes the tab's width, and with it every place the
+    // strip measured: the moving rule, the ends that fade, a centred scroll.
     if (name === 'count' || name === 'label') {
       const host = this.closest('tf-tabs');
-      if (host && typeof host._recentre === 'function') host._recentre();
+      if (host?._scroller) host._onResize();
     }
   }
 
@@ -256,6 +260,7 @@ class TfTabs extends HTMLElement {
   constructor() {
     super();
     this._viewport = null;
+    this._centredAt = 0;     // where the last centring left the strip
     this._scroller = null;   // inner strip (former _root), carries variant class
     this._indicator = null;
     this._fadeLeft = null;
@@ -272,6 +277,7 @@ class TfTabs extends HTMLElement {
     this._onKeyDown = this._onKeyDown.bind(this);
     this._lastActiveId = null;
     this._layoutFrame = 0;
+    this._shownWidth = 0;
     this.provisional = false;
     this._adopting = false;
   }
@@ -548,9 +554,13 @@ class TfTabs extends HTMLElement {
     return (this.getAttribute('scroll-align') || '').toLowerCase() === 'center';
   }
 
-  // Re-centres the active tab at once (resize, a counter changed its width).
-  _recentre() {
-    if (!this._scroller || !this._isCentring()) return;
+  // Shows the active tab again at once: a centred one after every change of
+  // width, any other only when the strip itself got a new one. A counter that
+  // ticks inside a tab must not pull back a strip the reader has scrolled.
+  _keepActiveShown() {
+    const s = this._scroller;
+    if (s.clientWidth === this._shownWidth && (!this._isCentring() || Math.abs(s.scrollLeft - this._centredAt) > 2)) return;
+    this._shownWidth = s.clientWidth;
     const active = this._getTabs().find((t) => t.id === this.getAttribute('value'));
     this._scrollActiveIntoView(active, false);
   }
@@ -562,16 +572,21 @@ class TfTabs extends HTMLElement {
     const tabEl = tab.querySelector('.tf-tab') || tab;
     const tabRect = tabEl.getBoundingClientRect();
     const sRect = s.getBoundingClientRect();
+    // 'auto' would follow the strip's own `scroll-behavior: smooth`, and an
+    // animated first placement is lost when the page is still being filled.
+    const behavior = smooth ? 'smooth' : 'instant';
     if (this._isCentring()) {
       const delta = (tabRect.left + tabRect.width / 2) - (sRect.left + sRect.width / 2);
-      if (Math.abs(delta) > 1) s.scrollBy({ left: delta, behavior: smooth ? 'smooth' : 'auto' });
+      this._centredAt = Math.min(Math.max(0, s.scrollLeft + delta), s.scrollWidth - s.clientWidth);
+      if (Math.abs(delta) > 1) s.scrollBy({ left: delta, behavior });
       return;
     }
-    const margin = 24;
+    // Wide enough for the arrow that covers either end of the strip.
+    const margin = 44;
     if (tabRect.left < sRect.left + margin) {
-      s.scrollBy({ left: tabRect.left - sRect.left - margin, behavior: 'smooth' });
+      s.scrollBy({ left: tabRect.left - sRect.left - margin, behavior });
     } else if (tabRect.right > sRect.right - margin) {
-      s.scrollBy({ left: tabRect.right - sRect.right + margin, behavior: 'smooth' });
+      s.scrollBy({ left: tabRect.right - sRect.right + margin, behavior });
     }
   }
 
@@ -634,7 +649,7 @@ class TfTabs extends HTMLElement {
   }
 
   _onResize() {
-    this._recentre();
+    this._keepActiveShown();
     this._syncIndicator();
     this._updateFades();
   }

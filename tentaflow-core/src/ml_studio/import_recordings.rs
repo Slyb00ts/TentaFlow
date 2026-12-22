@@ -102,8 +102,8 @@ pub struct RecordingOutcome {
 }
 
 /// Live progress of an async import job, polled by the UI. `status` is
-/// "running" | "succeeded" | "failed"; `phase` is "extracting" | "labeling" |
-/// "publishing". `project_id`/`owner_user_id` let the status handler authorize the
+/// "running" | "succeeded" | "failed"; `phase` is "fetching" (from another
+/// node) | "extracting" | "labeling" | "publishing". `project_id`/`owner_user_id` let the status handler authorize the
 /// caller - a job id alone must not expose progress to an unrelated user.
 #[derive(Clone, Debug)]
 pub struct ImportProgress {
@@ -169,8 +169,10 @@ pub fn import_progress(job_id: &str) -> Option<ImportProgress> {
 /// dataset. Returns the job id used for status polling, or an error when the spec
 /// violates a server-side cap, another job already holds the dataset, or auto-label
 /// was requested without the vision feature compiled in.
-pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
+pub(crate) fn spawn_import_recordings(spec: ImportRecordingsSpec, job: super::infer::images::ImageJob) -> Result<String> {
     validate_spec(&spec)?;
+    #[cfg(not(feature="camera"))]
+    let _ = job;
 
     #[cfg(not(feature = "camera"))]
     {
@@ -198,7 +200,7 @@ pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
             );
         }
 
-        let job_id = uuid::Uuid::new_v4().to_string();
+        let job_id = job.task_id().to_owned();
         set_progress(
             &job_id,
             ImportProgress {
@@ -220,7 +222,7 @@ pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
             // ffmpeg + decode + GPU inference are blocking - keep them off the
             // async worker.
             let result = tokio::task::spawn_blocking(move || {
-                run_import(&job_id_task, &spec, &pool, &handle)
+                run_import(&job, &spec, &pool, &handle)
             })
             .await;
             match result {
@@ -414,6 +416,7 @@ struct ClassAttrs {
     /// Allowed values of the `stan` list attribute; empty when the class has none.
     stan_values: Vec<String>,
     /// Whether the class declares the `kod` OCR attribute.
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     has_kod: bool,
 }
 
@@ -462,6 +465,7 @@ fn parse_schema(schema_json: &str) -> HashMap<String, ClassAttrs> {
                             })
                             .unwrap_or_default();
                     }
+                    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                     Some("kod") => attrs.has_kod = true,
                     _ => {}
                 }
@@ -555,11 +559,12 @@ impl Drop for TempPullFiles {
 /// remote-pull round trip when the source is a paired node.
 #[cfg(feature = "camera")]
 fn run_import(
-    job_id: &str,
+    job: &super::infer::images::ImageJob,
     spec: &ImportRecordingsSpec,
     pool: &crate::db::DbPool,
     handle: &tokio::runtime::Handle,
 ) -> Result<()> {
+    let job_id=job.task_id();
     let started = std::time::Instant::now();
     let train_dir = spec.dataset_dir.join("train");
     let annot_path = train_dir.join("_annotations.coco.json");
@@ -585,13 +590,13 @@ fn run_import(
         .filter(|s| !s.trim().is_empty())
     {
         Some(node) => {
-            update_progress(job_id, |p| p.phase = format!("pobieranie z noda {node}"));
+            update_progress(job_id, |p| p.phase = "fetching".to_string());
             let pulled = handle
                 .block_on(crate::mesh::recordings_pull::pull_remote(
                     node,
                     &spec.recording_refs,
                 ))
-                .with_context(|| format!("pobieranie nagrań z noda {node}"))?;
+                .context("pobieranie nagrań z wybranego węzła")?;
             let mut map = HashMap::with_capacity(pulled.len());
             let mut temps = Vec::with_capacity(pulled.len());
             for (rec_ref, path, item) in pulled {
@@ -684,7 +689,7 @@ fn run_import(
     if spec.autolabel {
         update_progress(job_id, |p| p.phase = "labeling".to_string());
         let schema = parse_schema(&super::repository::schema_get(&spec.project_id)?);
-        label_frames(job_id, &mut pending, &schema, started)?;
+        label_frames(job,spec, &mut pending, &schema, started)?;
     }
 
     update_progress(job_id, |p| p.phase = "publishing".to_string());
@@ -809,33 +814,29 @@ fn extract_recording(
 /// ADR placard reader. `vision::adr_ocr` is a non-Apple module (on macOS/iOS the
 /// OCR stack is Apple Vision, which carries no ADR row model), so there the `kod`
 /// stage has no engine and imported placards simply get no code attribute.
-#[cfg(feature = "inference-vision-gpu")]
+#[cfg(all(feature = "inference-vision-gpu",not(any(target_os="macos", target_os="ios"))))]
 struct AdrReader {
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     engine: Option<std::sync::Arc<crate::vision::adr_ocr::AdrOcr>>,
 }
 
-#[cfg(feature = "inference-vision-gpu")]
+#[cfg(all(feature = "inference-vision-gpu",not(any(target_os="macos", target_os="ios"))))]
 impl AdrReader {
     fn load() -> Self {
         AdrReader {
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             engine: crate::vision::adr_ocr::get(),
         }
     }
 
     /// Reads a placard crop and snaps the UN number to the ADR catalog, returning
     /// the bare `kemler/UN` code the dataset stores.
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    fn read_code(&self, crop: &[u8], cw: u32, ch: u32) -> Option<String> {
-        let (_kemler, un) = self.engine.as_ref()?.read_adr(crop, cw, ch)?;
-        crate::vision::adr::snap_adr(&un).map(|s| adr_code_only(&s))
+    fn read_code(&self, job:&super::infer::images::ImageJob,ctx:&crate::services::runtime::context::ExecutionContext, crop: &[u8], cw: u32, ch: u32) -> Result<Option<String>> {
+        let Some(engine)=&self.engine else {return Ok(None)};
+        let access=job.begin(ctx,"mlstudio.recording.ocr","adr-ocr",&engine.version)?;
+        let result=engine.read_adr(crop,cw,ch);
+        access.complete(true)?;
+        Ok(result.and_then(|(_,un)|crate::vision::adr::snap_adr(&un)).map(|s|adr_code_only(&s)))
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn read_code(&self, _crop: &[u8], _cw: u32, _ch: u32) -> Option<String> {
-        None
-    }
 }
 
 /// Runs the three model stages over every pending frame. Each model is loaded ONCE
@@ -843,7 +844,8 @@ impl AdrReader {
 /// stays editable by hand - one bad frame must never abort the import.
 #[cfg(feature = "inference-vision-gpu")]
 fn label_frames(
-    job_id: &str,
+    job: &super::infer::images::ImageJob,
+    spec:&ImportRecordingsSpec,
     pending: &mut [PendingFrame],
     schema: &HashMap<String, ClassAttrs>,
     started: std::time::Instant,
@@ -855,7 +857,28 @@ fn label_frames(
 
     let detector = RfDetrDetector::load().context("ładowanie detektora RF-DETR")?;
     let classifier = StateClassifier::load().context("ładowanie klasyfikatora stanu")?;
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let adr = AdrReader::load();
+    let job_id=job.task_id();
+    use sha2::{Digest,Sha256};
+    use crate::compliance::governance::digest;
+    // The source is the selection actually decoded, before the dataset is
+    // published. Each frame has a second fingerprint over the pixels sent.
+    let mut snapshots=std::collections::BTreeMap::<usize,(Sha256,usize)>::new();
+    for frame in pending.iter(){
+        let (hasher,count)=snapshots.entry(frame.outcome_idx).or_default();
+        hasher.update(crate::hub::model_store::sha256_of(&frame.source)?.as_bytes());
+        *count+=1;
+    }
+    let mut inputs=HashMap::new();
+    for (index,(hasher,count)) in snapshots {
+        let reference=&spec.recording_refs[index];
+        let source_node=spec.source_node_id.as_ref().unwrap_or(&job.node);
+        let recording=format!("{source_node}/{reference}");
+        let snapshot=job.source("recording",&recording,"Nagranie z kamery",&hex::encode(hasher.finalize()),
+            json!({"node":source_node,"frames":count,"fps":spec.fps}))?;
+        inputs.insert(index,(snapshot,0u64));
+    }
 
     let mut labeled: u64 = 0;
     let mut detections: u64 = 0;
@@ -874,7 +897,14 @@ fn label_frames(
         let (w, h) = (rgb.width(), rgb.height());
         let rgb = rgb.into_raw();
 
-        let dets = match detector.detect(&rgb, w, h) {
+        let (input,position)=inputs.get_mut(&frame.outcome_idx).context("missing recording version")?;
+        *position+=1;
+        let selection=json!({"kind":"frame","index":*position,"width":w,"height":h,"rgb_sha256":digest(&rgb)});
+        let run=job.attempt(input,selection.clone(),None);
+        let access=job.begin(&run,"mlstudio.recording.detect","rfdetr-adr",&detector.version)?;
+        let detections_for_frame=detector.detect(&rgb,w,h);
+        access.complete(detections_for_frame.is_ok())?;
+        let dets = match detections_for_frame {
             Ok(dets) => dets,
             Err(e) => {
                 tracing::warn!(frame = %frame.source.display(), error = %e, "import: detect failed");
@@ -900,7 +930,15 @@ fn label_frames(
         }
 
         // One batched forward for the whole frame instead of one per box.
-        let states = match classifier.classify_batch(&crops) {
+        let boxes=kept.iter().map(|(_,bbox,_,_)|bbox).collect::<Vec<_>>();
+        let mut group=selection.clone();
+        let coords=serde_json::to_vec(&boxes)?;
+        group["crops"]=if coords.len()<3000 {json!(boxes)}else{json!({"count":boxes.len(),"sha256":digest(&coords)})};
+        let classify=job.attempt(input,group,Some(&run.operation_id));
+        let access=job.begin(&classify,"mlstudio.recording.classify","state-classifier",&classifier.version)?;
+        let classified=classifier.classify_batch(&crops);
+        access.complete(classified.is_ok())?;
+        let states = match classified {
             Ok(states) => states,
             Err(e) => {
                 tracing::warn!(frame = %frame.source.display(), error = %e, "import: state classify failed");
@@ -923,9 +961,13 @@ fn label_frames(
                     }
                     // ADR codes only exist on placards, and only when the project's
                     // schema actually declares the `kod` attribute for that class.
+                    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                     if attrs.has_kod && class_name == "tablica_adr" {
                         let (crop, cw, ch) = &crops[crop_idx];
-                        if let Some(code) = adr.read_code(crop, *cw, *ch) {
+                        let mut crop_selection=selection.clone();
+                        crop_selection["crop"]=json!(bbox);
+                        let ocr=job.attempt(input,crop_selection,Some(&run.operation_id));
+                        if let Some(code) = adr.read_code(job,&ocr,crop, *cw, *ch)? {
                             attributes.insert("kod".to_string(), json!(code));
                         }
                     }

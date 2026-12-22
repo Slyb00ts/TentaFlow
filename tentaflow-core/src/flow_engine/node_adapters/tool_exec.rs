@@ -7,6 +7,8 @@
 // end detection à la Codex/Hermes). The loop that re-runs this block is a Flow
 // Builder flow (phase 5). (Harness §3.4, §3.5.) =====
 
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +27,7 @@ use crate::db::repository;
 use crate::flow_engine::dispatchers::EmbeddingsRequest;
 use crate::flow_engine::dispatchers::ProgressEvent;
 use crate::flow_engine::dispatchers::RerankRequest;
+use crate::flow_engine::dispatchers_impl::failure_text;
 use crate::flow_engine::envelope::{ChatRole, FlowEnvelope, FlowValue, LlmToolCall, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::InteractionGate;
@@ -292,6 +295,15 @@ enum KnowledgeBinding {
     Several(KnowledgeSet),
 }
 
+/// What the asked sources answered, as the model that asked reads it.
+struct SourcesAnswer {
+    output: String,
+    /// The sources the answer was written from.
+    handles: BTreeSet<String>,
+    /// Where the words of the model that answered stand in `output`.
+    words: Range<usize>,
+}
+
 /// One question to the sources named by `sources` (raw handles), as `user_id`.
 /// `run` runs the search flow with the binding it is handed; it is called ONCE
 /// whatever the number of sources: one search pipeline over the whole set
@@ -309,7 +321,7 @@ async fn ask_knowledge<F, Fut>(
     bound: Option<&KnowledgeScope>,
     set: Option<&KnowledgeSet>,
     run: F,
-) -> std::result::Result<String, String>
+) -> std::result::Result<SourcesAnswer, String>
 where
     F: Fn(KnowledgeBinding) -> Fut,
     Fut: std::future::Future<Output = Result<FlowEnvelope>>,
@@ -328,6 +340,10 @@ where
             Err(e) => refused.push(format!("Source {raw}: not asked - {e}")),
         }
     }
+    let handles = scopes
+        .iter()
+        .map(|scope| scope.handle().to_string())
+        .collect();
     let answer = match KnowledgeSet::from_scopes(scopes) {
         // Every handle was refused: nothing to run.
         Err(_) => None,
@@ -339,29 +355,59 @@ where
     // Plain text: a small model reads an answer far better than the same
     // answer escaped inside JSON.
     let mut blocks: Vec<String> = Vec::with_capacity(refused.len() + 1);
-    let answered = match answer {
-        Some(Ok(text)) => {
+    let words = match answer {
+        // The first block, so the words stand in the output where they stand in it.
+        Some(Ok((text, words))) => {
             blocks.push(text);
-            true
+            Some(words)
         }
         Some(Err(e)) => {
-            blocks.push(format!("Source {}: not asked - {e}", asked.join(", ")));
-            false
+            blocks.push(format!(
+                "Source {}: not asked - {}",
+                asked.join(", "),
+                failure_text(&e)
+            ));
+            None
         }
-        None => false,
+        None => None,
     };
     blocks.extend(refused);
     let output = blocks.join(ANSWER_OUTPUTS_SEPARATOR);
-    if answered {
-        Ok(output)
-    } else {
-        Err(output)
+    match words {
+        Some(words) => Ok(SourcesAnswer {
+            output,
+            handles,
+            words,
+        }),
+        None => Err(output),
     }
+}
+
+/// The caller gets the answer and the files it came from, not the fragments
+/// again: their text is what the answer was written from. The range is where
+/// the answer stands.
+fn answer_with_files<S: std::borrow::Borrow<str>>(
+    head: &str,
+    answer: &str,
+    files: &[S],
+) -> (String, Range<usize>) {
+    let mut text = format!("{head}\n");
+    let start = text.len();
+    text.push_str(answer.trim());
+    let words = start..text.len();
+    if !files.is_empty() {
+        text.push_str(&format!("\nFiles: {}", files.join(", ")));
+    }
+    (text, words)
 }
 
 /// One source asked alone, bound and finished the way the source's chat does
 /// it: the answer leaves through `finish_answer`.
-async fn ask_one<F, Fut>(scope: KnowledgeScope, user_id: &str, run: &F) -> Result<String>
+async fn ask_one<F, Fut>(
+    scope: KnowledgeScope,
+    user_id: &str,
+    run: &F,
+) -> Result<(String, Range<usize>)>
 where
     F: Fn(KnowledgeBinding) -> Fut,
     Fut: std::future::Future<Output = Result<FlowEnvelope>>,
@@ -375,8 +421,6 @@ where
         answered.payload.as_text().unwrap_or_default(),
         &answered.meta,
     );
-    // The caller gets the answer and the files it came from, not the
-    // fragments again: their text is what the answer was written from.
     let mut files: Vec<&str> = Vec::new();
     for citation in cited(&settled) {
         if let Some(path) = citation.get("path").and_then(|v| v.as_str()) {
@@ -385,15 +429,19 @@ where
             }
         }
     }
-    let mut answer = format!("Source: {label}\n{}", settled.text.trim());
-    if !files.is_empty() {
-        answer.push_str(&format!("\nFiles: {}", files.join(", ")));
-    }
-    Ok(answer)
+    Ok(answer_with_files(
+        &format!("Source: {label}"),
+        &settled.text,
+        &files,
+    ))
 }
 
 /// Several sources asked in one run of the search flow over the whole set.
-async fn ask_set<F, Fut>(set: KnowledgeSet, user_id: &str, run: &F) -> Result<String>
+async fn ask_set<F, Fut>(
+    set: KnowledgeSet,
+    user_id: &str,
+    run: &F,
+) -> Result<(String, Range<usize>)>
 where
     F: Fn(KnowledgeBinding) -> Fut,
     Fut: std::future::Future<Output = Result<FlowEnvelope>>,
@@ -426,11 +474,11 @@ where
             files.push(file);
         }
     }
-    let mut answer = format!("Sources: {labels}\n{}", settled.text.trim());
-    if !files.is_empty() {
-        answer.push_str(&format!("\nFiles: {}", files.join(", ")));
-    }
-    Ok(answer)
+    Ok(answer_with_files(
+        &format!("Sources: {labels}"),
+        &settled.text,
+        &files,
+    ))
 }
 
 /// The fragments a settled answer cites.
@@ -515,13 +563,22 @@ impl ToolExecNodeAdapter {
         }
         let output = match tool.tool.target {
             FlowToolTarget::None => {
+                // Such a flow is no search in the person's own sources, so nothing in it could
+                // read what a marker stands for.
+                if tentaflow_privacy::markers(question).next().is_some() {
+                    return error_result(
+                        call,
+                        "this flow cannot be asked about protected data; ask without it"
+                            .to_string(),
+                    );
+                }
                 let mut asked = FlowEnvelope::empty();
                 asked.payload = FlowValue::Text(question.to_string());
                 let mut child = ctx.clone();
                 child.session_id = None;
                 match runner.run(&tool.flow_id, asked, &child, 1, false).await {
                     Ok(answered) => answered.payload.as_text().unwrap_or_default().to_string(),
-                    Err(e) => return error_result(call, e.to_string()),
+                    Err(e) => return error_result(call, failure_text(&e)),
                 }
             }
             FlowToolTarget::Knowledge => {
@@ -570,6 +627,9 @@ impl ToolExecNodeAdapter {
                         // The flow answers the question it was handed, not the
                         // caller's chat.
                         child.session_id = None;
+                        // The markers in the question stay markers for every block, whatever
+                        // blocks this flow has; only the search of the sources reads them.
+                        child.asked_by_model = true;
                         match binding {
                             KnowledgeBinding::One(scope) => {
                                 ctx.protect_knowledge(&scope);
@@ -588,12 +648,24 @@ impl ToolExecNodeAdapter {
                             question.to_string(),
                             None,
                         );
-                        async move { runner.run(flow_id, envelope, &child, 1, false).await }
+                        let excerpts = ctx.excerpts();
+                        async move {
+                            let mut answered =
+                                runner.run(flow_id, envelope, &child, 1, false).await?;
+                            if let FlowValue::Text(text) = &mut answered.payload {
+                                *text = excerpts.answered(text);
+                            }
+                            Ok::<_, anyhow::Error>(answered)
+                        }
                     },
                 )
                 .await;
-                let mut output = match asked {
-                    Ok(output) => output,
+                let SourcesAnswer {
+                    mut output,
+                    handles,
+                    words,
+                } = match asked {
+                    Ok(answer) => answer,
                     Err(output) => return error_result(call, output),
                 };
                 if skipped > 0 {
@@ -601,6 +673,8 @@ impl ToolExecNodeAdapter {
                         "\n\n{skipped} more sources were not asked; name them in sources to ask them."
                     ));
                 }
+                ctx.excerpts()
+                    .quote_answer(ctx, &handles, &output, &[words], false);
                 output
             }
         };
@@ -995,6 +1069,10 @@ impl ToolExecNodeAdapter {
         if pool.len() <= top_k {
             return pool;
         }
+        let mut provenance = ctx.provenance();
+        if let Some(lineage) = &mut provenance.lineage {
+            lineage.passages.extend(pool.iter().map(crate::compliance::governance::passages::Passage::whole));
+        }
         let response = ctx
             .reranker
             .rerank(RerankRequest {
@@ -1005,7 +1083,7 @@ impl ToolExecNodeAdapter {
                 user_id: ctx.user_id.clone(),
                 user_role: ctx.user_role.clone(),
                 flow_depth: ctx.subflow_depth,
-                provenance: ctx.provenance(),
+                provenance,
             })
             .await;
         let mut order: Vec<usize> = (0..SEARCH_KEEP_TOP.min(pool.len())).collect();
@@ -1087,6 +1165,11 @@ impl ToolExecNodeAdapter {
             project_knowledge::clamp_top_k(args.get("top_k").and_then(|v| v.as_u64()));
         let source_ids = string_array(args, "source_ids");
 
+        // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
+        let mut provenance = ctx.provenance();
+        if let Some(lineage) = &mut provenance.lineage {
+            lineage.texts = crate::compliance::governance::material::Texts::Questions;
+        }
         let embed = ctx
             .embeddings
             .embed(EmbeddingsRequest {
@@ -1099,8 +1182,7 @@ impl ToolExecNodeAdapter {
                 user_id: Some(user_id.to_string()),
                 user_role: ctx.user_role.clone(),
                 flow_depth: ctx.subflow_depth,
-                // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
-                provenance: ctx.provenance(),
+                provenance,
             })
             .await;
         // Access is read again after the model call: it may have been
@@ -1124,14 +1206,16 @@ impl ToolExecNodeAdapter {
             ctx.protect_knowledge(scope);
         }
         let mut pools = Vec::with_capacity(queries.len());
+        let excerpts = ctx.excerpts();
         for (query, query_vec) in queries.iter().zip(&vectors) {
+            let question = excerpts.question(ctx, query);
             let mut per_project = Vec::with_capacity(targets.len());
             for scope in &targets {
                 let mut hits = match scope
                     .search(
                         &ctx.vectors,
                         user_id,
-                        query,
+                        &question,
                         query_vec,
                         &source_ids,
                         pool_size,
@@ -1193,10 +1277,16 @@ impl ToolExecNodeAdapter {
             SEARCH_FRAGMENT_CHARS,
             SEARCH_RESULT_BUDGET,
         );
+        let content = output.to_string();
+        let receipts = output["hits"].as_array().into_iter().flatten().zip(&hits)
+            .filter_map(|(row,hit)| row["snippet"].as_str().map(|snippet|{
+                crate::compliance::governance::passages::Passage::selected(hit,snippet)
+            })).collect();
+        ctx.settle.searches.lock().insert(crate::compliance::governance::digest(content.as_bytes()),receipts);
         ToolCallResult {
             tool_call_id: call.id.clone(),
             name: call.name.clone(),
-            content: output.to_string(),
+            content,
             success: true,
         }
     }
@@ -1478,12 +1568,18 @@ impl ToolExecNodeAdapter {
             )),
         };
         match outcome {
-            Ok(output) => ToolCallResult {
-                tool_call_id: call.id.clone(),
-                name: call.name.clone(),
-                content: serde_json::to_string(&output).unwrap_or_default(),
-                success: true,
-            },
+            Ok(output) => {
+                let content = serde_json::to_string(&output).unwrap_or_default();
+                if CoreToolName::from_public_name(&call.name) == Some(CoreToolName::AgentWait) {
+                    ctx.excerpts().quote_answers(ctx, &content, "result");
+                }
+                ToolCallResult {
+                    tool_call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    content,
+                    success: true,
+                }
+            }
             Err(e) => error_result(call, e.to_string()),
         }
     }
@@ -1675,11 +1771,7 @@ impl ToolExecNodeAdapter {
         // The run this tool call belongs to, so the model calls the tool makes
         // are recorded as steps of it (and not at all for a bus run), and the
         // organisation the run acts in.
-        let parent = crate::flow_engine::dispatchers::ParentRun::new(
-            ctx.origin,
-            ctx.progress.clone(),
-            ctx.progress_scope.clone(),
-        );
+        let parent = crate::flow_engine::dispatchers::ParentRun::of_tool(ctx);
         // A run without an organization acts in the default one, where
         // org-less data lives.
         let org_id = ctx
@@ -1811,9 +1903,11 @@ impl ToolExecNodeAdapter {
                 },
             );
         }
+        let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
         ctx.progress.emit(
             &ctx.progress_scope,
             ProgressEvent::ToolCallStarted {
+                invocation: invocation.clone(),
                 call_id: call.id.clone(),
                 name: call.name.clone(),
             },
@@ -1832,7 +1926,7 @@ impl ToolExecNodeAdapter {
             .get(super::agent_context::WITHHELD_TOOLS_META)
             .and_then(|tools| tools.get(&call.name))
             .and_then(|note| note.as_str());
-        let result = if !service.tool_allowed_in_run(tools_json, &meta, &call.name) {
+        let result = invocation.run(async { if !service.tool_allowed_in_run(tools_json, &meta, &call.name) {
             error_result(call, format!("tool '{}' not in agent allowlist", call.name))
         } else if let Some(note) = withheld {
             error_result(
@@ -1890,7 +1984,7 @@ impl ToolExecNodeAdapter {
                     ),
                 },
             }
-        };
+        } }).await;
 
         if ctx.progress.wants_io() && !ctx.has_private_documents() {
             ctx.progress.emit(
@@ -1905,6 +1999,7 @@ impl ToolExecNodeAdapter {
         ctx.progress.emit(
             &ctx.progress_scope,
             ProgressEvent::ToolCallFinished {
+                invocation_id: invocation.id,
                 call_id: call.id.clone(),
                 name: call.name.clone(),
                 status: if result.success { "ok" } else { "error" }.to_string(),
@@ -2348,11 +2443,15 @@ impl NodeAdapter for ToolExecNodeAdapter {
             }
         };
 
+        // Calls whose answer shows only passages, which have versions of their own.
+        let mut quoted: Vec<String> = Vec::new();
+        let excerpts = ctx.excerpts();
         let mut results = results;
         for result in results.iter_mut().filter(|r| {
             r.success && CoreToolName::from_public_name(&r.name) == Some(CoreToolName::KnowledgeSearch)
         }) {
             if let Ok(mut parsed) = serde_json::from_str::<Value>(&result.content) {
+                let receipt = crate::compliance::governance::digest(result.content.as_bytes());
                 project_knowledge::label_hits(&mut parsed, &mut citations);
                 // A block with a smaller cap than the search budget gets fewer
                 // whole fragments: a result cut in the middle is not JSON, and
@@ -2365,6 +2464,18 @@ impl NodeAdapter for ToolExecNodeAdapter {
                     };
                     content = parsed.to_string();
                 }
+                if let Some(receipts) = ctx.settle.searches.lock().get(&receipt) {
+                    let retained = parsed["hits"].as_array().map_or(0, Vec::len);
+                    out.passages.extend(receipts.iter().take(retained).cloned());
+                    quoted.push(result.tool_call_id.clone());
+                }
+                let handles = parsed["hits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|hit| hit["handle"].as_str().map(str::to_owned))
+                    .collect();
+                excerpts.quote_fields(ctx, &handles, &content, "snippet");
                 result.content = content;
             }
         }
@@ -2381,6 +2492,25 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 )
         }) {
             if let Ok(parsed) = serde_json::from_str::<Value>(&result.content) {
+                if let Some(handle) = parsed["handle"].as_str() {
+                    use crate::compliance::governance::passages::Passage;
+                    let key = match CoreToolName::from_public_name(&result.name) {
+                        Some(CoreToolName::KnowledgeFileSummaries) => "summary",
+                        _ => "digest",
+                    };
+                    let handles = BTreeSet::from([handle.to_owned()]);
+                    excerpts.quote_fields(ctx, &handles, &result.content, key);
+                    if let Some(text) = parsed["digest"].as_str() {
+                        out.passages.insert(Passage::summary(handle, "source-overview", text));
+                        quoted.push(result.tool_call_id.clone());
+                    }
+                    for row in parsed["items"].as_array().into_iter().flatten() {
+                        if let (Some(file), Some(text)) = (row["file_id"].as_str(), row["summary"].as_str()) {
+                            out.passages.insert(Passage::summary(handle, file, text));
+                            quoted.push(result.tool_call_id.clone());
+                        }
+                    }
+                }
                 overview |= project_knowledge::label_overview(&parsed, &mut citations);
             }
         }
@@ -2449,10 +2579,18 @@ impl NodeAdapter for ToolExecNodeAdapter {
         let truncated: Vec<ToolCallResult> = results
             .into_iter()
             .map(|mut r| {
-                r.content = Self::truncate_middle_out(r.content, max_result_chars);
+                let shortened = Self::truncate_middle_out(r.content.clone(), max_result_chars);
+                excerpts.cut(&r.content, &shortened);
+                r.content = shortened;
                 r
             })
             .collect();
+        ctx.settle.lineage.lock().quoted.extend(
+            truncated
+                .iter()
+                .filter(|r| quoted.contains(&r.tool_call_id))
+                .map(|r| crate::compliance::governance::digest(r.content.as_bytes())),
+        );
         out.context
             .messages
             .extend(format_results_as_messages(&truncated));
@@ -2582,6 +2720,57 @@ mod tests {
         } else {
             panic!("tool content must be text");
         }
+    }
+
+    /// Any flow may take the name of the knowledge search, and its blocks may send the question
+    /// anywhere.
+    #[tokio::test]
+    async fn a_flow_that_is_no_search_is_never_asked_about_data_behind_a_marker() {
+        let pool = db();
+        seed_agent(&pool, "asking", r#"["flow.other"]"#);
+        let flow = json!({
+            "agent_tool": {"name": "other", "description": "d"},
+            "nodes": [
+                {"id": "t", "type": "trigger", "config": {}},
+                {"id": "o", "type": "output", "config": {"format": "text"}}
+            ],
+            "edges": [{"from": "t", "from_port": "text", "to": "o", "to_port": "text"}]
+        });
+        pool.write()
+            .expect("writer")
+            .execute(
+                "INSERT INTO flows (id, name, flow_json, status) VALUES ('other', 'o', ?1, 'active')",
+                [flow.to_string()],
+            )
+            .expect("flow");
+        let registry = Arc::new(crate::flow_engine::dispatcher::build_registry_for_test());
+        let runner = SubflowRunner::new(pool.clone(), Arc::downgrade(&registry));
+        let adapter = ToolExecNodeAdapter::new(service(pool))
+            .with_flows(Arc::new(parking_lot::RwLock::new(Some(Arc::new(runner)))));
+        let mut ctx = stub_ctx();
+        ctx.user_id = Some("u1".into());
+        let call = |id: &str, question: &str| LlmToolCall {
+            id: id.into(),
+            name: "flow.other".into(),
+            arguments: json!({ "question": question }).to_string(),
+        };
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("agent_id".into(), json!("asking"));
+        env.context.messages.push(assistant_with_calls(vec![
+            call("plain", "cennik"),
+            call("named", "[[TF_OSOBA_00000000000000000000000a]]"),
+        ]));
+        let out = adapter
+            .execute(&node(json!({})), &[input(env)], &ctx)
+            .await
+            .expect("execute");
+        let refused = |id: &str| {
+            out.context.messages.iter().any(|m| {
+                m.tool_call_id.as_deref() == Some(id)
+                    && matches!(&m.content, ChatMessageContent::Text(t) if t.contains("protected data"))
+            })
+        };
+        assert!(refused("named") && !refused("plain"));
     }
 
     #[test]
@@ -2884,7 +3073,8 @@ mod tests {
         };
         let refused = ask_knowledge(org, &reader, &handles, None, None, &run)
             .await
-            .expect_err("no answer leaves");
+            .err()
+            .expect("no answer leaves");
         assert!(refused.contains("knowledge source not found or access denied"), "{refused}");
         assert!(!refused.contains("Odpowiedź"), "{refused}");
         std::mem::forget(root);

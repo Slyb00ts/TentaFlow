@@ -13,6 +13,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::routing::router::Router;
+use crate::auth::acl::UserContext;
+use crate::compliance::governance::{catalog, digest, training};
+use super::infer::{run_chat, Inference};
+use tentaflow_protocol::compliance::TaskInput;
 use tentaflow_protocol::{MlStudioDistillGenerateRequest, MlStudioDistillQaPair};
 
 /// Stan postepu jednego zadania generowania (in-memory, ephemeral - reset przy
@@ -46,11 +50,13 @@ fn set_progress<F: FnOnce(&mut DistillProgress)>(dataset_id: &str, f: F) {
 
 /// Tworzy PUSTY dataset (status w profile_json), rejestruje postep i uruchamia
 /// generacje w tle. Zwraca `dataset_id` do pollingu statusu.
-pub fn spawn_distill_generation(
+pub(crate) fn spawn_distill_generation(
     router: Arc<Router>,
-    user_id: String,
+    node: String,
+    actor: UserContext,
     req: MlStudioDistillGenerateRequest,
 ) -> anyhow::Result<String> {
+    let user_id = &actor.user_id;
     // Pusty dataset od razu - UI ma id do pollingu; raw_data dopiszemy na koncu.
     // POCHODZENIE (distill_meta): kto/czym/jak wygenerowal dane - inaczej po fakcie
     // nie wiadomo, jaki teacher/wariant/prompt stworzyl dataset. Pokazywane w GUI.
@@ -68,7 +74,7 @@ pub fn spawn_distill_generation(
     })
     .to_string();
     let dataset = super::repository::create_dataset(
-        &user_id,
+        user_id,
         &req.project_id,
         &req.dataset_name,
         "distill_qa",
@@ -92,7 +98,7 @@ pub fn spawn_distill_generation(
 
     let ds_id = dataset_id.clone();
     tokio::spawn(async move {
-        if let Err(e) = run_generation(&router, &user_id, &ds_id, &req).await {
+        if let Err(e) = run_generation(&router, &node, &actor, &ds_id, &req).await {
             set_progress(&ds_id, |p| {
                 p.status = "failed".to_string();
                 p.error = Some(format!("{e:#}"));
@@ -109,21 +115,38 @@ pub fn spawn_distill_generation(
 
 async fn run_generation(
     router: &Arc<Router>,
-    user_id: &str,
+    node: &str,
+    attribution: &UserContext,
     dataset_id: &str,
     req: &MlStudioDistillGenerateRequest,
 ) -> anyhow::Result<()> {
     let max_tokens = req.max_tokens.unwrap_or(768);
-    // The runs are recorded as this person's: they asked for the dataset.
-    let attribution = crate::auth::acl::UserContext::new(user_id, "user");
+    let user_id = attribution.user_id.as_str();
+    let org = attribution.org_id.as_deref().ok_or_else(||anyhow::anyhow!("organization required"))?;
+    let db = router.db.as_ref().ok_or_else(||anyhow::anyhow!("evidence unavailable"))?;
 
     // 1. Zbierz pytania.
     set_progress(dataset_id, |p| {
         p.status = "generating_questions".to_string()
     });
-    let questions = match req.question_source.as_str() {
-        "import" => gather_questions_import(user_id, req)?,
-        "generate" => gather_questions_generated(router, req, max_tokens, &attribution).await?,
+    let (source, questions) = match req.question_source.as_str() {
+        "import" => gather_questions_import(db, node, org, user_id, req)?,
+        "generate" => {
+            let questions = gather_questions_generated(router, req, max_tokens, attribution, dataset_id).await?;
+            let hashes = questions.iter().map(|question| digest(question.as_bytes())).collect::<Vec<_>>();
+            let version = digest(&serde_json::to_vec(&hashes)?);
+            let input = catalog::register(db, org, catalog::Source {
+                kind: "generated_questions",
+                namespace: &req.project_id,
+                native_id: dataset_id,
+                name: &req.dataset_name,
+                owner: Some(user_id),
+                digest: &version,
+                source_version: &version,
+                manifest: &serde_json::json!({"node":node,"questions":hashes}),
+            })?;
+            (input, questions.into_iter().enumerate().collect())
+        },
         other => anyhow::bail!("nieznane question_source '{other}' (import|generate)"),
     };
     if questions.is_empty() {
@@ -146,18 +169,33 @@ async fn run_generation(
     let is_dpo = objective == "dpo";
 
     let mut pairs: Vec<MlStudioDistillQaPair> = Vec::with_capacity(questions.len());
-    for question in questions {
+    for (index,question) in questions {
+        // An imported row may contain original PII even when the answer does not.
+        if req.question_source == "import" {
+            let source_id = req.source_dataset_id.as_deref().unwrap_or_default();
+            let source = super::repository::get_dataset(user_id, source_id)?
+                .ok_or_else(|| anyhow::anyhow!("dataset no longer available"))?;
+            require_member(user_id, org, &source.project_id)?;
+        }
+        require_member(user_id, org, &req.project_id)?;
+        let mut row = source.clone();
+        row.selection = serde_json::json!({
+            "kind":"training_row", "row":index+1, "sha256":digest(question.as_bytes()),
+        }).to_string();
+        let inference = |operation| Inference {
+            actor: attribution, node: None, operation, session: dataset_id, input: Some(row.clone()),
+        };
         // Odpowiedź teachera (SFT/KD = answer; DPO = chosen/lepsza).
         let ans_prompt = match &req.answer_instruction {
             Some(instr) if !instr.trim().is_empty() => format!("{}\n\n{}", instr.trim(), question),
             _ => question.clone(),
         };
-        let answer = crate::ml_studio::infer::run_local_chat(
+        let answer = run_chat(
             router,
             &req.teacher_model,
             &ans_prompt,
             max_tokens,
-            Some(&attribution),
+            inference("distill.teacher"),
         )
         .await
         .map_err(|e| anyhow::anyhow!("teacher '{}': {e:#}", req.teacher_model))?
@@ -187,7 +225,7 @@ async fn run_generation(
             // niespójne (rejected bez answer_instruction, prompt bez instrukcji).
             let rej_prompt = format!("{}\n\n{}", rej_instr, ans_prompt);
             let r =
-                crate::ml_studio::infer::run_local_chat(router, rej_model, &rej_prompt, max_tokens, Some(&attribution))
+                run_chat(router, rej_model, &rej_prompt, max_tokens, inference("distill.rejected"))
                     .await
                     .map_err(|e| anyhow::anyhow!("rejected model '{}': {e:#}", rej_model))?;
             Some(r.trim().to_string())
@@ -229,6 +267,7 @@ async fn run_generation(
         jsonl.push_str(&serde_json::to_string(&line)?);
         jsonl.push('\n');
     }
+    require_member(user_id, org, &req.project_id)?;
     super::repository::update_dataset_data(
         user_id,
         dataset_id,
@@ -236,6 +275,9 @@ async fn run_generation(
         jsonl.as_bytes(),
     )?;
 
+    let dataset = super::repository::get_dataset(user_id, dataset_id)?
+        .ok_or_else(|| anyhow::anyhow!("dataset unavailable"))?;
+    training::register(db, node, org, &dataset, jsonl.as_bytes())?;
     set_progress(dataset_id, |p| p.status = "completed".to_string());
     Ok(())
 }
@@ -243,10 +285,20 @@ async fn run_generation(
 /// Import: wyciaga pytania ze zrodlowego datasetu. Obsluguje CSV/TSV/XLSX (kolumna
 /// `question_field` albo pierwsza pasujaca/pierwsza) ORAZ JSONL (pole `question_field`,
 /// fallback "question"->"prompt"). Format bierzemy z `dataset.kind` (nie zgadujemy).
+fn require_member(user: &str, org: &str, project: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(super::repository::get_project(user, project)?
+        .is_some_and(|p|p.project.org_id == org) && super::repository::member_role(project, user)?.is_some(),
+        "project unavailable");
+    Ok(())
+}
+
 fn gather_questions_import(
+    db: &crate::db::DbPool,
+    node: &str,
+    org: &str,
     user_id: &str,
     req: &MlStudioDistillGenerateRequest,
-) -> anyhow::Result<Vec<String>> {
+) -> anyhow::Result<(TaskInput, Vec<(usize, String)>)> {
     let src_id = req
         .source_dataset_id
         .as_deref()
@@ -254,7 +306,9 @@ fn gather_questions_import(
         .ok_or_else(|| anyhow::anyhow!("question_source=import wymaga source_dataset_id"))?;
     let dataset = super::repository::get_dataset(user_id, src_id)?
         .ok_or_else(|| anyhow::anyhow!("dataset źródłowy niedostępny"))?;
+    require_member(user_id, org, &dataset.project_id)?;
     let raw = super::repository::get_dataset_raw(user_id, src_id)?;
+    let input = training::register(db, node, org, &dataset, &raw)?;
     let field = req.question_field.as_deref().unwrap_or("");
     let kind = dataset.kind.to_ascii_lowercase();
 
@@ -272,20 +326,20 @@ fn gather_questions_import(
             })
             .unwrap_or(0);
         let mut out = Vec::new();
-        for row in rows {
+        for (index,row) in rows.into_iter().enumerate() {
             if let Some(v) = row.get(col) {
                 let v = v.trim();
                 if !v.is_empty() {
-                    out.push(v.to_string());
+                    out.push((index,v.to_string()));
                 }
             }
         }
-        return Ok(out);
+        return Ok((input,out));
     }
 
     // JSONL/JSON (lub nieznany kind - probujemy JSONL): obiekt per linia.
     let mut out = Vec::new();
-    for line in raw.split(|&b| b == b'\n') {
+    for (index,line) in raw.split(|&b| b == b'\n').enumerate() {
         let line = line.trim_ascii();
         if line.is_empty() {
             continue;
@@ -305,11 +359,11 @@ fn gather_questions_import(
         if let Some(q) = q {
             let q = q.trim();
             if !q.is_empty() {
-                out.push(q.to_string());
+                out.push((index,q.to_string()));
             }
         }
     }
-    Ok(out)
+    Ok((input,out))
 }
 
 /// Generacja: model `question_model` dostaje prompt usera i ma wypisac liste pytan
@@ -318,7 +372,8 @@ async fn gather_questions_generated(
     router: &Arc<Router>,
     req: &MlStudioDistillGenerateRequest,
     max_tokens: u32,
-    attribution: &crate::auth::acl::UserContext,
+    attribution: &UserContext,
+    dataset_id: &str,
 ) -> anyhow::Result<Vec<String>> {
     let base_prompt = req
         .generate_prompt
@@ -336,7 +391,9 @@ async fn gather_questions_generated(
         "{base_prompt}\n\nWypisz DOKŁADNIE {n} pytań/instrukcji, jedno na linię, bez \
          numeracji, bez komentarzy, bez pustych linii. Każda linia to jedno pytanie."
     );
-    let raw = crate::ml_studio::infer::run_local_chat(router, model, &prompt, max_tokens, Some(attribution))
+    let raw = run_chat(router, model, &prompt, max_tokens, Inference {
+        actor: attribution, node: None, operation: "distill.questions", session: dataset_id, input: None,
+    })
         .await
         .map_err(|e| anyhow::anyhow!("question_model '{model}': {e:#}"))?;
 

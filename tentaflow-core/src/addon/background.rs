@@ -11,7 +11,8 @@
 //
 // That run is a SYSTEM call, right for a service's own housekeeping. Work a
 // user asked for from a panel goes through [`jobs`] instead, which keeps that
-// user's identity and permissions.
+// user's identity and permissions. An addon that starts such a run while it
+// serves a user still leaves the models of the run on that user's account.
 
 pub mod jobs;
 
@@ -22,6 +23,7 @@ use parking_lot::Mutex;
 use tracing::warn;
 
 use super::AddonManager;
+use crate::compliance::governance::jobs::Behalf;
 
 static MANAGER: OnceLock<Weak<AddonManager>> = OnceLock::new();
 
@@ -63,8 +65,14 @@ impl Drop for RunMark {
 }
 
 /// Runs `tool` of `addon_id` as a system call on a blocking-pool thread, in
-/// `org_id`: the organization of the worker that asked for it.
-pub fn run_own_tool(addon_id: &str, org_id: &str, tool: &str, params: serde_json::Value) -> Spawn {
+/// `org_id`: the organization of the worker that asked for it, serving `behalf`.
+pub(crate) fn run_own_tool(
+    addon_id: &str,
+    org_id: &str,
+    tool: &str,
+    params: serde_json::Value,
+    behalf: Option<Behalf>,
+) -> Spawn {
     let Some(manager) = manager() else {
         return Spawn::Unavailable;
     };
@@ -79,7 +87,7 @@ pub fn run_own_tool(addon_id: &str, org_id: &str, tool: &str, params: serde_json
     let mark = RunMark(key);
     runtime.spawn_blocking(move || {
         let (addon_id, org_id, tool) = &mark.0;
-        if let Err(e) = manager.call_tool_system(addon_id, tool, params, org_id) {
+        if let Err(e) = manager.call_own_tool(addon_id, tool, params, org_id, behalf) {
             warn!("[addon] background run of '{addon_id}.{tool}' failed: {e:#}");
         }
         drop(mark);
@@ -107,7 +115,13 @@ mod tests {
     #[test]
     fn without_a_registered_manager_nothing_runs() {
         assert_eq!(
-            run_own_tool("addon-y", "org-default", "y.tool", serde_json::Value::Null),
+            run_own_tool(
+                "addon-y",
+                "org-default",
+                "y.tool",
+                serde_json::Value::Null,
+                None
+            ),
             Spawn::Unavailable
         );
     }

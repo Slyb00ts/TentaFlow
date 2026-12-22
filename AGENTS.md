@@ -128,7 +128,7 @@ Bundled addon updates at startup are driven by `bundle_hash` (computed from embe
 **Mesh security layers**: TLS 1.3 (transport) → Ed25519 identity → X25519 DH key exchange → ChaCha20-Poly1305 AEAD with epoch-based key rotation (24h interval, 7-day grace period) and replay protection (sequential nonce + sliding window).
 
 **Pairing / First Contact**:
-- Pierwszy kontakt nie idzie już przez istniejący `mesh` stream, tylko przez osobny ALPN `tentaflow-pairing/v1`.
+- Pierwszy kontakt nie idzie już przez istniejący `mesh` stream, tylko przez osobny ALPN `tentaflow-pairing/v<SCHEMA_VERSION>`.
 - `MeshPairingStartRequest` może nieść hinty transportowe (`remote_addresses`, `remote_relay_url`, `remote_hostname`) z QR albo z autodiscovery.
 - QR payload `tentaflow-pair://...` powinien zawierać co najmniej `node_id`, `pin`, oraz gdy są znane także `addr=` i `relay=`.
 - Po potwierdzonym parowaniu utrwalamy `trusted_contact:*` w `settings`, żeby reconnect po zmianie sieci mógł iść od razu przez relay/direct hints zamiast czekać na świeże discovery.
@@ -149,6 +149,16 @@ Bundled addon updates at startup are driven by `bundle_hash` (computed from embe
 **Dashboard**:
 - Frontend `www/` uses vanilla JS + custom elements `tf-*` from `tentaflow-core/www/js/components/`.
 - The Addons (WASM) view uses `tf-chip`, `tf-searchbox`, `tf-toggle`, and `tf-button`; layout and styling live in `tentaflow-core/www/css/addons.css`.
+
+**Odczyt strony przez model** (`execute_documents`, bloki `document_parse`, `vision_parse`, `vision_parse_pages`):
+- Strona jest wynikiem tylko wtedy, gdy model sam skończył: `finish_reason == "stop"` i obecna treść (pusty tekst to pusta strona). Limit tokenów, filtr treści, brak odpowiedzi lub brak powodu zakończenia to błąd, po którym alias próbuje kolejnego modelu. Regułę trzyma `services/document/mod.rs::whole_page`.
+- Sprawdzenie stoi w `services/runtime/protection/reply.rs::Access::chat`, przed zamknięciem próby w ewidencji C2. Nie przenoś go do wywołującego: ucięta strona byłaby już zapisana jako zakończona.
+- Nowy czytnik stron ustawia `ctx.task_kind = READING` i idzie przez `execute_chat`. Bez tego strona jest traktowana jak zwykły czat, w którym ucięta odpowiedź pozostaje poprawna.
+- Cel typu Flow zawsze kończy się „stop”, dlatego `send_chat` sprawdza dla niego `meta["llm_truncated"]`.
+- Serwer modelu z tego repo musi podawać prawdziwy `finish_reason`, nigdy stałe „stop”. Sam ostatni token nie jest dowodem: `nemotron-parse` ma `forced_eos_token_id`, więc transformers wpisują token końca na limicie. Jego serwer ocenia długość odpowiedzi, przerwane powtórzenia i niedomknięte obiekty. Kontrakt `/v1/infer` (`paddle-ocr`, `nemotron-ocr`) nie ma powodu zakończenia i ta reguła go nie obejmuje.
+- Cel `rag-parse` to model czatu, który przyjmuje obraz, albo parser `paddle-ocr-mlx` na macOS. Pozostałe silniki bez powierzchni `chat` (`apple-ocr`, `onnx-ocr`, `paddle-ocr`) nie obsługują tej ścieżki.
+- `paddle-ocr-mlx` (`vision::DocumentParser`) działa w procesie Core i nie ogłasza powierzchni `chat`. Resolver dopuszcza go po silniku z wiersza usługi, nigdy po nazwie z żądania, tylko przy `task_kind == READING` i tylko na węźle, który dostał stronę. Stronę podaje mu wyłącznie `executor.rs::read_page`, po `protection::prepare`. Nie dodawaj drugiego wejścia, bo ominęłoby uprawnienia, ewidencję i tryb ochrony.
+- Most MLX trzyma jeden model i czyta jedną stronę naraz. Strona czekająca na model, który zatrzymano lub podmieniono, kończy się błędem, bo ewidencja wskazuje już starą wersję.
 
 ### Mesh Protocol Discriminants
 

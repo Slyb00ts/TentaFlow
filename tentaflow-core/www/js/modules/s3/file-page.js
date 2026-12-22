@@ -1,19 +1,46 @@
 // ===== File: modules/s3/file-page.js - one file: a look at it, its protection, its versions and what can be done with it =====
 
-import { T, fileIcon, fileName, fmtDay, fmtSize, fmtTimeAmong, fmtWhen, fmtWhenAmong, folderOf, isPicture, isUnreachable, pathOf } from '/js/modules/s3/format.js';
-import { localError, reasonCode } from '/js/modules/s3/errors.js';
+import { I18n } from '/js/i18n.js';
+import { assess, assessFormer, assessmentChip, assessmentLink, entryOf, seesAssessments } from '/js/modules/data-assessment.js';
+import { T, fileIcon, fileName, fmtDay, fmtNumber, fmtSize, fmtTimeAmong, fmtWhen, fmtWhenAmong, folderOf, isPicture, isText, isUnreachable, pathOf, TEXT_MAX } from '/js/modules/s3/format.js';
+import { isClosed, localError, reasonCode } from '/js/modules/s3/errors.js';
 import { fileButtons, guardOf, guardText } from '/js/modules/s3/rights.js';
-import { readBucket } from '/js/modules/s3/bucket-page.js';
+import { readBucket, readRights } from '/js/modules/s3/bucket-page.js';
 import { linkToShown, openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { btn, card, chip, common, copyText, disclosure, esc, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning, whyOff } from '/js/modules/s3/ui.js';
+import { btn, card, chip, common, copyText, disclosure, esc, hint, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning, whyOff } from '/js/modules/s3/ui.js';
 
 const OBJECT_TAGS_MAX = 10;
-const GONE = new Set(['no_such_key', 'no_such_version', 'no_such_bucket', 'object_deleted']);
+/** How long the storage may take to give a short text. */
+const TEXT_MS = 20_000;
+
+/** The bytes of an answer, `null` when there are more than `max`: a file kept packed is unpacked by the browser, to any size. */
+async function bytesUpTo(answer, max) {
+  const reader = answer.body.getReader();
+  const bytes = new Uint8Array(max);
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return bytes.subarray(0, size);
+    if (size + value.length > max) { await reader.cancel(); return null; }
+    bytes.set(value, size);
+    size += value.length;
+  }
+}
+
+/** UTF-8 as text with the line ends of a page, `null` for bytes that are anything else. */
+function plainText(bytes) {
+  try {
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return content.includes('\0') ? null : content.replace(/\r\n?/g, '\n');
+  } catch {
+    return null;
+  }
+}
 
 export function filePage(ctx, view) {
-  const { bucket: bucketName, key, version } = view;
+  const { bucket: bucketName, key, version, write } = view;
   const name = fileName(key) || key;
   const folder = folderOf(key);
   const readings = createReadings();
@@ -22,24 +49,42 @@ export function filePage(ctx, view) {
   let versions = null;
   let picture = null;
   let pictureOf = '';
+  /** What a click has read: `{ of, content }`, or `{ of, why }` when it is no text to show. Kept by this page alone. */
+  let look = null;
+  let account = null;
 
   const home = { bucket: bucketName, prefix: folder };
 
+  const readFile = () => ctx.api.head(bucketName, key, version, write);
+  /** The bucket may be known from a page before this one; what may be done in it is asked every time. */
+  async function readPlace() {
+    const known = ctx.buckets.get(bucketName);
+    return known ? { ...known, ...await readRights(ctx, bucketName) } : readBucket(ctx, bucketName);
+  }
+  /** A list opened further than its first page stays so for as long as that page is the same. */
+  function longest(first) {
+    const page = first.versions.length;
+    const further = first.nextCursor && versions?.versions.length > page;
+    return further && JSON.stringify(versions.versions.slice(0, page)) === JSON.stringify(first.versions) ? versions : first;
+  }
   async function read() {
-    const next = {};
-    next.bucket = ctx.buckets.get(bucketName) || await readBucket(ctx, bucketName);
-    ctx.buckets.set(bucketName, next.bucket);
-    const [head, all] = await Promise.allSettled([ctx.api.head(bucketName, key, version), ctx.api.versions(bucketName, key)]);
-    // Somebody who may not see versions still sees the file.
-    next.versions = all.status === 'fulfilled' ? all.value : null;
-    if (head.status === 'fulfilled') return { ...next, file: head.value };
-    throw head.reason;
+    const [place, head, all, who] = await Promise.allSettled([readPlace(), readFile(), ctx.api.versions(bucketName, key), ctx.account()]);
+    for (const needed of [place, head]) if (needed.status === 'rejected') throw needed.reason;
+    return {
+      bucket: place.value,
+      file: head.value,
+      // Somebody who may not see versions still sees the file.
+      versions: all.status === 'fulfilled' ? longest(all.value) : null,
+      account: who.status === 'fulfilled' ? who.value : null,
+    };
   }
 
   // ---- drawing ----
 
   const entry = () => file.entry;
-  const isOld = () => Boolean(version) && !entry().latest && !entry().deleted;
+  /** Which content an entry stands for. */
+  const contentOf = (e) => `${e.versionId}:${e.etag}`;
+  const isOld = () => Boolean(version || write) && !entry().latest && !entry().deleted;
   const buttons = () => {
     const all = fileButtons(bucket.rights, entry(), { old: isOld() });
     // Only a program can ask for a name a browser folds away.
@@ -105,6 +150,27 @@ export function filePage(ctx, view) {
     }))) + more);
   }
 
+  /** Only for whoever may read the data catalogue; nobody else learns that there is an assessment. */
+  const assessed = () => Boolean(file.catalogue) && seesAssessments(account);
+  const assessmentCard = () => (assessed() ? card('database', I18n.t('data_assessment.column'), '<div data-role="assessment"></div>') : '');
+  async function showAssessment() {
+    if (!assessed()) return;
+    const { bucketId, nativeId, sourceVersion } = file.catalogue;
+    const former = isOld();
+    const asked = { id: nativeId, version: sourceVersion };
+    const known = former ? await assessFormer(account, 's3_object', bucketId, asked)
+      : entryOf(await assess(account, 's3_object', bucketId, [asked]), nativeId);
+    const host = ctx.body.querySelector('[data-role="assessment"]');
+    // The file may have been written anew, or the page left, while the catalogue answered.
+    if (!readings.open || !host || file?.catalogue?.sourceVersion !== sourceVersion || isOld() !== former) return;
+    const key = JSON.stringify(known);
+    if (host.dataset.shown === key) return;
+    host.dataset.shown = key;
+    host.innerHTML = `<div class="s3p-act">${assessmentChip(known)}</div>${former && known.state === 'absent' ? hint(I18n.t('data_assessment.former')) : ''}`;
+    const link = assessmentLink(account, () => known, { labelled: true });
+    if (link) host.firstElementChild.append(link);
+  }
+
   function details() {
     const e = entry();
     const canTag = buttons().tags;
@@ -125,9 +191,11 @@ export function filePage(ctx, view) {
     const open = ctx.body.querySelector('[data-role="details"]')?.hasAttribute('open');
     frame();
     const e = entry();
-    const drawn = ctx.draw(JSON.stringify([file, versions, bucket.info.objectLock]), () => (e.deleted ? deletedCard()
+    if (look?.of !== contentOf(e)) look = null;
+    const drawn = ctx.draw(JSON.stringify([file, versions, buttons(), bucket.manage, bucket.info.objectLock, !e.deleted && assessed()]), () => (e.deleted ? deletedCard()
       : `<div class="s3p-two is-file"><div class="section-card"><div class="s3-preview" data-role="preview"></div>${details()}</div>
-        <div class="tb-overview">${protectionCard()}${isOld() ? '' : versionsCard()}</div></div>`));
+        <div class="tb-overview">${protectionCard()}${assessmentCard()}${isOld() ? '' : versionsCard()}</div></div>`));
+    if (!e.deleted) showAssessment();
     if (!drawn) return;
     if (open) ctx.body.querySelector('[data-role="details"]')?.setAttribute('open', '');
     if (!e.deleted) preview();
@@ -135,12 +203,18 @@ export function filePage(ctx, view) {
 
   // ---- the look at a picture ----
 
-  const noPreview = () => `<div class="s3p-no-preview">${ico(fileIcon(name))}<span>${esc(T(isUnreachable(key) ? 'error.unreachable_name' : 'file.no_preview'))}</span></div>`;
+  const nothing = (inside) => `<div class="s3p-no-preview">${ico(fileIcon(name))}${inside}</div>`;
+  const saying = (message) => nothing(`<span>${esc(message)}</span>`);
+  const noPreview = () => saying(T(isUnreachable(key) ? 'error.unreachable_name' : 'file.no_preview'));
   async function preview() {
     const host = ctx.body.querySelector('[data-role="preview"]');
     const e = entry();
-    if (!buttons().download || isUnreachable(key) || !isPicture(file.contentType, e.size)) { host.innerHTML = noPreview(); return; }
-    const of = `${e.versionId}:${e.etag}`;
+    const readable = buttons().download && !isUnreachable(key);
+    if (!readable || !isPicture(file.contentType, e.size)) {
+      if (readable && isText(file.contentType, name)) drawText(host); else host.innerHTML = noPreview();
+      return;
+    }
+    const of = contentOf(e);
     if (pictureOf !== of) {
       try {
         const { links } = await linkToShown(what(), { origin: location.origin });
@@ -172,32 +246,94 @@ export function filePage(ctx, view) {
     pictureOf = '';
   }
 
+  // ---- the look at a text ----
+
+  /** Sizes are rounded: a file a few bytes over the limit would read as large as the limit itself, so those are told in bytes. */
+  function tooBig(size) {
+    const limit = fmtSize(TEXT_MAX);
+    return fmtSize(size) === limit ? T('file.text_just_too_big', { size: fmtNumber(size), n: size, max: fmtNumber(TEXT_MAX), limit })
+      : T('file.text_too_big', { size: fmtSize(size), limit });
+  }
+  /** A text is read only after a click, and put on the page as text alone: nothing in it becomes markup or a link. */
+  function drawText(host) {
+    const size = Number(entry().size);
+    if (look?.content == null) {
+      host.innerHTML = look ? saying(look.why)
+        : !size ? saying(T('file.empty'))
+          : size > TEXT_MAX ? saying(tooBig(size))
+            : nothing(btn(T('file.show_text'), { act: 'show-text' }));
+      return;
+    }
+    host.innerHTML = `<div class="s3-text">${btn(T('file.hide_text'), { size: 'sm', act: 'hide-text' })}<pre tabindex="0" role="region"></pre></div>`;
+    const shown = host.querySelector('pre');
+    shown.setAttribute('aria-label', T('file.text_of', { name }));
+    shown.textContent = look.content;
+  }
+  /** Reads the very content the page describes; the storage checks the right to it once more. */
+  async function readText() {
+    const { etag } = entry();
+    // The name makes the server write the link down as it does a download: here a person reads the content.
+    const { links } = await linkToShown(what(), { origin: location.origin, downloadName: name });
+    let status;
+    let bytes;
+    try {
+      const answer = await fetch(links[0].url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(TEXT_MS) });
+      status = answer.status;
+      if (answer.ok) {
+        if (answer.headers.get('ETag')?.replace(/"/g, '') !== etag) status = 404;
+        else bytes = await bytesUpTo(answer, TEXT_MAX);
+      }
+    } catch {
+      throw localError('storage_unreachable');
+    }
+    if (status === 403) throw localError('access_denied');
+    if (status === 404) throw localError('object_changed');
+    if (bytes === undefined) throw localError('internal', {}, `the storage answered ${status}`);
+    if (!bytes) return { why: T('file.text_unpacked', { limit: fmtSize(TEXT_MAX) }) };
+    const content = plainText(bytes);
+    return content === null ? { why: T('file.not_text') } : { content };
+  }
+  /** What was read under a right that may be gone leaves the screen; the next click asks the storage again. */
+  function hideText() {
+    if (!look) return;
+    look = null;
+    if (file) preview();
+  }
+  /** The button that was pressed is gone with what stood there: the keyboard stays in the same place. */
+  function toPreview() {
+    const host = ctx.body.querySelector('[data-role="preview"]');
+    if (!host) return;
+    host.tabIndex = -1;
+    host.focus({ preventScroll: true });
+  }
+
   // ---- doing ----
 
   const bareFrame = () => ctx.frame({ crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [bucketName, { bucket: bucketName }], ...pathOf(folder).map((f) => [f.name, { bucket: bucketName, prefix: f.prefix }]), [name]], title: esc(name) });
 
   async function load() {
     try {
-      return await readings.read(read, (next) => { ({ bucket, file, versions } = next); draw(); });
+      return await readings.read(read, (next) => {
+        ({ bucket, file, versions, account } = next);
+        ctx.buckets.set(bucketName, bucket);
+        draw();
+      });
     } catch (err) {
-      if (!file || !GONE.has(reasonCode(err))) throw err;
-      // It was here a moment ago and is not any more: its picture and its buttons would say otherwise.
+      hideText();
+      if (!file || !ctx.lost(err)) throw err;
+      // A new page stands in the place of this one.
       file = null;
-      bareFrame();
-      ctx.failed(err);
       return true;
     }
   }
 
   /** What a window or a link is about: the file as it is on the screen now, whatever the page reads later. */
   const what = () => ({ api: ctx.api, ctx, bucket, key, name, old: isOld(), ...snapshot({ entry: entry(), file }) });
-  /** Somebody was first: the page shows the state that is there now, under the sentence that says nothing was done. */
-  const metOther = async (err) => {
-    await load();
-    ctx.refused(err);
-  };
   const acts = {
     async download() {
+      // Where no versions are kept a link follows the name, so the content the catalogue sent here to is looked for once more.
+      if (write) await load();
+      if (!file) return;
       const { links } = await linkToShown(what(), { downloadName: name });
       const a = document.createElement('a');
       a.href = links[0].url;
@@ -206,13 +342,25 @@ export function filePage(ctx, view) {
       a.rel = 'noopener noreferrer';
       a.click();
     },
+    async 'show-text'() {
+      const of = contentOf(entry());
+      const got = await readText();
+      if (!readings.open || !file || contentOf(entry()) !== of) return;
+      look = { of, ...got };
+      await preview();
+      toPreview();
+    },
+    'hide-text'() {
+      hideText();
+      toPreview();
+    },
     link: () => openLink(what()),
     protect: () => openProtection({ ...what(), onSaved: () => act(load) }),
-    remove: () => (isOld() ? openPurge({ ...what(), versionIds: [version], onDone: () => ctx.go({ bucket: bucketName, key }, { replace: true }), onLeft: purgeLeft })
-      : openDelete({ ...what(), onDone: () => ctx.go(home, { replace: true }), onMet: (err) => act(() => metOther(err)) })),
+    remove: () => (isOld() ? openPurge({ ...what(), versionIds: [entry().versionId], onDone: () => ctx.go({ bucket: bucketName, key }, { replace: true }), onLeft: purgeLeft })
+      : openDelete({ ...what(), onDone: () => ctx.go(home, { replace: true }), onMet: (err) => act(() => { throw err; }) })),
     purge: () => openPurge({ ...what(), versionIds: [], onDone: () => ctx.go(home, { replace: true }), onLeft: purgeLeft }),
     async restore() {
-      const answer = await ctx.api.slow('ObjectRestore', { bucket: bucketName, key, versionId: isOld() ? version : null });
+      const answer = await ctx.api.slow('ObjectRestore', { bucket: bucketName, key, versionId: isOld() ? entry().versionId : null });
       ctx.said(answer.done ? T('file.restored', { name }) : T('file.restoring', { name }));
       ctx.go(isOld() ? { bucket: bucketName, key } : home, { replace: true });
     },
@@ -223,7 +371,7 @@ export function filePage(ctx, view) {
       openTags({
         subtitle: name, tags: was, max: OBJECT_TAGS_MAX,
         async save(tags) {
-          const now = await ctx.api.head(bucketName, key, version);
+          const now = await readFile();
           // Labels say what is in a file, so those made for one file are never put on another.
           if (now.entry.versionId !== seen.entry.versionId || now.entry.etag !== seen.entry.etag) { act(load); throw localError('object_changed'); }
           if (!same(now.tags, was)) { was = now.tags; return was; }
@@ -254,6 +402,8 @@ export function filePage(ctx, view) {
       ctx.notice('');
       await work();
     } catch (err) {
+      // Somebody was first: the page shows the state that is there now, under the sentence that says nothing was done.
+      if (file && (isClosed(err) || reasonCode(err) === 'object_changed')) await load().catch(() => {});
       ctx.refused(err);
     } finally {
       busy = false;
@@ -279,15 +429,21 @@ export function filePage(ctx, view) {
       }
     },
     async refresh() {
-      if (!file || busy || versions?.versions.length > 100) return;
+      if (!file || busy) return;
       try {
         await load();
       } catch (err) {
         ctx.refused(err);
       }
     },
+    /** The account may see the catalogue's decision now, or no more. */
+    reader(me) {
+      account = me;
+      if (file) draw();
+    },
     stop() {
       readings.stop();
+      look = null;
       dropPicture();
       ctx.root.removeEventListener('click', onClick);
     },

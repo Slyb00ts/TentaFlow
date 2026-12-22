@@ -295,6 +295,7 @@ mod tests {
                 service_type: Some("llm".into()),
                 modality: Some("text".into()),
                 bus_source: None,
+                repeats: None,
             },
         )
         .with_correlation("corr-1")

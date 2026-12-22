@@ -550,8 +550,16 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         ),
         (
             409,
-            "`conflict_error`: temat powstał równolegle przy `create_if_missing` (temat już istnieje).",
-            &["conflict_error"],
+            "`conflict_error`: temat powstał równolegle przy `create_if_missing` (temat już istnieje). \
+             `bus_environment_mismatch`: temat należy do innego środowiska niż ten węzeł, nic nie \
+             zapisano. `bus_replication_needs_mesh`: temat potwierdza zapis dopiero na co najmniej dwóch \
+             kopiach, a ten węzeł działa bez mesh i trzyma jedną, nic nie zapisano. Bez `Retry-After`: \
+             ponowienie na tym węźle da tę samą odmowę.",
+            &[
+                "conflict_error",
+                "bus_environment_mismatch",
+                "bus_replication_needs_mesh",
+            ],
         ),
         R_411,
         (
@@ -626,8 +634,10 @@ fn records_commit_rows() -> Vec<ErrorRow> {
         (
             409,
             "`bus_group_paused`: grupa jest wstrzymana przez operatora; zatwierdzenie jest odrzucone, a rekordy \
-             zostana odczytane ponownie po wznowieniu.",
-            &["bus_group_paused"],
+             zostana odczytane ponownie po wznowieniu. `bus_environment_mismatch`: temat należy do innego \
+             środowiska niż ten węzeł, nic nie zatwierdzono. Bez `Retry-After`: ponowienie na tym węźle da \
+             tę samą odmowę.",
+            &["bus_group_paused", "bus_environment_mismatch"],
         ),
         R_411,
         (
@@ -689,8 +699,13 @@ fn records_consume_rows() -> Vec<ErrorRow> {
         (
             409,
             "`bus_group_paused`: grupa jest wstrzymana przez operatora do wznowienia. `conflict_error`: \
-             konflikt offsetu.",
-            &["bus_group_paused", "conflict_error"],
+             konflikt offsetu. `bus_environment_mismatch`: temat należy do innego środowiska niż ten węzeł, \
+             nic nie odczytano. Bez `Retry-After`: ponowienie na tym węźle da tę samą odmowę.",
+            &[
+                "bus_group_paused",
+                "conflict_error",
+                "bus_environment_mismatch",
+            ],
         ),
         (
             413,
@@ -945,8 +960,15 @@ fn records_ops() -> Value {
     legacy_publish = with_errors(
         legacy_publish,
         &legacy_409(
-            "`conflict_error`: temat powstał równolegle przy `create_if_missing`.",
-            &["conflict_error", "bus_instance_ambiguous"],
+            "`conflict_error`: temat powstał równolegle przy `create_if_missing`. \
+             `bus_environment_mismatch`: temat należy do innego środowiska niż ten węzeł. \
+             `bus_replication_needs_mesh`: temat wymaga co najmniej dwóch kopii, a ten węzeł działa bez mesh.",
+            &[
+                "conflict_error",
+                "bus_environment_mismatch",
+                "bus_replication_needs_mesh",
+                "bus_instance_ambiguous",
+            ],
         ),
         true,
     );
@@ -963,8 +985,14 @@ fn records_ops() -> Value {
     legacy_consume = with_errors(
         legacy_consume,
         &legacy_409(
-            "`bus_group_paused`: grupa wstrzymana przez operatora. `conflict_error`: konflikt offsetu.",
-            &["bus_group_paused", "conflict_error", "bus_instance_ambiguous"],
+            "`bus_group_paused`: grupa wstrzymana przez operatora. `conflict_error`: konflikt offsetu. \
+             `bus_environment_mismatch`: temat należy do innego środowiska niż ten węzeł.",
+            &[
+                "bus_group_paused",
+                "conflict_error",
+                "bus_environment_mismatch",
+                "bus_instance_ambiguous",
+            ],
         ),
         false,
     );
@@ -1028,8 +1056,13 @@ fn records_ops() -> Value {
     let mut legacy_commit = with_errors(
         commit.clone(),
         &legacy_409(
-            "`bus_group_paused`: grupa wstrzymana przez operatora.",
-            &["bus_group_paused", "bus_instance_ambiguous"],
+            "`bus_group_paused`: grupa wstrzymana przez operatora. `bus_environment_mismatch`: temat należy \
+             do innego środowiska niż ten węzeł.",
+            &[
+                "bus_group_paused",
+                "bus_environment_mismatch",
+                "bus_instance_ambiguous",
+            ],
         ),
         false,
     );

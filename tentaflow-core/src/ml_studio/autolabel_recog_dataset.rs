@@ -111,7 +111,8 @@ pub(crate) fn release_dataset(dataset_id: &str) {
 /// Returns the job id used for status polling, or an error if a job is already
 /// running for this dataset, the threshold/mode are invalid, or the vision feature
 /// is not compiled in.
-pub fn spawn_autolabel(
+pub(crate) fn spawn_autolabel(
+    job:super::infer::images::ImageJob,
     dataset_id: String,
     project_id: String,
     owner_user_id: String,
@@ -133,6 +134,7 @@ pub fn spawn_autolabel(
     #[cfg(not(feature = "inference-vision-gpu"))]
     {
         let _ = (
+            job,
             dataset_id,
             project_id,
             owner_user_id,
@@ -158,7 +160,7 @@ pub fn spawn_autolabel(
             );
         }
 
-        let job_id = uuid::Uuid::new_v4().to_string();
+        let job_id = job.task_id().to_owned();
         set_progress(
             &job_id,
             AutolabelProgress {
@@ -174,7 +176,7 @@ pub fn spawn_autolabel(
             let did = dataset_id.clone();
             // Decode + GPU inference is blocking - keep it off the async worker.
             let result = tokio::task::spawn_blocking(move || {
-                run_autolabel(&job_id_task, &train_dir, threshold as f32, &mode)
+                run_autolabel(&job, &dataset_id, &train_dir, threshold as f32, &mode)
             })
             .await;
             match result {
@@ -208,7 +210,10 @@ pub fn spawn_autolabel(
 /// COCO categories 1..=17 in the same order). The COCO file is rewritten atomically
 /// (temp + rename), preserving `categories`/`images`; only `annotations` change.
 #[cfg(feature = "inference-vision-gpu")]
-fn run_autolabel(job_id: &str, train_dir: &Path, threshold: f32, mode: &str) -> Result<()> {
+fn run_autolabel(job: &super::infer::images::ImageJob, dataset_id: &str, train_dir: &Path, threshold: f32, mode: &str) -> Result<()> {
+    let job_id=job.task_id();
+    let input=job.dataset(dataset_id)?;
+    let root=train_dir.canonicalize()?;
     use crate::vision::detector_rfdetr::RfDetrDetector;
 
     let annot_path = train_dir.join("_annotations.coco.json");
@@ -288,8 +293,21 @@ fn run_autolabel(job_id: &str, train_dir: &Path, threshold: f32, mode: &str) -> 
             let img_path = train_dir.join(file_name);
             // A single unreadable/corrupt image must not abort the whole job - log and
             // skip it (it stays without auto-labels, editable by hand).
-            match decode_rgb(&img_path) {
-                Ok((rgb, w, h)) => match detector.detect(&rgb, w, h) {
+            let result = img_path.canonicalize().map_err(anyhow::Error::from).and_then(|path|{
+                anyhow::ensure!(path.starts_with(&root),"image outside recognition dataset");
+                decode_rgb(&path)
+            });
+            match result {
+                Ok((rgb,w,h)) => match {
+                    let context = job.attempt(&input,json!({
+                        "kind":"image","image_id":image_id,"width":w,"height":h,
+                        "rgb_sha256":crate::compliance::governance::digest(&rgb),
+                    }),None);
+                    let access=job.begin(&context,"mlstudio.autolabel","rfdetr-adr",&detector.version)?;
+                    let detected=detector.detect(&rgb,w,h);
+                    access.complete(detected.is_ok())?;
+                    detected
+                } {
                     Ok(dets) => {
                         for d in dets {
                             if d.score < threshold {

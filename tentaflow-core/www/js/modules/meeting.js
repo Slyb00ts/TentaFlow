@@ -7,10 +7,13 @@
 // =============================================================================
 
 import '/js/components/tf-toggle.js';
-import { renderSummaryTab, formatMeetingNotes, revealSource } from './meeting-live.js';
+import {
+  renderSummaryTab, formatMeetingNotes, revealSource, speakerLabel, meetingTitle,
+} from './meeting-live.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
+import { protectionStop } from '/js/lib/protection-stop.js';
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 
@@ -86,7 +89,6 @@ function speakerColor(name) {
 
 function speakerInitials(name) {
   if (!name) return '?';
-  if (name.startsWith('SPEAKER_')) return '?';
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return name.slice(0, 2).toUpperCase();
@@ -252,7 +254,8 @@ async function onJoinClick() {
     armLifecycleTimeout();
     render();
   } catch (e) {
-    failJoining(e?.message || I18n.t('meeting.err_generic'));
+    const message = e?.message || '';
+    failJoining(protectionStop(message) || message || I18n.t('meeting.err_generic'));
   }
 }
 
@@ -422,7 +425,7 @@ function renderJoinScreen() {
       <div class="recent-item" data-history-open="${s.sessionId}">
         <div class="ri-ico">${sprite('meeting')}</div>
         <div class="ri-body">
-          <div class="ri-title">${escapeHtml(s.title || s.meetingKey)}</div>
+          <div class="ri-title">${escapeHtml(meetingTitle(s))}</div>
           <div class="ri-meta">${escapeHtml(s.lastActivityAt || s.startedAt)} · ${s.entryCount} ${escapeHtml(I18n.t('meeting.entries'))}</div>
         </div>
         ${sprite('chevron-right')}
@@ -575,22 +578,13 @@ function renderTranscriptRow(t) {
   const color = speakerColor(t.speaker);
   const initials = speakerInitials(t.speaker);
   const isAi = (t.speaker || '').toLowerCase() === 'tentaflow' || (t.model || '').startsWith('ai');
-  const badge = t.isEnrolled
-    ? `<span class="badge-enrolled">✓ ${escapeHtml(I18n.t('meeting.badge_enrolled'))}</span>`
-    : (t.speaker || '').startsWith('SPEAKER_')
-    ? `<span class="badge-temp">${escapeHtml(I18n.t('meeting.badge_temp'))}</span>`
-    : '';
-  const conf = t.confidence
-    ? `<span class="conf">${Math.round(t.confidence * 100)}%</span>`
-    : '';
   return `
     <div data-transcript-ms="${Number(t.timestampMs)}" class="t-row${isAi ? ' ai' : ''}">
       <div class="t-avatar" style="background: ${color};">${escapeHtml(initials)}</div>
       <div class="t-body">
         <div class="t-meta">
-          <span class="name">${escapeHtml(t.speaker || 'Unknown')}</span>
+          <span class="name">${escapeHtml(speakerLabel(t.speaker))}</span>
           <span class="time">${escapeHtml(formatTime(t.timestampMs))}</span>
-          ${badge}${conf}
         </div>
         <div class="t-text">${escapeHtml(t.text || '')}</div>
       </div>
@@ -607,7 +601,7 @@ function renderHistoryScreen() {
         .map(
           (s) => `
         <div class="history-item ${selectedHistoryId === s.sessionId ? 'active' : ''}" data-history-open="${s.sessionId}">
-          <div class="hi-title">${escapeHtml(s.title || s.meetingKey)}</div>
+          <div class="hi-title">${escapeHtml(meetingTitle(s))}</div>
           <div class="hi-meta">
             <span>${escapeHtml(s.startedAt)}</span>
             <span class="sep"></span>
@@ -662,7 +656,7 @@ function renderHistoryDetail() {
   return `
     <div class="hd-head">
       <div>
-        <h2>${escapeHtml(s.title || s.meetingKey)}</h2>
+        <h2>${escapeHtml(meetingTitle(s))}</h2>
         <div class="hd-meta">
           <span>${sprite('clock')} ${escapeHtml(s.startedAt)}</span>
           <span>·</span>
@@ -887,10 +881,10 @@ function onDownloadHistory() {
   if (!historyDetail) return;
   const s = historyDetail.session;
   const lines = (historyDetail.transcripts || []).map(
-    (t) => `[${formatTime(t.timestampMs)}] ${t.speaker}: ${t.text}`
+    (t) => `[${formatTime(t.timestampMs)}] ${speakerLabel(t.speaker)}: ${t.text}`
   );
   const { summary, actions } = historyDetail;
-  const sections = [`# ${s.title || s.meetingKey}`];
+  const sections = [`# ${meetingTitle(s)}`];
   const notes = formatMeetingNotes(summary, actions);
   if (notes) sections.push(notes);
   sections.push(I18n.t('meeting.tab_transcript'), lines.join('\n'));

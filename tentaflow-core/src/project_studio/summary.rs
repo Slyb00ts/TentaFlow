@@ -21,10 +21,13 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use rusqlite::{params, OptionalExtension};
+use tentaflow_protocol::compliance::TaskInput;
 use tentaflow_sdk_spec::{FieldValue, Filter};
 
+use super::models::{IngestJobRecord, SourceFileRecord};
 use super::{ingest, repository};
 use crate::api::openai::types::{ChatCompletionRequest, Message, MessageContent};
+use crate::compliance::governance::{digest as sha256, passages};
 use crate::db::DbPool;
 use crate::routing::router::Router;
 use crate::services::vector::NamespaceManager;
@@ -79,19 +82,21 @@ pub trait SummaryModel: Send + Sync {
     async fn complete(&self, system: &str, user: &str, max_tokens: u32) -> Result<Completion>;
 }
 
-/// The platform model behind [`SUMMARY_ALIAS`].
-pub struct RouterModel {
-    pub router: Arc<Router>,
-    /// The person the summaries are written for (whoever added the source), so
-    /// the runs are theirs to see. `None` when nobody is known.
-    pub attribution: Option<crate::auth::acl::UserContext>,
+/// The platform model behind [`SUMMARY_ALIAS`], called for one reading of a file.
+struct FileModel<'a> {
+    router: Arc<Router>,
+    reading: &'a Reading,
+    source: TaskInput,
     /// The project's [`super::rag_settings::SUMMARY_REASONING_SETTING`].
-    pub reasoning_effort: Option<String>,
+    reasoning_effort: Option<String>,
 }
 
 #[async_trait]
-impl SummaryModel for RouterModel {
+impl SummaryModel for FileModel<'_> {
     async fn complete(&self, system: &str, user: &str, max_tokens: u32) -> Result<Completion> {
+        // A long document takes dozens of calls, and none may follow a new reading of the file or
+        // the withdrawal of the initiator's access.
+        self.reading.check()?;
         let executor = self
             .router
             .executor()
@@ -129,12 +134,25 @@ impl SummaryModel for RouterModel {
             crate::flow_engine::dispatcher::FlowOrigin::Project,
             crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
         );
+        rctx.org_id = Some(self.reading.org.clone());
+        rctx.task_kind = Some(crate::services::document::SUMMARY);
+        let mut input = self.source.clone();
+        input.selection = serde_json::json!({
+            "kind": "summary_input",
+            "characters": user.chars().count(),
+            "sha256": sha256(user.as_bytes()),
+        })
+        .to_string();
+        rctx.lineage.inputs.push(input);
+        let initiator =
+            crate::auth::acl::UserContext::new(self.reading.job.started_by.clone(), "user")
+                .with_org(self.reading.org.clone());
         let response = crate::routing::direct_run::execute_chat_recorded(
             &executor,
             request,
             &mut rctx,
             self.router.db.as_ref(),
-            self.attribution.as_ref(),
+            Some(&initiator),
         )
         .await
         .map_err(|e| anyhow!("summary model ({SUMMARY_ALIAS}): {e}"))?;
@@ -169,6 +187,7 @@ impl SummaryModel for ContextModel {
         use crate::flow_engine::dispatchers::LlmRequest;
         use crate::flow_engine::envelope::{ChatMessage, FinishReason};
         let mut request = LlmRequest::new(SUMMARY_ALIAS, self.provenance.clone());
+        request.provenance.task_kind = Some(crate::services::document::SUMMARY);
         request.messages = vec![ChatMessage::system(system), ChatMessage::user(user)];
         request.temperature = Some(0.2);
         request.max_tokens = Some(max_tokens);
@@ -343,6 +362,8 @@ pub struct Summary {
     pub text: String,
     pub tokens: u32,
     pub source_chars: usize,
+    /// Digest of the text the summary was written from.
+    pub text_sha256: String,
     /// Share of the document the summary was built from, in percent.
     pub coverage_pct: u32,
 }
@@ -399,6 +420,7 @@ pub async fn summarize_text(model: &dyn SummaryModel, text: &str) -> Result<Summ
         text: reply.text.trim().to_string(),
         tokens,
         source_chars,
+        text_sha256: sha256(text.as_bytes()),
         coverage_pct,
     })
 }
@@ -471,64 +493,134 @@ fn db_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("project db: {e}")
 }
 
-pub fn store_summary(
-    pool: &DbPool,
-    file_id: &str,
-    source_id: &str,
-    path: &str,
-    sha256: &str,
+/// One finished reading of a file, the one its summary is written from.
+struct Reading {
+    pool: DbPool,
+    org: String,
+    project: String,
+    file: SourceFileRecord,
+    /// The job that read the file. Its initiator is who the summary is written for.
+    job: IngestJobRecord,
+}
+
+impl Reading {
+    /// The reading the file still needs a summary of. `None` when there is nothing to do: the
+    /// file is gone, its summary is current, or a job is reading it now and will ask on its own.
+    fn due(pool: &DbPool, org: &str, project: &str, file_id: &str) -> Result<Option<Self>> {
+        let Some(file) = repository::get_source_file(pool, file_id)? else {
+            return Ok(None);
+        };
+        if file.status != "ready" || is_current(pool, &file)? {
+            return Ok(None);
+        }
+        let job_id = if file.reading_job_id.is_empty() {
+            repository::last_indexing_job(pool, &file)?.unwrap_or_default()
+        } else {
+            file.reading_job_id.clone()
+        };
+        let job = repository::get_ingest_job(pool, &job_id)?
+            .ok_or_else(|| anyhow!("the job that read the file is unknown"))?;
+        let reading = Self {
+            pool: pool.clone(),
+            org: org.to_string(),
+            project: project.to_string(),
+            file,
+            job,
+        };
+        reading.check()?;
+        Ok(Some(reading))
+    }
+
+    /// Fails once the file was read again, replaced or removed, or whoever started the reading
+    /// may no longer write to its source. Returns the present row of the file.
+    fn check(&self) -> Result<SourceFileRecord> {
+        let file = repository::get_source_file(&self.pool, &self.file.file_id)?
+            .filter(|now| now.reading_id == self.file.reading_id && now.sha256 == self.file.sha256)
+            .ok_or_else(|| anyhow!("the file was read again, replaced or removed"))?;
+        ingest::require_ingest_access(&self.pool, &self.org, &self.project, &self.job.job_id)?;
+        Ok(file)
+    }
+}
+
+/// Stores what a pass produced for `reading` and returns whether it did: the condition is part of
+/// the statement, so a newer reading cannot end between a check and the write.
+fn store_summary(
+    reading: &Reading,
     outcome: &std::result::Result<Summary, String>,
-) -> Result<()> {
-    let conn = pool.write().map_err(db_err)?;
-    let (status, text, tokens, chars, coverage, error) = match outcome {
+) -> Result<bool> {
+    let conn = reading.pool.write().map_err(db_err)?;
+    let (status, text, tokens, chars, coverage, text_sha256, error) = match outcome {
         Ok(s) => (
             "ready",
             s.text.as_str(),
             s.tokens as i64,
             s.source_chars as i64,
             s.coverage_pct as i64,
+            s.text_sha256.as_str(),
             "",
         ),
-        Err(e) => ("error", "", 0, 0, 0, e.as_str()),
+        Err(e) => ("error", "", 0, 0, 0, "", e.as_str()),
     };
-    conn.execute(
-        "INSERT INTO file_summaries (file_id, source_id, path, sha256, status, summary, \
-         summary_tokens, source_chars, coverage_pct, error, model, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, datetime('now')) \
-         ON CONFLICT(file_id) DO UPDATE SET source_id = ?2, path = ?3, sha256 = ?4, status = ?5, \
-         summary = ?6, summary_tokens = ?7, source_chars = ?8, coverage_pct = ?9, error = ?10, \
-         model = ?11, updated_at = datetime('now')",
+    let stored = conn.execute(
+        "INSERT INTO file_summaries (file_id, source_id, path, sha256, reading_id, status, \
+         summary, summary_tokens, source_chars, coverage_pct, text_sha256, error, model, \
+         updated_at) \
+         SELECT file_id, source_id, path, sha256, reading_id, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+         datetime('now') FROM source_files \
+         WHERE file_id = ?1 AND reading_id = ?2 AND sha256 = ?3 \
+         ON CONFLICT(file_id) DO UPDATE SET source_id = excluded.source_id, \
+         path = excluded.path, sha256 = excluded.sha256, reading_id = excluded.reading_id, \
+         status = excluded.status, summary = excluded.summary, \
+         summary_tokens = excluded.summary_tokens, source_chars = excluded.source_chars, \
+         coverage_pct = excluded.coverage_pct, text_sha256 = excluded.text_sha256, \
+         error = excluded.error, model = excluded.model, updated_at = excluded.updated_at",
         params![
-            file_id,
-            source_id,
-            path,
-            sha256,
+            reading.file.file_id,
+            reading.file.reading_id,
+            reading.file.sha256,
             status,
             text,
             tokens,
             chars,
             coverage,
+            text_sha256,
             error,
             SUMMARY_ALIAS
         ],
     )?;
-    Ok(())
+    Ok(stored > 0)
 }
 
-/// A summary is current when it was written for the same content and finished.
-fn is_current(pool: &DbPool, file_id: &str, sha256: &str) -> Result<bool> {
-    if sha256.is_empty() {
-        return Ok(false);
-    }
+/// A summary is current when it was written for the last reading of the present content.
+fn is_current(pool: &DbPool, file: &SourceFileRecord) -> Result<bool> {
     let conn = pool.read().map_err(db_err)?;
-    let stored: Option<(String, String)> = conn
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM file_summaries WHERE file_id = ?1 AND sha256 = ?2 \
+         AND reading_id = ?3 AND status = 'ready')",
+        params![file.file_id, file.sha256, file.reading_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The summary the file has already, when it was written from exactly this text.
+fn written_from(pool: &DbPool, file_id: &str, text_sha256: &str) -> Result<Option<Summary>> {
+    let conn = pool.read().map_err(db_err)?;
+    Ok(conn
         .query_row(
-            "SELECT sha256, status FROM file_summaries WHERE file_id = ?1",
-            params![file_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT summary, summary_tokens, source_chars, text_sha256, coverage_pct \
+             FROM file_summaries WHERE file_id = ?1 AND text_sha256 = ?2 AND status = 'ready'",
+            params![file_id, text_sha256],
+            |row| {
+                Ok(Summary {
+                    text: row.get(0)?,
+                    tokens: row.get::<_, i64>(1)? as u32,
+                    source_chars: row.get::<_, i64>(2)? as usize,
+                    text_sha256: row.get(3)?,
+                    coverage_pct: row.get::<_, i64>(4)? as u32,
+                })
+            },
         )
-        .optional()?;
-    Ok(matches!(stored, Some((sha, status)) if sha == sha256 && status == "ready"))
+        .optional()?)
 }
 
 pub fn get_summary(pool: &DbPool, file_id: &str) -> Result<Option<StoredSummary>> {
@@ -613,12 +705,12 @@ pub fn delete_summary_for_file(conn: &rusqlite::Connection, file_id: &str) -> Re
 /// Reads a file's chunks back from the vector store in document order. The
 /// backend has no scan, so this is a filtered search over every chunk of the
 /// file (the same probe the re-ingest cleanup uses).
-pub fn read_file_text(
+fn file_chunks(
     vectors: &NamespaceManager,
     org_id: &str,
     project_id: &str,
     file_id: &str,
-) -> Result<(String, usize)> {
+) -> Result<Vec<(i64, String)>> {
     let scope = crate::services::knowledge::project_vector_scope(project_id);
     let backend = vectors
         .get(org_id, &scope, ingest::VECTOR_NAMESPACE)
@@ -635,95 +727,87 @@ pub fn read_file_text(
         .map_err(|e| anyhow!("vector read: {e}"))?;
     let mut chunks: Vec<(i64, String)> = hits
         .into_iter()
-        .map(|hit| {
-            let mut index = 0i64;
-            let mut text = String::new();
-            for field in hit.fields {
-                match (field.name.as_str(), field.value) {
-                    ("chunk_index", FieldValue::Int(i)) => index = i,
-                    ("text", FieldValue::Str(s)) => text = s,
-                    _ => {}
-                }
-            }
-            (index, text)
-        })
+        .map(super::knowledge::numbered_text)
         .collect();
     chunks.sort_by_key(|(index, _)| *index);
-    let found = chunks.len();
-    let text = chunks
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok((text, found))
-}
-
-/// A ready file waiting for its summary.
-pub struct SummaryTarget {
-    pub file_id: String,
-    pub source_id: String,
-    pub path: String,
-    pub sha256: String,
-    pub chunk_count: u32,
+    Ok(chunks)
 }
 
 /// One summary pass at a time: the model is shared with chat and ingest, and
 /// two passes only slow each other down.
 static SUMMARY_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
-/// Summarises every target whose stored summary is missing or stale. A failure
-/// is recorded on the file's row and never stops the rest.
-pub async fn summarize_targets(
+/// Gives the model one summary is written with: it is called for that reading and names the
+/// version of the file as its source.
+type ModelFor<'f> =
+    dyn for<'a> Fn(&'a Reading, TaskInput) -> Box<dyn SummaryModel + 'a> + Send + Sync + 'f;
+
+/// Brings the summaries of `files` up to their last reading. A failure is recorded on the file's
+/// row and never stops the rest.
+pub async fn summarize_files(
     core_db: DbPool,
-    model: Arc<dyn SummaryModel>,
+    router: Arc<Router>,
     project_pool: DbPool,
     org_id: String,
     project_id: String,
-    targets: Vec<SummaryTarget>,
+    files: Vec<String>,
 ) {
     let vectors = crate::services::vector_namespace_manager(&core_db);
+    let reasoning_effort = super::rag_settings::summary_reasoning_effort(&project_pool);
     summarize_with(
         &vectors,
-        model.as_ref(),
+        &core_db,
+        &|reading, source| {
+            Box::new(FileModel {
+                router: router.clone(),
+                reading,
+                source,
+                reasoning_effort: reasoning_effort.clone(),
+            })
+        },
         &project_pool,
         &org_id,
         &project_id,
-        targets,
+        files,
         &ingest::BACKEND_RETRY,
     )
     .await;
 }
 
-/// [`summarize_targets`] with the vector store and the backend wait spelled
-/// out, so a test can drive an outage without waiting half an hour.
+/// [`summarize_files`] with the vector store, the model and the backend wait spelled out, so a
+/// test can drive them.
+#[allow(clippy::too_many_arguments)]
 async fn summarize_with(
     vectors: &NamespaceManager,
-    model: &dyn SummaryModel,
+    core_db: &DbPool,
+    model: &ModelFor<'_>,
     project_pool: &DbPool,
     org_id: &str,
     project_id: &str,
-    targets: Vec<SummaryTarget>,
+    files: Vec<String>,
     retry: &ingest::BackendRetry,
 ) {
     let Ok(_gate) = SUMMARY_GATE.acquire().await else {
         return;
     };
     let mut outage = ingest::BackendOutage::default();
-    for target in targets {
-        match is_current(project_pool, &target.file_id, &target.sha256) {
-            Ok(true) => continue,
-            Ok(false) => {}
+    for file_id in files {
+        let reading = match Reading::due(project_pool, org_id, project_id, &file_id) {
+            Ok(Some(reading)) => reading,
+            Ok(None) => continue,
             Err(e) => {
-                tracing::warn!(file_id = %target.file_id, "summary freshness check failed: {e}");
+                tracing::warn!(file_id = %file_id, "file summary not started: {e}");
                 continue;
             }
-        }
-        // A file removed while the pass was queued must not get a row back.
-        if !file_still_present(project_pool, &target.file_id) {
-            continue;
-        }
+        };
         let outcome = loop {
-            let outcome = summarize_target(vectors, model, org_id, project_id, &target).await;
+            let outcome = match summarize_reading(vectors, core_db, model, &reading).await {
+                Ok(None) => break None,
+                // Also what a model call refused by the same check ends in.
+                Err(_) if reading.check().is_err() => break None,
+                Ok(Some(summary)) => Ok(summary),
+                Err(e) => Err(e),
+            };
             let unavailable = matches!(
                 &outcome,
                 Err(e) if crate::error::is_backend_unavailable_text(e)
@@ -741,88 +825,117 @@ async fn summarize_with(
                 break Some(outcome);
             };
             tracing::info!(
-                file_id = %target.file_id,
+                file_id = %file_id,
                 delay_s = delay.as_secs(),
                 "summary model unavailable; retrying the file"
             );
-            let file_id = target.file_id.as_str();
-            if !outage
-                .pause(delay, || !file_still_present(project_pool, file_id))
-                .await
-            {
+            if !outage.pause(delay, || reading.check().is_err()).await {
                 break None;
             }
         };
-        // The file went away while its summary waited for the model.
-        let Some(outcome) = outcome else {
-            continue;
+        if let Some(Err(e)) = &outcome {
+            tracing::warn!(file_id = %file_id, "file summary failed: {e}");
+        }
+        let stored = match &outcome {
+            Some(outcome) => store_summary(&reading, outcome),
+            None => Ok(false),
         };
-        if let Err(e) = &outcome {
-            tracing::warn!(file_id = %target.file_id, "file summary failed: {e}");
-        }
-        if !file_still_present(project_pool, &target.file_id) {
-            continue;
-        }
-        if let Err(e) = store_summary(
-            project_pool,
-            &target.file_id,
-            &target.source_id,
-            &target.path,
-            &target.sha256,
-            &outcome,
-        ) {
-            tracing::warn!(file_id = %target.file_id, "storing file summary failed: {e}");
+        match stored {
+            Ok(true) => {}
+            Ok(false) => tracing::info!(
+                file_id = %file_id,
+                "file summary dropped: the file was read again or removed, or its reader lost access"
+            ),
+            Err(e) => tracing::warn!(file_id = %file_id, "storing file summary failed: {e}"),
         }
     }
 }
 
-/// Reads one file's text back from its vectors and summarises it.
-async fn summarize_target(
+/// Reads the text of `reading` back from its vectors and summarises it. The same text as before
+/// keeps its summary without a model call and only names the present version of the file. `None`
+/// when the reading is no longer the last one.
+async fn summarize_reading(
     vectors: &NamespaceManager,
-    model: &dyn SummaryModel,
-    org_id: &str,
-    project_id: &str,
-    target: &SummaryTarget,
-) -> std::result::Result<Summary, String> {
-    let (text, found) =
-        read_file_text(vectors, org_id, project_id, &target.file_id).map_err(|e| e.to_string())?;
-    let mut summary = summarize_text(model, &text)
-        .await
+    core_db: &DbPool,
+    model: &ModelFor<'_>,
+    reading: &Reading,
+) -> std::result::Result<Option<Summary>, String> {
+    let file = &reading.file;
+    let chunks = file_chunks(vectors, &reading.org, &reading.project, &file.file_id)
         .map_err(|e| e.to_string())?;
-    // Chunks the vector read missed are text the summary never saw.
-    if target.chunk_count > 0 && found < target.chunk_count as usize {
+    // A job replaces the fragments one after another, so what was read while one is at it may be
+    // a part of each reading.
+    if !reading.check().is_ok_and(|now| now.status == "ready") {
+        return Ok(None);
+    }
+    let found = chunks.len();
+    let source = passages::summary_input(
+        core_db,
+        &reading.org,
+        &reading.project,
+        &file.file_id,
+        &file.sha256,
+        &chunks,
+    )
+    .map_err(|e| e.to_string())?;
+    let text = chunks
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let kept = written_from(&reading.pool, &file.file_id, &sha256(text.as_bytes()))
+        .map_err(|e| e.to_string())?;
+    let mut summary = match kept {
+        Some(summary) => summary,
+        None => {
+            let model = model(reading, source.clone());
+            summarize_text(model.as_ref(), &text)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+    };
+    if reading.check().is_err() {
+        return Ok(None);
+    }
+    passages::index(
+        core_db,
+        &reading.org,
+        &source,
+        std::iter::once((u64::from(u32::MAX), summary.text.as_str())),
+    )
+    .map_err(|e| e.to_string())?;
+    if file.chunk_count > 0 && found < file.chunk_count as usize {
         summary.coverage_pct = summary
             .coverage_pct
-            .min((found * 100 / target.chunk_count as usize) as u32);
+            .min((found * 100 / file.chunk_count as usize) as u32);
     }
-    Ok(summary)
+    Ok(Some(summary))
 }
 
-fn file_still_present(pool: &DbPool, file_id: &str) -> bool {
-    matches!(repository::get_source_file(pool, file_id), Ok(Some(_)))
-}
-
-/// Ready files whose summary row is missing or was written for other content.
-/// A row for the same content counts as done whatever its status, so a file
-/// whose summary failed is not retried on every start.
-fn pending_targets(pool: &DbPool) -> Result<Vec<SummaryTarget>> {
+/// Ready files, by source, whose summary is missing or was written for another reading. A row of
+/// the same reading counts as done whatever its status, so a file whose summary failed is not
+/// retried on every start.
+fn pending_files(pool: &DbPool) -> Result<Vec<Vec<String>>> {
     let conn = pool.read().map_err(db_err)?;
     let mut stmt = conn.prepare(
-        "SELECT f.file_id, f.source_id, f.path, f.sha256, f.chunk_count FROM source_files f \
+        "SELECT f.source_id, f.file_id FROM source_files f \
          LEFT JOIN file_summaries s ON s.file_id = f.file_id \
-         WHERE f.status = 'ready' AND (s.file_id IS NULL OR s.sha256 <> f.sha256) \
+         WHERE f.status = 'ready' AND (s.file_id IS NULL OR s.sha256 <> f.sha256 \
+         OR s.reading_id <> f.reading_id) \
          ORDER BY f.source_id, f.path",
     )?;
+    let mut by_source: Vec<(String, Vec<String>)> = Vec::new();
     let rows = stmt.query_map([], |row| {
-        Ok(SummaryTarget {
-            file_id: row.get(0)?,
-            source_id: row.get(1)?,
-            path: row.get(2)?,
-            sha256: row.get(3)?,
-            chunk_count: row.get::<_, i64>(4)?.max(0) as u32,
-        })
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
-    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    for row in rows {
+        let (source_id, file_id) = row?;
+        match by_source.last_mut() {
+            Some((last, files)) if *last == source_id => files.push(file_id),
+            _ => by_source.push((source_id, vec![file_id])),
+        }
+    }
+    Ok(by_source.into_iter().map(|(_, files)| files).collect())
 }
 
 /// Writes the summaries a restart dropped. The passes an ingest job queues
@@ -849,50 +962,30 @@ pub async fn resume_pending(core_db: DbPool, router: Arc<Router>) {
                 continue;
             }
         };
-        let targets = match pending_targets(&pool) {
-            Ok(targets) => targets,
+        let sources = match pending_files(&pool) {
+            Ok(sources) => sources,
             Err(e) => {
                 tracing::warn!(project_id = %project.project_id, "summary resume: scan failed: {e}");
                 continue;
             }
         };
-        if targets.is_empty() {
+        if sources.is_empty() {
             continue;
         }
         tracing::info!(
             project_id = %project.project_id,
-            files = targets.len(),
+            files = sources.iter().map(Vec::len).sum::<usize>(),
             "resuming file summaries a restart dropped"
         );
-        let reasoning_effort = super::rag_settings::summary_reasoning_effort(&pool);
-        // Each source's summaries are written for whoever added it, as the
-        // ingest pass would have done.
-        let mut by_source: Vec<(String, Vec<SummaryTarget>)> = Vec::new();
-        for target in targets {
-            match by_source.last_mut() {
-                Some((source_id, group)) if *source_id == target.source_id => group.push(target),
-                _ => by_source.push((target.source_id.clone(), vec![target])),
-            }
-        }
-        for (source_id, targets) in by_source {
-            let attribution = repository::get_source(&pool, &source_id)
-                .ok()
-                .flatten()
-                .map(|source| {
-                    crate::auth::acl::UserContext::new(source.created_by, "user")
-                        .with_org(project.org_id.clone())
-                });
-            summarize_targets(
+        // One pass per source, as the ingest jobs queue them.
+        for files in sources {
+            summarize_files(
                 core_db.clone(),
-                Arc::new(RouterModel {
-                    router: router.clone(),
-                    attribution,
-                    reasoning_effort: reasoning_effort.clone(),
-                }),
+                router.clone(),
                 pool.clone(),
                 project.org_id.clone(),
                 project.project_id.clone(),
-                targets,
+                files,
             )
             .await;
         }
@@ -1020,4 +1113,217 @@ pub async fn digest_rows(
         .collect();
     let text = digest(model, entries, focus, budget_tokens).await?;
     Ok(serde_json::json!({ "digest": text, "files_used": used, "files_total": total }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compliance::governance::catalog;
+    use crate::services::vector::backend::{Field, FieldSpec, Metric};
+    use crate::services::vector::doc_vectors::ref_id_for;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use tentaflow_sdk_spec::FieldType;
+
+    const ORG: &str = "org-default";
+
+    /// Answers with the text it is given, so a summary shows what it was written from.
+    #[derive(Clone, Default)]
+    struct Echo {
+        calls: Arc<AtomicUsize>,
+        meanwhile: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    }
+
+    #[async_trait]
+    impl SummaryModel for Echo {
+        async fn complete(&self, _: &str, user: &str, _: u32) -> Result<Completion> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(event) = self.meanwhile.lock().expect("model lock").take() {
+                event();
+            }
+            Ok(Completion {
+                text: user.to_string(),
+                truncated: false,
+                completion_tokens: None,
+            })
+        }
+    }
+
+    #[derive(Clone)]
+    struct Project {
+        db: DbPool,
+        pool: DbPool,
+        vectors: Arc<NamespaceManager>,
+        id: String,
+        file: String,
+        version: TaskInput,
+    }
+
+    impl Project {
+        fn with_a_file(root: &std::path::Path) -> Result<Self> {
+            let conn = rusqlite::Connection::open_in_memory()?;
+            crate::db::migrations::run(&conn)?;
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            super::super::db::init(&root.join("projects.db"))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let home = root.join(&id);
+            std::fs::create_dir_all(&home)?;
+            repository::create_project(
+                &id,
+                ORG,
+                &id,
+                "",
+                "knowledge",
+                "[\"knowledge\"]",
+                "owner",
+                &home.to_string_lossy(),
+                "",
+                None,
+                false,
+                false,
+                false,
+                &[],
+            )?;
+            let pool = super::super::project_db::open(&id)?;
+            repository::create_source(&pool, "source", "document", "Skany", "{}", "owner")?;
+            let sha = sha256(b"scan");
+            let file = repository::upsert_source_file(
+                &pool,
+                "source",
+                "scan.pdf",
+                &sha,
+                4,
+                "application/pdf",
+            )?;
+            let version = catalog::register(
+                &db,
+                ORG,
+                catalog::Source {
+                    kind: "project_file",
+                    namespace: &id,
+                    native_id: &file,
+                    name: "scan.pdf",
+                    owner: None,
+                    source_version: &sha,
+                    digest: &sha,
+                    manifest: &serde_json::json!({}),
+                },
+            )?;
+            let vectors = Arc::new(NamespaceManager::with_root(
+                db.clone(),
+                root.join("vectors"),
+            ));
+            Ok(Self {
+                db,
+                pool,
+                vectors,
+                id,
+                file,
+                version,
+            })
+        }
+
+        /// One whole reading of the unchanged file, which gave `text`.
+        fn read(&self, text: &str, initiator: &str) -> Result<()> {
+            let job = uuid::Uuid::new_v4().to_string();
+            repository::create_ingest_job(&self.pool, &job, "source", 1, initiator)?;
+            repository::mark_file_indexing(&self.pool, &self.file)?;
+            let fields = [
+                ("doc_id", FieldType::Str, FieldValue::Str(self.file.clone())),
+                ("chunk_index", FieldType::Int, FieldValue::Int(0)),
+                ("text", FieldType::Str, FieldValue::Str(text.to_string())),
+            ];
+            let specs = fields.clone().map(|(name, field_type, _)| FieldSpec {
+                name: name.into(),
+                field_type,
+                indexed: name != "text",
+            });
+            let values = fields.map(|(name, _, value)| Field {
+                name: name.into(),
+                value,
+            });
+            self.vectors
+                .get_or_create(
+                    ORG,
+                    &crate::services::knowledge::project_vector_scope(&self.id),
+                    ingest::VECTOR_NAMESPACE,
+                    3,
+                    Metric::Cosine,
+                    &specs,
+                    false,
+                )?
+                .upsert(ref_id_for(&self.file, 0), &[1.0, 0.0, 0.0], &values, None)?;
+            passages::index(&self.db, ORG, &self.version, std::iter::once((0, text)))?;
+            repository::record_file_progress(&self.pool, &job, &self.file, "ready", "", 1, true)
+        }
+
+        async fn summarize(&self, model: &Echo) -> Result<String> {
+            summarize_with(
+                &self.vectors,
+                &self.db,
+                &|_, _| Box::new(model.clone()),
+                &self.pool,
+                ORG,
+                &self.id,
+                vec![self.file.clone()],
+                &ingest::BACKEND_RETRY,
+            )
+            .await;
+            Ok(get_summary(&self.pool, &self.file)?
+                .map(|row| row.summary)
+                .unwrap_or_default())
+        }
+    }
+
+    /// The same bytes can be read into another text, for one when the first reading had hidden
+    /// the names in it. The summary used to stay with the first text for as long as the file did.
+    #[tokio::test]
+    async fn a_summary_follows_the_last_reading_of_an_unchanged_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project = Project::with_a_file(dir.path())?;
+        let model = Echo::default();
+        let calls = || model.calls.load(Ordering::SeqCst);
+
+        project.read("Najemca: [ukryto]", "owner")?;
+        assert_eq!(project.summarize(&model).await?, "Najemca: [ukryto]");
+
+        // The same text costs no call, and the pass still has to settle the new reading.
+        project.read("Najemca: [ukryto]", "owner")?;
+        assert_eq!(pending_files(&project.pool)?, [[project.file.clone()]]);
+        assert_eq!(project.summarize(&model).await?, "Najemca: [ukryto]");
+        assert!(pending_files(&project.pool)?.is_empty());
+        assert_eq!(calls(), 1);
+
+        // The file is read again while the model writes: that summary belongs to nobody.
+        project.read("Najemca: Jan Testowy", "owner")?;
+        let again = project.clone();
+        *model.meanwhile.lock().expect("model lock") = Some(Box::new(move || {
+            again
+                .read("Najemca: Anna Testowa", "stranger")
+                .expect("second reading")
+        }));
+        assert_eq!(project.summarize(&model).await?, "Najemca: [ukryto]");
+        assert_eq!(calls(), 2);
+
+        // The last reading was started by someone who may not write to the source.
+        assert_eq!(project.summarize(&model).await?, "Najemca: [ukryto]");
+        assert_eq!(calls(), 2);
+
+        project.read("Najemca: Anna Testowa", "owner")?;
+        let summary = project.summarize(&model).await?;
+        assert_eq!(summary, "Najemca: Anna Testowa");
+        let version: String = project.db.read().map_err(db_err)?.query_row(
+            "SELECT version_id FROM data_indexed_chunks \
+             WHERE org_id = ?1 AND asset_id = ?2 AND ordinal = ?3 AND content_digest = ?4",
+            params![
+                ORG,
+                project.version.asset_id,
+                i64::from(u32::MAX),
+                sha256(summary.as_bytes())
+            ],
+            |row| row.get(0),
+        )?;
+        assert_eq!(version, project.version.version_id);
+        Ok(())
+    }
 }

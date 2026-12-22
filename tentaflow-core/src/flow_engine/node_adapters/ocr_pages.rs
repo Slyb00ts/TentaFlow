@@ -12,6 +12,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::ocr::OcrNodeAdapter;
@@ -75,7 +76,9 @@ impl NodeAdapter for OcrPagesNodeAdapter {
                 .documents
                 .infer(&model, &image, &page.blob_ref.mime, TASK, ctx.provenance())
                 .await
-                .map_err(|e| anyhow!("ocr_pages: OCR zawiódł (strona {}): {e}", page.index))?;
+                .map_err(|e| {
+                    dispatcher_failure(&format!("ocr_pages: OCR zawiódł (strona {})", page.index), e)
+                })?;
             let markdown = OcrNodeAdapter::spans_to_text(&result.regions);
             out_pages.push(serde_json::json!({
                 "index": page.index,

@@ -11,9 +11,11 @@ use async_trait::async_trait;
 
 use crate::flow_engine::blob_store::BlobRef;
 use crate::flow_engine::dispatchers::LlmRequest;
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{ChatMessage, FlowEnvelope, FlowValue, MessagePart, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::services::document::READING;
 
 const NODE_TYPE: &str = "vision_parse";
 /// Domyślny alias modelu vision-parse (failover aliasów rozwiązuje go do
@@ -132,9 +134,12 @@ pub(crate) async fn parse_image_to_markdown(
         },
     ])];
 
+    // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`. The block says what it does:
+    // the prompt and the model are settings that anyone may change.
+    let mut provenance = ctx.provenance();
+    provenance.task_kind = Some(READING);
     let req = LlmRequest {
-        // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
-        provenance: ctx.provenance(),
+        provenance,
         audio_out: None,
         reasoning_effort: None,
         model: reader.model.clone(),
@@ -172,7 +177,7 @@ pub(crate) async fn parse_image_to_markdown(
         .llm
         .execute_chat(req)
         .await
-        .map_err(|e| anyhow!("vision_parse: dispatcher failed: {e}"))?;
+        .map_err(|e| dispatcher_failure("vision_parse: dispatcher failed", e))?;
     Ok((response.content, response.usage))
 }
 

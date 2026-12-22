@@ -761,6 +761,8 @@ pub struct AuthMeResponse {
     pub username: String,
     pub role: String,
     pub must_change_password: bool,
+    pub org_id: Option<String>,
+    pub org_permissions: Vec<String>,
 }
 
 // =============================================================================
@@ -823,12 +825,42 @@ pub struct ChatStreamRequest {
     /// ("no session_id"). `#[serde(default)]` - starsi peerzy wysyłają None.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Files attached to the message, apart from what was written in it, so
+    /// the server knows each of them as data of its own.
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
+    /// The name (a UUID) the sender gives this execution of its question. Unique
+    /// in the conversation, and known to the sender before any reply, so it can
+    /// ask with `ChatTurnsRequest` what became of an answer that never reached
+    /// it. Absent, the message is no question of a conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// Asks the question of an earlier answer once more: the `turn_id` of that
+    /// answer. The message and its files are the same ones. Absent, the message
+    /// is a question of its own, even when it says the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_of: Option<String>,
+}
+
+/// A text file attached to a chat message. The bytes travel as they are on the
+/// disk of whoever sends them: only the server decides whether they are text,
+/// how much there is of it and which version of the data it is.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ChatAttachment {
+    pub name: String,
+    #[serde(with = "serde_bytes")]
+    pub content: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct ChatStreamChunk {
     /// Partial token/fragment od modelu.
     pub delta: String,
+    /// The run Events keeps this answer under. Sent once, with an empty
+    /// `delta`, the moment the run is on the log, so an answer that fails or is
+    /// stopped still leads to its own run. Never sent for an unrecorded call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
@@ -851,6 +883,72 @@ pub struct ChatStreamEnd {
     #[serde(default)]
     pub total_ms: u32,
     /// Files the answer created (`core.document_create`), shown under it.
+    #[serde(default)]
+    pub documents: Vec<crate::documents::GeneratedDocument>,
+    /// Whether the conversation holds the question with this answer, so the next
+    /// question is answered with it in mind. A flow that stores no turn answers
+    /// without it.
+    #[serde(default)]
+    pub stored: bool,
+}
+
+/// What a conversation knows about executions of its questions, by the names
+/// their sender gave them. The answers in it are the ones the next question is
+/// answered with, whatever the sender saw of them.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ChatTurnsRequest {
+    pub session_id: String,
+    pub turn_ids: Vec<String>,
+    /// Stops the named executions first. The state is then the final one: an
+    /// answer stored before the stop stands, and none is stored after it.
+    pub stop: bool,
+    /// Whether the answers come with their text.
+    pub texts: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ChatTurnsResponse {
+    /// In the order of `ChatTurnsRequest::turn_ids`.
+    pub turns: Vec<ChatTurnStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ChatTurnStatus {
+    pub turn_id: String,
+    pub state: ChatTurnState,
+    /// The answer that stands for the question, which may be of another
+    /// execution than the one asked about. With `Withheld` it is absent when
+    /// nothing was kept.
+    #[serde(default)]
+    pub answer: Option<ChatTurnAnswer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum ChatTurnState {
+    /// Nothing is known under this name: the question never arrived, or it was
+    /// refused, or it is no longer kept.
+    Unknown,
+    /// It is being answered now.
+    Running,
+    /// The question arrived and has no whole answer.
+    Unanswered,
+    /// The answer was made from a document its author may not read now.
+    Withheld,
+    Answered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ChatTurnAnswer {
+    pub turn_id: String,
+    /// The run Events keeps the answer under, as long as it keeps it.
+    #[serde(default)]
+    pub run_id: Option<String>,
+    /// See `ChatStreamEnd::stored`.
+    pub stored: bool,
+    /// Only when it was asked for, may be read now and is stored.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Files the answer created. They come with the text.
     #[serde(default)]
     pub documents: Vec<crate::documents::GeneratedDocument>,
 }
@@ -920,6 +1018,16 @@ pub struct FlowInvokeRequest {
     /// pinned model.
     #[serde(default)]
     pub tts_model: Option<String>,
+    /// SHA-256 (hex) of the saved graph of `flow_id` that its author has on
+    /// screen and agreed to run by hand in the Flow Builder. The run starts only
+    /// when the stored graph is still this one, and it is recorded as a dashboard
+    /// run. A conversation leaves it out.
+    #[serde(default)]
+    pub graph_sha256: Option<String>,
+    /// Names the execution of a question of the chat - see
+    /// `ChatStreamRequest::turn_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
 }
 
 /// Pojedynczy chunk odpowiedzi flow - odwzorowanie `EnvelopeDelta`. Klient
@@ -962,6 +1070,10 @@ pub enum FlowInvokeChunk {
     Transcript {
         text: String,
     },
+    /// The run Events keeps this turn under - see `ChatStreamChunk::run_id`.
+    Run {
+        run_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -973,6 +1085,9 @@ pub struct FlowInvokeEnd {
     /// `#[serde(default)]` zachowuje kompatybilnosc ze starszymi peerami.
     #[serde(default)]
     pub text: Option<String>,
+    /// See `ChatStreamEnd::stored`.
+    #[serde(default)]
+    pub stored: bool,
 }
 
 // =============================================================================
@@ -1494,11 +1609,14 @@ pub struct MlStudioProjectTypesListResponse {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioProjectMember {
     pub user_id: String,
+    /// Empty when the account is no longer in the user directory.
     pub display_name: String,
     pub role: String,
     pub status: String,
     pub invited_by: String,
     pub created_at: String,
+    #[serde(default)]
+    pub invited_by_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1522,6 +1640,12 @@ pub struct MlStudioTrainingRunSummary {
     pub config_json: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// What a person calls the run by: the model it made and the dataset it
+    /// learned from. Absent when the row is gone.
+    #[serde(default)]
+    pub model_name: Option<String>,
+    #[serde(default)]
+    pub dataset_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1698,6 +1822,11 @@ pub struct DatasetSummary {
     /// dla tabel `TableProfile`. UI recognition czyta z niego listę klas.
     #[serde(default)]
     pub profile_json: String,
+    /// Digest of the stored content, empty while it is not known: before the first
+    /// hashing, after an edit, and always for a folder outside the database. It tells
+    /// whether a data-catalogue decision is about this very content; it is never shown.
+    #[serde(default)]
+    pub content_digest: String,
 }
 
 /// Upload a tabular file (CSV/XLSX) into a project for profiling. `bytes` is the
@@ -1821,6 +1950,12 @@ pub struct MlStudioResourceGrant {
     pub quota: String,
     pub granted_by: String,
     pub created_at: String,
+    /// Names of the subject and of the administrator, absent when the account,
+    /// group or project no longer exists.
+    #[serde(default)]
+    pub subject_name: Option<String>,
+    #[serde(default)]
+    pub granted_by_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -2603,9 +2738,7 @@ pub struct MlStudioFtDeployResponse {
     pub error: Option<String>,
 }
 
-/// Zapytanie do wdrożonego modelu FT (test/„użyj"). Dashboard używa protokołu
-/// binarnego (nie REST /v1), a gdy model żyje na innym węźle mesh, Core proxuje
-/// zapytanie do węzła-właściciela komendą `MlChat`.
+/// ML Studio evaluation, routed only to the node serving the selected deployment.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioFtChatRequest {
     pub model_id: String,
@@ -2824,6 +2957,9 @@ pub struct MlStudioRecordingItem {
     /// recording carries no thumb ref or lives on a remote node.
     #[serde(default)]
     pub thumb_url: Option<String>,
+    /// Name the camera was registered under, absent once it was removed.
+    #[serde(default)]
+    pub camera_name: Option<String>,
 }
 
 /// Start pakowania projektu. Job w tle buduje archiwum; postęp przez
@@ -3236,6 +3372,14 @@ pub enum MlStudioPayload {
     OcrTrainStartResponse(MlStudioOcrTrainStartResponse),
     SpeechRequest { command_json: String },
     SpeechResponse { result_json: String },
+    /// People the owner of a project may invite, so an invitation is a choice
+    /// from a list of names instead of an account id typed by hand.
+    InviteCandidatesRequest {
+        project_id: String,
+    },
+    InviteCandidatesResponse {
+        users: Vec<crate::project_studio::UserRefWire>,
+    },
 }
 
 // ----- Robots screen (UserSession) -----
@@ -4161,18 +4305,6 @@ pub enum ContainerPayload {
     LogStreamRequest { container_id: String, follow: bool },
     /// Serwer -> klient: pojedynczy chunk logu (stdout/stderr).
     LogChunkBody(ContainerLogChunk),
-}
-
-// =============================================================================
-// Voice profiles - speaker enrollment (migration-map #325-#332)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct VoiceProfileSummary {
-    pub id: String,
-    pub display_name: String,
-    pub embedding_count: u32,
-    pub created_at_epoch: u64,
 }
 
 // =============================================================================
@@ -7523,9 +7655,7 @@ pub struct MeetingSessionDescriptor {
     pub backend_stt_model: String,
     pub backend_tts_model: String,
     pub backend_summarization_model: String,
-    pub backend_diarization_model: String,
     pub backend_streaming_latency_ms: i64,
-    pub backend_enrolled_speakers: i64,
     pub backend_total_participants: i64,
 }
 
@@ -7571,10 +7701,9 @@ pub struct MeetingTranscriptEntry {
     pub id: i64,
     pub session_id: i64,
     pub timestamp_ms: i64,
+    /// Teams display name of the one participant who spoke, empty when Teams'
+    /// signals do not single one out.
     pub speaker: String,
-    pub profile_id: i64,
-    pub confidence: f32,
-    pub is_enrolled: bool,
     pub text: String,
     pub model: String,
 }
@@ -8545,6 +8674,8 @@ pub enum MessageBody {
     ChatStreamRequestBody(ChatStreamRequest),
     ChatStreamChunkBody(ChatStreamChunk),
     ChatStreamEndBody(ChatStreamEnd),
+    ChatTurnsRequestBody(ChatTurnsRequest),
+    ChatTurnsResponseBody(ChatTurnsResponse),
 
     // ---- Universal multimodal flow invoke (R-STREAM) ----
     FlowInvokeRequestBody(FlowInvokeRequest),
@@ -8674,12 +8805,6 @@ pub enum MessageBody {
     // Wzorzec „1 slot per feature" - wszystkie operacje Container w jednym
     // wariancie MessageBody. Patrz `ContainerPayload`.
     ContainerBody(ContainerPayload),
-
-    // ---- Voice profiles (R-LIST) ----
-    VoiceProfileListRequest,
-    VoiceProfileListResponse {
-        profiles: Vec<VoiceProfileSummary>,
-    },
 
     // ---- Rules screen: STT corrections, TTS reading rules, PII masking ----
     RulesBody(crate::text_rules::RulesPayload),
@@ -9399,6 +9524,33 @@ mod tests {
         let value: ciborium::value::Value = ciborium::de::from_reader(bytes.as_slice()).expect("value");
         let text = format!("{value:?}");
         assert!(text.contains("ReqInstallStep"), "{text}");
+    }
+
+    /// The files of a message are bytes on the wire, not a list of numbers and not text, because
+    /// it is the server that decides whether they are text. A request without files needs no field.
+    #[test]
+    fn a_chat_message_carries_its_files_as_bytes_beside_its_text() {
+        let request = ChatStreamRequest {
+            model_id: String::new(),
+            messages: vec![],
+            temperature: None,
+            max_tokens: None,
+            flow_id: None,
+            session_id: None,
+            attachments: vec![ChatAttachment {
+                name: "a.txt".into(),
+                content: vec![0xff; 1000],
+            }],
+            turn_id: None,
+            repeat_of: None,
+        };
+        let body = MessageBody::ChatStreamRequestBody(request.clone());
+        assert!(crate::cbor::encode(&body).expect("encode").len() < 1200);
+        assert_eq!(round_trip(body.clone()), body);
+
+        let typed = serde_json::json!({"model_id": "", "messages": [], "temperature": null, "max_tokens": null});
+        let typed: ChatStreamRequest = serde_json::from_value(typed).expect("no files");
+        assert_eq!(typed, ChatStreamRequest { attachments: vec![], ..request });
     }
 
     /// A peer built before `correlation_id` was appended sends the entry

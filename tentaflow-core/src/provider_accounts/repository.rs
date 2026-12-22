@@ -941,9 +941,9 @@ fn subject_label(key: &(String, String)) -> String {
 
 /// A grant may only name a subject that EXISTS and belongs to the account's
 /// organisation. Two reasons, and the second is why this is not merely tidy:
-/// an unknown id would be rendered verbatim by the detail window (Core resolves
-/// names, and an unresolvable one falls back to the raw id), and a grant naming
-/// somebody outside the org would be an access path the org never granted.
+/// the detail window could only list an unknown id as somebody without a name,
+/// and a grant naming somebody outside the org would be an access path the org
+/// never granted.
 ///
 /// A group carries no organisation of its own (`user_groups` has no `org_id`),
 /// so the boundary for a group grant is enforced where it can be: the effective

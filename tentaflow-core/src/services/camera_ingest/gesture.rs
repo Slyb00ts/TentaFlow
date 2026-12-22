@@ -31,6 +31,8 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 
+use super::evidence::{Capture, Frame};
+use crate::inference::artifact::Version;
 use crate::mesh::robot_control::RobotAction;
 use crate::services::detection_bus::{self, PoseItem, PoseMessage};
 use crate::vision::hands::{Hand, HandTracker, Pt, Region};
@@ -833,6 +835,7 @@ struct Models {
     #[cfg(feature = "vision-ort")]
     people: crate::vision::detector_coco::CocoDetector,
     pose: crate::vision::movenet::MovenetEngine,
+    pose_version: Version,
     hands: HandTracker,
 }
 
@@ -862,6 +865,7 @@ fn load_models() -> Option<Arc<Models>> {
             #[cfg(feature = "vision-ort")]
             people: crate::vision::detector_coco::CocoDetector::load()?,
             pose: crate::vision::movenet::load(&dir.join(MOVENET_FILE))?,
+            pose_version: Version::measure(&dir.join(MOVENET_FILE))?,
             hands: HandTracker::load(&dir.join(PALM_DETECTION_FILE), &dir.join(HAND_LANDMARK_FILE))?,
         })
     })();
@@ -930,11 +934,10 @@ fn people_boxes(found: impl IntoIterator<Item = ([f32; 4], f32)>, w: u32, h: u32
 
 /// Person boxes (frame px) of the people nearest the robot, largest first.
 #[cfg(feature = "vision-ort")]
-fn find_people(models: &Models, rgb: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<[f32; 4]>> {
+fn find_people(capture: &Capture, models: &Models, rgb: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<[f32; 4]>> {
     use crate::vision::detector_coco::PERSON_CLASSES;
-    let found = models
-        .people
-        .detect_batch(&[(rgb, w, h)], PERSON_CLASSES, MIN_PERSON_SCORE)?
+    let found = capture.apply("vision.person", "yolox-tiny", &models.people.version,
+        || models.people.detect_batch(&[(rgb, w, h)], PERSON_CLASSES, MIN_PERSON_SCORE))?
         .into_iter()
         .next()
         .unwrap_or_default();
@@ -944,7 +947,7 @@ fn find_people(models: &Models, rgb: &[u8], w: u32, h: u32) -> anyhow::Result<Ve
 /// A build without ONNX Runtime has no person detector; the single-person pose
 /// model then reads the whole frame as one person.
 #[cfg(not(feature = "vision-ort"))]
-fn find_people(_models: &Models, _rgb: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<[f32; 4]>> {
+fn find_people(_capture: &Capture, _models: &Models, _rgb: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<[f32; 4]>> {
     Ok(vec![[0.0, 0.0, w as f32, h as f32]])
 }
 
@@ -1011,12 +1014,11 @@ fn square_crop_rgb(rgb: &[u8], w: u32, h: u32, region: Region, n: u32) -> Vec<u8
 }
 
 /// The body of the person in `region` of the frame, keypoints in frame pixels.
-fn estimate_pose(models: &Models, rgb: &[u8], w: u32, h: u32, region: Region) -> anyhow::Result<Option<PoseDetection>> {
+fn estimate_pose(capture: &Capture, models: &Models, rgb: &[u8], w: u32, h: u32, region: Region) -> anyhow::Result<Option<PoseDetection>> {
     let crop = square_crop_rgb(rgb, w, h, region, POSE_CROP);
     let scale = region.size / POSE_CROP as f32;
-    Ok(models
-        .pose
-        .estimate(&crop, POSE_CROP, POSE_CROP)?
+    Ok(capture.apply("vision.pose", "movenet", &models.pose_version,
+        || models.pose.estimate(&crop, POSE_CROP, POSE_CROP))?
         .into_iter()
         .next()
         .map(|mut d| {
@@ -1067,6 +1069,7 @@ fn dedupe_hands(mut hands: Vec<TrackedHand>) -> Vec<TrackedHand> {
 /// body is read from their own crop, all at once; then the palm detector
 /// searches, in parallel, only the wrist regions still missing a hand.
 fn analyze(
+    capture: &Capture,
     models: &Models,
     rgb: &[u8],
     w: u32,
@@ -1082,13 +1085,13 @@ fn analyze(
             let started = std::time::Instant::now();
             let boxes = match seen_by_privacy {
                 Some(found) => people_boxes(found, w, h),
-                None => find_people(models, rgb, w, h)?,
+                None => find_people(capture, models, rgb, w, h)?,
             };
             let people_took = started.elapsed();
             let poses = run_parallel(
                 boxes
                     .iter()
-                    .map(|b| move || estimate_pose(models, rgb, w, h, person_region(*b)))
+                    .map(|b| move || estimate_pose(capture, models, rgb, w, h, person_region(*b)))
                     .collect(),
             );
             let poses_took = started.elapsed() - people_took;
@@ -1099,7 +1102,7 @@ fn analyze(
         let tracked = run_parallel(
             previous_hands
                 .iter()
-                .map(|previous| move || models.hands.track(rgb, w, h, &previous.hand))
+                .map(|previous| move || models.hands.track(capture, rgb, w, h, &previous.hand))
                 .collect(),
         );
         took.tracking = started.elapsed();
@@ -1155,7 +1158,7 @@ fn analyze(
     for found in run_parallel(
         missing
             .into_iter()
-            .map(|region| move || models.hands.hands_in(rgb, w, h, region))
+            .map(|region| move || models.hands.hands_in(capture, rgb, w, h, region))
             .collect(),
     ) {
         for hand in found? {
@@ -1408,8 +1411,11 @@ async fn analyze_frames(
         let seen_by_privacy = people_seen_by_privacy(camera_id, frame.pts_ns);
         s.timed_shared += usize::from(seen_by_privacy.is_some());
         let started = std::time::Instant::now();
+        let camera = camera_id.to_owned();
         let result = tokio::task::spawn_blocking(move || {
-            let a = analyze(&m, &f.rgb, f.width, f.height, &people, &hands, &mut next_id, seen_by_privacy);
+            let a = Capture::from_frames(&[Frame {
+                camera, captured_ms: f.captured_ms, pts_ns: f.pts_ns, width: f.width, height: f.height, data: f.rgb.clone(),
+            }]).and_then(|capture| analyze(&capture, &m, &f.rgb, f.width, f.height, &people, &hands, &mut next_id, seen_by_privacy));
             (a, next_id)
         })
         .await;

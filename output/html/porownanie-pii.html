@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Wykrywanie PII w TentaFlow</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: var(--foreground,CanvasText); font: 14px/1.48 var(--font-sans,system-ui) }
+    figure, h2, p { margin: 0 }
+    h2 { font-size: 17px; font-weight: 650; line-height: 1.35; letter-spacing: -.025em }
+    .muted, .head, figcaption, .kind, .legend { color: var(--muted-foreground, color-mix(in srgb, currentColor 74%, transparent)); font-size: 12px }
+    .muted { margin-top: 4px; font-size: 13px }
+    .legend { display: flex; margin-top: 12px; gap: 5px 16px; flex-wrap: wrap }
+    .legend span { display: inline-flex; align-items: center; gap: 6px }
+    .legend span::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--segment) }
+    .found { --segment: var(--chart-2, #299786) }
+    .partial { --segment: var(--chart-4, #c99638) }
+    .missing { --segment: var(--chart-5, #cf607c) }
+    .head, .row { display: grid; grid-template-columns: minmax(150px,1.3fr) minmax(100px,1.26fr) 68px 78px 67px; gap: 12px; align-items: center }
+    .head { margin-top: 14px; padding: 0 0 8px; line-height: 1.4 }
+    .row { min-height: 43px; padding: 9px 0; font-size: 13px; border-top: 1px solid var(--border, #73737348) }
+    .name { font-weight: 540; line-height: 1.4; overflow-wrap: anywhere }
+    .kind { display: block; font-size: 11.5px; font-weight: 410; line-height: 1.45 }
+    .count { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums }
+    .row .count { font-family: var(--font-mono,monospace); font-size: 12px }
+    .bar { width: 100%; height: 12px; display: flex; overflow: hidden; border-radius: 3px }
+    .bar div { height: 12px; background-color: var(--segment) }
+    .small-label { display: none }
+    figcaption { border-top: 1px solid var(--border, #73737348); padding-top: 10px; text-wrap: pretty; line-height: 1.52 }
+    @media (max-width: 575px) {
+      .head { display: none }
+      .legend { margin-bottom: 12px }
+      .row { grid-template-columns: 1fr auto; gap: 6px 12px; padding: 11px 0 }
+      .bar { grid-row: 2; grid-column: 1/-1; height: 10px }
+      .row .count:nth-last-child(2) { text-align: left }
+      .row .count:nth-last-child(-n+2) { font-size: 11.5px }
+      .small-label { display: inline; font: 11.5px var(--font-sans,system-ui); color: var(--muted-foreground,CanvasText) }
+    }
+  </style>
+</head>
+<body>
+  <figure>
+    <h2>Ile danych udało się zasłonić w całości?</h2>
+    <p class="muted">TentaFlow · 105 wartości w 60 tekstach i 12 dodatkowych tekstów bez danych osobowych</p>
+    <div class="legend"><span class="found">W całości</span><span class="partial">Częściowo</span><span class="missing">Pominięte</span></div>
+    <div class="head"><span>Wariant</span><span>Pokrycie wartości</span><span class="count">W całości</span><span class="count">Zmienione<br>kontrolne</span><span class="count">Mediana<br>czasu</span></div>
+    <div class="row">
+      <span class="name">GLiNER2 PL + BardsAI v2 + HerBERT<span class="kind">Reguły i schemat TentaBus</span></span>
+      <div class="bar" role="img" aria-label="Całe 103, częściowe 1, pominięte 1" title="Całe 103, częściowe 1, pominięte 1"><div class="found" style="width:98.095238%"></div><div class="partial" style="width:0.952381%"></div><div class="missing" style="width:0.952381%"></div></div>
+      <span class="count">103/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>4/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>326 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">BardsAI PL + HerBERT<span class="kind">Reguły i schemat TentaBus</span></span>
+      <div class="bar" role="img" aria-label="Całe 101, częściowe 2, pominięte 2" title="Całe 101, częściowe 2, pominięte 2"><div class="found" style="width:96.190476%"></div><div class="partial" style="width:1.904762%"></div><div class="missing" style="width:1.904762%"></div></div>
+      <span class="count">101/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>2/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>19,3 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">BardsAI v2 + HerBERT<span class="kind">Reguły i schemat TentaBus</span></span>
+      <div class="bar" role="img" aria-label="Całe 98, częściowe 2, pominięte 5" title="Całe 98, częściowe 2, pominięte 5"><div class="found" style="width:93.333333%"></div><div class="partial" style="width:1.904762%"></div><div class="missing" style="width:4.761905%"></div></div>
+      <span class="count">98/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>2/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>27,6 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">GLiNER2 PL<span class="kind">Profil privacy</span></span>
+      <div class="bar" role="img" aria-label="Całe 85, częściowe 5, pominięte 15" title="Całe 85, częściowe 5, pominięte 15"><div class="found" style="width:80.952381%"></div><div class="partial" style="width:4.761905%"></div><div class="missing" style="width:14.285714%"></div></div>
+      <span class="count">85/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>3/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>303 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">PII Guard NER<span class="kind">XLM-RoBERTa</span></span>
+      <div class="bar" role="img" aria-label="Całe 82, częściowe 5, pominięte 18" title="Całe 82, częściowe 5, pominięte 18"><div class="found" style="width:78.095238%"></div><div class="partial" style="width:4.761905%"></div><div class="missing" style="width:17.142857%"></div></div>
+      <span class="count">82/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>0/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>29,6 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">BardsAI PL<span class="kind">ONNX INT8</span></span>
+      <div class="bar" role="img" aria-label="Całe 80, częściowe 5, pominięte 20" title="Całe 80, częściowe 5, pominięte 20"><div class="found" style="width:76.190476%"></div><div class="partial" style="width:4.761905%"></div><div class="missing" style="width:19.047619%"></div></div>
+      <span class="count">80/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>2/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>6,4 ms</span>
+    </div>
+    <div class="row">
+      <span class="name">OpenAI Privacy Filter<span class="kind">ONNX INT8</span></span>
+      <div class="bar" role="img" aria-label="Całe 69, częściowe 5, pominięte 31" title="Całe 69, częściowe 5, pominięte 31"><div class="found" style="width:65.714286%"></div><div class="partial" style="width:4.761905%"></div><div class="missing" style="width:29.523810%"></div></div>
+      <span class="count">69/105</span>
+      <span class="count"><span class="small-label">Zmienione kontrolne &nbsp;</span>3/12</span>
+      <span class="count"><span class="small-label">Mediana &nbsp;</span>20,2 ms</span>
+    </div>
+    <figcaption>Pełne pokrycie wymaga zasłonięcia każdej litery i cyfry w oznaczonej wartości. Kolumna „Zmienione kontrolne” pokazuje, w ilu z 12 neutralnych tekstów filtr niepotrzebnie coś ukrył. Czasy dotyczą krótkich wejść na CPU Apple M1, bez generowania odpowiedzi.</figcaption>
+  </figure>
+</body>
+</html>

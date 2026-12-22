@@ -1926,7 +1926,7 @@ download_meeting_bot_assets() {
                 log_ok "Silero VAD pobrany ($(du -h "$model_file" | cut -f1))"
                 INSTALLED+=("silero_vad.onnx (teams-bot)")
             else
-                log_warn "Nie udalo sie pobrac Silero VAD - bot uzyje fallback RMS (gorsza jakosc VAD)"
+                log_warn "Nie udalo sie pobrac Silero VAD - bot nie wystartuje bez tego modelu"
                 rm -f "$model_file"
             fi
         elif command -v wget &>/dev/null; then
@@ -1934,7 +1934,7 @@ download_meeting_bot_assets() {
                 log_ok "Silero VAD pobrany ($(du -h "$model_file" | cut -f1))"
                 INSTALLED+=("silero_vad.onnx (teams-bot)")
             else
-                log_warn "Nie udalo sie pobrac Silero VAD - bot uzyje fallback RMS"
+                log_warn "Nie udalo sie pobrac Silero VAD - bot nie wystartuje bez tego modelu"
                 rm -f "$model_file"
             fi
         else
@@ -2289,7 +2289,7 @@ main() {
     check_sudo
 
     # Silero VAD dla teams-bot (Docker COPY w Dockerfile + native build.sh
-    # fallback download). Vision i audio (silero/wespeaker) modele aplikacji
+    # fallback download). Vision i audio (silero) modele aplikacji
     # pobierane sa runtime - vision per deploy, audio przez bootstrap async
     # przy starcie.
     download_meeting_bot_assets

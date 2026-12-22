@@ -30,8 +30,9 @@ public class PaddleOCRVLPipeline {
         print("[PaddleOCR] init: tokenizer"); fflush(stdout)
         self.tokenizer = try await AutoTokenizer.from(modelFolder: modelURL)
         print("[PaddleOCR] init: done"); fflush(stdout)
-        self.imageProcessor = PaddleOCRVLImageProcessor(mode: mode)
-        self.generator = PaddleOCRVLGenerator(model: model, tokenizer: tokenizer, config: config)
+        self.imageProcessor = PaddleOCRVLImageProcessor(
+            mode: mode, preprocessor: try PaddleOCRVLPreprocessorConfig.load(from: modelURL))
+        self.generator = try PaddleOCRVLGenerator(model: model, tokenizer: tokenizer, config: config)
     }
 
     public init(
@@ -45,52 +46,49 @@ public class PaddleOCRVLPipeline {
         self.tokenizer = try await AutoTokenizer.from(modelFolder: modelURL)
         self.imageProcessor = PaddleOCRVLImageProcessor(
             imageSize: imageSize,
-            dynamicResolution: dynamicResolution
+            dynamicResolution: dynamicResolution,
+            preprocessor: try PaddleOCRVLPreprocessorConfig.load(from: modelURL)
         )
-        self.generator = PaddleOCRVLGenerator(model: model, tokenizer: tokenizer, config: config)
+        self.generator = try PaddleOCRVLGenerator(model: model, tokenizer: tokenizer, config: config)
     }
 
-    public func recognize(imagePath: String, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> String {
-        let processedImages = try imageProcessor.process(imageAt: imagePath)
-        return recognize(processedImages: processedImages, task: task, maxTokens: maxTokens)
+    public func recognize(imagePath: String, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> GenerationResult {
+        try recognize(processedImages: imageProcessor.process(imageAt: imagePath), task: task, maxTokens: maxTokens)
     }
 
-    public func recognize(image: CIImage, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) -> String {
-        let processedImages = imageProcessor.process(image)
-        return recognize(processedImages: processedImages, task: task, maxTokens: maxTokens)
+    public func recognize(image: CIImage, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> GenerationResult {
+        try recognize(processedImages: imageProcessor.process(image), task: task, maxTokens: maxTokens)
     }
 
-    public func recognize(processedImages: ProcessedImages, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) -> String {
-        let result = generator.generate(
+    public func recognize(processedImages: ProcessedImages, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> GenerationResult {
+        try generator.generate(
             processedImages: processedImages,
             task: task,
             maxNewTokens: maxTokens,
             temperature: 0.0,
             topP: 1.0
         )
-        return result.text
     }
 
-    public func recognize(pixelValues: MLXArray, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) -> String {
-        let result = generator.generate(
+    public func recognize(pixelValues: MLXArray, task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> GenerationResult {
+        try generator.generate(
             pixelValues: pixelValues,
             task: task,
             maxNewTokens: maxTokens,
             temperature: 0.0,
             topP: 1.0
         )
-        return result.text
     }
 
-    public func recognizeBatch(imagePaths: [String], task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> [String] {
+    public func recognizeBatch(imagePaths: [String], task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> [GenerationResult] {
         return try imagePaths.map { path in
             try recognize(imagePath: path, task: task, maxTokens: maxTokens)
         }
     }
 
-    public func recognizeBatch(images: [CIImage], task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) -> [String] {
-        return images.map { image in
-            recognize(image: image, task: task, maxTokens: maxTokens)
+    public func recognizeBatch(images: [CIImage], task: PaddleOCRTask = .ocr, maxTokens: Int = 1024) throws -> [GenerationResult] {
+        return try images.map { image in
+            try recognize(image: image, task: task, maxTokens: maxTokens)
         }
     }
 }

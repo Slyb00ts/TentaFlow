@@ -64,7 +64,7 @@ export function keyPage(ctx, view) {
   }
 
   const load = () => readings.read(
-    () => Promise.all([ctx.api.keys(), known || knownOf(ctx), ctx.api.keyRights([id]).catch(() => null), ctx.store().catch(() => null)]),
+    () => Promise.all([ctx.api.keys(), knownOf(ctx), ctx.api.keyRights([id]).catch(() => null), ctx.store().catch(() => null)]),
     ([keys, who, rights, store]) => {
       const found = keys.find((k) => k.accessKeyId === id);
       if (!found) throw localError('no_such_access_key');
@@ -179,7 +179,7 @@ export function keyPage(ctx, view) {
     },
     async refresh() {
       if (!key) return;
-      try { await load(); } catch (err) { ctx.refused(err); }
+      try { await load(); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
     },
     stop() {
       readings.stop();

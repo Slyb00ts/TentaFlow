@@ -157,18 +157,18 @@ function pageHtml(group) {
 
 const backHtml = () => `<div class="tb-back"><tf-button variant="ghost" icon="chevron-left" data-go="back">${escapeHtml(T('consumer.back'))}</tf-button></div>`;
 
-function missingHtml(group) {
+function missingHtml(name) {
   return `
     ${backHtml()}
     <div class="section-card">
-      <tf-empty-state badge icon="users" title="${escapeAttr(T('consumer.missing_title', { name: group }))}" message="${escapeAttr(T('consumer.missing_text'))}">
+      <tf-empty-state badge icon="users" title="${escapeAttr(T('consumer.missing_title', { name }))}" message="${escapeAttr(T('consumer.missing_text'))}">
         <tf-button variant="primary" icon="users" data-go="back">${escapeHtml(T('consumer.back'))}</tf-button>
       </tf-empty-state>
     </div>`;
 }
 
 /**
- * Draws or repaints the page from `ctx.view()` = `{ group, topic, section,
+ * Draws or repaints the page from `ctx.view()` = `{ group, label, topic, section,
  * data: { detail, topicDetail, dlq, samples } | null, error, errorKind,
  * stats, notice, justMoved, busy, instanceLabel, nowMs }`.
  * `ctx.go(action)`: `{ kind: 'back' | 'pause' | 'resume' | 'topic' |
@@ -186,10 +186,10 @@ export function drawConsumerDetail(body, ctx) {
   if (body.__tbDetail !== sig) {
     body.__tbDetail = sig;
     if (mode === 'loading') patchHtml(body, `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`);
-    else if (mode === 'missing') patchHtml(body, missingHtml(view.group));
+    else if (mode === 'missing') patchHtml(body, missingHtml(view.label));
     else if (mode.startsWith('error:')) patchHtml(body, `${backHtml()}${loadErrorHtml({ kind: view.errorKind, instanceLabel: view.instanceLabel, titleKey: 'consumer.error_title' })}`);
     else {
-      patchHtml(body, pageHtml(view.group));
+      patchHtml(body, pageHtml(view.label));
       body.querySelector('[data-role="menu"]').addEventListener('change', (e) => ctx.go({ kind: 'section', section: e.detail?.value }));
       body.querySelector('[data-role="pick"]').addEventListener('change', (e) => ctx.go({ kind: 'section', section: e.detail?.value }));
     }
@@ -229,7 +229,7 @@ function paintPage(body, view, ctx) {
 
   const title = body.querySelector('.tb-title');
   const orphan = !bridgeLock ? view.bridgeOrphan || null : null;
-  setText(title, bridgeLock ? bridgeConsumerLabel(bridgeLock) : orphan ? orphanConsumerLabel(orphan) : consumerLabel(detail));
+  setText(title, bridgeLock ? bridgeConsumerLabel(bridgeLock) : orphan ? orphanConsumerLabel() : consumerLabel(detail));
   title.classList.toggle('mono', !isKeyGroup(detail));
   setText(body.querySelector('[data-role="desc"]'), bridgeLock ? TBB('integ.consumers.subline', { topic: view.topic }) : orphan ? TBB('integ.consumers.orphan_sub') : consumerSubline(view.topic));
   const actions = body.querySelector('[data-role="actions"]');

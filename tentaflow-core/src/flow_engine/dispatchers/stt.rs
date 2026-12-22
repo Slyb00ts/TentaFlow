@@ -11,13 +11,35 @@ use async_trait::async_trait;
 use crate::flow_engine::blob_store::BlobRef;
 use crate::flow_engine::dispatcher::CallProvenance;
 
+/// What a model had made of the audio before the run started. That call is on record already, so
+/// it is not made again.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Recognition {
+    /// The model the call is on record under.
+    pub model: String,
+    pub language: Option<String>,
+    pub text: String,
+}
+
+/// The text is what people said, so it never reaches a log.
+impl std::fmt::Debug for Recognition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recognition")
+            .field("model", &self.model)
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
+}
+
 /// No `Default`: `provenance` must be stated by the caller, and a defaulted
 /// stamp is exactly the silent `system` value §2.5 forbids.
 #[derive(Debug, Clone)]
 pub struct SttRequest {
     pub model: String,
     pub audio: BlobRef,
-    pub nemotron_transcript: Option<String>,
+    /// What is already known to be said in this audio. The block takes it from
+    /// `RunSettle::heard`, which only Core fills.
+    pub recognized: Option<Recognition>,
     pub language: Option<String>,
     /// Stage 3d-0b-4-fix: prompt/temperature/response_format propagacja z
     /// API request przez flow envelope do backendu (whisper.cpp).

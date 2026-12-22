@@ -211,6 +211,8 @@ pub struct EventsStepIoRequest {
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Default)]
 pub struct EventsStepIoResponse {
+    #[serde(default)]
+    pub metadata_only: bool,
     /// What the step received, as the engine reported it (already redacted).
     pub input: String,
     /// What the step returned.
@@ -229,7 +231,44 @@ pub struct EventsStepIoResponse {
     pub output_omitted_bytes: u64,
 }
 
-/// The whole Events-browser surface behind one `MessageBody::EventsBody`.
+/// One complete conversation or one question in a filtered event tree.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
+pub struct EventGroup {
+    pub anchor: EventRowWire,
+    pub first_ms: i64,
+    pub last_ms: i64,
+    pub questions: u32,
+    pub steps: u32,
+    pub failures: u32,
+    pub cancelled: u32,
+    pub finished: u32,
+    pub hits: u32,
+    /// 1-based place of a question in its whole conversation, 0 on a
+    /// conversation. User filters and paging never renumber it.
+    pub position: u32,
+    /// Questions of the whole conversation, whatever the filters matched.
+    pub total: u32,
+    /// The matching executions of a question that was executed again, the first
+    /// one first. Empty for a question executed once and on a conversation.
+    #[serde(default)]
+    pub executions: Vec<EventExecution>,
+}
+
+/// One execution of a question: its first run, or one that repeated it.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
+pub struct EventExecution {
+    pub anchor: EventRowWire,
+    pub first_ms: i64,
+    pub last_ms: i64,
+    pub steps: u32,
+    pub failed: bool,
+    pub cancelled: bool,
+    pub finished: bool,
+    pub hits: u32,
+    /// Which repeat of the question it is; 0 is its first execution.
+    pub repeat: u32,
+}
+
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub enum EventsPayload {
     BrowseRequest(EventsBrowseRequest),
@@ -238,6 +277,18 @@ pub enum EventsPayload {
     RunResponse(EventsRunResponse),
     StepIoRequest(EventsStepIoRequest),
     StepIoResponse(EventsStepIoResponse),
+    TreeRequest {
+        filter: EventsBrowseRequest,
+        /// Lists the questions of the conversation this run belongs to.
+        parent_run_id: Option<String>,
+        /// Lists only the conversation this run belongs to.
+        conversation_run_id: Option<String>,
+    },
+    TreeResponse {
+        groups: Vec<EventGroup>,
+        next_cursor: Option<EventsCursor>,
+        scoped_to_self: bool,
+    },
 }
 
 #[cfg(test)]

@@ -1,0 +1,115 @@
+/* ============ File: governance-cells.css - One register entry: a table row where the columns fit, two or three lines where they do not. ============ */
+.tf-table-wrap { container: dg-list / inline-size; }
+.tf-table { font-size: 13px; }
+.tf-table thead th { white-space: nowrap; }
+.tf-table tbody tr { cursor: pointer; }
+.tf-table td { padding-block: 9px; line-height: 1.4; white-space: normal; overflow-wrap: break-word; }
+.dg-link { color: var(--tf-accent-2); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+tr:hover .dg-link { text-decoration: underline; }
+.dg-link:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 2px; border-radius: 3px; }
+/* The outcome beside the name, or under it where both do not fit; it never widens the column. */
+.dg-marked { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
+.dg-marked > tf-chip, .dg-marked .tf-chip { max-width: 100%; }
+.dg-marked .tf-chip { white-space: normal; }
+.dg-secondary { margin-top: 1px; color: var(--tf-text-2); font-size: 12px; }
+.dg-gap { color: var(--tf-warning); font-size: 12px; }
+.dg-person { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dg-person > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.dg-model { overflow-wrap: anywhere; }
+/* As much of a long file name as tells two entries apart; the entry has all of it. */
+.dg-subject { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.dg-cell--privacy, .dg-cell--severity { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.dg-cell--privacy > .dg-gap { flex-basis: 100%; }
+
+@container dg-list (min-width: 900px) {
+  .dg-caption { display: none; }
+  .dg-cell--main { min-width: 140px; }
+  .dg-cell--model { min-width: 140px; }
+  .dg-cell:is(.dg-cell--actor, .dg-cell--owner) { min-width: 128px; }
+}
+
+/* The narrow forms share one grid for the whole list, so their columns line up
+   from entry to entry. Doubled classes outrank the card view of controls.css. */
+@container dg-list (max-width: 899px) {
+  .tf-table thead { display: none; }
+  .tf-table.tf-table { display: block; }
+  .tf-table.tf-table tbody { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
+  .tf-table.tf-table tr:has(.dg-cell) {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 3px 16px;
+    width: auto;
+    padding: 10px 14px;
+    border: 0;
+  }
+  .tf-table.tf-table tr:has(.dg-cell) + tr { border-top: 1px solid var(--tf-border); }
+  .tf-table.tf-table tr:has(.dg-cell) td.tf-table__actions-cell.tf-table__actions-cell,
+  .tf-table.tf-table tr:has(.dg-cell) td:nth-child(n) { position: static; display: block; width: auto; min-width: 0; padding: 0; border: 0; }
+  .tf-table tr:has(.dg-cell) td::before { content: none; }
+  .tf-table tr:has(.dg-cell) td:has(> .dg-cell--main) { align-self: start; }
+  .dg-caption { color: var(--tf-text-2); font-size: 12px; }
+  .dg-cell--updated { text-align: right; white-space: nowrap; }
+  .dg-cell--updated > .dg-secondary, .dg-person tf-avatar { display: none; }
+  .dg-cell--privacy > .dg-gap { flex-basis: auto; }
+  .dg-cell--model { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dg-model, .dg-model + .dg-secondary { display: inline; }
+  .dg-model + .dg-secondary::before { content: " · "; }
+  .dg-cell:is(.dg-cell--actor, .dg-cell--owner, .dg-cell--kind, .dg-cell--version, .dg-cell--links) { color: var(--tf-text-2); }
+
+  td:has(> .dg-cell--main) { grid-area: 1 / 1; }
+  td:has(> .dg-cell--status), .tf-table__actions-cell { grid-area: 1 / 2; justify-self: end; }
+  td:has(> :is(.dg-cell--model, .dg-cell--kind, .dg-cell--owner)) { grid-area: 2 / 1; }
+  td:has(> .dg-cell--updated) { grid-area: 2 / 2; }
+  td:has(> :is(.dg-cell--actor, .dg-cell--version, .dg-cell--severity)) { grid-area: 3 / 1; }
+  td:has(> .dg-cell--links) { grid-area: 3 / 2; justify-self: end; }
+  td:has(> .dg-cell--privacy) { grid-area: 4 / 1 / auto / -1; }
+  /* A file name is as long as its author made it: it gets the whole line. */
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--main) { grid-area: 1 / 1 / auto / -1; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--status) { grid-area: 3 / 1; justify-self: start; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--version) { grid-area: 3 / 2; justify-self: end; }
+}
+
+/* A full date with its seconds would take the width of the kind and of the status
+   beside it, so on a phone it has a line of its own under the name. */
+@container dg-list (max-width: 459px) {
+  tr:has([data-exact]) td:has(> .dg-cell--updated) { grid-area: 2 / 1 / auto / -1; justify-self: start; }
+  tr:has([data-exact]) td:has(> .dg-cell--kind) { grid-area: 3 / 1; }
+  tr:has([data-exact]) td:has(> .dg-cell--version) { grid-area: 3 / 2; }
+  tr:has([data-exact]) td:has(> .dg-cell--status) { grid-area: 4 / 1 / auto / -1; }
+}
+
+@container dg-list (min-width: 460px) and (max-width: 899px) {
+  .tf-table.tf-table tbody { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; }
+  td:has(> .dg-cell--main) { grid-area: 1 / 1 / span 2 / auto; }
+  td:has(> .dg-cell--status), .tf-table__actions-cell { grid-area: 1 / 3; }
+  td:has(> :is(.dg-cell--model, .dg-cell--kind, .dg-cell--owner)) { grid-area: 1 / 2; }
+  td:has(> .dg-cell--updated) { grid-area: 2 / 3; }
+  td:has(> :is(.dg-cell--actor, .dg-cell--version, .dg-cell--severity)) { grid-area: 2 / 2; }
+  td:has(> .dg-cell--links) { grid-area: 3 / 1; justify-self: start; }
+  td:has(> .dg-cell--privacy) { grid-area: 3 / 1 / auto / -1; }
+  tr:not(:has(.dg-cell--status)) td:has(> .dg-cell--main) { grid-row: 1; }
+  tr:not(:has(.dg-cell--status)) td:has(> .dg-cell--privacy) { grid-area: 2 / 1; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--main) { grid-area: 1 / 1 / auto / span 2; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--status) { grid-area: 1 / 3; justify-self: end; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--kind) { grid-area: 2 / 1; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--version) { grid-area: 2 / 2; justify-self: start; }
+}
+
+@container dg-list (min-width: 620px) and (max-width: 899px) {
+  .tf-table.tf-table tbody { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; }
+  .tf-table.tf-table tbody:has(.tf-table__actions-cell) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto; }
+  .dg-cell--updated > .dg-secondary { display: block; }
+  .dg-cell--privacy { flex-direction: column; align-items: flex-start; }
+  tr:not(:has(.dg-cell--kind)) td:has(> .dg-cell--main) { grid-row: 1 / span 2; }
+  tr:has(.dg-cell) td:has(> :is(.dg-cell--privacy, .dg-cell--links)) { grid-area: 1 / 3 / span 2 / auto; justify-self: start; }
+  td:has(> .dg-cell--status) { grid-area: 1 / 4; }
+  td:has(> .dg-cell--updated) { grid-area: 2 / 4; }
+  tr:has(.dg-cell--status) .dg-cell--updated > .dg-secondary { display: inline; }
+  tr:has(.dg-cell--status) .dg-cell--updated > .dg-secondary::before { content: " · "; }
+  tr:not(:has(.dg-cell--status)) td:has(> .dg-cell--updated) { grid-area: 1 / 4 / span 2 / auto; }
+  .tf-table__actions-cell { grid-area: 1 / 5 / span 2 / auto; }
+  .tf-table.tf-table tbody:has(.dg-cell--kind) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
+  tr:has(.dg-cell--kind) td:has(> .dg-cell--updated) { grid-area: 2 / 3; }
+}

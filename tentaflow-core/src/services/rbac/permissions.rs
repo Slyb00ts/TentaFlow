@@ -20,6 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use parking_lot::RwLock;
 use thiserror::Error;
+use tokio::sync::watch;
 
 use crate::db::DbPool;
 use crate::services::org::repo;
@@ -54,6 +55,9 @@ pub struct PermissionMatrix {
     /// miss and the write: without the guard the stale-cache reader would
     /// resurrect the invalidated entry.
     generation: AtomicU64,
+    /// Fires after every bump, for whoever waits for a change instead of
+    /// comparing the counter at the next request.
+    changed: watch::Sender<()>,
 }
 
 impl PermissionMatrix {
@@ -61,6 +65,7 @@ impl PermissionMatrix {
         Self {
             inner: RwLock::new(HashMap::new()),
             generation: AtomicU64::new(0),
+            changed: watch::Sender::new(()),
         }
     }
 
@@ -131,6 +136,7 @@ impl PermissionMatrix {
         self.inner
             .write()
             .remove(&(user_id.to_string(), org_id.to_string()));
+        self.changed.send_replace(());
     }
 
     /// Flush every entry. Used by migrations that rewrite the roles preseed
@@ -143,6 +149,7 @@ impl PermissionMatrix {
         // pair holds, which can flip a gate decision. The gate-check cache
         // has no reverse index by role - flush everything.
         crate::services::policy::GateCheckCache::global().invalidate_all();
+        self.changed.send_replace(());
     }
 
     /// Number of cached entries - only useful for assertions in tests.
@@ -164,6 +171,11 @@ impl PermissionMatrix {
     /// own doc says must never happen.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Wakes on every change `generation` counts, whoever it concerns.
+    pub fn subscribe(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
     }
 
     fn load_for_user_org(

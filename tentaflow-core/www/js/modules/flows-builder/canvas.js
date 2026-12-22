@@ -1,29 +1,40 @@
 // =============================================================================
 // Plik: modules/flows-builder/canvas.js
 // Opis: Canvas Flow Buildera - renderowanie nodów jako HTML (position absolute),
-//       krawędzi jako SVG bezier w WORLD coords, pan/zoom (wheel = zoom),
+//       krawędzi jako SVG w WORLD coords (trasy: edge-routing.js), pan/zoom
+//       (wheel = zoom),
 //       pointer-events z rAF throttle. Historia undo/redo in-memory.
 // =============================================================================
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
-import { getNodeDisplayTitle, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
+import { getCategoryTag, getNodeDisplayTitle, getNodeName, getPortName, isAutoNodeLabel, settingCaption } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
-import { conditionText, missingConditionKeys } from '/js/modules/flows-builder/condition.js';
+import { conditionRequired, conditionUnused } from '/js/modules/flows-builder/condition.js';
+import { protectionMissing, protectionPort, protectionProblem, protectionSources, protectionSummary } from '/js/modules/flows-builder/data-protection.js';
+import { configValueText, loadOptions, referenceCaption, referenceName, referencePending, referenceSource } from '/js/modules/flows-builder/references.js';
 import { CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processServiceKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryHosts, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
 import { planProcessLabels } from './label-layout.js';
+import { curvePath, routeCables } from './edge-routing.js';
 import '/js/components/tf-menu.js';
 
 const NODE_WIDTH = 280;
 const NODE_H_APPROX = 110;
+// Room between a loop region's label and the sides of its frame.
+const REGION_LABEL_INSET = 14;
 // Próg czytelności widoku otwieranego automatycznie: przy 0.75 nazwa pola ma
 // ~8 px, poniżej z bloku zostają same wartości.
 const READABLE_MIN_ZOOM = 0.75;
 const GRID = 10;
 // Screen pixels kept between a revealed node and the canvas edge.
 const REVEAL_MARGIN = GRID * 2;
+// The sides need more: the canvas fades out over EDGE_FADE screen pixels
+// (.fb-canvas::after) and a port stands PORT_OVERHANG world pixels outside its
+// block (.fb-port-in, .fb-port-out).
+const EDGE_FADE = 26;
+const PORT_OVERHANG = 9;
 
 function snapGridCoordinate(value) {
   const snapped = Math.round(value / GRID) * GRID;
@@ -37,6 +48,7 @@ const ESCALATION_PATH_KEYS = ['terminal_before_wait', 'scope_entry', 'call_entry
 const PORT_HEADER_OFFSET = 44;
 const PORT_STEP = 22;
 const DRAG_THRESHOLD = 4;
+const sameSize = (a, b) => a.width === b.width && a.height === b.height;
 // Etykieta portu lezy WEWNATRZ noda, obok swojej kropki, wiec kolumna wartosci
 // musi jej oddac pas - inaczej "stream" laduje na "16000". Pas placimy tylko po
 // tej stronie, ktora faktycznie rysuje etykiety (>=2 porty).
@@ -56,7 +68,7 @@ const TYPE_CATEGORY = {
   speaker_context: 'memory', memory_analyzer: 'memory',
   condition: 'logic', switch: 'logic',
   template: 'transform', transform: 'transform', router: 'transform',
-  pii_filter: 'filter', tts_clean: 'filter',
+  data_protection: 'filter', pii_filter: 'filter', tts_clean: 'filter',
   output: 'output', end: 'output', activity_result: 'output',
   persist_turn: 'memory',
   spawn: 'agent', await_subagents: 'agent', subagent_status: 'agent', interval: 'agent',
@@ -64,11 +76,30 @@ const TYPE_CATEGORY = {
   patch_review: 'logic',
 };
 
+// Settings a saved flow carries for a block that does not read them: whether an
+// answer is streamed follows from the port it is wired by. A card that showed
+// them would describe something the block does not do.
+const UNREAD_SETTINGS = { llm: ['stream'], output: ['format'] };
+// Settings of a loop, kept on the block that opens it whatever that block is, so
+// its own schema does not name them.
+const LOOP_SETTINGS = {
+  loop_max_iterations: { type: 'integer', title_key: 'flows_config.harness.loop_max_iterations' },
+  loop_final_pass: { type: 'boolean', title_key: 'flows_config.harness.loop_final_pass' },
+};
+
 // Generuje stabilny identyfikator regionu pętli (loop region). Region grupuje
 // węzły o tym samym `node.region`; krawędź wsteczna tego regionu nosi
 // `edge.kind="loop_back"`.
 function genRegionId() {
   return 'loop_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+}
+
+// A region of a factory flow carries a readable id (`search`, `agent_turn`)
+// that serves as its name; an id from `genRegionId` says nothing to a reader.
+function regionLabel(regionId) {
+  return /^loop_[0-9a-z]+_[0-9a-z]{1,4}$/.test(regionId)
+    ? I18n.t('flows_builder.loop_region')
+    : I18n.t('flows_builder.loop_region_label', { id: regionId });
 }
 
 // Zwraca listę portów wejściowych/wyjściowych dla nody. Priorytet: adapter
@@ -105,7 +136,7 @@ function markUnsupported(node, ports, side) {
       : ModelModalities.emits(model, modality);
     if (ok === false) {
       p.unsupported = true;
-      p.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model, modality });
+      p.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model: referenceName('models', model), modality: getPortName(modality) });
     }
   }
 }
@@ -170,10 +201,9 @@ function portsForNode(node, template) {
   } else if (node.type === 'switch' || node.type === 'router') {
     const cases = Array.isArray(node.config?.cases) ? node.config.cases : [];
     if (cases.length > 0) {
-      outputs = cases.map((c, i) => ({
-        name: typeof c === 'string' ? c : (c.name || `case_${i + 1}`),
-        type: 'any',
-      }));
+      // The author named these, so they are shown as typed.
+      outputs = cases.map((c, i) => (typeof c === 'string' ? c : (c.name || `case_${i + 1}`)))
+        .map((name) => ({ name, type: 'any', label: name }));
       outputs.push({ name: 'default', type: 'any' });
     } else {
       outputs = [{ name: 'case_1', type: 'any' }, { name: 'case_2', type: 'any' }, { name: 'default', type: 'any' }];
@@ -184,6 +214,7 @@ function portsForNode(node, template) {
     outputs = [{ name: 'full', type: 'any' }];
   }
 
+  if (node.type === 'data_protection') for (const port of outputs) port.label = protectionPort(port.name);
   markUnsupported(node, outputs, 'out');
   return { inputs, outputs };
 }
@@ -224,6 +255,9 @@ export class FlowCanvas {
     this.runtimeOverlay = null;
     this.selectedEdgeId = null;
     this.view = { x: 0, y: 0, zoom: 1 };
+    // The view as the author last set it, with the canvas size it was set for.
+    this._frame = { x: 0, y: 0, width: 0, height: 0 };
+    this._drawnSize = { width: 0, height: 0 };
     this._pendingFitMinZoom = null;
     this.history = [];
     this.historyIndex = -1;
@@ -240,6 +274,11 @@ export class FlowCanvas {
     // nie identyfikuje bloku, więc node musi zapamiętać etykietę presetu.
     this.presetTypes = new Set();
     this._zTop = 1;
+    // Loop regions as drawn: { frame, label element }.
+    this._regions = [];
+    // The way of every cable of a classic flow and the geometry it was found for.
+    this._routes = new Map();
+    this._routesKey = '';
     const edgeMarkerPrefix = `fb-edge-${crypto.randomUUID().replaceAll('-', '')}`;
     this._edgeMarkerId = `${edgeMarkerPrefix}-normal`;
 
@@ -250,6 +289,8 @@ export class FlowCanvas {
     this._pinch = null;             // { startDist, startZoom, cx, cy }
     this._pointerMovePending = null;
     this._suppressNextClick = false;
+    // Sources whose names the drawn blocks are waiting for.
+    this._awaitedSources = new Set();
 
     this._buildDom();
     this._bindEvents();
@@ -258,6 +299,7 @@ export class FlowCanvas {
       // Labels are placed from measured sizes; a canvas that had no layout (a
       // hidden tab) is placed once it has one.
       if (this._labelsUnplaced) this._layoutProcessLabels();
+      this._followSize();
     });
     this._resizeObserver.observe(this.root);
   }
@@ -282,6 +324,7 @@ export class FlowCanvas {
       <div class="fb-canvas-world">
         <div class="fb-regions-layer"></div>
         <svg class="fb-edges" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="fb-region-labels"></div>
         <div class="fb-nodes-layer"></div>
       </div>
       <div class="fb-canvas-hint" data-role="hint">
@@ -292,6 +335,7 @@ export class FlowCanvas {
     this.world = this.root.querySelector('.fb-canvas-world');
     this.regionsLayer = this.root.querySelector('.fb-regions-layer');
     this.svg = this.root.querySelector('.fb-edges');
+    this.regionLabels = this.root.querySelector('.fb-region-labels');
     this.nodesLayer = this.root.querySelector('.fb-nodes-layer');
     this.hintEl = this.root.querySelector('[data-role="hint"]');
   }
@@ -304,6 +348,7 @@ export class FlowCanvas {
       wh: this._onWheel.bind(this),
       ck: this._onClick.bind(this),
       cm: this._onContextMenu.bind(this),
+      sc: this._onScroll.bind(this),
     };
     this.root.addEventListener('pointerdown', this._h.pd);
     window.addEventListener('pointermove', this._h.pm);
@@ -312,6 +357,7 @@ export class FlowCanvas {
     this.root.addEventListener('wheel', this._h.wh, { passive: false });
     this.root.addEventListener('click', this._h.ck);
     this.root.addEventListener('contextmenu', this._h.cm);
+    this.root.addEventListener('scroll', this._h.sc);
     this._activePointers = new Map();
   }
 
@@ -325,6 +371,7 @@ export class FlowCanvas {
       this.root.removeEventListener('wheel', this._h.wh);
       this.root.removeEventListener('click', this._h.ck);
       this.root.removeEventListener('contextmenu', this._h.cm);
+      this.root.removeEventListener('scroll', this._h.sc);
     }
     this._closeContextMenu();
     this.root.innerHTML = '';
@@ -822,13 +869,17 @@ export class FlowCanvas {
     return [this._getPortWorldPos(edge.from_node, 'full', 'out'), this._getPortWorldPos(edge.to_node, 'in', 'in')];
   }
 
-  _pushHistory() {
+  // A text is taken over while it is typed; `edit` names that visit to the field, and
+  // all of it stays one step until something else is done.
+  _pushHistory(edit = null) {
+    const goesOn = edit !== null && edit === this._openEdit;
+    this._openEdit = edit;
     // Odcinamy redo-branche po nowej operacji. structuredClone zamiast
     // JSON round-trip - szybszy binary copy + zachowuje typy Date/Map jesli
     // kiedys trafia do node.config (JSON.stringify gubi wszystko nieprymitywne).
     // A process snapshot is the whole model: the scope being viewed is not part
     // of the step, so an undo never moves the author between bodies.
-    this.history = this.history.slice(0, this.historyIndex + 1);
+    this.history = this.history.slice(0, this.historyIndex + (goesOn ? 0 : 1));
     this.history.push(structuredClone(this.mode === 'bpmn'
       ? { processModel: this.getData() } : { nodes: this.nodes, edges: this.edges }));
     if (this.history.length > MAX_HISTORY) this.history.shift();
@@ -853,6 +904,7 @@ export class FlowCanvas {
   _restoreHistory(index) {
     const forward = index > this.historyIndex;
     this.historyIndex = index;
+    this._openEdit = null;
     const snap = structuredClone(this.history[index]);
     let hidden = false;
     let settingsChanged = false;
@@ -1024,6 +1076,7 @@ export class FlowCanvas {
       }
       // A drop at the edge of the canvas would leave the node half outside it.
       this._panToReveal(node, this._footprint(node, classic));
+      this._applyView();
     } else {
       this._placeCascade(node, classic);
     }
@@ -1079,6 +1132,7 @@ export class FlowCanvas {
       this.render();
     }
     this._panToReveal(node, this._footprint(node, classic));
+    this._applyView();
   }
 
   // Rendered height in world units: offsetHeight ignores CSS transforms, so
@@ -1146,7 +1200,8 @@ export class FlowCanvas {
   // Corners inside the visible canvas win; with no free one there, the node
   // goes right of the rightmost node so it never overlaps (the caller then
   // pans the view to it). The inset from the canvas edge is the pan margin
-  // converted to world units, so a spot found here never triggers a pan.
+  // converted to world units, so a spot found here needs no pan beyond the few
+  // pixels that bring its ports out of the faded edge.
   _moveToFreeSpot(node, size, rects, origin) {
     const gap = GRID * 2;
     const zoom = this._positiveZoom();
@@ -1181,26 +1236,80 @@ export class FlowCanvas {
     return size;
   }
 
-  // Minimal pan that brings the whole footprint into view; one larger than the
-  // canvas is aligned to its top-left corner instead.
-  _panToReveal(node, size) {
+  // Minimal pan that brings the whole footprint into view, ports included. A
+  // footprint that fits without the full margins is centred; one larger than the
+  // canvas is aligned to its top-left corner, or with `alignLarge` off left as it is.
+  _panToReveal(node, size, alignLarge = true) {
     const rect = this.root.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return;
-    const margin = REVEAL_MARGIN;
     const zoom = this._positiveZoom();
-    const axis = (position, length, view, extent) => {
+    const axis = (position, length, view, extent, margin) => {
       const lo = position * zoom + view;
       const hi = (position + length) * zoom + view;
-      if (hi - lo + 2 * margin > extent || lo < margin) return view + margin - lo;
-      if (hi > extent - margin) return view + extent - margin - hi;
+      const room = extent - (hi - lo);
+      if (room < 0) return alignLarge ? view + margin - lo : view;
+      const gap = Math.min(margin, room / 2);
+      if (lo < gap) return view + gap - lo;
+      if (hi > extent - gap) return view + extent - gap - hi;
       return view;
     };
-    this.view.x = axis(node.x - size.ox, size.w, this.view.x, rect.width);
-    this.view.y = axis(node.y - size.oy, size.h, this.view.y, rect.height);
-    this._applyView();
+    this.view.x = axis(node.x - size.ox, size.w, this.view.x, rect.width, EDGE_FADE + PORT_OVERHANG * zoom);
+    this.view.y = axis(node.y - size.oy, size.h, this.view.y, rect.height, REVEAL_MARGIN);
   }
 
-  updateNodeConfig(nodeId, patch) {
+  _selectedNode() {
+    return this.selectedIds.size === 1 ? this.nodes.find((node) => this.selectedIds.has(node.id)) : undefined;
+  }
+
+  // A clicked block that is cut off by the edge comes into view whole; one larger
+  // than the canvas stays as it is. A click that opened the inspector has changed
+  // the size as well, and that is followed instead.
+  _revealSelection() {
+    if (!sameSize(this.root.getBoundingClientRect(), this._drawnSize)) { this._followSize(); return; }
+    const node = this._selectedNode();
+    if (!node) return;
+    const { x, y } = this.view;
+    this._panToReveal(node, this._footprint(node, this.mode !== 'bpmn'), false);
+    if (this.view.x !== x || this.view.y !== y) this._applyView();
+  }
+
+  // A new size moves the drawing only as far as it has to, counted each time from
+  // the view the author left: a window made small and large again, or a panel
+  // opened and closed, gives that view back, and the zoom stays the author's. A
+  // smaller canvas keeps in sight the selected block that was in sight before, as
+  // the inspector that took the room describes it. Under a press the drawing
+  // stays put: the click that ends it is looked up by position.
+  _followSize() {
+    const rect = this.root.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    this._followAfterPress = this._activePointers.size > 0;
+    if (this._followAfterPress) return;
+    const frame = this._frame;
+    this.view.x = frame.x;
+    this.view.y = frame.y;
+    if (!sameSize(rect, frame)) {
+      this._clampView();
+      const node = rect.width < frame.width || rect.height < frame.height ? this._selectedNode() : null;
+      const size = node && this._footprint(node, this.mode !== 'bpmn');
+      const zoom = this._positiveZoom();
+      const inSight = (position, length, view, extent) => position * zoom + view < extent && (position + length) * zoom + view > 0;
+      if (node && inSight(node.x - size.ox, size.w, frame.x, frame.width) && inSight(node.y - size.oy, size.h, frame.y, frame.height)) {
+        this._panToReveal(node, size);
+        this._clampView();
+      }
+    }
+    this._drawView();
+  }
+
+  // What the screen says about a change (a notice that goes away, a status in other
+  // words) can move the canvas. A text committed by the very press that starts a
+  // cable must not do so under the pointer: the cable is dropped by position.
+  _announceEdit() {
+    this._announceAfterPress = this._activePointers.size > 0;
+    if (!this._announceAfterPress) this.onChange();
+  }
+
+  updateNodeConfig(nodeId, patch, edit = null) {
     if (this.readOnly) return;
     const n = this.nodes.find((x) => x.id === nodeId);
     if (!n) return;
@@ -1235,9 +1344,9 @@ export class FlowCanvas {
     if (this.mode === 'bpmn' && processBoundaryKind(n.type) && Object.hasOwn(patch, 'attachedToId')) {
       this._positionBoundary(n);
     }
-    this._pushHistory();
+    this._pushHistory(edit);
     this._renderSingleNode(n);
-    this.onChange();
+    this._announceEdit();
   }
 
   /**
@@ -1427,7 +1536,7 @@ export class FlowCanvas {
     n.label = label;
     this._pushHistory();
     this._renderSingleNode(n);
-    this.onChange();
+    this._announceEdit();
   }
 
   _normalizeNodeLabels() {
@@ -1669,12 +1778,15 @@ export class FlowCanvas {
   // Rendering
   // -------------------------------------------------------------------------
   render() {
-    this._renderRegions();
     this._renderNodes();
+    this._renderRegions();
     this._renderProcessModeling();
     this._layoutProcessLabels();
     this._renderEdges();
+    const frame = this._frame;
     this._applyView();
+    // A redraw is no new view of the author's: on a canvas that is smaller for a while theirs stays the one to return to.
+    if (!sameSize(this._drawnSize, frame)) this._frame = frame;
     if (this.hintEl) this.hintEl.style.display = this.nodes.length === 0 ? 'flex' : 'none';
   }
 
@@ -1752,16 +1864,24 @@ export class FlowCanvas {
   // Rysuje wizualne kontenery regionow petli: prostokat-tlo obejmujacy bounding
   // box wszystkich wezlow o tym samym `node.region`, z etykieta. Kontener jest
   // za wezlami (osobna warstwa `.fb-regions-layer`, pointer-events: none), wiec
-  // nie blokuje przeciagania ani laczenia portow.
+  // nie blokuje przeciagania ani laczenia portow. The label has a layer of its
+  // own between the edges and the blocks: an edge crossing the frame would
+  // otherwise be drawn through its letters.
   _renderRegions() {
     if (!this.regionsLayer) return;
     this.regionsLayer.innerHTML = '';
+    this.regionLabels.innerHTML = '';
+    this._regions = [];
     const byRegion = new Map();
     for (const n of this.nodes) {
       if (!n.region) continue;
       if (!byRegion.has(n.region)) byRegion.set(n.region, []);
       byRegion.get(n.region).push(n);
     }
+    // Measured before the first box is drawn: a read after a write forces a
+    // layout for every region.
+    const heights = new Map([...byRegion.values()].flat()
+      .map((n) => [n.id, Math.max(NODE_H_APPROX, this._renderedHeight(n))]));
     const pad = 28;
     for (const [regionId, members] of byRegion) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -1769,14 +1889,17 @@ export class FlowCanvas {
         minX = Math.min(minX, n.x);
         minY = Math.min(minY, n.y);
         maxX = Math.max(maxX, n.x + NODE_WIDTH);
-        maxY = Math.max(maxY, n.y + NODE_H_APPROX);
+        maxY = Math.max(maxY, n.y + heights.get(n.id));
       }
       const box = document.createElement('div');
       box.className = 'fb-region-box';
       box.dataset.regionId = regionId;
-      box.style.left = `${minX - pad}px`;
-      box.style.top = `${minY - pad - 18}px`;
-      box.style.width = `${(maxX - minX) + pad * 2}px`;
+      const left = minX - pad;
+      const top = minY - pad - 18;
+      const width = (maxX - minX) + pad * 2;
+      box.style.left = `${left}px`;
+      box.style.top = `${top}px`;
+      box.style.width = `${width}px`;
       box.style.height = `${(maxY - minY) + pad * 2 + 18}px`;
       // Surface which member is the region entry (loop config + loop_back target)
       // and which is the exit (loop_back source) so the user knows where to wire
@@ -1794,9 +1917,13 @@ export class FlowCanvas {
       }
       const label = document.createElement('div');
       label.className = 'fb-region-label';
-      label.innerHTML = `<svg aria-hidden="true"><use href="#i-rotate"/></svg><span>${escapeHtml(I18n.t('flows_builder.loop_region_label', { id: regionId }))}</span>${roleHints.join('')}`;
-      box.appendChild(label);
+      label.innerHTML = `<svg aria-hidden="true"><use href="#i-rotate"/></svg><span>${escapeHtml(regionLabel(regionId))}</span>${roleHints.join('')}`;
+      label.style.left = `${left + REGION_LABEL_INSET}px`;
+      label.style.top = `${top + 8}px`;
+      label.style.maxWidth = `${width - REGION_LABEL_INSET * 2}px`;
       this.regionsLayer.appendChild(box);
+      this.regionLabels.appendChild(label);
+      this._regions.push({ frame: { left, top, right: left + width, bottom: maxY + pad }, label });
     }
   }
 
@@ -1895,8 +2022,11 @@ export class FlowCanvas {
     if (missing.length) div.classList.add('error');
 
     const iconId = nodeIconId(n.type, tmpl?.icon, tmpl?.category);
-    const cat = TYPE_CATEGORY[n.type] || n.type;
     const title = getNodeDisplayTitle(n, tmpl);
+    // The tag tells what a renamed block is. Under its own name a block needs no
+    // second word for it, and the room goes to the name.
+    const renamed = title !== getNodeName(n.type, tmpl?.label);
+    const tag = getCategoryTag(TYPE_CATEGORY[n.type] ?? (renamed ? tmpl?.category : ''));
 
     const { inputs, outputs } = portsForNode(n, tmpl);
 
@@ -1919,10 +2049,10 @@ export class FlowCanvas {
     div.innerHTML = `
       <div class="fb-node-header">
         <div class="fb-node-badge"><svg><use href="#i-${iconId}"/></svg></div>
-        <div class="fb-node-title">${escapeHtml(title)}</div>
+        <div class="fb-node-title" title="${escapeAttr(title)}">${escapeHtml(title)}</div>
         ${missing.length
           ? `<span class="fb-node-error-icon" title="${escapeAttr(I18n.t('flows_builder.node_error_tooltip', { fields: missingNames }))}"><svg><use href="#i-alert"/></svg></span>`
-          : `<span class="fb-node-type">${escapeHtml(cat)}</span>`}
+          : tag && tag !== title ? `<span class="fb-node-type">${escapeHtml(tag)}</span>` : ''}
       </div>
       <div class="fb-node-body">${this._renderConsumerRow(n)}${this._renderMissingRows(missing)}${this._renderNodeSummary(n, missing.length === 0)}</div>
       ${inPortsHtml}
@@ -2039,7 +2169,7 @@ export class FlowCanvas {
   _renderMissingRows(missing) {
     return missing.map((field) => `
       <div class="fb-node-row" title="${escapeAttr(I18n.t('flows_builder.node_error_field', { field }))}">
-        <span class="fb-key">${escapeHtml(field)}</span>
+        <span class="fb-key">${breakableHtml(field)}</span>
         <span class="fb-val missing">${escapeHtml(I18n.t('flows_builder.node_error_required'))}</span>
       </div>`).join('');
   }
@@ -2051,16 +2181,18 @@ export class FlowCanvas {
       : port.name === 'full' ? 'flows_builder.port_full'
       : port.name === 'in' ? 'flows_builder.port_in'
       : null;
-    const portLabel = tooltipKey ? I18n.t(tooltipKey) : port.name;
+    const shortLabel = port.label || getPortName(port.name);
+    const portLabel = port.label || (tooltipKey ? I18n.t(tooltipKey) : shortLabel);
     const portType = (port.type || 'any').toLowerCase();
+    const typeName = getPortName(portType);
     // Tooltip pokazuje nazwe portu + typ danych zeby uzytkownik widzial
     // dlaczego port ma kolor X (np. "audio • Audio").
     // The tooltip must say WHY a port is dim, otherwise it reads as broken.
     const tooltip = port.unsupported === true
-      ? `${portLabel} • ${portType} - ${port.unsupportedReason}`
-      : `${portLabel} • ${portType}`;
+      ? `${portLabel} • ${typeName} - ${port.unsupportedReason}`
+      : `${portLabel} • ${typeName}`;
     const labelHtml = showLabel
-      ? `<span class="fb-port-label">${escapeHtml(port.name)}</span>`
+      ? `<span class="fb-port-label">${escapeHtml(shortLabel)}</span>`
       : '';
     const unsupported = port.unsupported === true;
     const cls = `fb-port fb-port-${side === 'in' ? 'in' : 'out'} fb-port-type-${portType}`
@@ -2087,38 +2219,129 @@ export class FlowCanvas {
   }
 
   _renderNodeSummary(n, withPlaceholder = true) {
+    if (n.type === 'data_protection') return this._renderProtection(n);
     const c = n.config || {};
-    const rule = n.type === 'condition' ? conditionText(c) : '';
-    if (rule) return `<div class="fb-node-row" title="${escapeAttr(rule)}"><span class="fb-val">${escapeHtml(rule)}</span></div>`;
-    const keys = Object.keys(c).filter((k) => c[k] !== null && c[k] !== undefined && c[k] !== '');
-    if (keys.length === 0) {
-      return withPlaceholder ? '<div class="fb-node-row"><span class="fb-key">-</span></div>' : '';
+    const mapped = c.input_mapping ?? {};
+    const schema = this._paramsSchema(n);
+    const own = schema.properties || {};
+    // A rule computed at run time is not known here, so all of it is shown.
+    const unread = n.type === 'condition' && own.operator && !Object.keys(mapped).length ? conditionUnused(c, schema) : UNREAD_SETTINGS[n.type] ?? [];
+    const props = { ...LOOP_SETTINGS, ...own };
+    const keys = [...new Set([...Object.keys(c), ...Object.keys(mapped)])].filter((k) => k !== 'input_mapping' && !unread.includes(k)
+      && (Object.hasOwn(mapped, k) || !(c[k] == null || c[k] === '' || (typeof c[k] === 'object' && !Object.keys(c[k]).length))));
+    const rows = keys.slice(0, 4).map((k) => ({ k, source: referenceSource(k, props[k]), linked: !!props[k]?.suggest }));
+    // An LLM block without a model of its own is complete: the model comes with the run.
+    const openModel = n.type === 'llm' && !keys.includes('model')
+      ? this._renderSettingRow(settingCaption('model', props.model), I18n.t(c.knowledge_model ? 'flows_builder.model_from_source' : 'flows_builder.model_from_call'), { prominent: true }) : '';
+    if (!rows.length && !openModel) {
+      if (!withPlaceholder) return '';
+      const none = this.templates.has(n.type) && !Object.keys(own).length;
+      return `<div class="fb-node-row fb-node-worded"><span class="fb-key">${escapeHtml(I18n.t(none ? 'flows_builder.no_settings' : 'flows_builder.default_settings'))}</span></div>`;
     }
-    return keys.slice(0, 4).map((k) => {
-      const v = c[k];
-      const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-      // Truncate w CSS przez ellipsę - tu tylko udostępniamy pełną wartość w title
-      return `<div class="fb-node-row" title="${escapeAttr(k + ': ' + s)}"><span class="fb-key">${escapeHtml(k)}</span><span class="fb-val">${escapeHtml(s)}</span></div>`;
+    // What the block works with comes before its plain settings.
+    const named = (row) => row.source || row.linked;
+    return openModel + [...rows.filter(named), ...rows.filter((row) => !named(row))].map(({ k, source, linked }) => {
+      const def = props[k];
+      const computed = Object.hasOwn(mapped, k);
+      if (source && !computed) return this._renderReferenceRow(k, def, source, c[k]);
+      return this._renderSettingRow(source ? referenceCaption(source, def) : settingCaption(k, def),
+        computed ? I18n.t('flows_builder.setting_computed') : configValueText(c[k], def),
+        { prominent: !!(source || linked), worded: !!def?.title_key });
     }).join('');
+  }
+
+  // One setting in a line of its own; `prominent` gives a name the full width, `worded`
+  // tells a translated caption from a raw key. The ellipsis is CSS, so the whole value
+  // stays in the tooltip.
+  _renderSettingRow(caption, value, { prominent = false, worded = true } = {}) {
+    return `<div class="fb-node-row${worded ? ' fb-node-worded' : ''}${prominent ? ' fb-node-ref' : ''}" title="${escapeAttr(`${caption}: ${value}`)}"><span class="fb-key">${breakableHtml(caption)}</span><span class="fb-val">${escapeHtml(value)}</span></div>`;
+  }
+
+  // A protection block says what it does and for whom instead of listing its raw
+  // settings; those are the names of the fields, not of the protection.
+  _renderProtection(n) {
+    for (const source of protectionSources(n.config)) if (referencePending(source)) this._awaitReferenceNames(source);
+    return protectionSummary(n.config).map(([caption, value], index) => `<div class="fb-node-row fb-node-protection${index < 2 ? ' fb-node-ref' : ''}" title="${escapeAttr(`${caption}: ${value}`)}"><span class="fb-key">${escapeHtml(caption)}</span><span class="fb-val">${escapeHtml(value)}</span></div>`).join('');
+  }
+
+  // A field that points at another element shows that element's name, whole: it
+  // is what tells three agent blocks of one flow apart.
+  _renderReferenceRow(key, def, source, value) {
+    const values = Array.isArray(value) ? value : [value];
+    if (!values.length) return '';
+    if (referencePending(source)) this._awaitReferenceNames(source);
+    const caption = referenceCaption(source, def);
+    const names = this._referenceNames(source, value);
+    return `<div class="fb-node-row fb-node-ref" data-ref-key="${escapeAttr(key)}" data-ref-source="${escapeAttr(source)}" title="${escapeAttr(`${caption}: ${names}`)}"><span class="fb-key">${escapeHtml(caption)}</span><span class="fb-val">${escapeHtml(names)}</span></div>`;
+  }
+
+  _referenceNames(source, value) {
+    return (Array.isArray(value) ? value : [value]).map((id) => referenceName(source, id)).join(', ');
+  }
+
+  _awaitReferenceNames(source) {
+    if (this._awaitedSources.has(source)) return;
+    this._awaitedSources.add(source);
+    loadOptions(source).catch(() => {}).then(() => {
+      this._awaitedSources.delete(source);
+      this._refreshReferenceRows();
+    });
+  }
+
+  // Names that arrived replace the text of their rows only: rebuilding the
+  // blocks would break a drag, a selection or an edge being drawn. A long name
+  // makes its block taller, so the loop regions are framed and the cables routed
+  // again; ports hang from the top of a block and stay where they are.
+  _refreshReferenceRows() {
+    if (!this.nodesLayer.isConnected) return;
+    const guarded = this.nodes.filter((node) => node.type === 'data_protection');
+    for (const node of guarded) {
+      this.nodesLayer.querySelector(`[data-node-id="${CSS.escape(node.id)}"] > .fb-node-body`).innerHTML =
+        this._renderMissingRows(protectionMissing(node.config)) + this._renderProtection(node);
+    }
+    const rows = this.nodesLayer.querySelectorAll('.fb-node-ref[data-ref-key]');
+    if (!rows.length && !guarded.length) return;
+    for (const row of rows) {
+      const node = this.nodes.find((candidate) => candidate.id === row.closest('.fb-node').dataset.nodeId);
+      const value = node?.config?.[row.dataset.refKey];
+      if (!value) continue;
+      const def = this._paramsSchema(node).properties?.[row.dataset.refKey];
+      const names = this._referenceNames(row.dataset.refSource, value);
+      row.title = `${referenceCaption(row.dataset.refSource, def)}: ${names}`;
+      row.querySelector('.fb-val').textContent = names;
+    }
+    this._renderRegions();
+    this._renderEdges();
+  }
+
+  _paramsSchema(n) {
+    const raw = this.templates.get(n.type)?.paramsSchema;
+    if (!raw) return {};
+    try { return (typeof raw === 'string' ? JSON.parse(raw) : raw) || {}; }
+    catch (_) { return {}; }
   }
 
   /** Etykiety wymaganych pól bez wartości, w kolejności ze schematu. */
   _missingRequired(n) {
-    const tmpl = this.templates.get(n.type);
-    if (!tmpl || !tmpl.paramsSchema) return [];
-    let schema;
-    try { schema = typeof tmpl.paramsSchema === 'string' ? JSON.parse(tmpl.paramsSchema) : tmpl.paramsSchema; }
-    catch (_) { return []; }
-    const empty = (key) => {
+    if (n.type === 'data_protection') return protectionMissing(n.config);
+    const schema = this._paramsSchema(n);
+    const missing = [];
+    const required = n.type === 'condition' && schema.properties?.operator ? conditionRequired(n.config, schema) : schema.required ?? [];
+    for (const key of required) {
+      if (Object.hasOwn(n.config?.input_mapping ?? {}, key)) continue;
       const v = n.config?.[key];
-      return v === null || v === undefined || v === '';
-    };
-    const missing = n.type === 'condition' ? missingConditionKeys(n.config) : (schema.required || []).filter(empty);
-    // A value computed by the input mapping is there when the block runs.
-    return missing.filter((key) => !n.config?.input_mapping?.[key]).map((key) => {
-      const field = schema.properties?.[key];
-      return (field?.title_key ? I18n.t(field.title_key) : field?.title) || key;
-    });
+      if (v === null || v === undefined || v === '') {
+        const field = schema.properties?.[key];
+        missing.push(field?.title_key ? I18n.t(field.title_key) : field?.title || key);
+      }
+    }
+    return missing;
+  }
+
+  /** What keeps the protection blocks from being saved, one sentence for each. */
+  protectionProblems() {
+    return this.nodes.filter((n) => n.type === 'data_protection')
+      .map((n) => protectionProblem(getNodeDisplayTitle(n, this.templates.get(n.type)), n.config)).filter(Boolean);
   }
 
   /** Ile bloków na płótnie ma nieuzupełnione pola wymagane - czyli ile nosi
@@ -2170,19 +2393,50 @@ export class FlowCanvas {
     this.svg.appendChild(defs);
   }
 
+  // Finds the way of every cable of a classic flow round the blocks and the loop
+  // labels. It reads the layout, so it runs before the edge layer is rebuilt; the
+  // same geometry (a selection, a changed setting) keeps the routes it has.
+  _routeCables() {
+    const obstacles = this._nodeRects().map((rect, i) => ({
+      id: this.nodes[i].id, left: rect.x, top: rect.y, right: rect.x + rect.w, bottom: rect.y + rect.h,
+    }));
+    for (const { label } of this._regions) {
+      const left = Number.parseFloat(label.style.left);
+      const top = Number.parseFloat(label.style.top);
+      obstacles.push({ left, top, right: left + label.offsetWidth, bottom: top + label.offsetHeight });
+    }
+    const ids = new Set(this.nodes.map((node) => node.id));
+    const port = (node, name, side) => ({ node, port: name, ...this._getPortWorldPos(node, name, side) });
+    const cables = this.edges.filter((edge) => ids.has(edge.from_node) && ids.has(edge.to_node)).map((edge) => ({
+      id: edge.id,
+      kind: edge.kind,
+      from: port(edge.from_node, edge.from_port || 'full', 'out'),
+      to: port(edge.to_node, edge.to_port || 'in', 'in'),
+    }));
+    const geometry = { obstacles, frames: this._regions.map(({ frame }) => frame), cables };
+    const dragging = Boolean(this._draggingNode?.moved);
+    const key = JSON.stringify([dragging, geometry]);
+    if (key === this._routesKey) return;
+    this._routes = routeCables(geometry, dragging ? this._routes : null);
+    this._routesKey = key;
+  }
+
   _renderEdges() {
+    if (this.mode !== 'bpmn') this._routeCables();
     // Zbudujmy SVG na nowo - edges zwykle nieliczne.
     const svgNs = 'http://www.w3.org/2000/svg';
     this.svg.innerHTML = '';
     this._appendBpmnEdgeMarkers();
-    for (const e of this.edges) {
+    // Cables of one port share a lane, one over another: the selected one is drawn
+    // last, so that the whole of its way shows. BPMN keeps the order the Tab key follows.
+    const selected = this.mode === 'bpmn' ? undefined : this.edges.find((edge) => edge.id === this.selectedEdgeId);
+    for (const e of selected ? [...this.edges.filter((edge) => edge !== selected), selected] : this.edges) {
       const from = this.nodes.find((n) => n.id === e.from_node);
       const to = this.nodes.find((n) => n.id === e.to_node);
       if (!from || !to) continue;
-      const fp = this._getPortWorldPos(e.from_node, e.from_port || 'full', 'out');
-      const tp = this._getPortWorldPos(e.to_node, e.to_port || 'in', 'in');
+      const route = this._routes.get(e.id);
       const points = this.mode === 'bpmn' ? this._processEdgePoints(e) : null;
-      const d = points ? points.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ') : this._bezierPath(fp.x, fp.y, tp.x, tp.y);
+      const d = points ? points.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ') : route.d;
       // Hit area
       const hit = document.createElementNS(svgNs, 'path');
       hit.setAttribute('class', 'fb-edge-hit');
@@ -2215,6 +2469,7 @@ export class FlowCanvas {
       this.svg.appendChild(p);
       if (this.mode === 'bpmn') {
         const text = document.createElementNS(svgNs, 'text');
+        const fp = this._getPortWorldPos(e.from_node, e.from_port || 'full', 'out');
         const middle = points[Math.floor(points.length / 2)];
         text.setAttribute('x', String((fp.x + middle.x) / 2));
         text.setAttribute('y', String((fp.y + middle.y) / 2 - 12));
@@ -2231,10 +2486,9 @@ export class FlowCanvas {
         this.svg.appendChild(text);
       }
       if (isLoopBack) {
-        const mid = this._bezierMidpoint(fp.x, fp.y, tp.x, tp.y);
         const badge = document.createElementNS(svgNs, 'g');
         badge.setAttribute('class', 'fb-edge-loop-badge');
-        badge.setAttribute('transform', `translate(${mid.x}, ${mid.y})`);
+        badge.setAttribute('transform', `translate(${route.middle.x}, ${route.middle.y})`);
         const bg = document.createElementNS(svgNs, 'rect');
         bg.setAttribute('x', '-20'); bg.setAttribute('y', '-9');
         bg.setAttribute('width', '40'); bg.setAttribute('height', '18');
@@ -2261,11 +2515,10 @@ export class FlowCanvas {
       // w CSS, ale realny przycisk jest renderowany dopiero po selekcji
       // (po pierwszym kliku w edge). Klik w X usuwa krawedz.
       if (isSelected && this.mode !== 'bpmn') {
-        const mid = this._bezierMidpoint(fp.x, fp.y, tp.x, tp.y);
         const g = document.createElementNS(svgNs, 'g');
         g.setAttribute('class', 'fb-edge-delete');
         g.dataset.edgeId = e.id;
-        g.setAttribute('transform', `translate(${mid.x}, ${mid.y})`);
+        g.setAttribute('transform', `translate(${route.middle.x}, ${route.middle.y})`);
         const bg = document.createElementNS(svgNs, 'circle');
         bg.setAttribute('r', '11');
         bg.setAttribute('class', 'fb-edge-delete-bg');
@@ -2299,18 +2552,23 @@ export class FlowCanvas {
         this.svg.appendChild(line);
       }
     }
-    // Tymczasowa linia podczas łączenia
-    if (this._connecting) {
-      const { fromNode, fromPort, currentX, currentY } = this._connecting;
-      const fp = this._getPortWorldPos(fromNode.id, fromPort, 'out');
-      const d = this._bezierPath(fp.x, fp.y, currentX, currentY);
-      const p = document.createElementNS(svgNs, 'path');
-      p.setAttribute('class', 'fb-edge-path temp');
-      p.setAttribute('d', d);
-      this.svg.appendChild(p);
-    }
+    this._renderPulledCable();
     if (!this._connecting) this._syncEscalationBadges();
     this._applyRuntimeEdges();
+  }
+
+  // The line pulled from a port to the pointer. It follows every move on its own:
+  // the cables already drawn stay as they are until it is dropped.
+  _renderPulledCable() {
+    let line = this.svg.querySelector('.fb-edge-path.temp');
+    if (!this._connecting) { line?.remove(); return; }
+    if (!line) {
+      line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      line.setAttribute('class', 'fb-edge-path temp');
+      this.svg.appendChild(line);
+    }
+    const { fromNode, fromPort, currentX, currentY } = this._connecting;
+    line.setAttribute('d', curvePath(this._getPortWorldPos(fromNode.id, fromPort, 'out'), { x: currentX, y: currentY }));
   }
 
   // Whether an escalation handler's path would be refused depends on the flows
@@ -2436,24 +2694,6 @@ export class FlowCanvas {
     return I18n.t(`bpmn.routing_warning_escalation_path_${ESCALATION_PATH_KEYS.includes(reason) ? reason : 'other'}`, { names: this._nodeName(node) });
   }
 
-  _bezierPath(x1, y1, x2, y2) {
-    const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
-    return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-  }
-
-  /// Punkt na krzywej Beziera w t=0.5 - dla cubic z punktami kontrolnymi
-  /// `(P0, P1, P2, P3)` gdzie P1=(x1+dx,y1) i P2=(x2-dx,y2). Wzor cubic
-  /// Bezier dla t=0.5: B = (P0+3P1+3P2+P3)/8.
-  _bezierMidpoint(x1, y1, x2, y2) {
-    const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
-    const c1x = x1 + dx, c1y = y1;
-    const c2x = x2 - dx, c2y = y2;
-    return {
-      x: (x1 + 3 * c1x + 3 * c2x + x2) / 8,
-      y: (y1 + 3 * c1y + 3 * c2y + y2) / 8,
-    };
-  }
-
   // -------------------------------------------------------------------------
   // Pan / zoom
   // -------------------------------------------------------------------------
@@ -2465,7 +2705,7 @@ export class FlowCanvas {
   }
 
   /**
-   * Bounding box wszystkich wezlow w world coords, albo `null` dla pustego
+   * Bounding box wszystkich wezlow i kabli w world coords, albo `null` dla pustego
    * grafu. Uzywane i przez dopasowanie widoku, i przez ograniczenie panoramy.
    */
   _contentBounds() {
@@ -2488,6 +2728,15 @@ export class FlowCanvas {
           maxX = Math.max(maxX, n.x + label.left + label.width);
           maxY = Math.max(maxY, n.y + label.top + label.height);
         }
+      }
+    }
+    // A cable may go round the outermost blocks.
+    for (const { points } of this._routes.values()) {
+      for (const { x, y } of points ?? []) {
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
       }
     }
     for (const shape of modelingShapes) {
@@ -2519,6 +2768,8 @@ export class FlowCanvas {
   }
 
   _clampView() {
+    if (!Number.isFinite(this.view.x)) this.view.x = 0;
+    if (!Number.isFinite(this.view.y)) this.view.y = 0;
     const b = this._contentBounds();
     if (!b) return;
     const rect = this.root.getBoundingClientRect();
@@ -2539,13 +2790,19 @@ export class FlowCanvas {
     );
   }
 
+  /** Draws the view and keeps it as the author's own: what every later size of the canvas starts from. */
+  _applyView() {
+    this._clampView();
+    this._drawView();
+    this._frame = { x: this.view.x, y: this.view.y, ...this._drawnSize };
+  }
+
   // A view that is not a finite number would stop the world transform from
   // being written at all, so it never leaves this method.
-  _applyView() {
+  _drawView() {
+    const { width, height } = this.root.getBoundingClientRect();
+    this._drawnSize = { width, height };
     this._positiveZoom();
-    if (!Number.isFinite(this.view.x)) this.view.x = 0;
-    if (!Number.isFinite(this.view.y)) this.view.y = 0;
-    this._clampView();
     if (!Number.isFinite(this.view.x)) this.view.x = 0;
     if (!Number.isFinite(this.view.y)) this.view.y = 0;
     this.world.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.zoom})`;
@@ -2664,8 +2921,9 @@ export class FlowCanvas {
 
   _onPointerDown(ev) {
     if (ev.button !== undefined && ev.button !== 0) return;
-    this._takeFocusFromOutside();
+    // First the press, then the focus: leaving a field commits its text, and that must know a press is under way.
     this._activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    this._takeFocusFromOutside();
 
     // Pinch start
     if (this._activePointers.size === 2) {
@@ -2848,7 +3106,7 @@ export class FlowCanvas {
       const pt = this._clientToWorld(clientX, clientY);
       this._connecting.currentX = pt.x;
       this._connecting.currentY = pt.y;
-      this._renderEdges();
+      this._renderPulledCable();
       // Hover target port - zielone gdy typy kompatybilne (lustrzana R8),
       // czerwone gdy nie, żeby user widział ZANIM puści, że się nie połączy.
       const under = document.elementFromPoint(clientX, clientY);
@@ -2881,16 +3139,21 @@ export class FlowCanvas {
   _onPointerUp(ev) {
     this._activePointers.delete(ev.pointerId);
     if (this._activePointers.size < 2) this._pinch = null;
+    if (this._followAfterPress) setTimeout(() => this._followSize());
 
     if (this._draggingNode && this._draggingNode.pointerId === ev.pointerId) {
       this.nodesLayer.querySelectorAll('.fb-node.dragging').forEach((el) => el.classList.remove('dragging'));
-      if (this._draggingNode.moved) {
+      const { moved } = this._draggingNode;
+      if (moved) {
         this._layoutProcessLabels();
         this._pushHistory();
         this.onChange();
         this._suppressNextClick = true;
       }
       this._draggingNode = null;
+      // During the drag the other cables stood still; now all of them take the way
+      // they will have when the flow is opened again.
+      if (moved && this.mode !== 'bpmn') this._renderEdges();
     }
 
     if (this._connecting && this._connecting.pointerId === ev.pointerId) {
@@ -2927,8 +3190,8 @@ export class FlowCanvas {
               ? toTpl.inputPortTypes[toIdx] : 'any';
             if (!arePortTypesCompatible(fromType, toType)) {
               rejectMsg = I18n.t('flows_builder.invalid_port_type', {
-                from_type: fromType,
-                to_type: toType,
+                from_type: getPortName(fromType),
+                to_type: getPortName(toType),
               }) || `Niekompatybilne typy: ${fromType} → ${toType}`;
             }
           }
@@ -2950,6 +3213,7 @@ export class FlowCanvas {
       this._panning = null;
       this.root.classList.remove('panning');
     }
+    if (this._announceAfterPress) this._announceEdit();
   }
 
   _onClick(ev) {
@@ -2979,10 +3243,27 @@ export class FlowCanvas {
     const nodeEl = hitTarget.closest('.fb-node');
     if (nodeEl) {
       this.selectNode(nodeEl.dataset.nodeId, { additive: ev.shiftKey });
+      // A block cut off by the edge comes into view whole, with its ports. A drag
+      // ends without a click, so a block is never moved from where it was dropped.
+      if (this.mode !== 'bpmn') this._revealSelection();
       return;
     }
+    // The first click of a double click may have panned the block from under the pointer.
+    if (ev.detail > 1) return;
     // Pusty canvas → deselect
     this.clearSelection();
+  }
+
+  // The frame only clips, yet the browser scrolls it to show a block that takes the focus or is asked into view.
+  // Positions and the faded edges are counted from an unscrolled frame, so such a scroll becomes a pan.
+  _onScroll() {
+    const { scrollLeft, scrollTop } = this.root;
+    if (!scrollLeft && !scrollTop) return;
+    this.root.scrollLeft = 0;
+    this.root.scrollTop = 0;
+    this.view.x -= scrollLeft;
+    this.view.y -= scrollTop;
+    this._applyView();
   }
 
   _onWheel(ev) {

@@ -176,4 +176,12 @@ export const fileIcon = (name) => Object.keys(ICONS).find((icon) => ICONS[icon].
 /** The picture types every browser draws; `svg` is left to a download. */
 const PICTURES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp']);
 const PICTURE_MAX = 20 * 1024 ** 2;
-export const isPicture = (contentType, size) => PICTURES.has(String(contentType || '').split(';')[0].trim().toLowerCase()) && size <= PICTURE_MAX;
+const typeOf = (contentType) => String(contentType || '').split(';')[0].trim().toLowerCase();
+export const isPicture = (contentType, size) => PICTURES.has(typeOf(contentType)) && size <= PICTURE_MAX;
+
+const TEXT_TYPE = /^(text\/.+|application\/(json|xml|yaml|x-yaml))$/;
+/** Programs often send a file without its type, so its name counts too. What the bytes are is seen when they are read. */
+const TEXT_NAME = /\.(txt|log|md|csv|tsv|json|xml|ya?ml)$/i;
+export const isText = (contentType, name) => TEXT_TYPE.test(typeOf(contentType)) || TEXT_NAME.test(name);
+/** Longer texts make a phone lay out for seconds, and are read in a program of their own. */
+export const TEXT_MAX = 256 * 1024;

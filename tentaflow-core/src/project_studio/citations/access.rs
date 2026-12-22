@@ -7,7 +7,9 @@ use anyhow::{ensure, Result};
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::compliance::governance::excerpts;
 use crate::db::models::DbConversationMessage;
+use crate::flow_engine::dispatchers::conversation::FROM_SOURCES;
 use crate::flow_engine::node_adapter::{ExecutionContext, RunSettle};
 use crate::services::org::DEFAULT_ORG_ID;
 
@@ -123,16 +125,10 @@ impl Documents {
     /// The history store is shared with other flows. A session id named by a
     /// flow block grants no access to the owner's project messages.
     pub(crate) async fn replay(
-        ctx: Option<&ExecutionContext>,
+        ctx: &ExecutionContext,
         session: &str,
         rows: &mut Vec<DbConversationMessage>,
     ) {
-        let Some(ctx) = ctx else {
-            rows.retain(|row| {
-                row.payload_kind.as_deref() != Some("project_chat") && row.document_access.is_none()
-            });
-            return;
-        };
         let bound = ctx.knowledge.as_deref().and_then(|scope| {
             let docs = scope.documents();
             let binding = docs.binding.get()?;
@@ -220,6 +216,61 @@ impl DocumentAccess {
 
     pub(crate) fn for_context(ctx: &ExecutionContext) -> Result<Option<String>> {
         Self::for_run(&ctx.settle, ctx.org_id.as_deref(), ctx.user_id.as_deref())
+    }
+
+    /// Whether whoever this run works for may still read every document it was
+    /// made from. An answer that cannot be checked does not hold.
+    pub(crate) async fn holds(ctx: &ExecutionContext) -> bool {
+        let Some(user) = ctx.user_id.as_deref().filter(|user| !user.is_empty()) else {
+            return false;
+        };
+        let org = ctx.org_id.as_deref().unwrap_or(DEFAULT_ORG_ID);
+        let project = ctx
+            .knowledge
+            .as_deref()
+            .and_then(|scope| scope.documents().binding.get())
+            .map(|binding| binding.project.as_str());
+        let required = ctx.settle.document_refs();
+        let visible = crate::addon::knowledge::readable_documents(org, user, project, &required)
+            .await
+            .unwrap_or_default();
+        required.is_subset(&visible)
+    }
+
+    /// Which of these stored answers, each given as its messages, `user` may read
+    /// whole now.
+    pub(crate) async fn readable(
+        answers: &[&[DbConversationMessage]],
+        org: Option<&str>,
+        user: &str,
+    ) -> Vec<bool> {
+        let org = org.unwrap_or(DEFAULT_ORG_ID);
+        let behind = |rows: &[DbConversationMessage]| {
+            let mut documents = References::new();
+            for raw in rows.iter().filter_map(|row| row.document_access.as_deref()) {
+                documents.extend(Self::decode(raw, org, user)?.documents);
+            }
+            Some(documents)
+        };
+        let made_from = |rows: &&[DbConversationMessage]| {
+            rows.iter()
+                .filter(|row| row.payload_kind.as_deref() == Some(FROM_SOURCES))
+                .map(|row| row.payload_ref.clone().unwrap_or_default())
+                .collect()
+        };
+        let open = excerpts::readable(org, user, answers.iter().map(made_from).collect()).await;
+        let required: Vec<_> = answers.iter().map(|rows| behind(*rows)).collect();
+        let all = required.iter().flatten().flatten().cloned().collect();
+        let visible = crate::addon::knowledge::readable_documents(org, user, None, &all)
+            .await
+            .unwrap_or_default();
+        required
+            .iter()
+            .zip(open)
+            .map(|(documents, open)| {
+                open && documents.as_ref().is_some_and(|d| d.is_subset(&visible))
+            })
+            .collect()
     }
 
     fn decode(raw: &str, org: &str, user: &str) -> Option<Self> {
@@ -352,7 +403,7 @@ impl Evidence {
     fn from_payload(kind: Option<&str>, reference: Option<&str>) -> Self {
         Self(match (kind, reference) {
             (Some("project_chat"), Some(raw)) => serde_json::from_str(raw).ok(),
-            (None, None) => Some(References::new()),
+            (None, None) | (Some(FROM_SOURCES), Some(_)) => Some(References::new()),
             _ => None,
         })
     }

@@ -769,7 +769,8 @@
 
 .ml-studio-invite-row {
   display: grid;
-  grid-template-columns: 1fr 180px auto;
+  grid-template-columns: 180px auto;
+  justify-content: start;
   gap: 12px;
   align-items: flex-end;
 }
@@ -3056,6 +3057,29 @@
   white-space: pre-wrap;
   margin: 0;
   line-height: 1.5;
+}
+.ml-speech .ml-speech-history {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ml-speech .ml-speech-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+.ml-speech .ml-speech-facts dt {
+  color: var(--text-2);
+}
+.ml-speech .ml-speech-facts dd {
+  margin: 0;
+  user-select: text;
+}
+@media (max-width: 640px) {
+  .ml-speech .ml-speech-facts { grid-template-columns: minmax(0, 1fr); }
 }
 .ml-speech audio {
   width: min(100%, 440px);

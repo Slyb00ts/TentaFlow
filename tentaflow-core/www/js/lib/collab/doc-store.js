@@ -1221,7 +1221,7 @@ export class DocStore {
    * @param {import('./collab-client.js').CollabClient} o.client
    * @param {object} o.Y - yjs module
    * @param {object} o.awarenessLib - y-protocols/awareness module
-   * @param {EventTarget|null} [o.window] - receives the beforeunload guard
+   * @param {EventTarget|null} [o.window] - receives the beforeunload guard; the store then answers other tabs too
    * @param {() => string} [o.user] - the signed-in user (keys the entries)
    * @param {() => number} [o.now]
    */
@@ -1246,6 +1246,7 @@ export class DocStore {
         event.preventDefault();
         event.returnValue = '';
       });
+      answerOtherTabs(this);
     }
   }
 
@@ -1516,4 +1517,39 @@ export async function docStore() {
   if (!client) throw new Error('collab client not started');
   _store = new DocStore({ client, Y: vendor.Y, awarenessLib: vendor.awareness, window: globalThis.window ?? null });
   return _store;
+}
+
+// A logout ends the session of every tab, so the one it is asked in has to
+// know of notes unsaved in the others. The tabs tell each other a number and
+// nothing of the notes themselves.
+const TABS_CHANNEL = 'tentaflow-unsaved-notes';
+const TABS_ANSWER_MS = 250;
+const THIS_TAB = Math.random();
+
+function answerOtherTabs(store) {
+  const channel = new BroadcastChannel(TABS_CHANNEL);
+  channel.onmessage = ({ data }) => {
+    // The question of this tab reaches its own store too, which it reads itself.
+    if (data.ask === undefined || data.ask === THIS_TAB) return;
+    channel.postMessage({ answer: data.ask, unsaved: store.unsavedEntries().length });
+  };
+  // An open channel must not keep a Node process (tests) alive; browsers have no `unref`.
+  channel.unref?.();
+}
+
+/// How many notes the other tabs hold unsaved. A tab the browser has frozen
+/// does not answer and is not counted.
+export function unsavedElsewhere() {
+  const channel = new BroadcastChannel(TABS_CHANNEL);
+  let unsaved = 0;
+  channel.onmessage = ({ data }) => {
+    if (data.answer === THIS_TAB) unsaved += data.unsaved;
+  };
+  channel.postMessage({ ask: THIS_TAB });
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      channel.close();
+      resolve(unsaved);
+    }, TABS_ANSWER_MS);
+  });
 }

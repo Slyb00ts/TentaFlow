@@ -300,6 +300,8 @@ struct DrainEffects {
     /// An account, group or group membership changed. The permission checker
     /// reloads once for all of them, not once per row.
     identity_refresh: bool,
+    /// A group gained or lost members.
+    members_changed: bool,
     /// Synced addon packages that are whole, as (blob_id, sha): extracting one
     /// is heavy (untar).
     package_extractions: Vec<(String, String)>,
@@ -3995,6 +3997,11 @@ impl SyncRuntime {
                                         effects.permission_refreshes.insert(addon_id);
                                     }
                                 }
+                                "core.group_member" => effects.members_changed |= rows > 0,
+                                "core.user_group" => {
+                                    effects.members_changed |=
+                                        rows > 0 && body.action == ActionType::Delete;
+                                }
                                 _ => {}
                             }
                             self.ledger
@@ -4276,6 +4283,16 @@ impl SyncRuntime {
                     reconciler.refresh_addon_permissions(addon_id);
                 }
             }
+        }
+        // The open pages of S3 read their rights again as soon as they are told,
+        // so they are told after the checker has the new ones.
+        let s3_app_changed = || {
+            effects.permission_refreshes.iter().any(|addon_id| {
+                repository::s3::s3_instance_installed(&self.db, addon_id).unwrap_or(true)
+            })
+        };
+        if effects.members_changed || s3_app_changed() {
+            repository::s3::s3_access_changed();
         }
         // Extract synced addon-package blobs into the local package store +
         // catalog, so the uploaded addon becomes installable on this node.
@@ -20591,6 +20608,23 @@ mod tests {
             share.push(("revoked_at", text("2026-12-18T00:00:00Z")));
             deliver(Kind::SyncExplicitShare, &composite(&parts), Update, &share);
             assert!(epoch() > before, "share epoch");
+
+            // The open pages of S3 read their rights again, some of which come
+            // with a group.
+            let group = [("name", text("w11-g"))];
+            deliver(Kind::UserGroup, "w11-g", Insert, &group);
+            let member = [("group_id", text("w11-g")), ("user_id", text("w11-b"))];
+            let member_id = repository::group_member_resource_id("w11-g", "w11-b");
+            let mut files = repository::s3::s3_access_changes();
+            for (kind, id, action, fields) in [
+                (Kind::GroupMember, &member_id[..], Insert, &member[..]),
+                (Kind::GroupMember, &member_id[..], Delete, &member[..]),
+                (Kind::UserGroup, "w11-g", Delete, &group[..]),
+            ] {
+                files.mark_unchanged();
+                deliver(kind, id, action, fields);
+                assert!(files.has_changed().expect("signal"), "{kind:?} {action:?}");
+            }
         });
     }
 

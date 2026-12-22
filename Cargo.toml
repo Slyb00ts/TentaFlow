@@ -61,6 +61,7 @@ members = [
     "tentaflow-infer/xtask",
     "tentaflow-macros",
     "tentaflow-mobile/core",
+    "tentaflow-privacy",
     "tentaflow-protocol",
     "tentaflow-protocol-wasm",
     "tentaflow-protocol/fuzz",
@@ -97,6 +98,7 @@ aes-gcm = "0.10.3"
 # switches on its `zeroize` feature so AES key schedules are wiped on drop.
 aes08 = { package = "aes", version = "0.8.4", default-features = false }
 android_logger = "0.15.1"
+aho-corasick = "1.1.4"
 anyhow = "1.0.102"
 # Avro schema registry (F4 B1): schema parsing + compatibility only. No codec
 # features: container files are not read, only raw datums are walked by hand.
@@ -185,6 +187,7 @@ http-body-util = "0.1.3"
 hyper = "1.10.1"
 hyper-util = "0.1.20"
 image = {version = "0.25", default-features = false}
+indexmap = "2.14.0"
 inventory = "0.3.24"
 iroh = {version = "1.1.0", default-features = false}
 iroh-mainline-address-lookup = "0.5.0"
@@ -296,6 +299,7 @@ tentaflow-desktop-core = {path = "tentaflow-desktop/core"}
 tentaflow-hardware = {path = "tentaflow-hardware", default-features = false}
 tentaflow-macros = {path = "tentaflow-macros"}
 tentaflow-codec-core = {path = "tentaflow-codec-core"}
+tentaflow-privacy = {path = "tentaflow-privacy"}
 tentaflow-protocol = {path = "tentaflow-protocol"}
 tentaflow-quantum = {path = "tentaflow-quantum"}
 tentaflow-richdoc = {path = "tentaflow-richdoc"}

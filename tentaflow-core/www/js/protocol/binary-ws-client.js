@@ -12,6 +12,7 @@
 
 import { codecReady, encode, decodeFrame, schemaVersion, makeCorrelationIdGenerator, setForwardTarget } from './codec.js';
 import { openTransport, TRANSPORT_WEBTRANSPORT, TRANSPORT_WEBSOCKET } from './transport.js';
+import { tokenExpired } from './session-token.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECONNECT_BASE_MS = 1000;
@@ -20,17 +21,6 @@ const RECONNECT_MAX_MS = 30_000;
 // treated as rejected: the browser hides the 401 of a WebSocket upgrade.
 const TOKEN_REJECT_AFTER_ATTEMPTS = 3;
 const REACHABILITY_PROBE_MS = 3000;
-
-// Expiry read from the token itself, so a stale session is dropped without
-// asking the server (an expired token makes every upgrade fail with 401).
-function jwtExpired(token) {
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now();
-  } catch {
-    return false;
-  }
-}
 
 async function serverReachable() {
   try {
@@ -219,12 +209,14 @@ export class BinaryWsClient {
       this.nextCorrelationId = PAGE_CORRELATION_IDS;
     }
 
-    if (this.jwtToken && jwtExpired(this.jwtToken)) this._dropToken('expired');
+    if (this.jwtToken && tokenExpired(this.jwtToken)) this._dropToken('expired');
 
     let transport = null;
     let generation = this._transportGeneration;
     try {
       transport = await openTransport({ jwtToken: this.jwtToken });
+      // Closed while the socket was opening: a session that ended must not come back with it.
+      if (this.closed) throw new Error('client closed');
       generation = this._transportGeneration + 1;
       this._transportGeneration = generation;
       this.transport = transport;
@@ -568,7 +560,7 @@ export class BinaryWsClient {
         pending.reject(
           Object.assign(
             new Error(`protocol error ${body.code ?? 'Unknown'}: ${body.message ?? ''}`),
-            { reason: body.reason ?? null },
+            { code: body.code, reason: body.reason ?? null },
           ),
         );
       } else {

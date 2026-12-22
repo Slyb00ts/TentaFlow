@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!-- ===== File: index.html - Shell of the data protection prototype, opened straight from disk. ===== -->
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>TentaFlow - Zdarzenia i ochrona danych</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="guide.css">
+<link rel="stylesheet" href="files.css">
+<!-- Adopted into the shadow root of every control, so table cells share the page's vocabulary. -->
+<style id="tf-cells">
+  .lnk { color: var(--tf-accent-2); text-decoration: none; }
+  .record-link { color: #b6c4ff; display: inline-flex; gap: 5px; align-items: flex-start; font-weight: 600; text-decoration: none; line-height: 1.48; border-radius: 4px; }
+  .record-link > span { min-width: 0; overflow-wrap: break-word; }
+  .record-link > .ic { margin-top: 2px; }
+  .record-link .c2 { font-weight: 400; }
+  .record-link:hover, .record-link:focus-visible { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+  .record-link:focus-visible { outline: 2px solid #9da8ff; outline-offset: 4px; }
+  .record-link .ic:last-child { color: #9da8ff; }
+  .lnk:hover { text-decoration: underline; }
+  .lnk:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 2px; border-radius: 3px; }
+  .mono { font-family: var(--tf-font-mono); font-size: .92em; letter-spacing: -.01em; }
+  .c1 { display: block; font-weight: 600; color: var(--tf-text); overflow-wrap: anywhere; }
+  .c1.with { display: flex; align-items: center; gap: 7px; }
+  .c2 { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--tf-text-2); overflow-wrap: anywhere; }
+  .evidence-file { display: block; margin-top: 5px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; color: var(--tf-text-2); }
+  .c2.mono { font-size: 11.5px; }
+  .none { color: var(--tf-text-3); }
+  .warn { color: var(--tf-warning); }
+  .err { color: var(--tf-danger); }
+  .st { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .st .ic { width: 13px; height: 13px; } .st.ok .ic { color: var(--tf-success); } .st.err { color: #f87171; } .st.live { color: #7dd3fc; } .st.unknown { color: #fbbf24; }
+  .nb { white-space: nowrap; }
+  .line { display: block; font-size: 13px; line-height: 1.5; } .line + .line { margin-top: 2px; }
+  .pair + .pair { margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--tf-border); }
+  .hitpair { display: block; margin-left: -8px; padding-left: 6px; border-left: 2px solid var(--tf-accent-1); }
+  tr.is-marked td { background: rgba(99, 102, 241, .13); }
+  tr.is-marked td:first-child { box-shadow: inset 3px 0 0 var(--tf-accent-1); }
+  .svc { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--tf-bg-3); color: var(--tf-text-2); }
+  .ic { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .no { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; font: 700 11px/1 var(--tf-font-mono); border: 1.5px solid currentColor; }
+  .no.ok { color: var(--tf-success); } .no.err { color: var(--tf-danger); } .no.unknown { color: var(--tf-warning); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="brand-m" aria-hidden="true"></span><span class="brand-n">TentaFlow</span></div>
+    <div class="org"></div>
+    <nav class="side-nav" aria-label="Główne menu"></nav>
+    <div class="side-foot"><tf-button class="guide-open" variant="ghost" size="sm" icon="book" data-go="#/scenariusze" title="Scenariusze makiety" aria-label="Scenariusze makiety"><span class="guide-full">Scenariusze makiety</span><span class="guide-short">Makieta</span></tf-button><p class="sample">Przykładowe dane, widok:</p><div class="me"></div></div>
+  </aside>
+  <header class="phone-top"><span class="brand-m" aria-hidden="true"></span><span class="brand-n">TentaFlow</span><tf-button class="guide-open" variant="ghost" size="sm" icon="book" data-go="#/scenariusze" aria-label="Scenariusze makiety">Makieta</tf-button><div class="me"></div></header>
+  <main class="main"></main>
+  <nav class="phone-nav" aria-label="Główne menu"></nav>
+</div>
+<script src="shared/tf-kit.js"></script>
+<script src="shared/tf-tree-grid.js"></script>
+<script src="data.js"></script>
+<script src="classifier.js"></script>
+<script src="shared/file-model.js"></script>
+<script src="document-samples.js"></script>
+<script src="documents.js"></script>
+<script src="defaults.js"></script>
+<script src="file-records.js"></script>
+<script src="core.js"></script>
+<script src="events.js"></script>
+<script src="chat.js"></script>
+<script src="jobs.js"></script>
+<script src="registers.js"></script>
+<script src="file-actions.js"></script>
+<script src="files.js"></script>
+<script src="project.js"></script>
+<script src="catalog.js"></script>
+<script src="csv.js"></script>
+<script src="guide.js"></script>
+<script>window.OD.start();</script>
+</body>
+</html>

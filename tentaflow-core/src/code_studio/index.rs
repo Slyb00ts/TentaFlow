@@ -49,6 +49,7 @@ use tokio::sync::broadcast;
 use super::git_broker::{Broker, RepoHandle};
 use super::models::WorkspaceRecord;
 use super::{paths, repository, workspace_db};
+use crate::compliance::governance::material::Texts;
 use crate::db::DbPool;
 use crate::routing::router::Router;
 use crate::services::document::extract::{CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS};
@@ -106,7 +107,7 @@ const SEARCH_OVERSAMPLE: usize = 8;
 /// those are exactly what a real embedding call would hide behind its cost.
 #[async_trait]
 pub trait CodeEmbedder: Send + Sync {
-    async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>>;
+    async fn embed(&self, texts: Vec<String>, what: Texts) -> Result<Vec<Vec<f32>>>;
 }
 
 /// Production embedder: the platform executor under the shared `rag-embeddings`
@@ -114,18 +115,24 @@ pub trait CodeEmbedder: Send + Sync {
 /// space for project knowledge and code.
 pub struct RouterEmbedder {
     router: Arc<Router>,
+    caller:crate::flow_engine::dispatcher::CallProvenance,
 }
 
 impl RouterEmbedder {
-    pub fn new(router: Arc<Router>) -> Self {
-        Self { router }
+    pub fn new(router: Arc<Router>,workspace:&WorkspaceRecord) -> Self {
+        use crate::flow_engine::dispatcher::{CallProvenance,FlowOrigin,FlowActor};
+        let caller=CallProvenance::new(FlowOrigin::CodeStudio,FlowActor::system_component(format!("workspace:{}",workspace.id)))
+            .with_org(Some(workspace.org_id.clone()));
+        Self { router,caller }
     }
 }
 
 #[async_trait]
 impl CodeEmbedder for RouterEmbedder {
-    async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
-        crate::project_studio::ingest::embed_texts(&self.router, texts).await
+    async fn embed(&self, texts: Vec<String>, what: Texts) -> Result<Vec<Vec<f32>>> {
+        let mut caller = self.caller.clone();
+        caller.lineage.get_or_insert_default().texts = what;
+        crate::project_studio::ingest::embed_texts(&self.router, texts, caller).await
     }
 }
 
@@ -791,7 +798,7 @@ impl CodeIndex {
             workspace_id: workspace.id.clone(),
             root: paths::workspace_dir(&workspace.id)?,
             namespaces: crate::services::vector_namespace_manager(core_db).clone(),
-            embedder: Arc::new(RouterEmbedder::new(router)),
+            embedder: Arc::new(RouterEmbedder::new(router,workspace)),
             budget: DEFAULT_TIME_BUDGET,
         })
     }
@@ -1226,7 +1233,7 @@ impl CodeIndex {
                 .iter()
                 .map(|chunk| chunk.embed_text(&file.path))
                 .collect();
-            let embedded = self.embedder.embed(texts).await?;
+            let embedded = self.embedder.embed(texts, Texts::Stored).await?;
             if embedded.len() != batch.len() {
                 return Err(anyhow!(
                     "embedder returned {} vectors for {} chunks",
@@ -1410,7 +1417,7 @@ impl CodeIndex {
             }
             Err(e) => return Err(anyhow!("code index namespace open: {e}")),
         };
-        let mut embedded = self.embedder.embed(vec![query.to_string()]).await?;
+        let mut embedded = self.embedder.embed(vec![query.to_string()], Texts::Questions).await?;
         let vector = embedded
             .pop()
             .ok_or_else(|| anyhow!("embedder returned no vector for the query"))?;

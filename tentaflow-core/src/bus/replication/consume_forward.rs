@@ -589,6 +589,9 @@ impl BusService {
             crate::metrics::traffic::note_pull_wait_hidden();
         }
         let sender_cfg = self.topic_config(&ctx.org_id, topic)?;
+        // The leader would refuse this node's environment, and that refusal
+        // reads as `NotLeader`, which a client retries though it cannot succeed.
+        self.check_environment(&sender_cfg)?;
         let request = ConsumeForward {
             instance_id: ctx.instance_id.as_str().to_string(),
             environment: self.cached_environment(),

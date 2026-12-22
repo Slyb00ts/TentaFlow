@@ -60,6 +60,7 @@ struct OcrConfig {
 
 /// Loaded plate-OCR model + decoded config + backend.
 pub struct PlateOcr {
+    pub(crate) version: crate::inference::artifact::Version,
     /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna, więc `read`/`decode` biorą `&self` (interior mutability).
     #[cfg(feature = "vision-ort")]
@@ -164,6 +165,7 @@ impl PlateOcr {
                 pool.len()
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&onnx_path, &config_bytes)?,
                 pool,
                 alphabet,
                 pad,
@@ -196,6 +198,7 @@ impl PlateOcr {
                 cfg.img_height
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&weights_path, &config_bytes)?,
                 model,
                 device,
                 alphabet,

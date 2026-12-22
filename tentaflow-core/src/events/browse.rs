@@ -73,10 +73,7 @@ pub struct EventFilter<'a> {
     /// Inclusive bounds on `at_ms`, epoch milliseconds.
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
-    /// Free text over the run id, the call id, the flow node id and the stored
-    /// payload. The payload was redacted by the writer, so this searches what
-    /// is on disk and can never surface a value the writer removed.
-    pub search: Option<&'a str>,
+    pub search: Option<Search<'a>>,
     /// VISIBILITY, not a user-supplied filter: when set, only rows whose
     /// `actor_user_id` equals it. `actor_user_id` rather than `actor_id`
     /// because a run made by an API key bound to this user IS this user's run,
@@ -85,6 +82,48 @@ pub struct EventFilter<'a> {
     /// `None` = first page.
     pub cursor: Option<&'a EventCursor>,
 }
+
+/// Free text over the run id, the call id, the flow node id and the stored
+/// payload. The payload was redacted by the writer, so this searches what is on
+/// disk and can never surface a value the writer removed.
+///
+/// The log keeps a flow and its blocks by id only; their names live in the main
+/// database. The caller resolves which of them `text` names, so the match is
+/// part of this query: it is paged and narrowed like every other predicate.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Search<'a> {
+    pub text: &'a str,
+    /// Ids of the flows whose name contains `text`.
+    pub flows: &'a [String],
+    /// Blocks whose name contains `text`.
+    pub blocks: &'a [NamedBlock],
+}
+
+/// A block of a run's own flow, as the log can tell it apart: a node id repeats
+/// between flows, and a node can change its type under the same id.
+#[derive(Debug, serde::Serialize)]
+pub struct NamedBlock {
+    pub flow_id: String,
+    pub node_id: String,
+    pub step: String,
+}
+
+/// The rows a flow's name stands on: the opening of each of its runs. The ids
+/// come as one JSON parameter, so their number never meets the variable limit.
+const FLOW_NAMED: &str = "(kind = 'request_started' AND json_extract(payload_json, '$.flow_id') \
+     IN (SELECT value FROM json_each(?)))";
+
+/// The rows a block's name stands on: the starts of that block in runs of its
+/// own flow. A step inside an agent has a parent call and a node id of another
+/// flow, so it never answers to the name.
+const BLOCK_NAMED: &str = "(kind = 'step_start' \
+     AND json_extract(payload_json, '$.parent_call_id') IS NULL \
+     AND (node_id, json_extract(payload_json, '$.step'), \
+          (SELECT json_extract(opening.payload_json, '$.flow_id') FROM run_events AS opening \
+           WHERE opening.run_id = run_events.run_id AND opening.kind = 'request_started' \
+           ORDER BY opening.seq LIMIT 1)) \
+     IN (SELECT json_extract(value, '$.node_id'), json_extract(value, '$.step'), \
+                json_extract(value, '$.flow_id') FROM json_each(?)))";
 
 /// One page plus the position to resume from.
 #[derive(Debug)]
@@ -109,21 +148,7 @@ fn like_pattern(needle: &str) -> String {
     format!("%{escaped}%")
 }
 
-/// A page of events across runs, newest first.
-///
-/// `limit` is clamped exactly as `store::read_run` clamps it - one ceiling for
-/// every reader of this table, so no caller can turn a browse into a full dump.
-pub fn browse(pool: &DbPool, filter: &EventFilter<'_>, limit: usize) -> Result<EventPage> {
-    // An explicitly empty origin set is answered without touching the database:
-    // there is no row it could match, and `origin IN ()` is not valid SQLite.
-    if filter.origins.is_some_and(|origins| origins.is_empty()) {
-        return Ok(EventPage {
-            events: Vec::new(),
-            next_cursor: None,
-        });
-    }
-
-    let limit = limit.clamp(1, MAX_READ_LIMIT);
+fn predicates(filter:&EventFilter<'_>)->(Vec<String>,Vec<Value>){
     let mut conditions: Vec<String> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
 
@@ -156,21 +181,46 @@ pub fn browse(pool: &DbPool, filter: &EventFilter<'_>, limit: usize) -> Result<E
         conditions.push("at_ms <= ?".to_string());
         params.push(Value::Integer(to_ms));
     }
-    if let Some(needle) = filter.search.filter(|s| !s.is_empty()) {
-        conditions.push(
-            "(run_id LIKE ? ESCAPE '\\' OR call_id LIKE ? ESCAPE '\\' \
-             OR node_id LIKE ? ESCAPE '\\' OR payload_json LIKE ? ESCAPE '\\')"
-                .to_string(),
-        );
-        let pattern = like_pattern(needle);
-        for _ in 0..4 {
+    if let Some(search) = filter.search.filter(|s| !s.text.is_empty()) {
+        let pattern = like_pattern(search.text);
+        let mut matches = Vec::new();
+        for column in ["run_id", "call_id", "node_id", "payload_json"] {
+            matches.push(format!("{column} LIKE ? ESCAPE '\\'"));
             params.push(Value::Text(pattern.clone()));
         }
+        if !search.flows.is_empty() {
+            matches.push(FLOW_NAMED.to_string());
+            params.push(Value::Text(serde_json::json!(search.flows).to_string()));
+        }
+        if !search.blocks.is_empty() {
+            matches.push(BLOCK_NAMED.to_string());
+            params.push(Value::Text(serde_json::json!(search.blocks).to_string()));
+        }
+        conditions.push(format!("({})", matches.join(" OR ")));
     }
     if let Some(user_id) = filter.restrict_to_actor_user_id {
         conditions.push("actor_user_id = ?".to_string());
         params.push(Value::Text(user_id.to_string()));
     }
+    (conditions,params)
+}
+
+/// A page of events across runs, newest first.
+///
+/// `limit` is clamped exactly as `store::read_run` clamps it - one ceiling for
+/// every reader of this table, so no caller can turn a browse into a full dump.
+pub fn browse(pool: &DbPool, filter: &EventFilter<'_>, limit: usize) -> Result<EventPage> {
+    // An explicitly empty origin set is answered without touching the database:
+    // there is no row it could match, and `origin IN ()` is not valid SQLite.
+    if filter.origins.is_some_and(|origins| origins.is_empty()) {
+        return Ok(EventPage {
+            events: Vec::new(),
+            next_cursor: None,
+        });
+    }
+
+    let limit = limit.clamp(1, MAX_READ_LIMIT);
+    let (mut conditions,mut params)=predicates(filter);
     if let Some(cursor) = filter.cursor {
         // "Strictly after this position" spelled out in the ORDER BY's own
         // order. Written as nested comparisons rather than as a row-value
@@ -222,6 +272,183 @@ pub fn browse(pool: &DbPool, filter: &EventFilter<'_>, limit: usize) -> Result<E
     })
 }
 
+pub(crate) struct EventGroup {
+    pub anchor:StoredEvent,
+    pub first_ms:i64,
+    pub last_ms:i64,
+    pub questions:u32,
+    pub steps:u32,
+    pub failures:u32,
+    pub cancelled:u32,
+    pub finished:u32,
+    pub hits:u32,
+    pub position:u32,
+    pub total:u32,
+    /// Every matching execution of a question, the first one first. Empty on a
+    /// conversation and for a question executed once.
+    pub executions:Vec<EventExecution>,
+}
+
+/// One execution of a question: its first run, or one that repeated it.
+pub(crate) struct EventExecution {
+    pub anchor:StoredEvent,
+    pub first_ms:i64,
+    pub last_ms:i64,
+    pub steps:u32,
+    pub failed:bool,
+    pub cancelled:bool,
+    pub finished:bool,
+    pub hits:u32,
+    /// Which repeat of the question it is; 0 is its first execution.
+    pub repeat:u32,
+}
+
+/// What one page of the tree lists.
+#[derive(Clone, Copy)]
+pub(crate) enum Branch<'a> {
+    Conversations,
+    /// Only the conversation this run belongs to.
+    Conversation(&'a str),
+    /// The questions of the conversation this run belongs to.
+    Questions(&'a str),
+}
+
+// A session id can be supplied by an integration. It never establishes common ownership.
+const ROOT_KEY:&str = "json_array(org_id,origin,actor_kind,actor_id,actor_user_id,
+    CASE WHEN NULLIF(session_id,'') IS NOT NULL AND COALESCE(actor_user_id,actor_id) IS NOT NULL
+         THEN 'session:' || session_id ELSE 'run:' || run_id END)";
+
+// The question a run executes: the run Core named on its opening row when it
+// repeats one, and the run itself otherwise.
+const QUESTION:&str = "coalesce(max(CASE WHEN kind='request_started'
+    THEN json_extract(payload_json,'$.repeats') END),run_id)";
+
+// A question ended the way its best execution did: a repeat that failed does
+// not take back the answer it was to replace.
+//
+// The place of a question comes from the whole conversation, so it stays what
+// it was when a filter or a page hides its neighbours. Every run of one scope
+// has the same organization and account: whoever sees one sees them all. The
+// actor index bounds the lookup, and a run outside a session stands alone.
+pub(crate) fn tree(pool:&DbPool,filter:&EventFilter<'_>,branch:Branch<'_>,limit:usize)
+    ->Result<(Vec<EventGroup>,Option<EventCursor>)>{
+    if filter.origins.is_some_and(|o|o.is_empty()) {return Ok((Vec::new(),None));}
+    let (mut conditions,mut args)=predicates(filter);
+    if let Branch::Conversation(seed)|Branch::Questions(seed)=branch {
+        conditions.push(format!("{ROOT_KEY}=(SELECT {ROOT_KEY} FROM run_events WHERE run_id=? ORDER BY seq LIMIT 1)"));
+        args.push(Value::Text(seed.to_owned()));
+    }
+    let questions=matches!(branch,Branch::Questions(_));
+    let grouping=if questions{"question"}else{"thread"};
+    // Every execution of a listed question, but only the anchor of a conversation.
+    let listed=if questions{"page.group_key=runs.question"}else{"page.anchor_id=runs.run_id"};
+    let order=if questions{"earliest ASC,anchor_id ASC"}else{"latest DESC,anchor_id DESC"};
+    let predicate=if conditions.is_empty(){"1".into()}else{conditions.join(" AND ")};
+    let after=if let Some(cursor)=filter.cursor{
+        args.push(Value::Integer(cursor.at_ms));
+        args.push(Value::Text(cursor.run_id.clone()));
+        if questions{"(earliest,anchor_id)>(?,?)"}else{"(latest,anchor_id)<(?,?)"}
+    }else{"1"};
+    let limit=limit.clamp(1,100);
+    args.push(Value::Integer((limit+1) as i64));
+    let sql=format!(
+        "WITH hits AS (
+            SELECT run_id AS matched_id,{ROOT_KEY} AS scope,count(*) AS matches
+            FROM run_events WHERE {predicate}
+            GROUP BY matched_id,scope
+        ), runs AS (
+            SELECT scope AS thread,run_id,{QUESTION} AS question,min(at_ms) AS first_at,max(at_ms) AS last_at,
+                 min(seq) AS first_seq,sum(kind IN ('step_start','tool_call')) AS step_count,
+                 max(kind='request_finished') AS ended,
+                 coalesce(max(CASE WHEN kind='request_finished' THEN
+                     json_extract(payload_json,'$.status') IN ('failed','error') END),
+                     max(kind='error' OR (kind='step_end' AND
+                         json_extract(payload_json,'$.status') IN ('failed','error'))),0) AS failed,
+                 max(CASE WHEN kind='request_finished' AND
+                     json_extract(payload_json,'$.status')='cancelled' THEN 1 ELSE 0 END) AS cancelled,
+                 matches
+            FROM hits JOIN run_events ON matched_id=run_id AND scope={ROOT_KEY}
+            GROUP BY scope,run_id
+        ), asked AS (
+            SELECT thread,question,min(first_at) AS first_at,max(last_at) AS last_at,
+                 max(CASE WHEN turn=1 THEN run_id END) AS first_run,sum(step_count) AS step_count,min(ended) AS ended,
+                 max(ended AND NOT failed AND NOT cancelled) AS answered,max(failed) AS failed,
+                 max(cancelled) AS cancelled,sum(matches) AS matches
+            FROM (SELECT *,row_number() OVER (PARTITION BY thread,question ORDER BY first_at,run_id) AS turn FROM runs)
+            GROUP BY thread,question
+        ), summaries AS (
+            SELECT {grouping} AS group_key,thread,min(first_at) AS earliest,max(last_at) AS latest,max(first_run) AS anchor_id,
+              count(*) AS questions,sum(step_count) AS steps,
+              sum(failed AND NOT answered) AS failures,sum(ended) AS finished,sum(matches) AS hits_count,
+              sum(cancelled AND NOT failed AND NOT answered) AS cancelled
+            FROM asked GROUP BY group_key,thread
+        ), page AS (
+            SELECT * FROM summaries WHERE {after}
+            ORDER BY {order} LIMIT ?
+        ), anchors AS (
+            SELECT page.*,runs.run_id AS listed_id,first_seq,first_at,last_at,step_count,
+                   runs.failed AS run_failed,runs.cancelled AS run_cancelled,ended,matches
+            FROM page JOIN runs ON page.thread=runs.thread AND {listed}
+        ), sessions AS (
+            SELECT thread,json_extract(thread,'$[3]') AS owner,substr(json_extract(thread,'$[5]'),9) AS name
+            FROM page WHERE json_extract(thread,'$[5]') LIKE 'session:%'
+        ), known AS (
+            SELECT * FROM (SELECT {ROOT_KEY} AS place_scope,run_id AS place_id,{QUESTION} AS place_question,min(at_ms) AS started
+                  FROM run_events
+                  WHERE actor_id IN (SELECT owner FROM sessions) AND session_id IN (SELECT name FROM sessions)
+                  GROUP BY place_scope,place_id)
+            WHERE place_scope IN (SELECT thread FROM sessions)
+        ), places AS (
+            SELECT place_scope AS question_scope,place_question AS question_id,
+                   row_number() OVER (PARTITION BY place_scope ORDER BY min(started),place_question) AS place,
+                   count(*) OVER (PARTITION BY place_scope) AS total
+            FROM known GROUP BY place_scope,place_question
+        ), repeats AS (
+            SELECT place_scope,place_id,place_question,CASE WHEN place_id=place_question THEN 0 ELSE
+                   row_number() OVER (PARTITION BY place_scope,place_question,place_id=place_question ORDER BY started,place_id) END AS repeat
+            FROM known
+        )
+        SELECT {STORED_COLUMNS},earliest,latest,questions,steps,failures,finished,hits_count,anchors.cancelled,
+               coalesce(place,1),coalesce(total,1),
+               first_at,last_at,step_count,run_failed,run_cancelled,ended,matches,coalesce(repeat,0),anchor_id
+        FROM anchors JOIN run_events ON run_id=listed_id AND seq=first_seq
+        LEFT JOIN repeats ON place_scope=thread AND place_id=listed_id
+        LEFT JOIN places ON question_scope=thread AND question_id=place_question
+        ORDER BY {order},first_at ASC,listed_id ASC"
+    );
+    let conn=pool.read().map_err(|e|anyhow!("events db read: {e}"))?;
+    let mut statement=conn.prepare(&sql)?;
+    let mut rows=statement.query(rusqlite::params_from_iter(args))?;
+    let mut groups:Vec<EventGroup>=Vec::new();
+    while let Some(row)=rows.next()? {
+        let anchor=decode_stored_row(read_stored_row(row)?)?;
+        // The first execution of a question comes first and is its anchor.
+        if row.get::<_,String>(32)?==anchor.run_id {
+            groups.push(EventGroup{
+                anchor:anchor.clone(),first_ms:row.get(14)?,last_ms:row.get(15)?,
+                questions:row.get(16)?,steps:row.get(17)?,failures:row.get(18)?,finished:row.get(19)?,hits:row.get(20)?,cancelled:row.get(21)?,
+                position:if questions{row.get(22)?}else{0},total:row.get(23)?,executions:Vec::new(),
+            });
+        }
+        if !questions {continue;}
+        let question=groups.last_mut().ok_or_else(||anyhow!("an execution without its question"))?;
+        question.executions.push(EventExecution{
+            anchor,first_ms:row.get(24)?,last_ms:row.get(25)?,steps:row.get(26)?,
+            failed:row.get(27)?,cancelled:row.get(28)?,finished:row.get(29)?,hits:row.get(30)?,repeat:row.get(31)?,
+        });
+    }
+    for group in &mut groups {
+        if let [only]=group.executions.as_slice() {
+            if only.repeat==0 {group.executions.clear();}
+        }
+    }
+    let next=if groups.len()>limit{
+        groups.truncate(limit);
+        groups.last().map(|g|EventCursor{at_ms:if questions{g.first_ms}else{g.last_ms},run_id:g.anchor.run_id.clone(),seq:g.anchor.seq})
+    }else{None};
+    Ok((groups,next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +464,7 @@ mod tests {
             service_type: Some("llm".into()),
             modality: Some("text".into()),
             bus_source: None,
+            repeats: None,
         }
     }
 
@@ -264,9 +492,147 @@ mod tests {
             .collect()
     }
 
-    /// `at_ms` is not unique. Rows sharing the boundary millisecond must be
-    /// neither repeated nor dropped, which is what the `(run_id, seq)` half of
-    /// the cursor is for.
+    // A terminal status counts once, even when the same error was also emitted by a step.
+    #[test]
+    fn tree_pages_complete_questions_without_merging_equal_session_names() {
+        let (_dir,pool)=events_db();
+        for (org,user,run,at) in [("a","u","first",1),("a","u","second",2),("a","v","unrelated",2),("b","u","foreign",2)]{
+            for payload in [request_started(),EventPayload::StepStart{step:"llm".into(),parent_call_id:None},EventPayload::StepEnd{step:"llm".into(),status:"ok".into()}]{
+                append(&pool,RunEvent::new(run,at,FlowOrigin::Chat,&FlowActor::user(user),payload)
+                    .with_org(org).with_session("same")).unwrap();
+            }
+        }
+        let filter=EventFilter{org_id:Some("a"),..Default::default()};
+        let (page,cursor)=tree(&pool,&filter,Branch::Conversations,1).unwrap();
+        let cursor=cursor.unwrap();
+        let (next,end)=tree(&pool,&EventFilter{cursor:Some(&cursor),..filter},Branch::Conversations,1).unwrap();
+        assert!(end.is_none());
+        assert_eq!(page[0].questions+next[0].questions,3);
+        let filter=EventFilter{org_id:Some("a"),restrict_to_actor_user_id:Some("u"),..Default::default()};
+        let (mine,_)=tree(&pool,&filter,Branch::Conversations,2).unwrap();
+        assert_eq!((mine.len(),mine[0].questions,mine[0].steps,mine[0].hits),(1,2,2,6));
+        let (questions,_)=tree(&pool,&filter,Branch::Questions("first"),4).unwrap();
+        assert_eq!(questions.iter().map(|g|g.anchor.run_id.as_str()).collect::<Vec<_>>(),["first","second"]);
+        let select=EventFilter{search:Some(Search{text:"step_end",..Default::default()}),..filter};
+        let (part,next)=tree(&pool,&select,Branch::Questions("first"),1).unwrap();
+        assert_eq!((part[0].hits,part[0].steps,part[0].anchor.run_id.as_str()),(1,1,"first"));
+        let (later,end)=tree(&pool,&EventFilter{cursor:next.as_ref(),..select},Branch::Questions("first"),1).unwrap();
+        assert!(end.is_none());
+        assert_eq!(later[0].anchor.run_id,"second");
+        assert!(tree(&pool,&filter,Branch::Questions("foreign"),4).unwrap().0.is_empty());
+        assert!(tree(&pool,&filter,Branch::Conversation("foreign"),4).unwrap().0.is_empty());
+        // Neither paging nor a filter that hides the first question renumbers the second.
+        let late=EventFilter{from_ms:Some(2),..filter};
+        let (visible,_)=tree(&pool,&late,Branch::Questions("second"),4).unwrap();
+        for question in [&later[0],&visible[0]] {
+            assert_eq!((question.anchor.run_id.as_str(),question.position,question.total),("second",2,2));
+        }
+        let (conversation,_)=tree(&pool,&late,Branch::Conversation("second"),4).unwrap();
+        assert_eq!((conversation.len(),conversation[0].questions,conversation[0].total),(1,1,2));
+        for (run,status) in [("first","failed"),("second","cancelled")] {
+            for event in [EventPayload::StepEnd{step:"llm".into(),status:"failed".into()},
+                EventPayload::RequestFinished{status:status.into(),duration_ms:Some(1)}] {
+                append(&pool,RunEvent::new(run,3,FlowOrigin::Chat,&FlowActor::user("u"),event)
+                    .with_org("a").with_session("same")).unwrap();
+            }
+        }
+        let (totals,_)=tree(&pool,&filter,Branch::Conversations,2).unwrap();
+        assert_eq!((totals[0].failures,totals[0].cancelled,totals[0].finished),(1,1,2));
+    }
+
+    /// Generating an answer again used to look like one more question. Only what Core wrote on
+    /// the opening row joins two runs, so another account cannot join a run of its own to them.
+    #[test]
+    fn a_question_asked_again_keeps_its_number_and_holds_its_executions() {
+        let (_dir, pool) = events_db();
+        for (user, run, at, repeats, status) in [
+            ("u", "first", 1, None, "completed"),
+            ("u", "second", 2, None, "completed"),
+            ("v", "foreign", 4, Some("second"), "completed"),
+            ("u", "again", 5, Some("second"), "failed"),
+            ("u", "third", 7, None, "completed"),
+        ] {
+            let mut opening = request_started();
+            if let EventPayload::RequestStarted { repeats: of, .. } = &mut opening {
+                *of = repeats.map(str::to_owned);
+            }
+            let closing = EventPayload::RequestFinished {
+                status: status.into(),
+                duration_ms: Some(1),
+            };
+            for payload in [opening, closing] {
+                let actor = FlowActor::user(user);
+                let event = RunEvent::new(run, at, FlowOrigin::Chat, &actor, payload)
+                    .with_org("a")
+                    .with_session("same");
+                append(&pool, event).unwrap();
+            }
+        }
+        let mine = EventFilter {
+            org_id: Some("a"),
+            restrict_to_actor_user_id: Some("u"),
+            ..Default::default()
+        };
+        let shown = |filter: EventFilter<'_>, limit| {
+            let (questions, next) =
+                tree(&pool, &filter, Branch::Questions("again"), limit).unwrap();
+            let questions: Vec<_> = questions
+                .into_iter()
+                .map(|question| {
+                    let executions: Vec<_> = question
+                        .executions
+                        .into_iter()
+                        .map(|run| (run.anchor.run_id, run.repeat, run.failed))
+                        .collect();
+                    (
+                        question.position,
+                        question.total,
+                        question.failures,
+                        executions,
+                    )
+                })
+                .collect();
+            (questions, next)
+        };
+
+        let (conversations, _) = tree(&pool, &mine, Branch::Conversations, 4).unwrap();
+        assert_eq!(conversations.len(), 1);
+        let conversation = &conversations[0];
+        // A repeat that failed does not take back the answer it was to replace.
+        assert_eq!(
+            (
+                conversation.questions,
+                conversation.total,
+                conversation.finished,
+                conversation.failures,
+            ),
+            (3, 3, 3, 0)
+        );
+
+        let second = ("second".to_string(), 0, false);
+        let again = ("again".to_string(), 1, true);
+        let (page, next) = shown(EventFilter { ..mine }, 2);
+        assert_eq!(
+            page,
+            [(1, 3, 0, vec![]), (2, 3, 0, vec![second, again.clone()])]
+        );
+        let after = EventFilter {
+            cursor: next.as_ref(),
+            ..mine
+        };
+        assert_eq!(shown(after, 2).0, [(3, 3, 0, vec![])]);
+
+        // The first execution is out of the range, and the repeat still says what it is.
+        let late = EventFilter {
+            from_ms: Some(5),
+            ..mine
+        };
+        assert_eq!(
+            shown(late, 4).0,
+            [(2, 3, 1, vec![again]), (3, 3, 0, vec![])]
+        );
+    }
+
     #[test]
     fn rows_sharing_a_millisecond_are_paged_without_loss_or_repeat() {
         let (_dir, pool) = events_db();
@@ -416,9 +782,9 @@ mod tests {
             100,
             FlowOrigin::Api,
             &anna,
-            EventPayload::ToolResult {
-                ok: true,
-                summary: "coverage 100%done".into(),
+            EventPayload::ToolCall {
+                parent_call_id: None, name: "coverage 100%done".into(),
+                arguments: Default::default(),
             },
         );
         seed(
@@ -427,16 +793,19 @@ mod tests {
             200,
             FlowOrigin::Api,
             &anna,
-            EventPayload::ToolResult {
-                ok: true,
-                summary: "coverage 100 of the done items".into(),
+            EventPayload::ToolCall {
+                parent_call_id: None, name: "coverage 100 of the done items".into(),
+                arguments: Default::default(),
             },
         );
 
         let page = browse(
             &pool,
             &EventFilter {
-                search: Some("100%done"),
+                search: Some(Search {
+                    text: "100%done",
+                    ..Search::default()
+                }),
                 ..EventFilter::default()
             },
             10,

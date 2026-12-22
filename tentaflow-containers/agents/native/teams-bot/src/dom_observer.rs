@@ -396,33 +396,26 @@ pub async fn start(
                             // Base64 → bajty raz, na granicy CDP. Przy zlosliwie
                             // wielkim payloadzie (poza limitem) dropujemy bez
                             // dispatchu - chronimy router przed payload bombem.
+                            // `participant_id` is the tile's name in Teams, so it
+                            // stays out of the log.
                             let jpeg = match base64::engine::general_purpose::STANDARD
                                 .decode(jpeg_b64.as_bytes())
                             {
                                 Ok(b) => b,
                                 Err(e) => {
-                                    tracing::warn!(
-                                        participant = %participant_id,
-                                        "video_frame: bad base64: {}",
-                                        e
-                                    );
+                                    tracing::warn!("video_frame: bad base64: {}", e);
                                     continue;
                                 }
                             };
                             if jpeg.len() > MAX_VIDEO_FRAME_BYTES {
                                 tracing::warn!(
-                                    participant = %participant_id,
                                     bytes = jpeg.len(),
                                     limit = MAX_VIDEO_FRAME_BYTES,
                                     "video_frame: drop (rozmiar powyzej limitu)"
                                 );
                                 continue;
                             }
-                            tracing::debug!(
-                                participant = %name.clone().unwrap_or_else(|| participant_id.clone()),
-                                size_kb = jpeg.len() / 1024,
-                                "video frame received"
-                            );
+                            tracing::debug!(size_kb = jpeg.len() / 1024, "video frame received");
                             queue_video_frame(
                                 &listener_emit_tx,
                                 &listener_meeting_key,

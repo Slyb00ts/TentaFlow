@@ -148,7 +148,10 @@ pub fn doc_parse_v1(
     )
     .with_addon_identity(Some(addon_id), org_id);
     // An addon block lent to a running flow acts inside that run.
-    ctx.nested_in_run = call_provenance.parent.is_some();
+    ctx.join_run(
+        call_provenance.parent.as_ref(),
+        Some(&caller.data().caller()),
+    );
 
     // Most async→sync: host function jest synchroniczna, executor async.
     let result = tokio::task::block_in_place(|| {
@@ -164,12 +167,7 @@ pub fn doc_parse_v1(
     };
 
     let out = DocParseOutput {
-        page_count: response
-            .blocks
-            .iter()
-            .map(|b| b.page.saturating_add(1))
-            .max()
-            .unwrap_or(1),
+        page_count: response.page_count,
         markdown: response.markdown,
         blocks: response
             .blocks

@@ -8,15 +8,19 @@
 // =============================================================================
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::compliance::governance::material::Original;
+use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::document::rasterize::{
-    extract_pdf_text, rasterize_pdf_streaming, PageRender, PdfTextResult, SinkClosed,
+    extract_pdf_text, rasterize_pdf_streaming, PageRender, PdfTextResult, RasterizeError,
+    SinkClosed,
 };
 use crate::services::document::{DEFAULT_RENDER_DPI, MAX_PDF_PAGES, MIN_TEXT_LAYER_CHARS_PER_PAGE};
 
@@ -47,16 +51,23 @@ impl PdfRasterizeNodeAdapter {
             .unwrap_or(DEFAULT_RENDER_DPI)
     }
 
-    /// Cap stron z node.config (domyślnie MAX_PDF_PAGES). Nadrzędny cap
-    /// MAX_PDF_PAGES jest i tak egzekwowany przez rasteryzer - node tylko może go
-    /// dodatkowo zacieśnić.
+    /// How many first pages to read. Fewer than `MAX_PDF_PAGES` is a range that the author of
+    /// the flow chose; the limit itself, which is also the default, means the whole document.
     fn pick_max_pages(node: &FlowNode) -> u32 {
         node.config
             .get("max_pages")
             .and_then(|v| v.as_u64())
-            .map(|n| (n as u32).min(MAX_PDF_PAGES))
-            .unwrap_or(MAX_PDF_PAGES)
-            .max(1)
+            .map_or(MAX_PDF_PAGES, |n| n.clamp(1, MAX_PDF_PAGES.into()) as u32)
+    }
+
+    /// Refuses a document that was asked for whole and is longer than the limit: its first
+    /// pages would pass for all of it.
+    fn require_all_pages(text: &PdfTextResult, max_pages: u32) -> Result<()> {
+        if !text.incomplete || max_pages < MAX_PDF_PAGES {
+            return Ok(());
+        }
+        let reason = RasterizeError::TooManyPages.to_string();
+        Err(SafeFailure::new(format!("pdf_rasterize: {reason}"), reason).into())
     }
 
     /// Decyzja text-vs-vision: PDF ma UŻYTECZNĄ warstwę tekstową gdy średnia
@@ -155,10 +166,11 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
         let text_pdf_bytes = pdf_bytes.clone();
         let text_max_pages = max_pages as usize;
         let text_result: PdfTextResult =
-            tokio::task::spawn_blocking(move || extract_pdf_text(&text_pdf_bytes, text_max_pages))
+            tokio::task::spawn_blocking(move || extract_pdf_text(&text_pdf_bytes, text_max_pages, false))
                 .await
                 .map_err(|e| anyhow!("pdf_rasterize: join ekstrakcji tekstu: {e}"))?
                 .map_err(|e| anyhow!("pdf_rasterize: ekstrakcja tekstu: {e}"))?;
+        Self::require_all_pages(&text_result, max_pages)?;
 
         if Self::has_text_layer(&text_result, Self::min_text_chars_per_page(node)) {
             let mut out = (**envelope).clone();
@@ -182,13 +194,14 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
         // pamięci na render strony, cap-y anti-DoS po stronie rasteryzera. Tu
         // zbieramy PNG-i eager (potrzebujemy ich wszystkich do listy blob-refów),
         // ale render→PNG nadal odbywa się strona-po-stronie.
-        let pages: Vec<PageRender> = tokio::task::spawn_blocking(move || {
+        let (original, pages) = tokio::task::spawn_blocking(move || {
+            let original = Arc::new(Original::of(&pdf_bytes));
             let mut collected: Vec<PageRender> = Vec::new();
-            rasterize_pdf_streaming(&pdf_bytes, dpi, max_pages, |page| {
+            rasterize_pdf_streaming(&pdf_bytes, dpi, 0..max_pages, |page| {
                 collected.push(page);
                 Ok::<(), SinkClosed>(())
             })?;
-            Ok::<Vec<PageRender>, crate::services::document::rasterize::RasterizeError>(collected)
+            Ok::<_, RasterizeError>((original, collected))
         })
         .await
         .map_err(|e| anyhow!("pdf_rasterize: join rasteryzacji: {e}"))?
@@ -206,6 +219,11 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
                 .put(page.png, PAGE_PNG_MIME)
                 .await
                 .map_err(|e| anyhow!("pdf_rasterize: zapis strony {}: {e}", page.index))?;
+            ctx.settle
+                .lineage
+                .lock()
+                .pages
+                .add(&original, page.index, page_ref.sha256.clone());
             page_entries.push(serde_json::json!({
                 "index": page.index,
                 "blob_id": page_ref.id,
@@ -247,5 +265,36 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
             .unwrap_or("images")
             .to_string();
         Some(HashSet::from([port]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both paths behind this block, text and pictures, used to go on with the first 200 pages
+    /// of a longer document as if they were all of it.
+    #[test]
+    fn a_longer_document_passes_only_with_a_chosen_range() {
+        let longer = PdfTextResult {
+            image_pages: Vec::new(),
+            incomplete: true,
+            markdown: String::new(),
+            page_count: 0,
+            total_chars: 0,
+        };
+        for (config, passes) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({"max_pages": 200}), false),
+            (serde_json::json!({"max_pages": 5}), true),
+        ] {
+            let node: FlowNode = serde_json::from_value(
+                serde_json::json!({"id": "pdf", "type": NODE_TYPE, "config": config}),
+            )
+            .unwrap();
+            let max_pages = PdfRasterizeNodeAdapter::pick_max_pages(&node);
+            let result = PdfRasterizeNodeAdapter::require_all_pages(&longer, max_pages);
+            assert_eq!(result.is_ok(), passes, "{config}");
+        }
     }
 }

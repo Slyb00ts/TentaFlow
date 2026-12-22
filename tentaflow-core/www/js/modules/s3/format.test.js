@@ -60,6 +60,7 @@ test('any file name has a name to show, its folders, and a way to be found again
     const back = parseRoute(Object.fromEntries(new URLSearchParams(href(view).split('?')[1])));
     assert.equal(back.key, key);
     assert.deepEqual(routeParams(back), routeParams(view));
+    assert.equal(parseRoute(routeParams({ ...view, write: 'w1' })).write, 'w1', 'a reload stays with the version the catalogue led to');
   }
 });
 

@@ -144,6 +144,10 @@ pub enum EventPayload {
         /// origin and for a reactor batch (no single triggering record).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bus_source: Option<BusRecordRef>,
+        /// The run that executed the same question of the chat first. Only a run
+        /// that repeats a question has it, and only Core states it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeats: Option<String>,
     },
     /// First NON-EMPTY delta of a streaming node (§2.6). Carries no body: its
     /// whole content is the instant it happened, and `at_ms` already holds it.
@@ -158,6 +162,8 @@ pub enum EventPayload {
         tokens: Option<u64>,
     },
     ToolCall {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
         name: String,
         arguments: BTreeMap<String, String>,
     },
@@ -167,12 +173,16 @@ pub enum EventPayload {
     },
     StepStart {
         step: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
     },
     StepEnd {
         step: String,
         status: String,
     },
     TurnStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
         turn: u32,
     },
     TurnEnd {
@@ -188,6 +198,8 @@ pub enum EventPayload {
     /// clear so a list can show them without unpacking anything.
     StepIo {
         z: String,
+        #[serde(default)]
+        metadata_only: bool,
         input_bytes: u64,
         output_bytes: u64,
         truncated: bool,
@@ -270,19 +282,6 @@ pub enum BodyOmission {
     NotCarried,
 }
 
-/// Decides whether an assistant response body goes to disk: every AI run keeps
-/// its answer, whatever the organisation, because the event log is where an AI
-/// run is audited in full. The one exception is a Bus run, whose handlers see
-/// records the publisher's field policies may hide (medical data): it keeps the
-/// timeline and no content, so a body that reaches the writer for one is
-/// dropped here as well, whatever the caller meant.
-fn resolve_response_body(origin: FlowOrigin, body: ResponseBody) -> ResponseBody {
-    match (origin, body) {
-        (FlowOrigin::Bus, ResponseBody::Text(_)) => ResponseBody::Omitted(BodyOmission::NotCarried),
-        (_, body) => body,
-    }
-}
-
 impl EventPayload {
     pub fn kind(&self) -> EventKind {
         match self {
@@ -316,36 +315,26 @@ impl EventPayload {
         matches!(self, EventPayload::RequestStarted { .. })
     }
 
-    /// Runs every free-text field through the scrubber. Called by the writer,
-    /// so redaction is a property of the write path and not of caller
-    /// discipline (invariant 3).
-    ///
-    /// Free text is everything a caller can put a credential into: a message,
-    /// a tool argument, a result summary, an error message, and the `status`
-    /// strings, which the engine copies from a node's own outcome. Left alone
-    /// are the fields that cannot carry one - `ok`, `turn` and the `kind` tag -
-    /// and the server-minted labels `step`, `stage`, `name` and the
-    /// `RequestStarted` descriptors: scrubbing those would only add ways for a
-    /// rule to eat a value the log exists to show.
+    /// Log structure and timing only. Credentials and personal data may appear in any content.
     pub fn redacted(self) -> Self {
         match self {
-            EventPayload::AssistantMessage { body, tokens } => EventPayload::AssistantMessage {
-                body: match body {
-                    ResponseBody::Text(text) => ResponseBody::Text(redact::redact_text(&text)),
-                    omitted @ ResponseBody::Omitted(_) => omitted,
-                },
+            EventPayload::AssistantMessage { tokens, .. } => EventPayload::AssistantMessage {
+                body: ResponseBody::Omitted(BodyOmission::NotCarried),
                 tokens,
             },
-            EventPayload::ToolCall { name, arguments } => EventPayload::ToolCall {
-                name,
-                arguments: arguments
-                    .into_iter()
-                    .map(|(key, value)| (key, redact::redact_text(&value)))
-                    .collect(),
+            EventPayload::ToolCall { parent_call_id, name, .. } => EventPayload::ToolCall {
+                parent_call_id, name,
+                arguments: BTreeMap::new(),
             },
-            EventPayload::ToolResult { ok, summary } => EventPayload::ToolResult {
+            EventPayload::ToolResult { ok, .. } => EventPayload::ToolResult {
                 ok,
-                summary: redact::redact_text(&summary),
+                summary: if ok { "ok" } else { "error" }.to_owned(),
+            },
+            EventPayload::StepIo {
+                input_bytes, output_bytes, truncated, model, served_model, prompt_tokens, completion_tokens, ..
+            } => EventPayload::StepIo {
+                z: String::new(), metadata_only: true, input_bytes, output_bytes, truncated,
+                model, served_model, prompt_tokens, completion_tokens,
             },
             EventPayload::Error { stage, message } => EventPayload::Error {
                 stage,
@@ -367,7 +356,6 @@ impl EventPayload {
             payload @ (EventPayload::RequestStarted { .. }
             | EventPayload::FirstToken {}
             | EventPayload::StepStart { .. }
-            | EventPayload::StepIo { .. }
             | EventPayload::RequestFinished { .. }
             | EventPayload::TurnStart { .. }) => payload,
         }
@@ -591,17 +579,7 @@ fn write_event(tx: &Transaction<'_>, event: RunEvent) -> Result<AppendedEvent> {
         }
     }
 
-    // The event is recorded either way - the timeline still has to say that an
-    // assistant message happened and when, which is what the decode-time metric
-    // is a difference of. Only the BODY is subject to the Bus rule.
-    let payload = match event.payload {
-        EventPayload::AssistantMessage { body, tokens } => EventPayload::AssistantMessage {
-            body: resolve_response_body(event.origin, body),
-            tokens,
-        },
-        other => other,
-    };
-    let payload = payload.redacted();
+    let payload = event.payload.redacted();
     let kind = payload.kind();
     // A bus-origin run is not mirrored: a reactor starts one per record, the
     // publisher's own bus audit already exists, and the timeline row stays.
@@ -909,6 +887,7 @@ mod tests {
             service_type: Some("llm".into()),
             modality: Some("text".into()),
             bus_source: None,
+            repeats: None,
         }
     }
 
@@ -923,7 +902,7 @@ mod tests {
             event(
                 "r-1",
                 EventPayload::ToolCall {
-                    name: "search".into(),
+                    parent_call_id: None, name: "search".into(),
                     arguments: BTreeMap::new(),
                 },
             ),
@@ -993,6 +972,7 @@ mod tests {
                     let mut refusals = Vec::new();
                     for i in 0..per_writer {
                         let payload = EventPayload::StepStart {
+                            parent_call_id: None,
                             step: format!("w{writer}-{i}"),
                         };
                         match append(&pool, event("r-hot", payload)) {
@@ -1085,7 +1065,7 @@ mod tests {
             event(
                 "r-1",
                 EventPayload::ToolCall {
-                    name: "http_get".into(),
+                    parent_call_id: None, name: "http_get".into(),
                     arguments: BTreeMap::from([
                         (
                             "url".to_string(),
@@ -1134,10 +1114,8 @@ mod tests {
             stored.contains(redact::REDACTED),
             "nothing was redacted at all: {stored}"
         );
-        // The surrounding text must survive - a scrubber that eats the whole
-        // line makes the log useless for the diagnosis it exists for.
         assert!(stored.contains("http_get"), "{stored}");
-        assert!(stored.contains("internal.example.com"), "{stored}");
+        assert!(!stored.contains("internal.example.com"), "{stored}");
     }
 
     /// A service key must stay distinguishable from a key bound to a user -

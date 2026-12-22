@@ -2338,7 +2338,7 @@ impl Engine {
     }
 
     /// The key to read a version with; `None` for one stored in plain.
-    async fn read_key(
+    pub(super) async fn read_key(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,
@@ -2524,7 +2524,7 @@ impl Engine {
 
     /// Read stream over `start..end` of a version; its data is not unlinked
     /// by a concurrent overwrite or delete until the stream is dropped.
-    fn read_stream(
+    pub(super) fn read_stream(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,

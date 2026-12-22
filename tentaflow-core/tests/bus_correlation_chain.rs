@@ -39,6 +39,7 @@ use tentaflow_core::addon::permissions::PermissionChecker;
 use tentaflow_core::agents::{
     bus_source_of, reactive_run_meta, AgentPrincipal, ReactorFlowDispatch,
 };
+use tentaflow_core::bus::evidence::Records;
 use tentaflow_core::bus::{
     self, groups::CommitMode, topics, BusCallContext, BusInitConfig, BusService, ConsumerConfig,
     PublishBatch, PublishRecord,
@@ -250,13 +251,14 @@ impl ReactorFlowDispatch for RelayDispatch {
         flow_id: String,
         initial: FlowEnvelope,
         principal: AgentPrincipal,
+        records: Option<Records>,
     ) -> anyhow::Result<()> {
         let compiled = self
             .flows
             .get(&flow_id)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("unknown flow {flow_id}"))?;
-        let mut meta = reactive_run_meta(uuid::Uuid::new_v4().to_string(), &principal);
+        let mut meta = reactive_run_meta(uuid::Uuid::new_v4().to_string(), &principal, records);
         meta.bus_source = bus_source_of(&initial, &principal);
         begin_run(&meta, RunDescriptor::default().with_flow(&flow_id));
 
@@ -497,6 +499,7 @@ async fn one_correlation_id_follows_a_chain_of_reactive_flows() {
                 service_type: None,
                 modality: None,
                 bus_source: None,
+                repeats: None,
             },
         )
         .with_correlation(CORRELATION_ID)

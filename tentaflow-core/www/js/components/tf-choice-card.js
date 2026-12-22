@@ -20,8 +20,10 @@
 //     card does NOT select itself; the group (or the host) owns the state.
 //
 // <tf-choice-group>
-//   Attributes: value, columns (default 2), aria-label.
-//   Properties: value.
+//   Attributes: value, columns (default 2), aria-label, marked (a radio mark
+//     before every heading, for cards that hold nothing but text and would
+//     otherwise not look like something to pick).
+//   Properties: value. focus() goes to the card the Tab key would reach.
 //   Events  : "change" (bubbles; detail { value }).
 //   Keyboard: Arrow keys / Home / End move between enabled cards (roving
 //     tabindex, wrapping), Space/Enter selects. role="radiogroup" + role="radio".
@@ -224,7 +226,8 @@ class TfChoiceCard extends HTMLElement {
   _onKeyDown(e) {
     if (e.key !== ' ' && e.key !== 'Enter') return;
     e.preventDefault();
-    this._emitSelect();
+    // A key still held from the button that moved the focus here chooses nothing.
+    if (!e.repeat) this._emitSelect();
   }
 
   // Intent only. A disabled card is inert - an unavailable architecture must not
@@ -275,6 +278,9 @@ class TfChoiceGroup extends HTMLElement {
   }
 
   _enabledCards() { return this.cards.filter((c) => !c.disabled); }
+
+  // The group itself takes no focus; a caller asking for a choice means its tab stop.
+  focus(opts) { this.querySelector('.tf-choice-card[tabindex="0"]')?.focus(opts); }
 
   // Mirrors the group's value onto the cards and maintains a roving tabindex:
   // exactly one enabled card is in the tab order, the rest are reachable with

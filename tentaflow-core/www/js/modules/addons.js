@@ -42,6 +42,7 @@ let activeView = 'installed';   // installed | catalog
 let filterSearch = '';
 let filterMode = 'all';  // all | enabled | disabled | oauth_global | oauth_individual | runtime_*
 let isAdmin = false;
+let myLogin = '';
 
 // --- Stan detail -----------------------------------------------------------
 let currentAddonId = null;
@@ -223,8 +224,10 @@ async function detectRole() {
   try {
     const me = await ApiBinary.one('authMeRequest');
     isAdmin = String(me.role || '').toLowerCase() === 'admin';
+    myLogin = me.username || '';
   } catch {
     isAdmin = false;
+    myLogin = '';
   }
 }
 
@@ -1104,8 +1107,8 @@ function renderDetailHeader(d) {
     }));
   }
   // Native apps: per-node reconcile registry (plan §3.1) - one badge per
-  // state so the admin sees at a glance which nodes are ready, unsupported
-  // or failed; the failing node ids ride in the tooltip.
+  // state so the admin sees at a glance how many nodes are ready, unsupported
+  // or failed; what the nodes say about it rides in the tooltip.
   const nodeStatuses = d.nodeStatuses ?? [];
   if (nodeStatuses.length > 0) {
     const byState = new Map();
@@ -1117,14 +1120,13 @@ function renderDetailHeader(d) {
     for (const [stateKey, entries] of byState) {
       const statusKind = stateKey === 'ready' ? 'ok' : stateKey === 'unsupported' ? 'info' : 'warn';
       const label = `${I18n.t('addons.badges.node_status_' + stateKey)}: ${entries.length}`;
-      const title = entries
-        .map((s) => `${s.nodeId ?? ''}${s.detail ? ` - ${s.detail}` : ''}`)
-        .join('\n');
-      badges.push(`<span title="${escapeAttr(title)}">${renderAddonBadge(label, {
+      const title = [...new Set(entries.map((s) => s.detail).filter(Boolean))].join('\n');
+      const badge = renderAddonBadge(label, {
         status: statusKind,
-        icon: 'server',
+        icon: 'host',
         className: `node-status node-status-${stateKey}`,
-      })}</span>`);
+      });
+      badges.push(title ? `<span title="${escapeAttr(title)}">${badge}</span>` : badge);
     }
   }
 
@@ -1182,7 +1184,9 @@ async function switchTab(tabId) {
   }
   if (tabId === 'permissions') {
     const addonName = currentAddonDetail?.name || currentAddonId;
-    await PermissionsTab.mount(body, currentAddonId, addonName);
+    await PermissionsTab.mount(body, currentAddonId, {
+      addonName, login: myLogin, isBuiltIn: currentAddonDetail?.runtime === 'native',
+    });
     activeTabController = PermissionsTab;
     return;
   }

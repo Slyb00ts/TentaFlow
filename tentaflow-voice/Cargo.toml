@@ -2,7 +2,7 @@
 name = "tentaflow-voice"
 version = "0.1.0"
 edition = "2021"
-description = "Pure Rust VAD + Speaker Embedding - Silero + WeSpeaker forward pass bez ort/onnxruntime"
+description = "Pure Rust VAD - Silero forward pass bez ort/onnxruntime"
 
 [lib]
 name = "tentaflow_voice"
@@ -12,11 +12,8 @@ path = "src/lib.rs"
 # ONNX protobuf parser - tylko do wyciagania tensorow po nazwach z pliku modelu
 prost = { workspace = true }
 
-# SIMD portable - SSE/AVX/NEON dla conv1d, matmul, batch norm hot loops
+# SIMD portable - SSE/AVX/NEON dla conv1d, matmul hot loops
 wide = { workspace = true }
-
-# FFT dla fbank features (pure Rust, no C deps)
-rustfft = { workspace = true }
 
 # Parallelizacja hot loops (Conv1D po out_channels) - CPU multi-core
 rayon = { workspace = true }

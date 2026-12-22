@@ -328,7 +328,27 @@ mod serde_array64 {
 // in its inbox, so a mixed fleet is refused at connect. The browser messages
 // added with it (`AddonDocumentPayload::FileRead*`, the `file_store` field of
 // an upload chunk) are append-only and need no bump of their own.
-pub const SCHEMA_VERSION: u16 = 35;
+//
+// v36: a node on v35 would lose or bypass decisions about access to data. It
+// drops `compliance_permissions_json` from a replicated membership, so a right
+// withdrawn on one node stays in force there; it has no table for the
+// `core.compliance_change` operations; it forwards model calls without the
+// `ForwardedInference` envelope that keeps them protected on the way; and it
+// still runs the raw `MlChat` / `MlDetect` mesh commands, which are gone.
+// The mesh never compared this number before: `SCHEMA_VERSION` was checked for
+// browsers only, so the refusals promised above for v33-v35 did not reach
+// node-to-node connections. Since v36 it is part of every node-to-node ALPN
+// (`net/iroh/mod.rs` in tentaflow-core), so nodes on different versions,
+// released ones included, fail the TLS handshake in both directions. What was
+// queued for such a node waits in the outbox until the node is updated.
+// Meetings no longer tell people apart by voice, so the same version drops
+// `VoiceProfileListRequest` / `VoiceProfileListResponse` and the voice fields of
+// `MeetingSessionDescriptor`, `MeetingTranscriptEntry` and `MeetingEventPayload`
+// (`TranscriptEntry`, `BackendUpdate`). Variants travel by name and fields by
+// key, so no other message changes. The ALPN of the meeting bot carries no
+// version: the `BackendUpdate` of an older bot still decodes, because unknown
+// keys are skipped, while a Core before v36 refuses the one of a newer bot.
+pub const SCHEMA_VERSION: u16 = 36;
 
 // =============================================================================
 // Message kind discriminants

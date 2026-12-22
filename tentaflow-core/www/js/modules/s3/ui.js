@@ -177,9 +177,10 @@ const focusable = (el) => el?.querySelector?.('button:not([disabled]), input:not
  * `ready(w)` says whether the main button (`main: true`) may be pressed;
  * `dirty(w)` whether something would be lost by closing. `close` answers a
  * wish to close before anything else and may return `true` to keep the window.
- * `onClosed` runs once, after the window is gone.
+ * `onClosed` runs once, after the window is gone. `works` answers whether a
+ * change goes on after the press that began it has ended.
  */
-export function openWindow({ title, subtitle = '', icon, width = 560, body, footer, on = {}, wire = null, ready = null, dirty = null, close = null, onClosed = null }) {
+export function openWindow({ title, subtitle = '', icon, width = 560, body, footer, on = {}, wire = null, ready = null, dirty = null, close = null, works = null, onClosed = null }) {
   // The page may be drawn anew while the window is open, so the button that opened it is found again by what it
   // does. A window opened by another one goes back to where the first came from.
   const opener = document.activeElement?.closest?.('#s3-root [data-act]');
@@ -194,6 +195,7 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
     <div slot="footer" data-role="footer">${footer}</div>`;
   let busy = false;
   let gone = false;
+  el.__works = () => busy || Boolean(works?.());
   const w = {
     el,
     $: (sel) => el.querySelector(sel),
@@ -292,6 +294,13 @@ export function openWindow({ title, subtitle = '', icon, width = 560, body, foot
   w.sync();
   return w;
 }
+
+/** Takes every window away without a question: what they show and offer is not for this person any more. */
+export function closeWindows() {
+  for (const el of document.querySelectorAll('.s3-window')) el.close(true);
+}
+/** Whether a window is making a change now. */
+export const windowWorks = () => [...document.querySelectorAll('.s3-window')].some((el) => el.__works());
 
 export const cancelBtn = (label = common('cancel')) => btn(label, { variant: 'ghost', act: 'cancel' });
 export const closeBtn = () => btn(common('close'), { variant: 'ghost', act: 'cancel' });

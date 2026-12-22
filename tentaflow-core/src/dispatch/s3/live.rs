@@ -13,7 +13,7 @@ use crate::crypto::SettingsCipher;
 use crate::dispatch::app_gate::test_support;
 use crate::dispatch::state::AppState;
 
-pub(super) struct Live {
+pub(crate) struct Live {
     pub state: Arc<AppState>,
     pub inst: String,
     /// `s3.admin` of the instance, without rights of its own on any bucket.
@@ -35,7 +35,7 @@ fn account(state: &AppState, name: &str) -> String {
 
 /// An answer of the S3 API over HTTPS.
 #[derive(Debug)]
-pub(super) struct Got {
+pub(crate) struct Got {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,

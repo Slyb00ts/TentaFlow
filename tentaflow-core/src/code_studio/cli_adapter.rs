@@ -1173,7 +1173,10 @@ pub trait AdapterEventSink: Send + Sync + 'static {
     fn record(&self, event: EventPayload);
 }
 
+use crate::services::runtime::protection::delegated;
+
 struct AdapterInner {
+    privacy: delegated::Session,
     wiring: EngineWiring,
     upstream: url::Url,
     credential: AgentCredential,
@@ -1199,8 +1202,9 @@ impl ProviderAdapter {
     /// because a base URL override can only name one - which is why the ticket
     /// is mandatory: on the loopback of a shared host, the ticket IS the peer
     /// check (§7.6).
-    pub async fn bind(
+    pub(crate) async fn bind(
         addr: SocketAddr,
+        privacy: delegated::Session,
         wiring: EngineWiring,
         credential: AgentCredential,
         trust: &SessionTrust,
@@ -1232,11 +1236,13 @@ impl ProviderAdapter {
             // at the egress gateway meant for sandboxes - from swallowing the
             // one connection that already carries organization credentials.
             .timeout(UPSTREAM_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
             .context("adapter upstream client")?;
         Ok(Self {
             inner: Arc::new(AdapterInner {
+                privacy,
                 wiring,
                 upstream,
                 credential,
@@ -1282,6 +1288,7 @@ impl ProviderAdapter {
 /// (`delegate_cli`), because every field is a decision that belongs to the
 /// session, not to this module.
 pub struct AdapterConfig {
+    pub(crate) caller: crate::flow_engine::dispatcher::CallProvenance,
     /// Loopback in native mode, the container bridge address in namespace mode.
     /// Port 0 asks the OS for a free one, which is the normal choice: the CLI
     /// learns the address from its base URL, not from a convention.
@@ -1432,6 +1439,7 @@ pub async fn start_adapter(core_db: &DbPool, config: AdapterConfig) -> Result<Ad
     let trust = SessionTrust::generate(&config.ca_path, &config.dns_names)?;
     let adapter = ProviderAdapter::bind(
         config.bind_addr,
+        delegated::Session::new(core_db.clone(), config.caller),
         wiring.clone(),
         credential,
         &trust,
@@ -1528,7 +1536,7 @@ async fn serve_connection(
         Ok(claims) => claims,
         Err(rejection) => {
             inner.sink.record(EventPayload::Egress {
-                url: format!("{}{}", inner.upstream, head.target.trim_start_matches('/')),
+                url: inner.upstream.to_string(),
                 allowed: false,
                 reason: rejection.to_string(),
             });
@@ -1545,46 +1553,95 @@ async fn serve_connection(
         }
     };
 
+    let path = approved_request(&head, &body);
+    let Some(path) = path else {
+        write_error(&mut tls, 403, "Forbidden", "data_protection_error", "data_protection.unsupported_provider_request").await;
+        return Ok(());
+    };
+    let (body, call) = if head.method == "POST" {
+        let Some(model) = model else {
+            write_error(&mut tls, 403, "Forbidden", "data_protection_error", "data_protection.model_version_required").await;
+            return Ok(());
+        };
+        match inner.privacy.prepare(&claims.ticket_id, &inner.wiring.engine_id, model, body).await {
+            Ok((safe, call)) => (safe, Some(call)),
+            Err(error) => {
+                let reason = match error {
+                    crate::services::runtime::executor::ExecutorError::Protection(code) => code,
+                    _ => "evidence_unavailable",
+                };
+                inner.sink.record(EventPayload::Egress {
+                    url: inner.upstream.to_string(),
+                    allowed: false,
+                    reason: format!("data_protection.{reason}"),
+                });
+                write_error(&mut tls, 403, "Forbidden", "data_protection_error", &format!("data_protection.{reason}")).await;
+                return Ok(());
+            }
+        }
+    } else {
+        (body, None)
+    };
     inner.sink.record(EventPayload::Egress {
-        url: format!("{}{}", inner.upstream, head.target.trim_start_matches('/')),
+        url: inner.upstream.to_string(),
         allowed: true,
         reason: format!(
             "ticket {} run {} model {}",
             claims.ticket_id, claims.run_id, claims.model
         ),
     });
-    forward(&mut tls, head, body, claims, inner).await
+    let result = forward(&mut tls, &head, path, body, claims, &inner).await;
+    if let Some(call) = call {
+        inner.privacy.settle(call, matches!(&result, Ok(true)))?;
+    }
+    result.map(|_| ())
+}
+
+// A broad vendor API prefix also contains uploads, batches and stored conversations.
+// A model gate can only authorize an operation whose complete input it can see.
+fn approved_request<'a>(head: &'a RequestHead, body: &[u8]) -> Option<&'a str> {
+    let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
+    let permitted = match (head.method.as_str(), path) {
+        ("GET", "/v1/models") => body.is_empty() && (query.is_empty()
+            || query.strip_prefix("client_version=").is_some_and(|v| v.len() <= 32
+                && v.bytes().all(|c| c.is_ascii_digit() || c == b'.'))),
+        ("POST", "/v1/messages" | "/v1/messages/count_tokens") => matches!(query, "" | "beta=true"),
+        ("POST", "/v1/responses" | "/v1/responses/compact" | "/v1/chat/completions") => query.is_empty(),
+        _ => false,
+    };
+    permitted.then_some(head.target.as_str())
 }
 
 /// Forwards one request upstream with the vault credential injected, relays the
 /// answer and meters it on the way through.
 async fn forward(
     tls: &mut tokio_rustls::server::TlsStream<TcpStream>,
-    head: RequestHead,
+    head: &RequestHead,
+    path: &str,
     body: Vec<u8>,
     claims: TicketClaims,
-    inner: Arc<AdapterInner>,
-) -> Result<()> {
-    // Concatenated rather than `Url::join`ed: joining a relative path against a
-    // base that has its own path segment (`https://host/api`) would REPLACE that
-    // segment, sending the request somewhere the operator never configured.
-    let path = head.target.trim_start_matches('/');
-    let url = url::Url::parse(&format!(
-        "{}/{path}",
-        inner.upstream.as_str().trim_end_matches('/')
-    ))
-    .with_context(|| format!("build upstream url for {path}"))?;
+    inner: &AdapterInner,
+) -> Result<bool> {
+    let url = inner.upstream.join(path).context("invalid provider route")?;
     let method =
         reqwest::Method::from_bytes(head.method.as_bytes()).context("unsupported HTTP method")?;
     let mut request = inner.client.request(method, url);
-    for (name, value) in &head.headers {
-        if is_hop_by_hop(name) || is_credential_header(name) || name.eq_ignore_ascii_case("host") {
-            continue;
-        }
-        request = request.header(name, value);
+    if !body.is_empty() {
+        request = request.header("content-type", "application/json");
     }
-    // The one place organization key material is used. It exists in this
-    // process, in this call, and nowhere the sandbox can observe.
+    for (name, value) in &head.headers {
+        let allowed = match name.to_ascii_lowercase().as_str() {
+            "accept" => matches!(value.as_str(), "text/event-stream" | "application/json" | "*/*"),
+            "anthropic-version" => value.len() == 10 && value.bytes().all(|c| c.is_ascii_digit() || c == b'-'),
+            "anthropic-beta" => value.len() < 2048
+                && value.split(',').all(|tag| tag.trim().bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                    && tag.trim().rsplit('-').take(3).map(str::len).eq([2, 2, 4])),
+            _ => false,
+        };
+        if allowed {
+            request = request.header(name, value);
+        }
+    }
     request = match inner.wiring.credential_header {
         CredentialHeader::AuthorizationBearer => request.header(
             "authorization",
@@ -1596,16 +1653,16 @@ async fn forward(
     };
     let response = match request.body(body).send().await {
         Ok(response) => response,
-        Err(error) => {
+        Err(_) => {
             write_error(
                 tls,
                 502,
                 "Bad Gateway",
                 "upstream_failed",
-                &format!("the provider could not be reached: {error}"),
+                "provider unavailable",
             )
             .await;
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -1618,6 +1675,8 @@ async fn forward(
     for (name, value) in response.headers() {
         let name = name.as_str();
         if is_hop_by_hop(name)
+            || is_credential_header(name)
+            || name.eq_ignore_ascii_case("set-cookie")
             || name.eq_ignore_ascii_case("content-length")
             || name.eq_ignore_ascii_case("transfer-encoding")
         {
@@ -1636,7 +1695,7 @@ async fn forward(
 
     if bodyless {
         tls.shutdown().await.ok();
-        return Ok(());
+        return Ok(status.is_success());
     }
 
     let mut meter = TokenMeter::default();
@@ -1651,7 +1710,7 @@ async fn forward(
             Ok(None) => break,
             Err(error) => {
                 debug!("provider adapter upstream stream ended: {error}");
-                break;
+                return Ok(false);
             }
         };
         bytes_down = bytes_down.saturating_add(chunk.len() as u64);
@@ -1685,7 +1744,7 @@ async fn forward(
             // is how a truncated answer is supposed to look.
             drop(response);
             tls.shutdown().await.ok();
-            return Ok(());
+            return Ok(false);
         }
     }
     // The tail: a non-streaming body reports its usage only once the whole
@@ -1711,7 +1770,7 @@ async fn forward(
         bytes_down,
         "provider adapter relayed a response"
     );
-    Ok(())
+    Ok(status.is_success())
 }
 
 /// Counts tokens off the wire.
@@ -2165,6 +2224,13 @@ mod tests {
         let sink = Arc::new(CollectingSink(Mutex::new(Vec::new())));
         let adapter = ProviderAdapter::bind(
             "127.0.0.1:0".parse().expect("addr"),
+            delegated::Session::new(
+                Arc::new(crate::db::Db::from_connection(rusqlite::Connection::open_in_memory().unwrap())),
+                crate::flow_engine::dispatcher::CallProvenance::new(
+                    crate::flow_engine::dispatcher::FlowOrigin::CodeStudio,
+                    crate::flow_engine::dispatcher::FlowActor::user("requester"),
+                ),
+            ),
             EngineWiring::for_engine("claude-code").expect("wiring"),
             credential,
             &trust,
@@ -2192,12 +2258,40 @@ mod tests {
             .expect("client")
     }
 
+    #[test]
+    fn only_a_complete_model_request_can_cross_the_cli_boundary() {
+        let mut head = RequestHead {
+            method: "POST".into(),
+            target: "/v1/messages?beta=true".into(),
+            headers: Vec::new(),
+            rest: Vec::new(),
+        };
+        assert_eq!(approved_request(&head,b"{}"), Some("/v1/messages?beta=true"));
+        for route in ["/v1/files", "/v1/batches", "/v1/responses?text=x", "/v1/../v1/messages"] {
+            head.target = route.into();
+            assert!(approved_request(&head,b"{}").is_none());
+        }
+        head.method = "GET".into();
+        head.target = "/v1/models".into();
+        assert!(approved_request(&head,b"{}").is_none());
+    }
+
     #[tokio::test]
     async fn a_request_outside_the_ticket_never_reaches_the_provider() {
         let (upstream, seen) = stub_provider(r#"{"ok":true}"#).await;
         let (adapter, trust, tickets, _sink, _dir) = adapter_over_stub(upstream).await;
         let ticket = issued(&tickets, request());
         let client = client_trusting(&trust, adapter);
+
+        let response = client
+            .post(format!("https://localhost:{}/v1/messages", adapter.port()))
+            .header("x-api-key", &ticket.presentation)
+            .body(r#"{"model":"sonnet","messages":[]}"#)
+            .send()
+            .await
+            .expect("send");
+        assert_eq!(response.status(), 403);
+        assert!(response.text().await.unwrap().contains("data_protection_error"));
 
         // Wrong model.
         let response = client

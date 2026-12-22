@@ -231,6 +231,7 @@ fn signed_organization_search_and_revocation() {
                         &request,
                         Vec::new(),
                         &[],
+                        &Default::default(),
                     ))
                     .unwrap();
                 hits.into_iter()

@@ -4,8 +4,8 @@
 //       SQLite is the source of truth; the in-memory cache is only a
 //       read-through buffer. `recent` replays the last N messages for a
 //       session in chronological order with full structure (tool_calls,
-//       tool_call_id, name, multimodal parts). `append`/`append_batch` persist
-//       turns durably. Mapping helpers between the DB row shape and ChatMessage
+//       tool_call_id, name, multimodal parts). `append_batch` persists turns
+//       durably. Mapping helpers between the DB row shape and ChatMessage
 //       live here so both the store impl and the `persist_turn` node share one
 //       lossless round-trip.
 // =============================================================================
@@ -13,11 +13,17 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::compliance::governance::attachments::Attachments;
+use crate::compliance::governance::excerpts::{Excerpts, CLOSED};
 use crate::flow_engine::node_adapter::ExecutionContext;
 
 use crate::db::models::{DbConversationMessage, NewConversationMessage};
 use crate::flow_engine::envelope::{ChatMessage, ChatMessageContent, ChatRole, MessagePart};
 
+/// Every call takes the context of the run it is made for. A session id only
+/// names a conversation of that run's owner (`ExecutionContext::conversation_owner`):
+/// the same id used by another account or in another organization is another
+/// conversation, and a stored message without a known owner is never returned.
 #[async_trait]
 pub trait ConversationHistoryStore: Send + Sync {
     /// Pobierz ostatnie `limit` wiadomości dla sesji. Pusta lista gdy brak.
@@ -25,11 +31,11 @@ pub trait ConversationHistoryStore: Send + Sync {
         &self,
         session_id: &str,
         limit: u32,
-        ctx: Option<&ExecutionContext>,
+        ctx: &ExecutionContext,
     ) -> Result<Vec<ChatMessage>>;
 
     /// Number of stored messages of the session.
-    async fn count(&self, session_id: &str) -> Result<u64>;
+    async fn count(&self, session_id: &str, ctx: &ExecutionContext) -> Result<u64>;
 
     /// The session's first message and its newest `newest` messages, oldest
     /// first, each with its position and the fragments it cites.
@@ -37,19 +43,16 @@ pub trait ConversationHistoryStore: Send + Sync {
         &self,
         session_id: &str,
         newest: u32,
-        ctx: Option<&ExecutionContext>,
+        ctx: &ExecutionContext,
     ) -> Result<Vec<StoredMessage>>;
 
-    /// Dopisz pojedynczą wiadomość do historii (durable).
-    async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()>;
-
     /// Dopisz całą deltę tury jednym transakcyjnym batchem (durable,
-    /// idempotentny na retry przez UNIQUE(session_id, seq)).
+    /// idempotentny na retry przez unikalne miejsce w rozmowie właściciela).
     async fn append_batch(
         &self,
         session_id: &str,
         messages: &[ChatMessage],
-        ctx: Option<&ExecutionContext>,
+        ctx: &ExecutionContext,
     ) -> Result<()>;
 }
 
@@ -86,6 +89,14 @@ pub fn role_from_str(s: &str) -> ChatRole {
     }
 }
 
+/// Marks a message that a person sent with files. Its text is whole in `content`, and
+/// `payload_ref` tells which parts of it are the files.
+const WITH_FILES: &str = "chat_files";
+
+/// Marks an answer, of a tool or of the model, made from sources the person had opened. Its text
+/// is whole in `content`, and `payload_ref` tells which sources and which parts quote them.
+pub(crate) const FROM_SOURCES: &str = "chat_sources";
+
 /// Owned serialized columns for one outgoing row. Borrowed into a
 /// `NewConversationMessage` at the insert call site (`as_new_row`) so the
 /// repository keeps its `&str` insert shape while the serialized JSON lives long
@@ -108,9 +119,24 @@ impl EncodedMessage {
     /// AND, when it carries an image, the first image's BlobRef id is mirrored
     /// into the queryable `payload_ref` column with `payload_kind = "image"`.
     /// The blob bytes already live in the BlobStore - this is only a pointer.
-    pub fn from_message(msg: &ChatMessage) -> Result<Self> {
+    /// `files` and `excerpts` are those known to the run that stores the message.
+    pub(crate) fn from_message(
+        msg: &ChatMessage,
+        files: &Attachments,
+        excerpts: &Excerpts,
+    ) -> Result<Self> {
         let (content, payload_ref, payload_kind) = match &msg.content {
-            ChatMessageContent::Text(t) => (Some(t.clone()), None, None),
+            ChatMessageContent::Text(t) => {
+                let (places, kind) = match msg.role {
+                    ChatRole::User => (files.places(t), WITH_FILES),
+                    ChatRole::Tool => (excerpts.places(t, false), FROM_SOURCES),
+                    ChatRole::Assistant => (excerpts.places(t, true), FROM_SOURCES),
+                    ChatRole::System => (None, WITH_FILES),
+                };
+                let places = places.transpose()?;
+                let kind = places.is_some().then_some(kind);
+                (Some(t.clone()), places, kind)
+            }
             ChatMessageContent::Parts(parts) => {
                 let raw = serde_json::to_string(&msg.content)
                     .map_err(|e| anyhow!("serialize multimodal content: {e}"))?;
@@ -156,6 +182,52 @@ impl EncodedMessage {
             payload_kind: self.payload_kind,
             node_id: self.node_id.as_deref(),
             document_access: None,
+        }
+    }
+}
+
+/// Tells the run which parts of the messages it replays are files, so the model call that reads
+/// them again is recorded with the same versions.
+pub fn recall_files(rows: &[DbConversationMessage], files: &mut Attachments) -> Result<()> {
+    let with_files = rows
+        .iter()
+        .filter(|row| row.payload_kind.as_deref() == Some(WITH_FILES));
+    for row in with_files {
+        let text = row.content.as_deref().unwrap_or_default();
+        files
+            .recall(text, row.payload_ref.as_deref().unwrap_or_default())
+            .map_err(|e| anyhow!("files of a stored message (seq {}): {e}", row.seq))?;
+    }
+    Ok(())
+}
+
+/// Tells the run which of the messages it replays were made from sources, and which parts quote
+/// them. One whose sources the person may no longer read gives way to a note that says so.
+pub(crate) async fn recall_sources(rows: &mut [DbConversationMessage], ctx: &ExecutionContext) {
+    let mut made: Vec<_> = rows
+        .iter_mut()
+        .filter(|row| row.payload_kind.as_deref() == Some(FROM_SOURCES))
+        .collect();
+    if made.is_empty() {
+        return;
+    }
+    let stored = made
+        .iter()
+        .map(|row| {
+            (
+                row.content.clone().unwrap_or_default(),
+                row.payload_ref.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let open = ctx.excerpts().recall(ctx, stored).await;
+    for (row, open) in made.iter_mut().zip(open) {
+        if open {
+            ctx.protect_documents();
+        } else {
+            row.content = Some(CLOSED.to_owned());
+            row.reasoning_content = None;
+            row.citations_json = None;
         }
     }
 }

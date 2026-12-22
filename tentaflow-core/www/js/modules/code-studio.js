@@ -21,6 +21,7 @@ import { byId, escapeHtml, escapeAttr, toast, formatBytes, formatRelative } from
 import { I18n } from '/js/i18n.js';
 import { attachSession as attachConnection, detachSession as detachConnection } from '/js/modules/code-studio-connection.js';
 import { rememberNodeName } from '/js/modules/connection-overlay.js';
+import { personName } from '/js/lib/user-names.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-input.js';
@@ -106,11 +107,6 @@ function sprite(id) {
 
 function wsId(w) {
   return String(w?.workspaceId ?? '');
-}
-
-function shortId(id) {
-  const text = String(id ?? '');
-  return text.length > 8 ? `${text.slice(0, 8)}…` : text;
 }
 
 function isNative(workspace) {
@@ -555,8 +551,7 @@ function workspaceRow(workspace) {
   return {
     _id: id,
     summary: summaryCell(workspace),
-    workspace: `<div class="tf-table__cell-title">${escapeHtml(String(workspace.name ?? ''))}</div>`
-      + `<div class="tf-table__cell-sub">${escapeHtml(shortId(id))}</div>`,
+    workspace: `<div class="tf-table__cell-title">${escapeHtml(String(workspace.name ?? ''))}</div>`,
     node: nodeCell(workspace),
     repo: repoCell(workspace),
     mode: modeChip(workspace),
@@ -1395,7 +1390,7 @@ function renderWorkspaceView() {
       <tf-button variant="ghost" icon="chevron-left" id="cs-back">${escapeHtml(t('back_to_list'))}</tf-button>
       <div>
         <h1>${escapeHtml(String(w.name ?? ''))}</h1>
-        <div class="sub">${escapeHtml(shortId(wsId(w)))} · ${escapeHtml(String(w.nodeName ?? ''))}</div>
+        <div class="sub">${escapeHtml(String(w.nodeName ?? ''))}</div>
       </div>
       <span class="cs-chip ${native ? 'warn' : 'ok'}" title="${escapeAttr(w.execMode === 'process_sandbox' ? t('mode_process_lead') : native ? t('mode_native_tooltip') : t('mode_container_tooltip'))}">
         ${sprite(native ? 'alert' : 'shield')}${escapeHtml(modeChip(w).label)}
@@ -1798,8 +1793,8 @@ function renderMembers() {
     return `
       <div class="cs-row">
         <div>
-          <div class="nm">${escapeHtml(String(m.displayName ?? userId))}</div>
-          <div class="sub">${escapeHtml(shortId(userId))} · ${escapeHtml(formatTimestamp(m.addedAt))}</div>
+          <div class="nm">${escapeHtml(personName(m.displayName, userId))}</div>
+          <div class="sub">${escapeHtml(formatTimestamp(m.addedAt))}</div>
         </div>
         <span class="spacer"></span>
         <tf-select data-member-role="${escapeAttr(userId)}" value="${escapeAttr(role)}" ${manage && role !== 'owner' ? '' : 'disabled'}>
@@ -2038,8 +2033,8 @@ function wireWorkspaceEvents(w) {
       const row = document.createElement('tf-option-row');
       row.className = 'cs-candidate';
       row.value = userId;
-      row.label = String(u.displayName ?? userId);
-      row.sub = String(u.email ?? shortId(userId));
+      row.label = personName(u.displayName, userId);
+      row.sub = String(u.email ?? '');
       row.addEventListener('option-select', async (e) => {
         await setMemberRole(e.detail.value, String(byId('cs-member-role')?.value ?? 'editor'));
         host.hidden = true;
@@ -2252,6 +2247,7 @@ async function enterSession(workspaceId, sessionId) {
       sessionId,
       workspace: state.workspace,
       session,
+      members: state.members,
       isAdmin: state.isAdmin,
       onExit: () => goto(workspaceId, 'settings'),
       onNewSession: () => openSessionDialog(),

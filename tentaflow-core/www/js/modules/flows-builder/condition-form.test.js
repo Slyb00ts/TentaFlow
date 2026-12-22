@@ -9,7 +9,6 @@ await import('/js/components/index.js');
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
 const { FlowCanvas } = await import('/js/modules/flows-builder/canvas.js');
 const { FlowConfig } = await import('/js/modules/flows-builder/config.js');
-const { conditionText } = await import('/js/modules/flows-builder/condition.js');
 const { explainServiceAccountError } = await import('/js/modules/flows-builder/bus-consumer.js');
 const { celPath, jsonPaths, literalKeys, messageFields, messageOrigin, schemaPaths } = await import('/js/modules/flows-builder/message-fields.js');
 
@@ -35,6 +34,8 @@ async function openForm(node, { before = [], edges = [], variables = [] } = {}) 
   });
   form.show(node, template(node.type));
   await settle();
+  // happy-dom upgrades a select before its options are parsed and loses the notice of them when the disclosure moves it.
+  root.querySelectorAll('tf-select').forEach((select) => select._onLightMutation());
   return root;
 }
 
@@ -82,41 +83,39 @@ test('the form offers every comparison the server knows, in words', async () => 
     assert.ok(adapter.includes(`"${value}"`), `${value} is known to the block`);
     assert.notEqual(I18n.t(key), key, `${value} has a name`);
   }
-  const picker = root.querySelector('[data-bind="operator"]');
+  const picker = root.querySelector('[data-condition="operator"]');
   assert.equal(picker.value, 'gt', 'an older spelling is recognised');
-  assert.equal(picker.querySelectorAll('option').length, 12);
-  assert.equal(root.querySelector('[data-bind="value"]').getAttribute('value'), '100');
+  assert.equal(picker.querySelectorAll('option').length, 14);
+  assert.equal(root.querySelector('[data-condition="value"]').getAttribute('value'), '100');
 });
 
-test('an expression is written in the form and completes the block', async () => {
+const board = { templates: new Map([['condition', template('condition')]]), _paramsSchema: FlowCanvas.prototype._paramsSchema, _renderSettingRow: (caption, value) => `[${caption}: ${value}]` };
+const missing = (node) => FlowCanvas.prototype._missingRequired.call(board, node);
+const card = (node) => FlowCanvas.prototype._renderNodeSummary.call(board, node);
+
+test('an expression written in the form completes the block and is what its card tells', async () => {
   const node = { id: 'gate', type: 'condition', config: { field: '', operator: 'equals', value: '' } };
   const root = await openForm(node, { before: [consume()], edges: [edge('in', 'gate')] });
-  const canvas = { templates: new Map([['condition', template('condition')]]) };
-  const missing = () => FlowCanvas.prototype._missingRequired.call(canvas, node);
-  assert.deepEqual(missing(), ['Field']);
+  assert.deepEqual(missing(node), ['Field']);
+  const expression = root.querySelector('[data-bind="expression"]');
+  assert.equal(expression.getAttribute('placeholder'), "payload == 'ok'", 'an example names a field this flow has');
 
-  change(root.querySelector('[data-role="condition-mode"]'), 'expression');
-  assert.deepEqual(missing(), ['Expression']);
-  assert.ok(!root.querySelector('[data-bind="field"]'), 'one way of deciding is on screen at a time');
-  change(root.querySelector('[data-bind="expression"]'), 'payload.kwota > 100');
-  assert.deepEqual(missing(), []);
-  assert.equal(conditionText(node.config), 'payload.kwota > 100');
-
-  change(root.querySelector('[data-role="condition-mode"]'), 'field');
-  assert.equal(node.config.expression, undefined, 'the block decides on the field again');
-  change(root.querySelector('[data-role="condition-mode"]'), 'expression');
-  assert.equal(node.config.expression, 'payload.kwota > 100', 'the written expression is not lost');
+  change(expression, 'payload.kwota > 100');
+  assert.deepEqual(missing(node), []);
+  assert.equal(card(node), '[CEL expression: payload.kwota > 100]');
 });
 
 test('a value is asked for only when the comparison needs one', async () => {
   const node = { id: 'gate', type: 'condition', config: { field: 'payload', operator: 'gt', value: '' } };
   const root = await openForm(node);
-  const canvas = { templates: new Map([['condition', template('condition')]]) };
-  assert.deepEqual(FlowCanvas.prototype._missingRequired.call(canvas, node), ['Value']);
-  change(root.querySelector('[data-bind="operator"]'), 'is_empty');
-  assert.ok(!root.querySelector('[data-bind="value"]'));
-  assert.deepEqual(FlowCanvas.prototype._missingRequired.call(canvas, node), []);
-  assert.equal(conditionText(node.config), 'payload is empty');
+  assert.deepEqual(missing(node), ['Value']);
+  change(root.querySelector('[data-condition="operator"]'), 'matches');
+  assert.deepEqual(missing(node), ['Value']);
+  change(root.querySelector('[data-condition="value"]'), '^alarm');
+  assert.deepEqual(missing(node), []);
+  change(root.querySelector('[data-condition="operator"]'), 'is_empty');
+  assert.ok(!root.querySelector('[data-condition="value"]'));
+  assert.equal(card(node), '[Field: payload][Operator: is empty]');
 });
 
 test('the fields of recent messages are read when the author asks', async (t) => {

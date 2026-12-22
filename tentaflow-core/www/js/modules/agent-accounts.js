@@ -9,6 +9,7 @@
 //       write-only: no response carries a key back, so no screen can show one.
 // =============================================================================
 
+import '/js/components/tf-disclosure.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
@@ -193,15 +194,16 @@ export function reportWriteOutcome(ack, successMessage) {
 // `services/agent_runtime.rs` (NOT_RECEIVING_ACCOUNTS, "is not installed on
 // this node"), `provider_accounts/login.rs` (the three ways a start can end
 // without an address), `provider_accounts/repository.rs` (a node still homing
-// an account may not leave the fleet) and `dispatch/provider_account.rs` (the
-// two refusals `require_login_authority` raises). Matched by substring, because an anyhow
-// chain prefixes each with the operation that hit it, and the `code` narrows
-// the match so an unrelated sentence cannot borrow a translation.
+// an account may not leave the fleet, a grant names only the organisation's own)
+// and `dispatch/provider_account.rs` (the two refusals `require_login_authority`
+// raises). Matched by substring, because an anyhow chain prefixes each with the
+// operation that hit it, and the `code` narrows the match so an unrelated
+// sentence cannot borrow a translation.
 //
 // Every key is a complete translation, and the node's sentence is diagnostics.
 // `receives_home_refused` names both remedies the store can ask for (sign the
 // accounts in elsewhere, or paste their API key there), so the English line -
-// with its 64-hex node id - never has to reach the operator.
+// with its 64-hex node id - is read only by whoever opens the technical details.
 //
 // The last entry is the BROWSER's own deadline (`api-binary-shim.js`), which
 // arrives with no protocol prefix at all.
@@ -220,18 +222,27 @@ const REFUSALS = [
   // the fleet while it is some account's home, because that copy is the one
   // every other node's credential is fanned out from.
   { code: 'BadRequest', marker: 'is the home of', key: 'receives_home_refused' },
+  // A04 - the saved list still names somebody the organisation does not have.
+  { code: 'BadRequest', marker: 'is not a member of this organisation', key: 'access_subject_refused' },
+  // `dispatch/app_route.rs` - the request was for another node.
+  { code: 'NodeUnreachable', marker: 'did not answer', key: 'error_node_unreachable' },
+  { code: 'NotAvailable', marker: 'is not a trusted peer', key: 'error_node_unreachable' },
+  { code: 'NotFound', marker: 'provider account not found', key: 'error_account_gone' },
   { code: '', marker: 'timed out after', key: 'error_timeout' },
 ];
+
+/** An account or a node inside a sentence: a UUID, or the hex of a node key. */
+const EMBEDDED_ID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}/i;
 
 /**
  * A server refusal as a screen may render it.
  *
  * `message` is what the operator reads: the translation when the node sent one
- * of the refusals above, the server's own sentence otherwise. `detail` is that
- * sentence whenever it was replaced, so a screen can keep it next to the
- * translation - a mapped message must not be the only thing left of what the
- * node said. `code` is the wire enum the caller reacts to (`NotFound` while
- * polling).
+ * of the refusals above, the server's own sentence otherwise - unless that
+ * sentence names something by its id, which says nothing to a reader. `detail`
+ * is the sentence whenever it was replaced, for the technical details below the
+ * message (`problemHtml`): what the node said must not be lost. `code` is the
+ * wire enum the caller reacts to (`NotFound` while polling).
  *
  * The `protocol error <Code>: ` prefix is added by `binary-ws-client.js` when
  * it rejects a call; it names a wire enum variant and belongs in a log, not in
@@ -248,15 +259,30 @@ export function describeError(error) {
   if (known) {
     return { code, message: T(known.key), detail: message };
   }
+  if (EMBEDDED_ID.test(message)) {
+    return { code, message: T('error_operation_failed'), detail: message };
+  }
   return { code, message: message || T('error_unknown'), detail: '' };
 }
 
-/**
- * The same refusal as one string, for a toast: the operator's language only.
- * The node's English sentence stays in `describeError().detail` for a `title`.
- */
+/** The same refusal as one string, for a toast: the message alone. */
 export function errorText(error) {
   return describeError(error).message;
+}
+
+/**
+ * What a node or a provider said in its own words, folded away: it is there to
+ * diagnose with, and it may name things by their ids.
+ */
+export function technicalHtml(text) {
+  return text
+    ? `<tf-disclosure label="${escapeAttr(I18n.t('governance.technical'))}">${escapeHtml(text)}</tf-disclosure>`
+    : '';
+}
+
+/** The content of an `.aa-error` block for a described refusal. */
+export function problemHtml({ message, detail = '' }) {
+  return `<p>${escapeHtml(message)}</p>${technicalHtml(detail)}`;
 }
 
 // =============================================================================
@@ -332,25 +358,19 @@ export function credentialKindLabel(kind) {
   return T(kind === 'api_key' ? 'credential_api_key' : 'credential_subscription');
 }
 
-/** Short form of a uuid for a sub-line; never a title on its own. */
-export function shortId(id) {
-  return String(id || '').slice(0, 8);
-}
+/**
+ * What a node is called. Core sends an empty name for a node it does not know
+ * (`dispatch/provider_account.rs`), and this is where that turns into words.
+ */
+export const nodeTitle = (node) => node?.nodeName || T('node_unnamed');
 
 /**
- * The name of a node as a cell TITLE.
- *
- * Core has no name to send for a node it does not know: `node_entries` in
- * `dispatch/provider_account.rs` substitutes the node id, deliberately, because
- * this layer is the one that decides what a missing name looks like
- * (`node_names`). A 64-hex id in a title is the thing this project forbids, so
- * a name that IS the id is treated as no name at all and says so; the id itself
- * stays in the cell's mono sub-line, where `shortId` belongs.
+ * Who the provider knows the account as, when it said so in words. Some engines
+ * report only the provider's internal account id, which names nobody.
  */
-export function nodeTitle(node) {
-  const name = String(node?.nodeName ?? '').trim();
-  const id = String(node?.nodeId ?? '');
-  return name && name !== id ? name : T('node_unnamed');
+export function providerIdentity(account) {
+  const subject = String(account?.providerSubject ?? '');
+  return /^[^\s@:]+@[^\s@:]+$/.test(subject) ? subject : '';
 }
 
 /**
@@ -360,7 +380,7 @@ export function nodeTitle(node) {
  */
 export function accountSubtitle(account) {
   const parts = [];
-  const subject = account.providerSubject;
+  const subject = providerIdentity(account);
   const plan = account.planLabel;
   if (subject) parts.push(subject);
   if (plan) parts.push(plan);
@@ -434,10 +454,22 @@ export function osLabel(os) {
   return known[id] ? T(known[id]) : id;
 }
 
-/** A04 "Nadał": who granted access and when, or nothing when neither is known. */
+/**
+ * What a person or a group is called, never its id. A node may know of access it
+ * holds no name for: a peer's grant arrives before the account it speaks of.
+ */
+export const userName = (user) => user?.displayName || user?.username || user?.email || T('subject_user_unavailable');
+export const groupName = (group) => group?.name || T('subject_group_unavailable');
+
+/** What runs a session: an id without a name is an agent or a workspace this node cannot name. */
+export const sessionAgent = ({ agentId, agentName }) => agentName || T(agentId ? 'agent_unavailable' : 'value_none');
+export const sessionWorkspace = ({ workspaceId, workspaceName }) => workspaceName
+  || T(workspaceId ? 'workspace_unavailable' : 'value_none');
+
+/** A04 "Nadał": who granted access and when, or nothing for access not granted yet. */
 export function grantedByLabel(grant) {
-  const who = grant.grantedByName ?? '';
   const when = grant.grantedAt ?? '';
+  const who = grant.grantedByName || (when ? userName(null) : '');
   const parts = [who, when ? whenLabel(when) : ''].filter(Boolean);
   return parts.length ? parts.join(' · ') : T('value_none');
 }
