@@ -249,6 +249,52 @@ test('"Uzbrój kanał" stays on the arm-channel prompt and never labels a one-sh
   Screen.unmount();
 });
 
+// A disk pulled out of a running pool. The fleet row was read when the page
+// opened and still says "all well"; the pool says "degraded". Every place that
+// speaks about the disks has to say what the node says NOW, and take it back
+// once the disk is well again.
+test('the header, the Overview and the disk list say the same about a disk that is gone, and about its return', async (t) => {
+  t.after(() => Screen.unmount());
+  const gone = disk({
+    diskId: 'sn-2', name: 'sdb', path: '', serial: 'CMC-DYSK-2', role: 'pool_member', memberOf: 'tank', missing: true,
+    health: 'critical', healthReason: 'the disk is no longer in this node', healthReasons: [R('disk_missing')], smartAvailable: false, temperatureC: null,
+  });
+  const present = disk({ role: 'pool_member', memberOf: 'tank' });
+  const answer = { ...fixtures.tentaNasDisksListRequest, disks: [present, gone] };
+  stubTransport({ ...fixtures, tentaNasDisksListRequest: () => answer });
+  const root = await mountScreen({ node: LOCAL });
+  await flush();
+  const chip = () => ['status', 'label'].map((a) => root.querySelector('#nas-head-chips tf-chip').getAttribute(a));
+  const tile = () => ['accent', 'value', 'suffix', 'delta'].map((a) => root.querySelector('#nas-ov-kpi [data-kpi="disks"]').getAttribute(a));
+  assert.deepEqual(chip(), ['err', 'Awaria: 1 dysk']);
+  assert.deepEqual(tile(), ['danger', '1', 'awaria', 'sdb (brak): zniknął z serwera']);
+  assert.equal(root.querySelector('#nas-tabs tf-tab#disks').getAttribute('count'), '2');
+
+  // The missing disk is a row that leads to its pool and takes no command.
+  Screen.switchTab('disks');
+  await flush();
+  const table = root.querySelector('#nas-disk-table');
+  const row = table.rows.find((r) => r._disk.missing);
+  const actions = [...table.rowActions(row, 1).querySelectorAll('[data-act]')].map((b) => b.dataset.act);
+  assert.deepEqual(actions, ['details']);
+  let opened = null;
+  const { openPool } = Screen;
+  Screen.openPool = (name) => { opened = name; };
+  try { table.dispatchEvent(new window.CustomEvent('row-click', { detail: { row } })); } finally { Screen.openPool = openPool; }
+  assert.equal(opened, 'tank');
+
+  // Back in the pool: a tab that reads no disks of its own hears it too.
+  answer.disks = [present, disk({ diskId: 'sn-2', name: 'sdb', role: 'pool_member', memberOf: 'tank' })];
+  Screen.switchTab('jobs');
+  await flush();
+  Screen.disksSeenAt = 0;
+  await Screen.watchDisks();
+  assert.deepEqual(chip(), ['ok', 'Dyski OK']);
+  Screen.switchTab('overview');
+  await flush();
+  assert.deepEqual(tile(), [null, '0', 'ostrzeżeń', 'wszystkie dyski OK']);
+});
+
 // -----------------------------------------------------------------------------
 // The forced setup step (n16)
 //

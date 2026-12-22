@@ -308,13 +308,13 @@ fn pool_bytes(pools: &[super::pools::PoolListRow], roots: &BTreeMap<String, (u64
 /// Warnings and failures of the node's disks, counted APART. `health` below
 /// already tells the two states apart; one shared counter beside it let a
 /// dead disk travel to the fleet row as a warning.
-fn disk_counts(disks: &[NasDisk]) -> (u32, u32) {
+pub(super) fn disk_counts(disks: &[NasDisk]) -> (u32, u32) {
     let count = |grade: &str| disks.iter().filter(|d| d.health == grade).count() as u32;
     (count("warning"), count("critical"))
 }
 
 pub async fn local_summary(db: &DbPool) -> NodeSummary {
-    let (disks, _) = super::disks::snapshot();
+    let (disks, _) = super::disks::answered_for();
     let env = super::environment::cached_or_probe(db).await.ok();
     let (disks_warning, disks_critical) = disk_counts(&disks);
     // Elastic Arrays are storage this node serves, but each belongs to ONE

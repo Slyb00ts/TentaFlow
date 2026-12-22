@@ -118,9 +118,13 @@ pub struct LeafSeen {
     /// `zfs::resolved_kernel_name` of the leaf, `None` when its device node is
     /// gone - such a leaf must bind to no disk (see that function).
     pub kernel_name: Option<String>,
+    /// The device zpool knows the leaf by: its path, or for a leaf printed as
+    /// a bare GUID the path of its "was …" note. What a leaf with no
+    /// `kernel_name` is identified from (`disks::record_of_device`).
+    pub device: String,
     pub role: String,
     pub kind: String,
-    /// `leaf_grading_state` of the printed state word.
+    /// `leaf_grading_state` of the printed row.
     pub state: &'static str,
 }
 
@@ -182,8 +186,28 @@ fn normalize_state(raw: &str) -> String {
 /// `normalize_state`, an unrecognised or empty word is `unknown`: the disk
 /// grade turns `faulted`/`unavail` into "Awaria" plus a critical alert, and
 /// a word the parser cannot read is not evidence that the disk failed.
-pub fn leaf_grading_state(raw: &str) -> &'static str {
-    recognized_state(raw).unwrap_or("unknown")
+///
+/// A leaf that is online with errors counted against it is `errors`: the pool
+/// card warns about it (`disks_with_errors`), so its disk has to as well.
+pub fn leaf_grading_state(raw: &str, errors: u64) -> &'static str {
+    match recognized_state(raw).unwrap_or("unknown") {
+        "online" if errors > 0 => "errors",
+        state => state,
+    }
+}
+
+/// What a leaf state says about its disk: `critical` when the pool no longer
+/// uses the disk, `warning` when it does but not on it, `None` when there is
+/// nothing to say. THE one rule behind the pool card's disk counts
+/// (`score_health`) and the disk's own grade (`disks::grade_disk_health`) -
+/// two rules let the card say "1 unusable disk" under a header that said
+/// "all disks OK".
+pub fn leaf_severity(state: &str) -> Option<&'static str> {
+    match state {
+        "faulted" | "unavail" | "removed" => Some("critical"),
+        "degraded" | "offline" | "errors" => Some("warning"),
+        _ => None,
+    }
 }
 
 pub fn fault_tolerance_of(kind: &str, leaves: usize) -> u8 {
@@ -398,9 +422,10 @@ fn mark_detachable(report: &mut StatusReport) {
 fn leaf_seen(row: &ConfigRow<'_>, role: &str, kind: &str) -> LeafSeen {
     LeafSeen {
         kernel_name: zfs::resolved_kernel_name(row.name),
+        device: row.note.strip_prefix("was ").unwrap_or(row.name).to_string(),
         role: role.to_string(),
         kind: kind.to_string(),
-        state: leaf_grading_state(row.state),
+        state: leaf_grading_state(row.state, row.read + row.write + row.cksum),
     }
 }
 
@@ -433,7 +458,7 @@ const BY_ID_LINK_PREFIXES: &[&str] = &[
     "dm-uuid-", "dm-name-", "md-uuid-", "md-name-", "lvm-pv-uuid-",
 ];
 
-fn is_by_id_link(name: &str) -> bool {
+pub(super) fn is_by_id_link(name: &str) -> bool {
     BY_ID_LINK_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
@@ -443,7 +468,7 @@ fn is_device_guid(name: &str) -> bool {
 
 /// `wwn-0x5000c500a1b2c3d4-part1` → `wwn-0x5000c500a1b2c3d4`: the whole-disk
 /// link a partition link belongs to.
-fn whole_disk_link(link: &str) -> &str {
+pub(super) fn whole_disk_link(link: &str) -> &str {
     match link.rsplit_once("-part") {
         Some((disk, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => disk,
         _ => link,
@@ -470,7 +495,7 @@ pub(crate) fn last_name_by_link(db: &DbPool, link: &str) -> Option<String> {
 /// digit run there is the namespace, not the serial, and the serial is the
 /// token before it. A "serial" shorter than four characters names nothing a
 /// record can be trusted to match.
-fn link_serial(link: &str) -> Option<&str> {
+pub(super) fn link_serial(link: &str) -> Option<&str> {
     let tokens: Vec<&str> = link.split('_').collect();
     if tokens.len() < 2 {
         return None;
@@ -721,10 +746,10 @@ pub fn score_health(pool: &NasPool, errors_line: &str, data_errors: u64) -> (&'s
     let mut soft_leaves = 0;
     for vdev in &pool.vdevs {
         for disk in &vdev.disks {
-            match disk.state.as_str() {
-                "faulted" | "unavail" | "removed" => bad_leaves += 1,
-                "degraded" | "offline" => soft_leaves += 1,
-                _ => {}
+            match leaf_severity(&disk.state) {
+                Some("critical") => bad_leaves += 1,
+                Some(_) => soft_leaves += 1,
+                None => {}
             }
         }
     }

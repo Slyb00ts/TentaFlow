@@ -1374,6 +1374,41 @@ pub fn disk_row(pool: &DbPool, disk_id: &str) -> Result<Option<DiskRow>> {
         .optional()?)
 }
 
+/// What the node remembers of a disk's identity, whether or not the disk is
+/// still in the machine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DiskRecord {
+    pub disk_id: String,
+    pub name: String,
+    pub model: String,
+    pub serial: String,
+    pub wwn: Option<String>,
+    pub size_bytes: u64,
+    pub kind: String,
+}
+
+/// Every disk this node has ever recorded, the most recently seen first.
+pub fn disk_records(pool: &DbPool) -> Result<Vec<DiskRecord>> {
+    let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT disk_id, name, model, serial, wwn, size_bytes, kind FROM nas_disks ORDER BY last_seen_at DESC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(DiskRecord {
+                disk_id: r.get(0)?,
+                name: r.get(1)?,
+                model: r.get(2)?,
+                serial: r.get(3)?,
+                wwn: r.get(4)?,
+                size_bytes: r.get::<_, i64>(5)?.max(0) as u64,
+                kind: r.get(6)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// The kernel name a disk was last seen under, kept after it leaves the live
 /// inventory. `None` for a disk never recorded, or recorded without a name.
 pub fn disk_last_name(pool: &DbPool, disk_id: &str) -> Result<Option<String>> {

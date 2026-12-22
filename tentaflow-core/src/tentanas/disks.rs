@@ -820,39 +820,197 @@ pub fn journal_claim_of(
 /// "this disk left every pool" from "its pool is not imported yet"
 /// (`awaiting_pool_import`), and what the node remembers as its pools
 /// (`store::remember_pools`).
-async fn vdev_membership() -> (HashMap<String, (String, String)>, Option<HashMap<String, String>>, HashMap<String, String>) {
+///
+/// The fourth is every leaf that is not serving its pool, with the pool it is
+/// in: `lost_members` picks the ones whose disk is not in the machine.
+async fn vdev_membership() -> PoolsRead {
     if !super::zfs::available() {
         // No ZFS, no pool, no leaf: that is a complete answer.
-        return (HashMap::new(), Some(HashMap::new()), HashMap::new());
+        return PoolsRead { leaf_states: Some(HashMap::new()), ..PoolsRead::default() };
     }
     let rows = match super::pools::list_rows().await {
         Ok(rows) => rows,
         Err(e) => {
             tracing::warn!("tentanas: pool list for disk roles failed: {e}");
-            return (HashMap::new(), None, HashMap::new());
+            return PoolsRead::default();
         }
     };
     let imported: HashMap<String, String> = rows.iter().map(|row| (row.name.clone(), row.guid.clone())).collect();
-    let mut index = HashMap::new();
-    let mut states = Some(HashMap::new());
+    let mut read = PoolsRead { leaf_states: Some(HashMap::new()), imported, ..PoolsRead::default() };
     for row in rows {
         let status = match super::pools::status(&row.name).await {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("tentanas: pool status for disk roles failed ({}): {e}", row.name);
-                states = None;
+                read.leaf_states = None;
                 continue;
             }
         };
         for leaf in status.leaves {
-            let Some(name) = leaf.kernel_name else { continue };
-            if let Some(states) = states.as_mut() {
-                states.insert(name.clone(), leaf.state.to_string());
-            }
-            index.insert(name, (leaf.role, leaf.kind));
+            read.see(&row.name, leaf);
         }
     }
-    (index, states, imported)
+    read
+}
+
+fn leaf_rank(state: &str) -> u8 {
+    match super::pools::leaf_severity(state) {
+        Some("critical") => 2,
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+/// `vdev_membership`'s answer.
+#[derive(Default)]
+struct PoolsRead {
+    vdevs: HashMap<String, (String, String)>,
+    leaf_states: Option<HashMap<String, String>>,
+    imported: HashMap<String, String>,
+    failed: Vec<(String, super::pools::LeafSeen)>,
+}
+
+impl PoolsRead {
+    fn see(&mut self, pool: &str, leaf: super::pools::LeafSeen) {
+        if super::pools::leaf_severity(leaf.state).is_some() {
+            self.failed.push((pool.to_string(), leaf.clone()));
+        }
+        let Some(name) = leaf.kernel_name else { return };
+        if let Some(states) = self.leaf_states.as_mut() {
+            // A disk split between two pools is graded by the worse half.
+            let state = states.entry(name.clone()).or_default();
+            if state.is_empty() || leaf_rank(leaf.state) > leaf_rank(state) {
+                *state = leaf.state.to_string();
+            }
+        }
+        self.vdevs.insert(name, (leaf.role, leaf.kind));
+    }
+}
+
+/// A disk some pool or array of this node still counts on, and which the scan
+/// did not find.
+struct LostMember {
+    /// Known when the owner recorded it (an Elastic Array does); a pool knows
+    /// its leaf by `device` alone.
+    disk_id: Option<String>,
+    device: String,
+    /// 'pool_member' | 'array_member', as `NasDisk::role`.
+    role: &'static str,
+    owner: String,
+    /// The disk's part: (vdev role, vdev kind) of a pool leaf, (array role,
+    /// "") of an array member.
+    part: (String, String),
+    health: &'static str,
+}
+
+/// WHY this exists: a disk that dies or is pulled leaves lsblk, and with it
+/// every list and count built on the scan. The pool said "degraded" while the
+/// header, the Overview and the fleet card - which count disks - said "all
+/// disks OK", because the one failed disk was the one nobody counted.
+///
+/// A pool leaf counts when its pool is not served by it (`leaf_severity`) and
+/// no found disk is behind it - a found one carries the state itself
+/// (`grade_disk_health`). An array member counts when the scan found neither
+/// its id nor its device: an id alone drifts when a disk moves behind another
+/// controller, and `NasElasticBranch::device_present` goes by the device too.
+fn lost_members(
+    found: &[NasDisk],
+    failed: &[(String, super::pools::LeafSeen)],
+    arrays: &[super::elastic::ElasticArrayRow],
+    device_present: impl Fn(&str) -> bool,
+) -> Vec<LostMember> {
+    let pools = failed
+        .iter()
+        .filter(|(_, leaf)| !leaf.kernel_name.as_ref().is_some_and(|name| found.iter().any(|d| d.name == *name)))
+        .filter_map(|(pool, leaf)| {
+            Some(LostMember {
+                disk_id: None,
+                device: leaf.device.clone(),
+                role: "pool_member",
+                owner: pool.clone(),
+                part: (leaf.role.clone(), leaf.kind.clone()),
+                health: super::pools::leaf_severity(leaf.state)?,
+            })
+        });
+    let members = arrays.iter().flat_map(|array| {
+        let branches = array.branches.iter().map(|b| (&b.disk_id, &b.device, b.role.as_str()));
+        let parity = array.parity.iter().map(|p| (&p.disk_id, &p.device, "parity"));
+        branches.chain(parity).map(move |(id, device, role)| LostMember {
+            disk_id: Some(id.clone()),
+            device: device.clone(),
+            role: "array_member",
+            owner: array.name.clone(),
+            part: (role.to_string(), String::new()),
+            health: "critical",
+        })
+    });
+    pools
+        .chain(members.filter(|m| {
+            !found.iter().any(|d| Some(&d.disk_id) == m.disk_id.as_ref()) && !device_present(&m.device)
+        }))
+        .collect()
+}
+
+/// The recorded disk behind a device path that leads nowhere any more: by the
+/// WWN or the serial a by-id link carries, else by the kernel name it was last
+/// seen under. Never a disk the scan found - the kernel gives a dead disk's
+/// name to the next one, and that one lost nothing.
+fn record_of_device<'a>(
+    device: &str,
+    records: &'a [store::DiskRecord],
+    found: &[NasDisk],
+) -> Option<&'a store::DiskRecord> {
+    let link = super::pools::whole_disk_link(device.rsplit('/').next().unwrap_or(device));
+    let mut gone = records.iter().filter(|r| !found.iter().any(|d| d.disk_id == r.disk_id));
+    if let Some(hex) = link.strip_prefix("wwn-") {
+        let id = format!("wwn-{}", hex.trim_start_matches("0x"));
+        return gone.find(|r| r.disk_id == id);
+    }
+    if super::pools::is_by_id_link(link) {
+        let serial = super::pools::link_serial(link)?;
+        return gone.find(|r| r.serial == serial);
+    }
+    let name = super::zfs::strip_partition_suffix(link);
+    gone.find(|r| !name.is_empty() && r.name == name)
+}
+
+/// The row a lost member is shown, counted and alerted about as.
+fn missing_disk_of(member: LostMember, records: &[store::DiskRecord], found: &[NasDisk]) -> NasDisk {
+    let record = match &member.disk_id {
+        Some(id) => records.iter().find(|r| r.disk_id == *id),
+        None => record_of_device(&member.device, records, found),
+    }
+    .cloned()
+    .unwrap_or_default();
+    let disk_id = match member.disk_id {
+        Some(id) => id,
+        // A leaf nothing on record matches is still one failed disk; its id
+        // only has to be the same on every pass.
+        None if record.disk_id.is_empty() => format!("lost:{}:{}", member.owner, member.device),
+        None => record.disk_id,
+    };
+    let (part, kind) = member.part;
+    let pool = member.role == "pool_member";
+    let reasons = vec![coded_reason("disk_missing", &[])];
+    NasDisk {
+        disk_id,
+        name: record.name,
+        model: record.model,
+        serial: record.serial,
+        wwn: record.wwn,
+        size_bytes: record.size_bytes,
+        kind: if record.kind.is_empty() { "unknown".to_string() } else { record.kind },
+        role: member.role.to_string(),
+        member_of: Some(member.owner),
+        array_role: if pool { String::new() } else { part.clone() },
+        vdev_role: if pool { part } else { String::new() },
+        vdev_kind: kind,
+        health: member.health.to_string(),
+        health_reason: disk_reasons_text(&reasons),
+        health_reasons: reasons,
+        missing: true,
+        ..NasDisk::default()
+    }
 }
 
 /// Disk id → (array name, part played in it) for every Elastic Array this
@@ -869,14 +1027,7 @@ async fn vdev_membership() -> (HashMap<String, (String, String)>, Option<HashMap
 /// Keyed by `disk_id`, never by kernel name: `BranchRow::name` is the branch's
 /// slot name (`d1`, `c1`), not a device, and a kernel name can be handed to a
 /// different disk across a reboot.
-fn array_membership(db: &DbPool) -> HashMap<String, (String, String)> {
-    let arrays = match store::elastic_arrays_all(db) {
-        Ok(a) => a,
-        Err(e) => {
-            tracing::warn!("tentanas: elastic array list for disk roles failed: {e}");
-            return HashMap::new();
-        }
-    };
+fn array_membership(arrays: &[super::elastic::ElasticArrayRow]) -> HashMap<String, (String, String)> {
     let mut index = HashMap::new();
     for array in arrays {
         for branch in &array.branches {
@@ -1774,6 +1925,11 @@ pub fn disk_reason_sentence(reason: &NasHealthReason) -> String {
         "no_smart_data" => "no SMART data".to_string(),
         "zfs_faulted" => "ZFS reports this disk FAULTED".to_string(),
         "zfs_unavail" => "ZFS reports this disk UNAVAIL".to_string(),
+        "zfs_removed" => "ZFS reports this disk REMOVED".to_string(),
+        "zfs_degraded" => "ZFS reports this disk DEGRADED".to_string(),
+        "zfs_offline" => "ZFS reports this disk OFFLINE".to_string(),
+        "zfs_errors" => "ZFS counted read, write or checksum errors on this disk".to_string(),
+        "disk_missing" => "the disk is no longer in this node".to_string(),
         "reallocated_grew" => format!(
             "reallocated sectors grew from {} to {} in the last 7 days",
             p("from"),
@@ -1804,13 +1960,13 @@ pub struct DiskGrade {
 ///
 /// `leaf_state` is the grading state of the disk's leaf in `zpool status`
 /// (`pools::leaf_grading_state`), `None` for a disk that is no ZFS leaf.
-/// FAULTED and UNAVAIL are the legend's "Awaria": the pool no longer reads
-/// the disk, so whatever SMART says about the medium, the redundancy it
-/// provided is already spent. Every other leaf state (online, degraded,
-/// offline, removed, and `unknown` - a state word the parser does not
-/// recognise) leaves SMART's verdict as it is: OFFLINE and REMOVED are an
-/// admin's act or a pulled disk, and an unreadable word is no evidence of a
-/// failure at all.
+/// FAULTED, UNAVAIL and REMOVED are the legend's "Awaria": the pool no longer
+/// reads the disk, so whatever SMART says about the medium, the redundancy it
+/// provided is already spent. A leaf the pool only half trusts (DEGRADED,
+/// switched OFFLINE, errors counted) is a warning. Which is which is
+/// `pools::leaf_severity`, the rule the pool card counts by. ONLINE and
+/// `unknown` - a state word the parser does not recognise, so no evidence of
+/// a failure at all - leave SMART's verdict as it is.
 ///
 /// The SMART reason is kept behind the pool's, so a faulted disk that SMART
 /// also complains about says both. No pool name goes into the reason: the
@@ -1828,13 +1984,10 @@ pub fn grade_disk_health(
     smart_reasons: &[NasHealthReason],
     leaf_state: Option<&str>,
 ) -> DiskGrade {
-    let pool_verdict = match leaf_state {
-        Some("faulted") => Some(coded_reason("zfs_faulted", &[])),
-        Some("unavail") => Some(coded_reason("zfs_unavail", &[])),
-        _ => None,
-    };
+    let pool_verdict = leaf_state
+        .and_then(|state| Some((super::pools::leaf_severity(state)?, coded_reason(&format!("zfs_{state}"), &[]))));
     match pool_verdict {
-        Some(verdict) => {
+        Some((severity, verdict)) => {
             let sentence = disk_reason_sentence(&verdict);
             let reason = if smart_reason.is_empty() {
                 sentence
@@ -1843,7 +1996,8 @@ pub fn grade_disk_health(
             };
             let mut reasons = vec![verdict];
             reasons.extend_from_slice(smart_reasons);
-            DiskGrade { health: "critical".to_string(), reason, reasons }
+            let health = if smart_health == "critical" { smart_health } else { severity };
+            DiskGrade { health: health.to_string(), reason, reasons }
         }
         None => DiskGrade {
             health: smart_health.to_string(),
@@ -1892,7 +2046,9 @@ pub fn replacement_advice(
 ) -> Option<NasReplacementAdvice> {
     // A disk nobody's data depends on is not a replacement decision: an
     // unhealthy free disk is simply not put into a pool.
-    if disk.health != "warning" && disk.health != "critical" {
+    // The advice is to replace a disk "while it still works": one that is gone
+    // has its alert, and nothing left to copy from.
+    if disk.missing || (disk.health != "warning" && disk.health != "critical") {
         return None;
     }
     let days = warning_since
@@ -2052,6 +2208,15 @@ struct Live {
 
 struct State {
     disks: BTreeMap<String, Live>,
+    /// The disks pools and arrays of this node count on that are not in the
+    /// machine, by disk id. Beside `disks` and not in it: everything that
+    /// reads or commands a disk goes through `disks`, and there is nothing
+    /// here to read or command.
+    missing: BTreeMap<String, NasDisk>,
+    /// The `missing` ones whose alert this process has written.
+    missing_alerted: BTreeSet<String>,
+    /// What `storage_marks` read before the last inventory pass.
+    marks: Option<BTreeSet<String>>,
     /// Total IOPS of the node per tick, newest last - the last hour of it.
     iops_hour: VecDeque<f64>,
     prev_stats: HashMap<String, DiskStats>,
@@ -2126,6 +2291,9 @@ impl State {
     fn new() -> Self {
         State {
             disks: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            missing_alerted: BTreeSet::new(),
+            marks: None,
             iops_hour: VecDeque::with_capacity(IOPS_BASELINE_POINTS),
             prev_stats: HashMap::new(),
             prev_stats_at: None,
@@ -2155,19 +2323,49 @@ pub fn imported_pools() -> Option<BTreeSet<String>> {
     state().read().imported_pools.clone()
 }
 
+/// Every disk this node answers for: the ones in the machine and the ones its
+/// pools and arrays are missing. What lists or COUNTS disks for a person reads
+/// this - the Disks tab, the Overview, the header and the fleet row - so the
+/// four cannot disagree. What picks or commands a disk reads `snapshot`.
+pub fn answered_for() -> (Vec<NasDisk>, NasTelemetryState) {
+    let st = state().read();
+    (st.answered_for(), st.telemetry.clone())
+}
+
+/// A disk of `answered_for` that is not in the machine.
+pub fn missing_disk(disk_id: &str) -> Option<NasDisk> {
+    state().read().missing.get(disk_id).cloned()
+}
+
 /// Current disks with live I/O, the sparkline and the telemetry state.
 pub fn snapshot() -> (Vec<NasDisk>, NasTelemetryState) {
     let st = state().read();
-    let disks = st
-        .disks
+    (st.present(), st.telemetry.clone())
+}
+
+impl State {
+    fn answered_for(&self) -> Vec<NasDisk> {
+        let mut disks = self.present();
+        disks.extend(self.missing.values().cloned());
+        disks
+    }
+
+    fn present(&self) -> Vec<NasDisk> {
+        self.disks
         .values()
         .map(|l| {
             let mut d = l.disk.clone();
             d.io_history_bps = l.history.iter().copied().collect();
             d
         })
-        .collect();
-    (disks, st.telemetry.clone())
+        .collect()
+    }
+
+    /// Disk → grade, to see whether a pass changed what the node would answer.
+    fn grades(&self) -> BTreeMap<String, String> {
+        let present = self.disks.values().map(|l| &l.disk);
+        present.chain(self.missing.values()).map(|d| (d.disk_id.clone(), d.health.clone())).collect()
+    }
 }
 
 /// Mean total IOPS of the node over the sampled hour, 0 before the sampler
@@ -2292,21 +2490,13 @@ fn stale(last: Option<Instant>, every: Duration) -> bool {
 pub async fn refresh_inventory(db: &DbPool) -> Result<()> {
     inventory_pass(db, state(), health_gate(), || async {
         let found = inventory().await?;
-        let (vdevs, leaf_states, imported) = vdev_membership().await;
-        Ok::<InventoryRead, anyhow::Error>((found, vdevs, leaf_states, imported))
+        Ok::<InventoryRead, anyhow::Error>((found, vdev_membership().await))
     })
     .await
 }
 
-/// What one inventory pass reads off the node: lsblk's disks, then
-/// `vdev_membership`'s vdev index, leaf states and imported pools
-/// (name → GUID).
-type InventoryRead = (
-    Vec<NasDisk>,
-    HashMap<String, (String, String)>,
-    Option<HashMap<String, String>>,
-    HashMap<String, String>,
-);
+/// What one inventory pass reads off the node: lsblk's disks, then the pools.
+type InventoryRead = (Vec<NasDisk>, PoolsRead);
 
 /// How long after this process started a disk whose pool is not imported
 /// yet keeps the health alert the previous process left (see
@@ -2478,7 +2668,7 @@ where
 {
     // Held to the end of the pass, the alert writes and rollbacks included.
     let _pass = gate.lock().await;
-    let (mut found, vdevs, leaf_states, imported) = match read().await {
+    let (mut found, PoolsRead { vdevs, leaf_states, imported, failed }) = match read().await {
         Ok(r) => r,
         Err(e) => {
             let mut st = cell.write();
@@ -2487,8 +2677,10 @@ where
             return Err(e);
         }
     };
-    let arrays = array_membership(db);
-    apply_membership(&mut found, &vdevs, &arrays);
+    let arrays = store::elastic_arrays_all(db)
+        .map_err(|e| tracing::warn!("tentanas: elastic array list for disk roles failed: {e}"))
+        .ok();
+    apply_membership(&mut found, &vdevs, &array_membership(arrays.as_deref().unwrap_or_default()));
     for d in &found {
         store::upsert_disk_seen(
             db,
@@ -2534,7 +2726,21 @@ where
             None
         }
     };
+    // `None` when some owner could not be asked: the disks missing before stay
+    // missing, for a failed read is no news about them.
+    let missing = match (&leaf_states, &arrays) {
+        (Some(_), Some(arrays)) => {
+            let lost = lost_members(&found, &failed, arrays, |device| Path::new(device).exists());
+            // The records are read only to name a disk that cannot say itself.
+            let records = if lost.is_empty() { Vec::new() } else { store::disk_records(db)? };
+            Some(lost.into_iter().map(|m| missing_disk_of(m, &records, &found)).map(|d| (d.disk_id.clone(), d)))
+        }
+        _ => None,
+    }
+    .map(|missing| missing.collect::<BTreeMap<_, _>>());
+    let complete = missing.is_some();
     let mut st = cell.write();
+    let graded_before = st.grades();
     if leaf_states.is_some() {
         st.imported_pools = Some(imported.keys().cloned().collect());
     }
@@ -2594,10 +2800,40 @@ where
         .then(|| {
             pool_import_alerts(&mut st.boot_held_pools, next.values().map(|l| &l.disk), &imported, known.as_ref(), in_boot_grace)
         });
+    match missing {
+        Some(missing) => st.missing = missing,
+        None => st.missing.retain(|id, _| !next.contains_key(id)),
+    }
     st.disks = next;
+    let State { missing, missing_alerted, .. } = &mut *st;
+    missing_alerted.retain(|id| missing.contains_key(id));
+    let unalerted: Vec<NasDisk> = missing.values().filter(|d| !missing_alerted.contains(&d.disk_id)).cloned().collect();
+    let answered: BTreeSet<String> = st.disks.keys().chain(st.missing.keys()).map(|id| health_alert_key(id)).collect();
+    // The other nodes and this node's own header read the published row: a
+    // disk that failed or came back does not wait a minute for it.
+    if st.grades() != graded_before {
+        st.last_summary = None;
+    }
     st.inventory_error = None;
     st.last_inventory = Some(Instant::now());
     drop(st);
+    for d in unalerted {
+        match write_health_alert(db, &d.disk_id, &d.health, &d.health_reason, &d.health_reasons, Some(&d)) {
+            Ok(()) => {
+                cell.write().missing_alerted.insert(d.disk_id);
+            }
+            Err(e) => tracing::warn!("tentanas: alert of missing disk {} not written, retried next pass: {e}", d.disk_id),
+        }
+    }
+    // A disk that is neither here nor needed any more - replaced, or its pool
+    // destroyed - has nobody left to close its alert. Not while a pool may
+    // still be on its way in after a boot: its missing disks are not known yet.
+    let pools_settled = !in_boot_grace || known.as_ref().is_some_and(|known| known.iter().all(|p| imported.contains_key(p)));
+    if complete && pools_settled {
+        if let Err(e) = close_unanswered_alerts(db, &answered) {
+            tracing::warn!("tentanas: alerts of disks that are gone not closed, retried next pass: {e}");
+        }
+    }
     // One disk's failed alert write neither aborts the others nor is lost:
     // its leaf state is put back, so the next pass sees the same change and
     // writes the alert again. Until then the shown grade is the one its
@@ -2616,6 +2852,15 @@ where
             if let Some(live) = st.disks.get_mut(&regrade.disk_id) {
                 roll_back_leaf(live, regrade);
             }
+        }
+    }
+    Ok(())
+}
+
+fn close_unanswered_alerts(db: &DbPool, answered: &BTreeSet<String>) -> Result<()> {
+    for key in store::open_alert_keys_like(db, "disk:%:health")? {
+        if !answered.contains(&key) {
+            store::resolve_alert(db, &key)?;
         }
     }
     Ok(())
@@ -3192,11 +3437,31 @@ fn persist_minute_sample(db: &DbPool) -> Result<()> {
     store::insert_samples(db, &samples)
 }
 
+/// What moves at once when a disk comes, goes or stops serving its pool: the
+/// kernel's block devices and the state word of every imported pool. Read off
+/// two directories on every tick, so a failure is graded within `TICK` and not
+/// when the next full pass (`INVENTORY_EVERY`: lsblk and a `zpool status` per
+/// pool) happens to be due.
+fn storage_marks(block: &Path, pools: &Path) -> BTreeSet<String> {
+    let names = |dir: &Path| {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()
+    };
+    let disks = names(block).into_iter().filter(|name| !SKIP_PREFIXES.iter().any(|p| name.starts_with(p)));
+    let states = names(pools).into_iter().filter_map(|pool| {
+        let state = std::fs::read_to_string(pools.join(&pool).join("state")).ok()?;
+        Some(format!("{pool}={}", state.trim()))
+    });
+    disks.chain(states).collect()
+}
+
 async fn tick(db: &DbPool) {
+    // Taken before the pass, so what changes while it runs is seen next tick.
+    let marks = storage_marks(Path::new("/sys/block"), Path::new("/proc/spl/kstat/zfs"));
     let (inv, sample, smart, prune) = {
         let st = state().read();
         (
-            stale(st.last_inventory, INVENTORY_EVERY),
+            stale(st.last_inventory, INVENTORY_EVERY) || st.marks.as_ref() != Some(&marks),
             stale(st.last_sample, SAMPLE_EVERY),
             stale(st.last_smart, SMART_EVERY),
             stale(st.last_prune, PRUNE_EVERY),
@@ -3206,6 +3471,7 @@ async fn tick(db: &DbPool) {
         if let Err(e) = refresh_inventory(db).await {
             tracing::warn!("tentanas: disk inventory failed: {e}");
         }
+        state().write().marks = Some(marks);
     }
     tick_io();
     if smart {
@@ -3550,7 +3816,192 @@ mod tests {
         assert_eq!(free.fs_type, None);
     }
 
-    // ----- regrading by the ZFS leaf state -----------------------------------------
+    // ----- one answer about a failed disk -------------------------------------------
+
+    use crate::tentanas::pools::{leaf_grading_state, leaf_severity, LeafSeen};
+
+    fn node_db() -> DbPool {
+        let conn = rusqlite::Connection::open_in_memory().expect("db");
+        store::migrate(&conn).expect("migrate");
+        std::sync::Arc::new(crate::db::Db::from_connection(conn))
+    }
+
+    fn member(name: &str, serial: &str) -> NasDisk {
+        NasDisk {
+            disk_id: format!("sn-{serial}"),
+            name: name.to_string(),
+            path: format!("/dev/{name}"),
+            serial: serial.to_string(),
+            kind: "ssd".to_string(),
+            role: "pool_member".to_string(),
+            member_of: Some("macierz".to_string()),
+            ..NasDisk::default()
+        }
+    }
+
+    /// `zpool status` of a pool on by-id links: each disk's kernel name while
+    /// its link resolves, its serial and its state word.
+    fn leaves(rows: &[(Option<&str>, &str, &str)]) -> PoolsRead {
+        let mut read = PoolsRead {
+            leaf_states: Some(HashMap::new()),
+            imported: HashMap::from([("macierz".to_string(), "77".to_string())]),
+            ..PoolsRead::default()
+        };
+        for (name, serial, word) in rows {
+            let leaf = LeafSeen {
+                kernel_name: name.map(str::to_string),
+                device: format!("/dev/disk/by-id/scsi-SCMC_Dysk-danych_{serial}-part1"),
+                role: "data".into(),
+                kind: "raidz1".into(),
+                state: leaf_grading_state(word, 0),
+            };
+            read.see("macierz", leaf);
+        }
+        read
+    }
+
+    async fn pass(db: &DbPool, cell: &RwLock<State>, found: Vec<NasDisk>, pools: PoolsRead) -> Vec<NasDisk> {
+        let gate = tokio::sync::Mutex::new(());
+        inventory_pass(db, cell, &gate, || async { Ok((found, pools)) }).await.expect("pass");
+        cell.read().answered_for()
+    }
+
+    fn open_alerts(db: &DbPool) -> Vec<String> {
+        store::open_alert_keys_like(db, "disk:%:health").expect("alerts")
+    }
+
+    /// A disk pulled out of a running pool: it leaves lsblk, so every count
+    /// built on the scan alone went on saying "all disks OK" under a pool
+    /// that said "degraded". It has to be counted as failed, under its own
+    /// name, for as long as the pool misses it - and stop when it is back.
+    #[tokio::test]
+    async fn a_disk_gone_from_its_pool_counts_as_failed_until_the_pool_serves_from_it_again() {
+        let (db, cell) = (node_db(), RwLock::new(State::new()));
+        let (one, two) = (member("sda", "CMC-DYSK-1"), member("sdb", "CMC-DYSK-2"));
+        let both = |word| leaves(&[(Some("sda"), "CMC-DYSK-1", "ONLINE"), (Some("sdb"), "CMC-DYSK-2", word)]);
+        let healthy = pass(&db, &cell, vec![one.clone(), two.clone()], both("ONLINE")).await;
+        assert_eq!(super::super::fleet::disk_counts(&healthy), (0, 0));
+
+        cell.write().last_summary = Some(Instant::now());
+        // The kernel has given the name to a new, blank disk meanwhile.
+        let stranger = NasDisk { role: "free".into(), member_of: None, ..member("sdb", "NOWY") };
+        let gone = leaves(&[(Some("sda"), "CMC-DYSK-1", "ONLINE"), (None, "CMC-DYSK-2", "REMOVED")]);
+        let listed = pass(&db, &cell, vec![one.clone(), stranger], gone).await;
+        assert_eq!(super::super::fleet::disk_counts(&listed), (0, 1), "{listed:?}");
+        let lost = listed.iter().find(|d| d.missing).expect("the missing disk is listed");
+        assert_eq!((lost.serial.as_str(), lost.name.as_str(), lost.path.as_str()), ("CMC-DYSK-2", "sdb", ""));
+        assert_eq!((lost.member_of.as_deref(), lost.vdev_kind.as_str()), (Some("macierz"), "raidz1"));
+        assert_eq!(lost.health_reasons[0].code, "disk_missing");
+        assert_eq!(open_alerts(&db), ["disk:sn-CMC-DYSK-2:health"]);
+        assert!(cell.read().last_summary.is_none(), "the published row does not wait its minute");
+        assert!(cell.read().present().iter().all(|d| !d.missing), "nothing that commands a disk sees it");
+
+        // A failed `zpool status` is no news: the disk stays missing.
+        let unread = pass(&db, &cell, vec![one.clone()], PoolsRead::default()).await;
+        assert_eq!(super::super::fleet::disk_counts(&unread), (0, 1));
+
+        // Back in the machine, but the pool has not taken it back yet.
+        let back = pass(&db, &cell, vec![one.clone(), two.clone()], both("REMOVED")).await;
+        assert_eq!((back.len(), super::super::fleet::disk_counts(&back)), (2, (0, 1)), "{back:?}");
+        let well = pass(&db, &cell, vec![one, two], both("ONLINE")).await;
+        assert_eq!((well.len(), super::super::fleet::disk_counts(&well)), (2, (0, 0)), "{well:?}");
+        assert!(open_alerts(&db).is_empty());
+    }
+
+    /// The dead disk was replaced while the program was off: nothing in the
+    /// new process remembers it was missing, and its alert still closes.
+    #[tokio::test]
+    async fn the_alert_of_a_replaced_disk_closes_even_after_a_restart() {
+        let (db, cell) = (node_db(), RwLock::new(State::new()));
+        store::upsert_disk_seen(
+            &db,
+            &DiskIdentity { disk_id: "sn-CMC-DYSK-2", name: "sdb", model: "", serial: "CMC-DYSK-2", wwn: None, size_bytes: 1, kind: "ssd" },
+        )
+        .expect("record");
+        let one = member("sda", "CMC-DYSK-1");
+        let gone = leaves(&[(Some("sda"), "CMC-DYSK-1", "ONLINE"), (None, "CMC-DYSK-2", "UNAVAIL")]);
+        pass(&db, &cell, vec![one.clone()], gone).await;
+        assert_eq!(open_alerts(&db).len(), 1);
+
+        let restarted = RwLock::new(State::new());
+        // Before the pool is imported again nobody knows what it misses.
+        let booting = PoolsRead { leaf_states: Some(HashMap::new()), ..PoolsRead::default() };
+        pass(&db, &restarted, vec![one.clone()], booting).await;
+        assert_eq!(open_alerts(&db).len(), 1, "held until the pool is back");
+        let replaced = leaves(&[(Some("sda"), "CMC-DYSK-1", "ONLINE"), (Some("sdc"), "CMC-DYSK-5", "ONLINE")]);
+        let listed = pass(&db, &restarted, vec![one, member("sdc", "CMC-DYSK-5")], replaced).await;
+        assert_eq!(super::super::fleet::disk_counts(&listed), (0, 0));
+        assert!(open_alerts(&db).is_empty());
+    }
+
+    /// An Elastic Array is told by the disks it recorded, not by a pool state.
+    /// A member whose id drifted behind another controller is still there.
+    #[test]
+    fn an_array_misses_the_member_whose_id_and_device_are_both_gone() {
+        use crate::tentanas::elastic::{BranchRow, ElasticArrayRow, ParityRow};
+        let branch = |id: &str, name: &str| BranchRow {
+            disk_id: id.into(),
+            name: name.into(),
+            device: format!("/dev/disk/by-id/{id}"),
+            role: "data".into(),
+        };
+        let array = ElasticArrayRow {
+            name: "zasoby".into(),
+            branches: vec![branch("sn-A", "d1"), branch("sn-B", "d2"), branch("sn-C", "d3")],
+            parity: vec![ParityRow { disk_id: "sn-P".into(), name: "p1".into(), device: "/dev/disk/by-id/sn-P".into(), index: 1 }],
+            ..ElasticArrayRow::default()
+        };
+        let found = [member("sda", "A")];
+        let lost = lost_members(&found, &[], &[array], |device| device.ends_with("sn-C"));
+        let shown: Vec<NasDisk> = lost.into_iter().map(|m| missing_disk_of(m, &[], &found)).collect();
+        let ids: Vec<(&str, &str)> = shown.iter().map(|d| (d.disk_id.as_str(), d.array_role.as_str())).collect();
+        assert_eq!(ids, [("sn-B", "data"), ("sn-P", "parity")]);
+        assert!(shown.iter().all(|d| d.health == "critical" && d.role == "array_member"));
+    }
+
+    /// The disk's grade and the pool card's count follow one rule for every
+    /// state word `zpool status` prints.
+    #[test]
+    fn a_disk_is_never_better_than_its_pool_says() {
+        for (word, errors, health) in [
+            ("ONLINE", 0, "ok"),
+            ("AVAIL", 0, "ok"),
+            ("ONLINE", 3, "warning"),
+            ("DEGRADED", 0, "warning"),
+            ("OFFLINE", 0, "warning"),
+            ("FAULTED", 9, "critical"),
+            ("UNAVAIL", 0, "critical"),
+            ("REMOVED", 0, "critical"),
+            ("NOWE-SŁOWO", 0, "ok"),
+        ] {
+            let state = leaf_grading_state(word, errors);
+            let grade = grade_disk_health("ok", "", &[], Some(state));
+            assert_eq!(grade.health, health, "{word}");
+            assert_eq!(leaf_severity(state).unwrap_or("ok"), health, "{word}");
+            assert!(grade.reasons.iter().all(|r| disk_reason_sentence(r) != r.code), "{word}: {:?}", grade.reasons);
+        }
+        let failing = grade_disk_health("critical", "SMART overall status FAILED", &[], Some("offline"));
+        assert_eq!(failing.health, "critical", "a milder pool state does not hide a failing drive");
+    }
+
+    #[test]
+    fn a_pulled_disk_and_a_pool_that_lost_one_both_change_the_marks() {
+        let root = std::env::temp_dir().join(format!("tentanas-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (block, pools) = (root.join("block"), root.join("zfs"));
+        for dir in ["block/sda", "block/sdb", "block/zd0", "zfs/macierz"] {
+            std::fs::create_dir_all(root.join(dir)).expect("dir");
+        }
+        std::fs::write(pools.join("arcstats"), "").expect("file");
+        std::fs::write(pools.join("macierz/state"), "ONLINE\n").expect("state");
+        let calm = storage_marks(&block, &pools);
+        assert_eq!(calm, BTreeSet::from(["sda".to_string(), "sdb".into(), "macierz=ONLINE".into()]));
+        std::fs::write(pools.join("macierz/state"), "DEGRADED\n").expect("state");
+        assert_ne!(storage_marks(&block, &pools), calm);
+        std::fs::remove_dir(block.join("sdb")).expect("pulled");
+        assert!(!storage_marks(&block, &pools).contains("sdb"));
+        std::fs::remove_dir_all(&root).expect("clean");
+    }
 
     // ----- remote LUNs (MAJOR 27 F4) ------------------------------------------------
 }

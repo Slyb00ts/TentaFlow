@@ -21,7 +21,7 @@ import {
   T, sprite, channelMode, liveChannelMode, nodeChannelMode, armedExpiryMs, channelIsUnarmed, POLL_DISKS_MS, POLL_OVERVIEW_MS, IO_WINDOW_SECS, TEMP_WINDOW_SECS, POLL_FLEET_MS, POLL_JOB_MODAL_MS, ADMIN_TIMEOUT_MS,
   parseServerTs, fmtDate, fmtAgo, fmtDuration, fmtWindow, fmtBytes, fmtOptionalBytes, fmtMBps, pct, healthClass, healthChip, errMessage, errCode, jobTone, jobKindLabel,
   layoutLabel, stateChipHtml, stateTone, stateLabel, fmtSchedule, nodeLabel, jobAuthor,
-  firstDiskReasonWord, diskReasonsText, diskHealthChipLabel, replacementAdviceText, ADVICE_KINDS, alertText, jobLogLines,
+  diskName, diskFaults, firstDiskReasonWord, diskReasonsText, diskHealthChipLabel, replacementAdviceText, ADVICE_KINDS, alertText, jobLogLines,
 } from '/js/modules/tentanas/format.js';
 import { featureDetail } from '/js/modules/tentanas/feature-words.js';
 import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, paintJobLog, setRowsIfChanged } from '/js/lib/dom-patch.js';
@@ -472,6 +472,7 @@ const TentaNasScreen = {
     this.nodeLink?.destroy();
     this.nodeLink = null;
     this.clearTimers();
+    clearTimeout(this.diskWatch);
     if (this.openWindow) { this.openWindow.remove(); this.openWindow = null; }
   },
 
@@ -1224,8 +1225,10 @@ const TentaNasScreen = {
     // the body says what it is waiting for instead of sitting empty under a
     // header that has already painted.
     this.drawProbePending(this.root.querySelector('#nas-tab-body'));
+    this.disksSeen = null;
     await this.refreshHeader();
     if (this.disposed || !this.root.isConnected) return;
+    this.watchDisks();
     this.refreshJobsBadge();
     // A node whose fleet row does not count its arrays (a remote one) gets
     // its Pools badge from its own lists now, whichever tab opens first -
@@ -1304,8 +1307,9 @@ const TentaNasScreen = {
       // service rows), not which packages the probe found installed. That
       // read is secondary: its failure costs the chip its verdict, never the
       // header.
-      const [res, sharesRes, targetsRes] = await Promise.all([
+      const [res, disksRes, sharesRes, targetsRes] = await Promise.all([
         this.nas('tentaNasEnvironmentRequest', { refresh }),
+        this.nas('tentaNasDisksListRequest', {}).catch(() => null),
         this.nas('tentaNasSharesListRequest', {}).catch(() => null),
         this.nas('tentaNasTargetsListRequest', { summary: true }).catch(() => null),
       ]);
@@ -1322,11 +1326,7 @@ const TentaNasScreen = {
       const node = this.currentNode();
       const zfs = (env.features || []).find((f) => f.id === 'zfs');
       this.root.querySelector('#nas-head-chips').innerHTML = [
-        // A failed disk is a failure on this chip too: reading `disksWarning`
-        // alone left a node that had lost a disk wearing an amber "warning".
-        `<tf-chip status="${node.disksCritical ? 'err' : node.disksWarning ? 'warn' : 'ok'}" dot label="${escapeAttr(node.disksCritical
-          ? `${node.disksCritical} ${T('kpi.failures_suffix', { n: node.disksCritical })}`
-          : node.disksWarning ? T('node.chip_disks_warn', { n: node.disksWarning }) : T('node.chip_ok'))}"></tf-chip>`,
+        '<tf-chip dot id="nas-head-disks" hidden></tf-chip>',
         servicesChipHtml(servicesVerdict([{ node, answer: sharesRes, targets: targetsRes }], { named: false })),
       ].join('');
       const badges = [
@@ -1335,6 +1335,8 @@ const TentaNasScreen = {
         `<tf-chip status="info" icon="network" label="${escapeAttr(T('fleet.badge_mesh', { n: this.nodes.length }))}"></tf-chip>`,
       ];
       this.root.querySelector('#nas-head-badges').innerHTML = badges.join('');
+      if (disksRes) this.noteDisks(disksRes.disks || []);
+      else this.paintDisksChip(this.disksSeen);
       const sub = [
         nodeHeadSub(node),
         T('uptime', { d: fmtDuration(env.uptimeSecs) }),
@@ -1359,6 +1361,44 @@ const TentaNasScreen = {
       this.environmentError = errMessage(e);
       toast(T('env.failed', { error: this.environmentError }), 'error');
     }
+  },
+
+  // Every screen of the node that reads its disk list hands it over here, and
+  // `watchDisks` reads it for the ones that do not: the header must never
+  // answer from an older read than the tab under it. It used to show the
+  // fleet row loaded when the page opened, so a pool said "degraded" under a
+  // header that went on saying "disks OK".
+  noteDisks(disks) {
+    this.disksSeen = disks;
+    this.disksSeenAt = Date.now();
+    this.paintDisksChip(disks);
+    setAttr(this.root?.querySelector('#nas-tabs tf-tab#disks'), 'count', String(disks.length));
+  },
+
+  paintDisksChip(disks) {
+    const chip = this.root?.querySelector('#nas-head-disks');
+    if (!chip) return;
+    // Nothing read yet is not "OK": the chip waits for the first answer.
+    chip.hidden = !disks;
+    if (!disks) return;
+    const { critical, warnings } = diskFaults(disks);
+    setAttr(chip, 'status', critical.length ? 'err' : warnings.length ? 'warn' : 'ok');
+    setAttr(chip, 'label', critical.length ? T('node.chip_disks_failed', { n: critical.length })
+      : warnings.length ? T('node.chip_disks_warn', { n: warnings.length }) : T('node.chip_ok'));
+    setAttr(chip, 'title', critical.concat(warnings).map((d) => `${diskName(d)}: ${diskReasonsText(d).text}`).join('\n') || null);
+  },
+
+  async watchDisks() {
+    clearTimeout(this.diskWatch);
+    const nodeId = this.nodeId;
+    if (this.disposed || !nodeId) return;
+    if (Date.now() - (this.disksSeenAt || 0) >= POLL_FLEET_MS) {
+      const res = await this.nas('tentaNasDisksListRequest', {}).catch(() => null);
+      if (this.disposed || this.nodeId !== nodeId) return;
+      if (res) this.noteDisks(res.disks || []);
+    }
+    clearTimeout(this.diskWatch);
+    this.diskWatch = setTimeout(() => this.watchDisks(), POLL_FLEET_MS);
   },
 
   async reprobe() {
@@ -1801,8 +1841,8 @@ const TentaNasScreen = {
     // table and the fleet card both call nvme0n1 an "Awaria", while this tile
     // announced it as one of "6 ostrzeżeń". Two screens contradicting each
     // other about the same failing disk is worse than either wording alone.
-    const critical = disks.filter((d) => d.health === 'critical');
-    const warnings = disks.filter((d) => d.health === 'warning');
+    this.noteDisks(disks);
+    const { critical, warnings } = diskFaults(disks);
     // Failures first, so the delta line below names the worst disk first.
     const warned = critical.concat(warnings);
     const read = disks.reduce((a, d) => a + (Number(d.io?.readBps) || 0), 0);
@@ -1872,10 +1912,10 @@ const TentaNasScreen = {
         // Each disk's reason in the reader's language, from its codes
         // (`diskReasonsText`); the node's own sentences are the tooltip.
         delta: warned.length
-          ? warned.slice(0, 3).map((d) => `${d.name}: ${diskReasonsText(d).text || T('health.' + d.health)}`).join(' · ')
+          ? warned.slice(0, 3).map((d) => `${diskName(d)}: ${diskReasonsText(d).text || T('health.' + d.health)}`).join(' · ')
           : T('kpi.disk_health_ok'),
         title: warned.length
-          ? warned.slice(0, 3).filter((d) => d.healthReason).map((d) => `${d.name}: ${d.healthReason}`).join(' · ') || null
+          ? warned.slice(0, 3).filter((d) => d.healthReason).map((d) => `${diskName(d)}: ${d.healthReason}`).join(' · ') || null
           : null,
         // Same trap one field down, and it had caught us: `delta-type` has its
         // OWN allowlist (up | down | warn | neutral, tf-stat-card.js:11) and
@@ -2302,7 +2342,7 @@ const TentaNasScreen = {
     // recreates the row's buttons (or drops the focus on one of them).
     table.rowActionsKey = (row) => {
       const d = row._disk;
-      return `${d.diskId}|${d.name}|${d.role}|${d.locateActive ? 1 : 0}|${diskReasonChip(d) ? 1 : 0}`;
+      return `${d.diskId}|${d.name}|${d.role}|${d.missing ? 1 : 0}|${d.locateActive ? 1 : 0}|${diskReasonChip(d) ? 1 : 0}`;
     };
     table.rowActions = (row, idx, currentRow) => {
       const live = () => currentRow?.() ?? row;
@@ -2313,14 +2353,14 @@ const TentaNasScreen = {
       wrap.dataset.disk = d.diskId;
       wrap.innerHTML = `
         ${reason ? `<tf-chip size="sm" status="${reason.status}" data-role="reason" label="${escapeAttr(reason.label)}" title="${escapeAttr(reason.title)}"></tf-chip>` : ''}
-        <tf-button size="sm" variant="ghost" icon="${d.locateActive ? 'eye' : 'search'}" data-act="locate" title="${escapeAttr(T('disks.locate'))}"></tf-button>
-        <tf-button size="sm" variant="ghost" icon="play" data-act="smart" title="${escapeAttr(T('disks.smart_test'))}"></tf-button>
+        ${d.missing ? '' : `<tf-button size="sm" variant="ghost" icon="${d.locateActive ? 'eye' : 'search'}" data-act="locate" title="${escapeAttr(T('disks.locate'))}"></tf-button>
+        <tf-button size="sm" variant="ghost" icon="play" data-act="smart" title="${escapeAttr(T('disks.smart_test'))}"></tf-button>`}
         ${d.role === 'free' ? `<tf-button size="sm" variant="ghost" icon="layers" data-act="use" title="${escapeAttr(T('disks.use_in_pool'))}"></tf-button>` : ''}
         ${d.role === 'used' ? `<tf-button size="sm" variant="ghost" icon="trash" data-act="wipe" title="${escapeAttr(T('disks.wipe'))}"></tf-button>` : ''}
         <tf-button size="sm" variant="secondary" icon="chevron-right" data-act="details">${escapeHtml(T('disks.details'))}</tf-button>`;
-      wrap.querySelector('[data-act="details"]').addEventListener('click', (e) => { e.stopPropagation(); this.openDisk(live()._disk.diskId); });
-      wrap.querySelector('[data-act="locate"]').addEventListener('click', (e) => { e.stopPropagation(); const cur = live()._disk; this.locateDisk(cur, !cur.locateActive); });
-      wrap.querySelector('[data-act="smart"]').addEventListener('click', (e) => { e.stopPropagation(); this.startSmartTest(live()._disk); });
+      wrap.querySelector('[data-act="details"]').addEventListener('click', (e) => { e.stopPropagation(); this.openDiskRow(live()._disk); });
+      wrap.querySelector('[data-act="locate"]')?.addEventListener('click', (e) => { e.stopPropagation(); const cur = live()._disk; this.locateDisk(cur, !cur.locateActive); });
+      wrap.querySelector('[data-act="smart"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.startSmartTest(live()._disk); });
       wrap.querySelector('[data-act="use"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.openPoolWizardForDisk(); });
       // `live()` and not `d`: the plan is read for the disk sitting in THIS
       // row at click time. A kept actions cell survives a sort or a filter,
@@ -2329,7 +2369,7 @@ const TentaNasScreen = {
       wrap.querySelector('[data-act="wipe"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.wipeDisk(live()._disk); });
       return wrap;
     };
-    table.addEventListener('row-click', (e) => this.openDisk(e.detail.row._disk.diskId));
+    table.addEventListener('row-click', (e) => this.openDiskRow(e.detail.row._disk));
     table.addEventListener('row-select', (e) => {
       const id = e.detail.row?._disk?.diskId;
       if (!id) return;
@@ -2401,7 +2441,7 @@ const TentaNasScreen = {
   // password once per disk (`jobs::smart_self_test_batch`). A disk-specific
   // refusal (busy, a test already runs) is its own line and the job goes on.
   async startSmartTestBulk() {
-    const targets = (this.disks || []).filter((d) => this.diskSelection.has(d.diskId));
+    const targets = (this.disks || []).filter((d) => this.diskSelection.has(d.diskId) && !d.missing);
     if (!targets.length) return;
     const res = await this.withSudo((sudoPassword) => this.nas(
       'tentaNasDiskSmartTestBatchRequest', { diskIds: targets.map((d) => d.diskId), kind: 'short', sudoPassword }, { timeoutMs: ADMIN_TIMEOUT_MS },
@@ -2421,6 +2461,7 @@ const TentaNasScreen = {
       const res = await this.nas('tentaNasDisksListRequest', {});
       if (this.disposed || !body.isConnected) return;
       this.disks = res.disks || [];
+      this.noteDisks(this.disks);
       this.telemetry = res.telemetry;
       this.paintTelemetryAlert(body.querySelector('#nas-disks-telemetry'), res.telemetry);
       this.paintReplacementAdvice(body.querySelector('#nas-disk-advice'), res.advice || []);
@@ -2567,16 +2608,26 @@ const TentaNasScreen = {
       // shadow root, where tentanas.css never reaches.
       _class: d.health === 'critical' ? 'row-danger' : d.health === 'warning' ? 'row-warn' : '',
       health: `<span class="health-cell"><span class="health-dot ${healthClass(d.health)}"></span>${escapeHtml(T('health.' + d.health))}</span>`,
-      device: `<div class="cell-2"><div class="l1"><span class="mono">${escapeHtml(d.name)}</span><span class="disk-kind ${escapeAttr(d.kind)}">${escapeHtml(d.kind)}</span></div><div class="l2">${escapeHtml(d.transport || '')}${d.mountpoints && d.mountpoints.length ? ' · ' + escapeHtml(d.mountpoints.join(', ')) : ''}</div></div>`,
+      device: `<div class="cell-2"><div class="l1"><span class="mono">${escapeHtml(diskName(d))}</span><span class="disk-kind ${escapeAttr(d.kind)}">${escapeHtml(d.kind)}</span></div><div class="l2">${escapeHtml(d.transport || '')}${d.mountpoints && d.mountpoints.length ? ' · ' + escapeHtml(d.mountpoints.join(', ')) : ''}</div></div>`,
       model: `<div class="cell-2"><div class="l1">${escapeHtml(d.model || '-')}</div><div class="l2 mono">${escapeHtml(d.serial || '')}</div></div>`,
       size: fmtBytes(d.sizeBytes),
       role: { status: roleTone(d.role), label: roleChipLabel(d) },
       temp: d.temperatureC == null ? '<span class="text-3">-</span>' : `<span class="${d.temperatureC >= 55 ? 'num-err' : d.temperatureC >= 45 ? 'num-warn' : ''}">${d.temperatureC}°C</span>`,
-      rw: `${fmtMBps(d.io?.readBps)} / ${fmtMBps(d.io?.writeBps)}`,
-      lat: d.io ? (Number(d.io.awaitMs) || 0).toFixed(1) : '-',
+      rw: d.missing ? '-' : `${fmtMBps(d.io?.readBps)} / ${fmtMBps(d.io?.writeBps)}`,
+      lat: d.io && !d.missing ? (Number(d.io.awaitMs) || 0).toFixed(1) : '-',
       wear: d.wearPct == null ? '<span class="text-3">-</span>' : `<span class="${d.wearPct >= 90 ? 'num-err' : d.wearPct >= 70 ? 'num-warn' : ''}">${d.wearPct}%</span>`,
       trend: `<div class="trend">${sparklineSvg(hist)}</div>`,
     };
+  },
+
+  // A disk that is gone has nothing of its own to show or command; what can be
+  // done about it - replace it - is on the page of the pool or array it left.
+  openDiskRow(d) {
+    if (d.missing && d.memberOf) {
+      if (isArrayMember(d)) this.openArray(d.memberOf); else this.openPool(d.memberOf);
+      return;
+    }
+    this.openDisk(d.diskId);
   },
 
   openDisk(diskId) {
@@ -2869,11 +2920,12 @@ const TentaNasScreen = {
     setAttr(chip, 'label', chipLabel.label);
     setAttr(chip, 'title', chipLabel.title);
 
-    setField('device', d.name);
+    setAttr(body.querySelector('[data-act="locate"]'), 'disabled', d.missing ? '' : null);
+    setField('device', diskName(d));
     setField('serial', d.serial || '-');
     setField('wwn', d.wwn || '-');
     setField('model', `${d.model || '-'} · ${fmtBytes(d.sizeBytes)}`);
-    setField('path', d.path);
+    setField('path', d.path || '-');
     setField('firmware', d.firmware || '-');
     setField('transport', `${d.transport}${d.rotational ? ` · ${T('disk.rotational')}` : ''}${d.removable ? ` · ${T('disk.removable')}` : ''}`);
     setField('role', roleChipLabel(d));
@@ -2924,12 +2976,12 @@ const TentaNasScreen = {
     const busyAttr = busy ? ` disabled title="${escapeAttr(T('disk.smart_busy'))}"` : '';
     const acts = body.querySelector('#nas-dd-acts');
     if (patchHtml(acts, `
-      ${d.memberOf && !arrayMember ? `<tf-button variant="danger" icon="refresh" data-act="replace">${escapeHtml(T('disk.replace'))}</tf-button>` : ''}
-      <tf-button variant="secondary" icon="play" data-act="smart-short"${busyAttr}>${escapeHtml(T('disks.smart_short'))}</tf-button>
-      <tf-button variant="secondary" icon="clock" data-act="smart-long"${busyAttr}>${escapeHtml(T('disks.smart_long'))}</tf-button>`)) {
+      ${d.memberOf && !arrayMember && !d.missing ? `<tf-button variant="danger" icon="refresh" data-act="replace">${escapeHtml(T('disk.replace'))}</tf-button>` : ''}
+      ${d.missing ? '' : `<tf-button variant="secondary" icon="play" data-act="smart-short"${busyAttr}>${escapeHtml(T('disks.smart_short'))}</tf-button>
+      <tf-button variant="secondary" icon="clock" data-act="smart-long"${busyAttr}>${escapeHtml(T('disks.smart_long'))}</tf-button>`}`)) {
       acts.querySelector('[data-act="replace"]')?.addEventListener('click', () => this.openReplaceForDisk(this.diskDetail.res.disk));
-      acts.querySelector('[data-act="smart-short"]').addEventListener('click', () => this.startDiskDetailSmartTest(body, 'short'));
-      acts.querySelector('[data-act="smart-long"]').addEventListener('click', () => this.startDiskDetailSmartTest(body, 'long'));
+      acts.querySelector('[data-act="smart-short"]')?.addEventListener('click', () => this.startDiskDetailSmartTest(body, 'short'));
+      acts.querySelector('[data-act="smart-long"]')?.addEventListener('click', () => this.startDiskDetailSmartTest(body, 'long'));
     }
     // The running test itself, drawn by the very row the Tasks tab and the
     // dashboard use (tasks.js), keyed by job so a moving progress bar patches

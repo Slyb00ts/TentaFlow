@@ -365,6 +365,13 @@ pub struct NasDisk {
     /// `health_reason` as the tooltip. Empty from an older node too.
     #[serde(default)]
     pub health_reasons: Vec<NasHealthReason>,
+    /// The disk is NOT in the machine: a pool or an array of this node still
+    /// counts on it, and this row is what the node remembers of it (its
+    /// identity, `member_of`, the last kernel name - possibly another disk's
+    /// by now, so a screen marks it as such). It has no `path`, no readings
+    /// and takes no command. False from an older node.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// One reason behind a health grade, as a code and its parameters, so the
@@ -390,7 +397,12 @@ pub struct NasDisk {
 /// - 'crc_errors' {count} - UDMA CRC errors (cable or backplane);
 /// - 'wear' {pct} - SSD / NVMe wear;
 /// - 'no_smart_data' - the drive reported no SMART verdict;
-/// - 'zfs_faulted', 'zfs_unavail' - the disk's pool took it out of service.
+/// - 'zfs_faulted', 'zfs_unavail', 'zfs_removed' - the disk's pool took it
+///   out of service;
+/// - 'zfs_degraded', 'zfs_offline', 'zfs_errors' - the pool still counts the
+///   disk but not on it: too many errors, switched off, errors counted;
+/// - 'disk_missing' - the disk is gone and a pool or an array still needs it
+///   (`NasDisk::missing`).
 ///
 /// Replacement-advice codes (`NasReplacementAdvice::reasons`, followed by the
 /// disk codes above):
