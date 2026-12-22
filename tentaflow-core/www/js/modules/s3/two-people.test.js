@@ -15,8 +15,23 @@ const rule = (o) => ({ id: 'r', enabled: true, prefix: '', tags: [], ...o });
 let store;
 beforeEach(() => { store = createStore(); });
 after(closeScreen);
+/**
+ * Noon of one day, for this test alone, and a store made at that time. Its files are an hour old, so a page that says
+ * "today" of them would say a date for the first hour after midnight.
+ */
+const atNoon = (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 18, 12) });
+  store = createStore();
+};
+/** The queue of transfers outlives a screen: the one file a test sends is taken off it, also when the test fails. */
+const sendsOne = (context) => context.after(async () => {
+  if (has('send-cancel')) await click('send-cancel');
+  assert.equal(has('send-cancel'), false, 'nothing is left in the queue for the next test');
+});
 
-test('B1: a name taken while a file was on its way is asked about, with whose file it is', async () => {
+test('B1: a name taken while a file was on its way is asked about, with whose file it is', async (context) => {
+  atNoon(context);
+  sendsOne(context);
   store.bucket('b');
   await openScreen({ bucket: 'b', prefix: 'raporty/' });
   assert.match(page(), /Nie ma tu jeszcze plików/);
@@ -26,7 +41,7 @@ test('B1: a name taken while a file was on its way is asked about, with whose fi
   store.put('b', KEY, 'theirs, longer');
   await release();
   assert.equal(store.files('b', KEY)[0].by, 'Ewa Lis');
-  assert.match(page(), /Taki plik już tu jest \(Ewa Lis, dziś, [\d:]+, 14 B\)\. Pojawił się, gdy Twój był wysyłany\. Gdy go podmienisz, zniknie na stałe\./);
+  assert.match(page(), /Taki plik już tu jest \(Ewa Lis, dziś, 11:00, 14 B\)\. Pojawił się, gdy Twój był wysyłany\. Gdy go podmienisz, zniknie na stałe\./);
   assert.match(page(), /wynik\.txt\s*14 B/, 'the list shows the file that came');
   assert.doesNotMatch(page(), /pusty/, 'and the room counts it');
   store.put('b', KEY, 'theirs again');
@@ -38,7 +53,8 @@ test('B1: a name taken while a file was on its way is asked about, with whose fi
   assert.match(meanwhile, /Przerwij/);
 });
 
-test('a file sent under the name of a deleted one goes in without a question', async () => {
+test('a file sent under the name of a deleted one goes in without a question', async (context) => {
+  sendsOne(context);
   const b = store.bucket('b', { versioning: 'enabled' });
   store.put('b', KEY, 'old');
   store.mark('b', KEY);
@@ -49,7 +65,8 @@ test('a file sent under the name of a deleted one goes in without a question', a
   assert.equal(b.files.get(KEY).length, 3, 'the older version stays');
 });
 
-test('B1: somebody who may only write does not replace a file they cannot see', async () => {
+test('B1: somebody who may only write does not replace a file they cannot see', async (context) => {
+  sendsOne(context);
   store.bucket('b', { rights: { read: right(false), settings: right(false) } });
   store.put('b', 'plan.txt', 'theirs');
   await openScreen({ bucket: 'b' });
@@ -57,7 +74,6 @@ test('B1: somebody who may only write does not replace a file they cannot see', 
   assert.equal(store.files('b', 'plan.txt')[0].by, 'Ewa Lis');
   assert.match(page(), /Ta nazwa jest już zajęta/);
   assert.equal(has('send-go'), false);
-  await click('send-cancel');
 });
 
 test('B2: deleting a file somebody has replaced meanwhile deletes nothing and shows the new one', async () => {
@@ -730,23 +746,25 @@ test('where no disk is encrypted the window says so for patients\' data, and oth
   assert.equal(store.asked('s3SpaceCreateRequest')[0].spec.nodeId, null, 'the server places it');
 });
 
-test('who wrote a file stands beside it, and a file of before that was kept says nothing', async () => {
+test('who wrote a file stands beside it, and a file of before that was kept says nothing', async (context) => {
+  atNoon(context);
   store.bucket('b', { versioning: 'enabled' });
   store.put('b', KEY, 'old', { by: null });
   store.put('b', KEY, 'middle', { by: 'Jan Nowak' });
   store.put('b', KEY, 'now');
   await openScreen({ bucket: 'b', key: KEY });
-  assert.match(page(), /3 B, dziś, [\d:]+, Ewa Lis/);
-  assert.match(page(), /6 B, Jan Nowak/);
+  assert.match(page(), /3 B, dziś, 11:00:03, Ewa Lis/);
+  assert.match(page(), /dziś, 11:00:02 6 B, Jan Nowak/);
   assert.match(page(), /3 B(?!,)/, 'and no name is made up');
 });
 
-test('a deleted file says so to whoever may see its versions and to whoever may not', async () => {
+test('a deleted file says so to whoever may see its versions and to whoever may not', async (context) => {
+  atNoon(context);
   const b = store.bucket('b', { versioning: 'enabled' });
   store.put('b', KEY, 'old');
   store.mark('b', KEY);
   await openScreen({ bucket: 'b', key: KEY });
-  assert.match(page(), /Usunięto dziś/);
+  assert.match(page(), /Usunięto dziś, 11:00/);
   assert.ok(has('restore'));
   b.versionsHidden = true;
   await openScreen({ bucket: 'b', key: KEY });
