@@ -7,27 +7,12 @@
 
 name: E2E UI Tests
 
+# Runs for a release only, next to release.yml, or by hand.
 on:
-  pull_request:
-    paths:
-      - 'tentaflow-core/www/**'
-      - 'tentaflow-core/addons/**'
-      - 'tentaflow-core/addon-sdk/**'
-      - 'tentaflow-core/build.rs'
-      - 'tentaflow-core/src/addon/**'
-      - 'tentaflow-core/src/collab/**'
-      - 'tentaflow-core/src/services/knowledge/**'
-      - 'tentaflow-richdoc/**'
-      - 'tentaflow-ui-validate-wasm/**'
-      - 'scripts/vendor-editor/**'
-      - 'tentaflow-sdk-spec/**'
-      - 'scripts/check-wasm-size.sh'
-      - 'tentaflow-core/src/api/**'
-      - 'tentaflow/**'
-      - 'tentaflow-protocol/**'
-      - 'tentaflow-protocol-wasm/**'
-      - 'tentaflow-codec-core/**'
-      - 'tests/e2e/**'
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 jobs:
   e2e-ui:

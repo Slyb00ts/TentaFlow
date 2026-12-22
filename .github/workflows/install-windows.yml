@@ -20,6 +20,7 @@
 # =============================================================================
 name: install-windows
 
+# Runs for a release only: release.yml calls this one.
 on:
   workflow_call:
     inputs:
@@ -27,11 +28,6 @@ on:
         description: Install the archives uploaded by the calling run
         type: boolean
         default: true
-  push:
-    branches: [main]
-    paths:
-      - "scripts/install/*.ps1"
-      - ".github/workflows/install-windows.yml"
   workflow_dispatch:
 
 permissions:

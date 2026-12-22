@@ -10,18 +10,12 @@
 # =============================================================================
 name: installer
 
+# Runs for a release only, next to release.yml, or by hand.
 on:
-  pull_request:
-    paths:
-      - 'scripts/install/**'
-      - 'scripts/ci-local/**'
-      - '.github/workflows/installer.yml'
   push:
-    branches: [main]
-    paths:
-      - 'scripts/install/**'
-      - 'scripts/ci-local/**'
-      - '.github/workflows/installer.yml'
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 jobs:
   lint:
