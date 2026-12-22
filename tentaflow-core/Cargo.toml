@@ -142,6 +142,9 @@ lz4_flex = { workspace = true, features = ["safe-encode", "safe-decode"] }
 iroh = { workspace = true, features = ["portmapper", "tls-ring"] }
 iroh-mdns-address-lookup = { workspace = true }
 iroh-mainline-address-lookup = { workspace = true }
+# The QUIC stack of iroh. Used directly to read which server stands at a fixed address
+# (mesh/static_peers.rs), which iroh cannot tell: it only dials an identity.
+noq = { workspace = true, features = ["runtime-tokio", "rustls", "ring"] }
 tentaflow-transport = { workspace = true }
 rustls = { workspace = true, features = ["ring"], default-features = true }
 tokio-rustls = { workspace = true }

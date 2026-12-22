@@ -29,13 +29,6 @@ use crate::mesh::peer_registry::persistence::{
     bucketize_30s, try_schedule, HintKindWire, PeerPersistSnapshot, PersistOp, PersistedHint,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HintKind {
-    DirectAddr,
-    RelayUrl,
-    Hostname,
-}
-
 /// Sharded, in-memory peer registry. Authoritative for transient peer state
 /// (connection, hints, last heartbeat). Persistence is wired in PR5 via
 /// `set_persistence` - every dirtying mutator schedules a debounced
@@ -151,12 +144,7 @@ impl PeerRegistry {
     /// UpsertEntry op when pubkey is missing (snapshot returns None). Hints
     /// are emitted only with a persistable parent row because peer_hints is
     /// FK-bound to peer_persisted.
-    fn persist_entry(
-        &self,
-        g: &mut PeerEntry,
-        persist_hints: bool,
-        invalidated: Option<HintKindWire>,
-    ) {
+    fn persist_entry(&self, g: &mut PeerEntry, persist_hints: bool) {
         if self.persist_tx.get().is_none() {
             return;
         }
@@ -177,7 +165,6 @@ impl PeerRegistry {
                 snapshot: snap,
                 version: g.persisted_version,
                 hints: persist_hints.then(|| Self::hints_for_persist(g)),
-                invalidated,
             });
         } else {
             tracing::debug!(
@@ -221,7 +208,7 @@ impl PeerRegistry {
                 return PeerOutcome::NoChange;
             }
             g.dirty = true;
-            self.persist_entry(&mut g, true, None);
+            self.persist_entry(&mut g, true);
             let delta = PeerDelta::Discovered { node_id: id };
             drop(g);
             self.emit(delta.clone());
@@ -237,14 +224,14 @@ impl PeerRegistry {
                 return PeerOutcome::NoChange;
             }
             g.dirty = true;
-            self.persist_entry(&mut g, true, None);
+            self.persist_entry(&mut g, true);
             let delta = PeerDelta::Discovered { node_id: id };
             drop(g);
             self.emit(delta.clone());
             return PeerOutcome::Changed { delta };
         }
         let mut entry = PeerEntry::new_discovered(id, hints, now);
-        self.persist_entry(&mut entry, true, None);
+        self.persist_entry(&mut entry, true);
         w.insert(id, Arc::new(RwLock::new(entry)));
         drop(w);
         let delta = PeerDelta::Discovered { node_id: id };
@@ -329,7 +316,6 @@ impl PeerRegistry {
                         snapshot: snap,
                         version: g.persisted_version,
                         hints: None,
-                        invalidated: None,
                     });
                 }
             }
@@ -360,7 +346,7 @@ impl PeerRegistry {
         g.platform = snap.platform.clone();
         g.node_info = Some(Arc::new(snap));
         g.dirty = true;
-        self.persist_entry(&mut g, false, None);
+        self.persist_entry(&mut g, false);
         let node_id = g.node_id;
         drop(g);
         let delta = PeerDelta::NodeInfoUpdated { node_id };
@@ -390,8 +376,7 @@ impl PeerRegistry {
                 TransitionSideEffect::ScheduleDial { at } => {
                     g.retry.next_attempt = Some(*at);
                 }
-                TransitionSideEffect::InvalidateHint
-                | TransitionSideEffect::EmitOnline
+                TransitionSideEffect::EmitOnline
                 | TransitionSideEffect::EmitOffline
                 | TransitionSideEffect::EmitForget => {}
             }
@@ -438,41 +423,10 @@ impl PeerRegistry {
         }
         g.trust = trust;
         g.dirty = true;
-        self.persist_entry(&mut g, false, None);
+        self.persist_entry(&mut g, false);
         let node_id = g.node_id;
         drop(g);
         let delta = PeerDelta::TrustChanged { node_id };
-        self.emit(delta.clone());
-        PeerOutcome::Changed { delta }
-    }
-
-    pub fn invalidate_hint(&self, id: &NodeId, kind: HintKind) -> PeerOutcome {
-        let Some(arc) = self.get_arc(id) else {
-            return PeerOutcome::NoChange;
-        };
-        let mut g = arc.write();
-        let before = g.hints.clone();
-        match kind {
-            HintKind::DirectAddr => g.hints.addresses.clear(),
-            HintKind::RelayUrl => g.hints.relay_url = None,
-            HintKind::Hostname => g.hints.hostname_dns = None,
-        }
-        if before == g.hints {
-            return PeerOutcome::NoChange;
-        }
-        g.dirty = true;
-        self.persist_entry(
-            &mut g,
-            true,
-            Some(match kind {
-                HintKind::DirectAddr => HintKindWire::DirectAddr,
-                HintKind::RelayUrl => HintKindWire::RelayUrl,
-                HintKind::Hostname => HintKindWire::Hostname,
-            }),
-        );
-        let node_id = g.node_id;
-        drop(g);
-        let delta = PeerDelta::Discovered { node_id };
         self.emit(delta.clone());
         PeerOutcome::Changed { delta }
     }
@@ -506,7 +460,7 @@ impl PeerRegistry {
         g.dirty = true;
         // Identity and hints share one message so a flush boundary cannot
         // persist the identity while dropping its contact addresses.
-        self.persist_entry(&mut g, true, None);
+        self.persist_entry(&mut g, true);
         let node_id = g.node_id;
         drop(g);
         let delta = PeerDelta::NodeInfoUpdated { node_id };
@@ -527,7 +481,7 @@ impl PeerRegistry {
         }
         g.hostname = hostname;
         g.dirty = true;
-        self.persist_entry(&mut g, false, None);
+        self.persist_entry(&mut g, false);
         let node_id = g.node_id;
         drop(g);
         let delta = PeerDelta::NodeInfoUpdated { node_id };
@@ -546,7 +500,7 @@ impl PeerRegistry {
         }
         g.platform = platform;
         g.dirty = true;
-        self.persist_entry(&mut g, false, None);
+        self.persist_entry(&mut g, false);
         let node_id = g.node_id;
         drop(g);
         let delta = PeerDelta::NodeInfoUpdated { node_id };

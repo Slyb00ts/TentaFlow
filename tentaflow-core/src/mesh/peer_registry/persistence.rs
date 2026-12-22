@@ -32,8 +32,8 @@ pub struct PeerPersistSnapshot {
     pub last_seen_ms: i64,
 }
 
-/// Learned hints are merged with pairing contacts in SQLite. Removing a kind
-/// requires an explicit invalidation so an incomplete snapshot cannot erase it.
+/// Learned hints are merged with pairing contacts in SQLite, so an incomplete
+/// snapshot cannot erase an address somebody paired with.
 #[derive(Debug, Clone)]
 pub struct PersistedHint {
     pub kind: HintKindWire,
@@ -64,7 +64,6 @@ pub enum PersistOp {
         snapshot: PeerPersistSnapshot,
         version: u64,
         hints: Option<Vec<PersistedHint>>,
-        invalidated: Option<HintKindWire>,
     },
     Delete {
         node_id: NodeId,
@@ -72,13 +71,11 @@ pub enum PersistOp {
 }
 
 /// Coalesced pending state per node - the writer collapses N requests for the
-/// same node into a single transaction. Newest snapshot wins; explicit hint
-/// invalidations survive coalescing until the corresponding write commits.
+/// same node into a single transaction. Newest snapshot wins.
 #[derive(Debug, Default)]
 struct PendingWrite {
     snapshot: Option<(PeerPersistSnapshot, u64)>,
     hints: Option<Vec<PersistedHint>>,
-    invalidated: Vec<HintKindWire>,
     delete: bool,
 }
 
@@ -89,7 +86,6 @@ impl PendingWrite {
                 snapshot,
                 version,
                 hints,
-                invalidated,
                 ..
             } => {
                 let is_newer = self
@@ -102,11 +98,6 @@ impl PendingWrite {
                     if let Some(hints) = hints {
                         self.hints = Some(hints);
                     }
-                    if let Some(kind) = invalidated {
-                        if !self.invalidated.contains(&kind) {
-                            self.invalidated.push(kind);
-                        }
-                    }
                     self.delete = false;
                 }
             }
@@ -114,7 +105,6 @@ impl PendingWrite {
                 // A pending delete supersedes pending upserts - drop them.
                 self.snapshot = None;
                 self.hints = None;
-                self.invalidated.clear();
                 self.delete = true;
             }
         }
@@ -175,7 +165,6 @@ pub trait PersistSink: Send + Sync + 'static {
 pub struct PendingWriteSnapshot {
     pub snapshot: Option<(PeerPersistSnapshot, u64)>,
     pub hints: Option<Vec<PersistedHint>>,
-    pub invalidated: Vec<HintKindWire>,
     pub delete: bool,
 }
 
@@ -184,7 +173,6 @@ impl From<PendingWrite> for PendingWriteSnapshot {
         Self {
             snapshot: p.snapshot,
             hints: p.hints,
-            invalidated: p.invalidated,
             delete: p.delete,
         }
     }
@@ -237,13 +225,11 @@ impl PersistSink for DbSink {
                         fail_count: 0,
                     })
                     .collect();
-                let mut replaced: Vec<i64> =
-                    pend.invalidated.iter().map(|kind| kind.to_int()).collect();
-                for kind in [HINT_KIND_RELAY_URL, HINT_KIND_HOSTNAME] {
-                    if rows.iter().any(|row| row.hint_kind == kind) && !replaced.contains(&kind) {
-                        replaced.push(kind);
-                    }
-                }
+                // A peer has one relay and one name, but any number of addresses.
+                let replaced: Vec<i64> = [HINT_KIND_RELAY_URL, HINT_KIND_HOSTNAME]
+                    .into_iter()
+                    .filter(|kind| rows.iter().any(|row| row.hint_kind == *kind))
+                    .collect();
                 if let Some((_, version)) = &pend.snapshot {
                     hint_writes.push((*node_id, rows, replaced, *version as i64));
                 }
@@ -291,15 +277,6 @@ impl PersistenceWriter {
             tokio::select! {
                 op = self.rx.recv() => match op {
                     Some(op) => {
-                        // An invalidation is a versioned deletion. Keep it out of
-                        // later heartbeat batches that could promote its version.
-                        if matches!(&op, PersistOp::UpsertEntry { invalidated: Some(_), .. }) {
-                            if !buffer.is_empty() { self.flush(&mut buffer).await; }
-                            coalesce(&mut buffer, op);
-                            self.flush(&mut buffer).await;
-                            deadline = tokio::time::Instant::now() + DEBOUNCE;
-                            continue;
-                        }
                         coalesce(&mut buffer, op);
                         if buffer.len() >= MAX_BATCH {
                             self.flush(&mut buffer).await;
@@ -366,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_hint_invalidation_cannot_erase_newer_pairing_contacts() {
+    fn a_snapshot_without_addresses_cannot_erase_pairing_contacts() {
         use crate::net::iroh::pairing::{store_trusted_contact_hints, PairingContactHints};
         let directory = tempfile::tempdir().unwrap();
         let pool = crate::db::init(&directory.path().join("peers.db")).unwrap();
@@ -383,9 +360,8 @@ mod tests {
             .write_peer_batch(&[(
                 id,
                 PendingWriteSnapshot {
-                    snapshot: Some((snap(), 1)),
+                    snapshot: Some((snap(), now_ms() as u64 + 60_000)),
                     hints: Some(Vec::new()),
-                    invalidated: vec![HintKindWire::DirectAddr],
                     delete: false,
                 },
             )])

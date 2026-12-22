@@ -66,7 +66,6 @@ pub enum StateTrigger {
     Heartbeat { at: Instant },
     LivenessTick { now: Instant },
     RetryTimer { now: Instant },
-    HintFailedTwice,
     Forget,
     TrustGranted,
 }
@@ -76,7 +75,6 @@ pub enum TransitionSideEffect {
     ScheduleDial { at: Instant },
     ResetRetry,
     BumpRetry { err: ArcStr },
-    InvalidateHint,
     EmitOnline,
     EmitOffline,
     EmitForget,
@@ -320,12 +318,6 @@ pub fn transition(
             }
         }
         (_, StateTrigger::RetryTimer { .. }) => TransitionResult::no_change(),
-
-        // ---- HintFailedTwice ---------------------------------------------
-        (ConnectionState::Reconnecting { .. }, StateTrigger::HintFailedTwice) => {
-            TransitionResult::effect_only(TransitionSideEffect::InvalidateHint)
-        }
-        (_, StateTrigger::HintFailedTwice) => TransitionResult::no_change(),
 
         // ---- Forget -------------------------------------------------------
         (_, StateTrigger::Forget) => {

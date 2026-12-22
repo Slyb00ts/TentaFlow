@@ -572,7 +572,10 @@ pub struct MeshConfig {
     #[serde(default = "default_mesh_port")]
     pub port: u16,
 
-    /// Statyczni peerzy (adresy QUIC do polaczenia)
+    /// Where to look for other servers when mDNS and the DHT are off or blocked:
+    /// `host:port` of their mesh port, a name or an IP address (IPv6 in square
+    /// brackets). An address does not replace pairing, it only says where a
+    /// server is; one side of a pair naming the other is enough.
     #[serde(default)]
     pub static_peers: Vec<String>,
 

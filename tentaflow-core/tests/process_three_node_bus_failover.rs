@@ -1800,6 +1800,7 @@ async fn child_main() {
             enable_dht_discovery: false,
             addr_filter: None,
             disable_portmapper: false,
+            static_peers: Vec::new(),
         },
         security.clone(),
     )

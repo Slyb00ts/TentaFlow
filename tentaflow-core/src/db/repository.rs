@@ -22171,7 +22171,7 @@ pub fn upsert_peer_persisted_batch(pool: &DbPool, rows: &[PeerPersistedRow]) -> 
     Ok(())
 }
 
-/// Merge learned hints atomically; only explicitly invalidated kinds are removed.
+/// Merge learned hints atomically; only `replace_kinds` lose their old values.
 /// A version bound prevents a queued snapshot from modifying newer pairing state.
 pub fn update_peer_hints(
     pool: &DbPool,

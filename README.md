@@ -630,15 +630,17 @@ extra_sans = ["192.168.11.26", "tentaflow.lan"]
 #### Closed networks
 
 A node in a network without internet access needs no relay and no DHT, and where multicast is
-filtered no mDNS either:
+filtered no mDNS either. Paired nodes then find each other at fixed addresses:
 
 ```toml
 [mesh]
 iroh_relay_url = ""        # no relay; also turns the DHT and port mapping off
 mdns_enabled = false
+static_peers = ["10.20.0.11:8090", "10.20.0.12:8090"]
 ```
 
-The relay can be changed or turned off later in **Settings → Mesh**; what is
+`static_peers` says where to look, never whom to trust: a node found there is connected only
+if it was paired. The relay can be changed or turned off later in **Settings → Mesh**; what is
 chosen there wins over the file.
 
 ---

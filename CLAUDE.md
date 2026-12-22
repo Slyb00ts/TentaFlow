@@ -205,7 +205,8 @@ Production: `pickup_required = true` + at least one `client_cert_fingerprints` (
 
 `[mesh] iroh_relay_url` - a non-empty value is the relay, `""` is no relay (and no DHT, no port
 mapping), a missing key is the default one. The console setting `mesh.iroh_relay_url` wins once
-an administrator changes it there; nothing else writes it.
+an administrator changes it there; nothing else writes it. `[mesh] static_peers` (`host:port`)
+says where to look for PAIRED nodes (`mesh/static_peers.rs`), it is not a grant of trust.
 
 `[server.tls]` (optional) - `extra_sans = [...]` added to the per-installation HTTPS
 certificate (`api/tls_identity.rs`): generated with rcgen into `<data>/tls/{cert,key}.pem`

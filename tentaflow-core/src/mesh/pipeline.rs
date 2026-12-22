@@ -58,6 +58,20 @@ fn record_discovered_peer(
     debug!(peer = %node_id, count = addresses.len(), "PeerDiscovered → peer_store");
 }
 
+/// Shows a server found at a static address among the discovered ones, so that
+/// it can be paired from the console like one found on mDNS.
+fn record_static_peer(
+    peer_store: &MeshPeerStore,
+    local_node_id: &str,
+    node_id: &str,
+    address: std::net::SocketAddr,
+) {
+    if node_id != local_node_id && !peer_store.is_quic_connected(node_id) {
+        peer_store.set_static_address(node_id, address);
+    }
+    record_discovered_peer(peer_store, local_node_id, node_id, &[address], "");
+}
+
 /// Konfiguracja mesh pipeline
 #[derive(Clone)]
 pub struct MeshPipelineConfig {
@@ -232,6 +246,7 @@ pub async fn start_mesh_pipeline(
         enable_dht_discovery: enable_dht,
         addr_filter,
         disable_portmapper: disable_portmapper || no_relay,
+        static_peers: mesh_config.static_peers.clone(),
     };
 
     let security_for_mesh = mesh_security.clone();
@@ -2681,6 +2696,9 @@ fn spawn_quic_event_handler(
                         &addresses,
                         &hostname,
                     );
+                }
+                Ok(IrohMeshEvent::PeerAtStaticAddress { node_id, address }) => {
+                    record_static_peer(&peer_store, &local_node_id, &node_id, address);
                 }
                 Ok(IrohMeshEvent::ServicesGetReceived { from_node_id, .. }) => {
                     // Peer prosi o pelny snapshot lokalnych serwisow. Tylko

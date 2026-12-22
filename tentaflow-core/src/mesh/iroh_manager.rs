@@ -20,9 +20,10 @@ use parking_lot::RwLock;
 use tokio::sync::{broadcast, mpsc, RwLock as AsyncRwLock};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::mesh::security::MeshSecurity;
+use crate::mesh::static_peers::PeerFinder;
 use crate::net::iroh::{
     handler::IrohStreamError,
     pairing::{
@@ -179,6 +180,9 @@ pub struct IrohMeshConfig {
     pub addr_filter: Option<iroh::address_lookup::AddrFilter>,
     /// Wylacz portmapper iroh (UPnP/NAT-PMP/PCP) - przy pinowanym interfejsie.
     pub disable_portmapper: bool,
+    /// `host:port` of servers to look for without any discovery
+    /// (`crate::mesh::static_peers`).
+    pub static_peers: Vec<String>,
 }
 
 impl Default for IrohMeshConfig {
@@ -191,6 +195,7 @@ impl Default for IrohMeshConfig {
             enable_dht_discovery: true,
             addr_filter: None,
             disable_portmapper: false,
+            static_peers: Vec::new(),
         }
     }
 }
@@ -351,6 +356,11 @@ pub enum IrohMeshEvent {
         /// Nazwa rozgłaszana przez peera w mDNS `user_data` (hostname). Pusta,
         /// gdy peer nie podał - UI spada wtedy na skrócony node_id.
         hostname: String,
+    },
+    /// A server answered at an address of `[mesh] static_peers`.
+    PeerAtStaticAddress {
+        node_id: String,
+        address: std::net::SocketAddr,
     },
     /// Pull request: peer prosi nas o pelny snapshot lokalnych serwisow
     /// (`MESH_MSG_SERVICES_GET`).
@@ -722,6 +732,10 @@ fn bus_accept_env_check(db: &crate::db::DbPool, remote_hex: &str) -> Result<(), 
 /// (NAT/asymetryczna lacznosc) - wtedy wyzszy przejmuje inicjatywe.
 const NONPREFERRED_DIAL_GRACE: Duration = Duration::from_secs(12);
 
+/// How often an address of `static_peers` is asked who is there, until the
+/// server that answers is connected.
+const STATIC_PEER_INTERVAL: Duration = Duration::from_secs(10);
+
 impl IrohMeshManager {
     /// Tworzy manager bind'ujac iroh Endpoint z discovery (LAN + DHT + relay).
     pub async fn new(config: IrohMeshConfig, security: Arc<MeshSecurity>) -> Result<Arc<Self>> {
@@ -881,15 +895,9 @@ impl IrohMeshManager {
     /// Cooldown miedzy sekwencyjnymi probami dialu tego samego peera. Bez
     /// tego mDNS wyzwala dial co sekunde - obaj peerowie probuja jednoczesnie,
     /// tie-break pierwsza zamyka, zostaje druga, mDNS znowu wyzwala, loop.
-    /// Trusted peery (sparowane) uzywaja krotszego cooldownu zeby szybko
-    /// wrocic po realnym padzie, niesparowane dluzszego zeby nie spamowac
-    /// dopoki user nie kliknie pairing.
-    fn try_consume_dial_attempt(&self, peer_hex: &str, is_trusted: bool) -> bool {
-        let cooldown = if is_trusted {
-            Duration::from_secs(5)
-        } else {
-            Duration::from_secs(30)
-        };
+    /// Krotki, bo sparowany peer ma szybko wrocic po realnym padzie.
+    fn try_consume_dial_attempt(&self, peer_hex: &str) -> bool {
+        let cooldown = Duration::from_secs(5);
         let mut entry = self.peer_log_state.entry(peer_hex.to_string()).or_default();
         let now = Instant::now();
         if let Some(prev) = entry.last_dial_attempt {
@@ -914,6 +922,11 @@ impl IrohMeshManager {
         let me = Arc::clone(self);
         handles.push(tokio::spawn(async move {
             Self::run_discovery_loop(me).await;
+        }));
+
+        let me = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            Self::run_static_peer_loop(me).await;
         }));
 
         handles
@@ -971,60 +984,151 @@ impl IrohMeshManager {
                             addresses: addresses.clone(),
                             hostname: advertised_name,
                         });
-                        let is_trusted = self_arc.security.is_trusted(&peer_hex);
-                        if !is_trusted {
-                            continue;
-                        }
-                        if self_arc.is_connected(&peer_hex).await {
-                            continue;
-                        }
-                        // Asymetria: tylko nizszy node_id dialuje proaktywnie;
-                        // wyzszy czeka na incoming (fallback po grace). Bez tego
-                        // oba dialuja naraz → kolizje i spam tie-break.
-                        if !self_arc.should_proactively_dial(&peer_hex) {
-                            continue;
-                        }
-                        // Tlumimy rapid re-dial tego samego trusted peera.
-                        if !self_arc.try_consume_dial_attempt(&peer_hex, is_trusted) {
-                            debug!(peer = %peer_hex, trusted = is_trusted, "iroh_mesh: dial pominiety (cooldown)");
-                            continue;
-                        }
-                        let log_it = self_arc.should_log_discovery(&peer_hex);
-                        if log_it {
-                            info!(peer = %peer_hex, addrs = ?addresses, trusted = is_trusted, "iroh_mesh: peer odkryty - dial");
-                        } else {
-                            debug!(peer = %peer_hex, "iroh_mesh: peer re-odkryty (log stlumiony)");
-                        }
-                        let merged_hints = merge_contact_hints(
-                            load_trusted_contact_hints(&self_arc.security.db, &peer_hex)
-                                .ok()
-                                .flatten(),
-                            PairingContactHints {
-                                node_id: peer_hex.clone(),
-                                public_key_hex: String::new(),
-                                hostname: String::new(),
-                                addresses: addresses.iter().map(|addr| addr.to_string()).collect(),
-                                relay_url: String::new(),
-                            },
-                        );
-                        let me = Arc::clone(&self_arc);
-                        tokio::spawn(async move {
-                            match me.connect_to_peer_with_hints(&merged_hints).await {
-                                Ok(_) => {
-                                    me.note_dial_success(&peer_hex);
-                                }
-                                Err(e) => {
-                                    let fails = me.note_dial_failure(&peer_hex);
-                                    if fails == 1 {
-                                        warn!(peer = %peer_hex, "iroh_mesh: dial nieudany: {}", e);
-                                    } else {
-                                        debug!(peer = %peer_hex, fails, "iroh_mesh: dial nieudany (powtorka): {}", e);
-                                    }
-                                }
-                            }
-                        });
+                        self_arc.dial_found_peer(peer_hex, addresses).await;
                     }
                 }
+            }
+        }
+    }
+
+    /// Connects to a peer that turned up at `addresses`, on mDNS or at a static
+    /// address. Finding a server gives it no rights: only a paired one is dialed,
+    /// and the handshake checks that it is the one it says it is.
+    async fn dial_found_peer(
+        self: &Arc<Self>,
+        peer_hex: String,
+        addresses: Vec<std::net::SocketAddr>,
+    ) {
+        if !self.security.is_trusted(&peer_hex) || self.is_connected(&peer_hex).await {
+            return;
+        }
+        // Asymetria: tylko nizszy node_id dialuje proaktywnie; wyzszy czeka na
+        // incoming (fallback po grace). Bez tego oba dialuja naraz → kolizje i
+        // spam tie-break.
+        if !self.should_proactively_dial(&peer_hex) {
+            return;
+        }
+        // Tlumimy rapid re-dial tego samego peera.
+        if !self.try_consume_dial_attempt(&peer_hex) {
+            debug!(peer = %peer_hex, "iroh_mesh: dial pominiety (cooldown)");
+            return;
+        }
+        if self.should_log_discovery(&peer_hex) {
+            info!(peer = %peer_hex, addrs = ?addresses, "iroh_mesh: peer odkryty - dial");
+        } else {
+            debug!(peer = %peer_hex, "iroh_mesh: peer re-odkryty (log stlumiony)");
+        }
+        let merged_hints = merge_contact_hints(
+            load_trusted_contact_hints(&self.security.db, &peer_hex)
+                .ok()
+                .flatten(),
+            PairingContactHints {
+                node_id: peer_hex.clone(),
+                public_key_hex: String::new(),
+                hostname: String::new(),
+                addresses: addresses.iter().map(|addr| addr.to_string()).collect(),
+                relay_url: String::new(),
+            },
+        );
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            match me.connect_to_peer_with_hints(&merged_hints).await {
+                Ok(_) => {
+                    me.note_dial_success(&peer_hex);
+                }
+                Err(e) => {
+                    let fails = me.note_dial_failure(&peer_hex);
+                    if fails == 1 {
+                        warn!(peer = %peer_hex, "iroh_mesh: dial nieudany: {}", e);
+                    } else {
+                        debug!(peer = %peer_hex, fails, "iroh_mesh: dial nieudany (powtorka): {}", e);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Looks for the servers of `[mesh] static_peers` for as long as they are
+    /// not connected. In a network without broadcasts, without the DHT and
+    /// without a relay this is the only way to find a server for the first time
+    /// or after it changed its address.
+    async fn run_static_peer_loop(self_arc: Arc<Self>) {
+        /// What stood at an address the last time.
+        #[derive(Clone, PartialEq)]
+        enum Last {
+            Unknown,
+            Silent,
+            Peer(String),
+        }
+        let addresses: Vec<&str> = self_arc
+            .config
+            .static_peers
+            .iter()
+            .map(|address| address.trim())
+            .filter(|address| !address.is_empty())
+            .collect();
+        if addresses.is_empty() {
+            return;
+        }
+        let finder = match PeerFinder::new(self_arc.config.bind_addr.ip()) {
+            Ok(finder) => finder,
+            Err(e) => {
+                error!("static_peers: cannot open a socket, no server is looked for: {e:#}");
+                return;
+            }
+        };
+        let self_hex = self_arc.local_node_id.read().clone();
+        let mut last = vec![Last::Unknown; addresses.len()];
+        info!(
+            ?addresses,
+            "static_peers: looking for the servers at fixed addresses"
+        );
+        loop {
+            let checks = addresses.iter().zip(&last).map(|(address, last)| {
+                let (me, finder, self_hex) = (&self_arc, &finder, &self_hex);
+                async move {
+                    if let Last::Peer(peer) = last {
+                        if peer == self_hex || me.is_connected(peer).await {
+                            return None;
+                        }
+                    }
+                    Some(finder.identify(address).await)
+                }
+            });
+            let answers = futures::future::join_all(checks).await;
+            for (index, answer) in answers.into_iter().enumerate() {
+                let address = addresses[index];
+                let now = match answer {
+                    None => continue,
+                    Some(Ok((id, socket))) => {
+                        let peer_hex = hex::encode(id.as_bytes());
+                        let now = Last::Peer(peer_hex.clone());
+                        if peer_hex == self_hex {
+                            info!(address, "static_peers: this is the address of this server");
+                        } else {
+                            if last[index] != now {
+                                info!(address, peer = %peer_hex, "static_peers: found a server");
+                            }
+                            let _ = self_arc.event_tx.send(IrohMeshEvent::PeerAtStaticAddress {
+                                node_id: peer_hex.clone(),
+                                address: socket,
+                            });
+                            self_arc.dial_found_peer(peer_hex, vec![socket]).await;
+                        }
+                        now
+                    }
+                    Some(Err(e)) => {
+                        if last[index] != Last::Silent {
+                            warn!(address, "static_peers: no server found, trying on: {e:#}");
+                        }
+                        Last::Silent
+                    }
+                };
+                last[index] = now;
+            }
+            tokio::select! {
+                _ = self_arc.shutdown.cancelled() => return,
+                _ = tokio::time::sleep(STATIC_PEER_INTERVAL) => {}
             }
         }
     }
@@ -4774,6 +4878,116 @@ mod tie_break_tests {
         IrohMeshManager::new(cfg, security)
             .await
             .expect("manager new")
+    }
+
+    fn new_security() -> Arc<MeshSecurity> {
+        Arc::new(MeshSecurity::new(setup_test_db(), test_cipher()).expect("security new"))
+    }
+
+    /// A server at `address` that finds others only through `static_peers`.
+    async fn server_at(
+        security: &Arc<MeshSecurity>,
+        address: std::net::SocketAddr,
+        static_peers: &[std::net::SocketAddr],
+    ) -> Arc<IrohMeshManager> {
+        let cfg = IrohMeshConfig {
+            bind_addr: address,
+            enable_lan_discovery: false,
+            enable_dht_discovery: false,
+            disable_portmapper: true,
+            static_peers: static_peers.iter().map(|a| a.to_string()).collect(),
+            ..Default::default()
+        };
+        let manager = IrohMeshManager::new(cfg, security.clone())
+            .await
+            .expect("manager new");
+        manager.start();
+        manager
+    }
+
+    /// An address nothing listens on, for a server that starts later.
+    fn free_address() -> std::net::SocketAddr {
+        std::net::UdpSocket::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .expect("a free port")
+    }
+
+    async fn connected(manager: &IrohMeshManager, peer: &MeshSecurity) -> bool {
+        let peer = peer.ed25519_public_key_hex();
+        for _ in 0..400 {
+            if manager.is_connected(&peer).await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    /// C17: without mDNS, the DHT and a relay paired servers find each other at
+    /// their fixed addresses, whichever starts first and also after a restart;
+    /// one of a pair knowing the address of the other is enough. A server that is
+    /// not paired is found, and stays without a connection.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn paired_servers_meet_at_static_addresses() {
+        let mut keys = [new_security(), new_security(), new_security()];
+        // The lower id dials at once, the higher one only after a grace period.
+        keys.sort_by_key(|key| key.ed25519_public_key_hex());
+        let [first, second, stranger] = &keys;
+        for (one, other) in [(first, second), (second, first)] {
+            one.trust_in_memory_for_test(&other.ed25519_public_key_hex(), &other.public_key_hex());
+        }
+        let (at_first, at_second, at_stranger) = (free_address(), free_address(), free_address());
+
+        // Nobody is at the second address yet.
+        let a = server_at(first, at_first, &[at_first, at_second, at_stranger]).await;
+        let mut events = a.subscribe();
+        let _c = server_at(stranger, at_stranger, &[]).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let b = server_at(second, at_second, &[]).await;
+        assert!(connected(&a, second).await && connected(&b, first).await);
+
+        // The one that is looked for goes away and comes back.
+        b.shutdown().await;
+        drop(b);
+        let b = server_at(second, at_second, &[]).await;
+        assert!(
+            connected(&b, first).await,
+            "the restarted server is not found"
+        );
+
+        // The one that looks comes back.
+        a.shutdown().await;
+        drop(a);
+        let a = server_at(first, at_first, &[at_second]).await;
+        assert!(connected(&b, first).await && connected(&a, second).await);
+
+        let mut found = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let IrohMeshEvent::PeerAtStaticAddress { node_id, address } = event {
+                found.push((node_id, address));
+            }
+        }
+        assert!(found.contains(&(stranger.ed25519_public_key_hex(), at_stranger)));
+        assert!(found
+            .iter()
+            .all(|(id, _)| *id != first.ed25519_public_key_hex()));
+        assert!(!a.is_connected(&stranger.ed25519_public_key_hex()).await);
+    }
+
+    /// Only the server with the higher id knows the address: it dials after the
+    /// grace period in which it waits for the other one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_higher_id_dials_a_static_address_when_nobody_calls_it() {
+        let mut keys = [new_security(), new_security()];
+        keys.sort_by_key(|key| key.ed25519_public_key_hex());
+        let [lower, higher] = &keys;
+        for (one, other) in [(lower, higher), (higher, lower)] {
+            one.trust_in_memory_for_test(&other.ed25519_public_key_hex(), &other.public_key_hex());
+        }
+        let (at_lower, at_higher) = (free_address(), free_address());
+        let _lower = server_at(lower, at_lower, &[]).await;
+        let knows = server_at(higher, at_higher, &[at_lower]).await;
+        assert!(connected(&knows, lower).await);
     }
 
     /// ROADMAP Z12, N6(c) delta-review regression: `pull_baseline_from_donor`
