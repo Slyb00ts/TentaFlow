@@ -40,4 +40,5 @@ bundle_path = "llm/python/sglang"
 id = "qwen3-5-0-8b"
 display_name = "Qwen 3.5 0.8B"
 repo = "Qwen/Qwen3.5-0.8B"
+input_modalities = ["text", "image"]
 recommended = true

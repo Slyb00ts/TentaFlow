@@ -87,3 +87,34 @@ fn managed_cli_engines_declare_only_platforms_with_a_sandbox() {
         "the managed CLI engines are not in the registry"
     );
 }
+
+/// The router offers a picture only to a model that declares `image`. A vision
+/// preset without the declaration deploys and answers text, and then every
+/// request with a picture ends as "Model not found".
+#[test]
+fn vllm_vision_presets_declare_image_input() {
+    let reg = super::registry::registry();
+    let takes_images = |engine: &str, preset: &str| {
+        let manifest = reg.by_id(engine).expect(engine);
+        let preset = manifest
+            .model_presets
+            .iter()
+            .find(|p| p.id == preset)
+            .unwrap_or_else(|| panic!("{engine} has no preset {preset}"));
+        manifest
+            .engine
+            .effective_input_modalities(Some(preset))
+            .iter()
+            .any(|m| m == "image")
+    };
+    for preset in [
+        "qwen3-5-0-8b",
+        "gemma-4-31b-it-nvfp4",
+        "gemma-4-12b-it-nvfp4",
+        "nemotron-3-nano-omni-30b-a3b-reasoning",
+        "nemotron-nano-12b-v2-vl",
+    ] {
+        assert!(takes_images("vllm", preset), "{preset}");
+    }
+    assert!(!takes_images("vllm", "nemotron-3-super-120b-a12b"));
+}

@@ -50,6 +50,7 @@ bundle_path = "llm/python/vllm"
 id = "qwen3-5-0-8b"
 display_name = "Qwen 3.5 0.8B"
 repo = "Qwen/Qwen3.5-0.8B"
+input_modalities = ["text", "image"]
 recommended = true
 
 [[model_preset]]
@@ -80,6 +81,7 @@ featured = true
 id = "gemma-4-31b-it-nvfp4"
 display_name = "Gemma 4 31B IT (NVFP4 + tools + draft)"
 repo = "nvidia/Gemma-4-31B-IT-NVFP4"
+input_modalities = ["text", "image"]
 quantization = "nvfp4"
 speculator_repo = "google/gemma-4-31B-it-assistant"
 speculator_method = "draft_model"
@@ -100,6 +102,7 @@ display_name = "standard (bf16)"
 id = "gemma-4-12b-it-nvfp4"
 display_name = "Gemma 4 12B IT (NVFP4 + tools + draft)"
 repo = "RedHatAI/gemma-4-12B-it-NVFP4"
+input_modalities = ["text", "image"]
 quantization = "nvfp4"
 speculator_repo = "google/gemma-4-12B-it-assistant"
 speculator_method = "draft_model"
@@ -116,12 +119,14 @@ quantization = "fp8"
 id = "nemotron-3-nano-omni-30b-a3b-reasoning"
 display_name = "Nemotron 3 Nano Omni 30B A3B (VLM reasoning)"
 repo = "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8"
+input_modalities = ["text", "image"]
 quantization = "fp8"
 
 [[model_preset]]
 id = "nemotron-nano-12b-v2-vl"
 display_name = "Nemotron Nano 12B v2 VL (captioning)"
 repo = "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-FP8"
+input_modalities = ["text", "image"]
 quantization = "fp8"
 
 # DeepSeek V4 nie ma tu presetow: Flash wymaga obrazu z kernelami sm_121
