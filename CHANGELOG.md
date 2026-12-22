@@ -27,10 +27,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   powiązanie modelu, grupa i wpis dostępu, które dawca usunął później, niż
   węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy znika na
   przyłączanym węźle razem z członkostwami, kluczami, przypisaniami do węzłów
-  i udostępnieniami, a konto zmienione tam po usunięciu zostaje. Import, po
-  którym węzeł nie miałby aktywnego administratora, jest odrzucany. Przepływ i
-  grupa zmienione po usunięciu u dawcy wracają do niego z powiązaniami modeli,
-  historią i członkami (`SYNC-FINDINGS.md`, punkty 23 do 25).
+  i udostępnieniami. Konto i grupa zmienione tam po usunięciu zostają, ale na
+  wszystkich węzłach bez uprawnień: grupa bez członków, a konto bez członkostwa
+  w organizacji i w grupach. Nadaje je ponownie administrator. Import, po którym
+  węzeł straciłby ostatniego aktywnego administratora, jest odrzucany. Przepływ
+  zmieniony po usunięciu u dawcy wraca do niego z powiązaniami modeli i historią
+  (`SYNC-FINDINGS.md`, punkty 23 do 25).
 
 ### S3
 

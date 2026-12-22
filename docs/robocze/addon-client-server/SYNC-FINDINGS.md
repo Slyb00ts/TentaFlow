@@ -227,17 +227,23 @@ którego wersję migawka niesie bez wiersza (`remove_an_account_the_donor_delete
 znika tą samą ścieżką co replikowane usunięcie konta (`delete_replicated_row`, `UserAccount`), a przed nim jego
 członkostwa, członkostwa w grupach, klucze tożsamości, przypisania do węzłów i udostępnienia. Nie trafia do
 organizacji dawcy i nie dostaje wersji usunięcia. Konto scalone po e-mailu z kontem dawcy nie jest liczone jako
-usunięte. Konto zmienione tu później niż usunięcie zostaje z własną wersją, dołącza do organizacji dawcy jak
-każde lokalne konto, a jego członkostwo w organizacji dawcy i w grupach wraca do dawcy z wersją tuż ponad tą,
-którą dawca ma bez wiersza. Jeżeli usunięte konto było aktywnym administratorem tego węzła i po imporcie nie
-zostaje żaden aktywny administrator (dawca nie przynosi własnego), import jest odrzucany i węzeł zostaje taki,
-jaki był, zamiast zostać bez administratora. Testy:
+usunięte. Konto zmienione tu później niż usunięcie zostaje z własną wersją i wraca do dawcy, ale bez członkostwa w
+organizacji i w grupach, także nadanego już po usunięciu: dawca mógł je odebrać, zanim usunął konto, a migawka tego
+nie rozróżnia. Import odbiera je na wszystkich węzłach (`end_org_membership`, `end_members`, punkt 24) i nadaje je
+ponownie administrator. Konto żywe dokładnie w wersji usunięcia zostawił import sprzed tej
+zasady: liczy się jako usunięte (tak samo przepływ, grupa i wpis dostępu). Jeżeli węzeł miał aktywnego
+administratora, a po imporcie nie ma żadnego, czy to przez usunięte konto, czy przez rolę zastąpioną zwykłą,
+import jest odrzucany i węzeł zostaje taki, jaki był. Testy:
 `an_account_the_donor_deleted_does_not_travel_on_with_the_next_baseline`,
-`an_account_changed_after_the_donor_deleted_it_outlives_the_baseline`.
+`an_account_changed_after_the_donor_deleted_it_outlives_the_baseline`,
+`an_account_that_outlived_its_deletion_comes_back_without_rights_on_every_node`,
+`what_an_earlier_import_kept_at_the_version_of_its_deletion_goes`,
+`a_baseline_that_takes_the_last_administrator_role_is_refused`.
 Zostaje: konto, na które coś tu jeszcze wskazuje kluczem obcym, nie może zniknąć. Jest wyłączane, bez praw,
 z wersją tuż poniżej usunięcia, i znika z następnym usunięciem albo migawką, gdy nic już na nie nie wskazuje.
 Konta u dostawców tożsamości i stanowiska w strukturze organizacji usuniętego konta nie są w migawce, jak w
-punkcie 21. Kontu zmienionemu tu później nie wracają do dawcy klucze, przypisania do węzłów ani udostępnienia.
+punkcie 21. Klucze API usuniętego konta zostają w bazie; brama odrzuca je, dopóki konta nie ma albo jest
+wyłączone. Kontu zmienionemu tu później nie wracają do dawcy klucze, przypisania do węzłów ani udostępnienia.
 
 **24. Wiersz zachowany jako nowszy wraca do dawcy bez dzieci, które dawca skasował kaskadowo.**
 Kiedy: A i B mają przepływ F z powiązaniem K oraz grupę G z członkiem M, B jest odłączony. A usuwa F i G.
@@ -254,20 +260,35 @@ Test `a_row_changed_after_the_donor_deleted_it_outlives_the_baseline` ma porówn
 i historię, a nie tylko `rows[..3]`.
 Miejsce: `sync/core_baseline.rs` (`remove_what_the_donor_deleted`, `take_over_row_versions`),
 `db/repository.rs` (`delete_flow`, `delete_group`, `reseed_at_stored_versions`).
-Naprawione 20.12.2026 (gałąź `t3/sync-join-u1`), pierwszym z dwóch sposobów: dzieci przepływu albo grupy,
-które przetrwały usunięcie, zostają i wracają do dawcy z wersją tuż ponad tą, którą dawca ma bez wiersza, pod
-id tego węzła (`carry_what_went_with`). Dotyczy to powiązań modeli i członków grupy, których wersja tutaj nie jest
-starsza od wersji dawcy, czyli zniknęli u dawcy tylko kaskadowo. Historia przepływu nie jest w migawce, więc
-zostaje i wychodzi tuż ponad wersją, którą ma tutaj. Drugi sposób odpadł: zmienia lokalne usuwanie i zwykłą
-replikację (`delete_flow`, `delete_group`), nie pomaga danym, które już są w sieci, a i tak potrzebuje
-podniesienia wersji, żeby dawca przyjął dzieci z powrotem. Dziecko, o którym dawca zapisał coś później, niż wie
-ten węzeł, znika: dawca mógł je zmienić albo usunąć, a migawka tego nie rozróżnia, więc węzeł nie przywraca
-odebranego członkostwa w grupie. W wariancie, w którym A zmienił powiązanie przed usunięciem przepływu, B je
-kasuje, a przepływ wraca do A bez niego, tak samo na obu węzłach. Testy:
-`a_row_changed_after_the_donor_deleted_it_outlives_the_baseline` (porównuje u dawcy wszystkie wiersze, z
-członkiem grupy), `what_the_donor_wrote_later_about_a_child_goes_with_the_outliving_parent`.
+Naprawione 20.12.2026 (gałąź `t3/sync-join-u1`), pierwszym z dwóch sposobów: powiązania modeli przepływu, który
+przetrwał usunięcie, zostają i wracają do dawcy z wersją tuż ponad tą, którą dawca ma bez wiersza, pod id tego
+węzła (`carry_what_went_with`), o ile ich wersja tutaj nie jest starsza od wersji dawcy, czyli zniknęły u dawcy
+tylko kaskadowo. Członkostwo w grupie jest prawem i od 22.12.2026 nie wraca wcale: grupa, która przetrwała
+usunięcie, jest pusta na wszystkich węzłach, także bez członków dodanych już po usunięciu, i członków dodaje
+ponownie administrator. Tak samo konto, które przetrwało usunięcie, nie należy do żadnej grupy. Członkostwo znika
+kaskadowo z grupą na każdym węźle, do którego dotarło jej usunięcie, a jego wersja zostaje, więc węzeł nie odróżnia
+takiego braku od odebrania. Każda próba odtworzenia zawodziła w jakiejś kolejności dostaw: podniesiona wersja
+wygrywała z odebraniem na trzecim węźle ze spóźnionym zegarem, a niepodniesiona nie przywracała członka tam, gdzie
+grupa zdążyła zniknąć. Import zapisuje więc odebranie zawsze tuż ponad ostatnią wersją znaną temu węzłowi albo dawcy
+(`end_members`), także wtedy, gdy wersja jest własna i bez wiersza: tak samo wygląda własne nadanie, które zniknęło
+z grupą. Odbudowa rozsyła każde członkostwo zakończone przez ten węzeł (`ended_memberships`). Historia
+przepływu nie jest w migawce, więc zostaje i wychodzi tuż ponad wersją, którą ma tutaj. Drugi sposób odpadł:
+zmienia lokalne usuwanie i zwykłą replikację (`delete_flow`, `delete_group`), nie pomaga danym, które już są w
+sieci, a i tak potrzebuje podniesienia wersji, żeby dawca przyjął dzieci z powrotem. Dziecko, o którym dawca zapisał coś później, niż wie
+ten węzeł, znika: dawca mógł je zmienić albo usunąć, a migawka tego nie rozróżnia. W wariancie, w którym A zmienił
+powiązanie przed usunięciem przepływu, B je kasuje, a przepływ wraca do A bez niego, tak samo na obu węzłach. Testy:
+`a_row_changed_after_the_donor_deleted_it_outlives_the_baseline` (porównuje u dawcy wszystkie wiersze),
+`what_the_donor_wrote_later_about_a_child_goes_with_the_outliving_parent`,
+`a_group_that_outlived_its_deletion_comes_back_empty_on_every_node` (trzy węzły, obie kolejności dostawy),
+`a_grant_that_went_with_its_group_is_ended_above_itself`.
 Zostaje: `delete_flow` i `delete_group` dalej zapisują usunięcie tylko rodzica, więc zwykła replikacja zachowuje
-się jak dotąd. Dziecko zmienione u dawcy przed usunięciem rodzica znika, choć rodzic przetrwał.
+się jak dotąd. Dziecko zmienione u dawcy przed usunięciem rodzica znika, choć rodzic przetrwał. Wersja, z którą
+powiązanie modelu wraca do dawcy, zostaje poniżej każdego późniejszego zapisu, gdy id tego węzła jest wyższe od id
+autora wersji. Gdy jest niższe, bierze następny krok licznika (`just_above`) i może wygrać ze zmianą tego powiązania
+na trzecim węźle, którego zegar się spóźniał. Członkostwo nadane na węźle, o którym w chwili importu nie wiedział
+ani dawca, ani ten węzeł, idzie zwykłą replikacją, z jej znanym ograniczeniem opisanym wyżej. Drugi import, zanim
+dawca dowiedział się o odebraniu, przesuwa jego wersję o krok, więc może wygrać z członkostwem nadanym w tym czasie na
+węźle ze spóźnionym zegarem. Członek znika wtedy wszędzie tak samo i trzeba go dodać jeszcze raz.
 
 **25. Wiersz trzymany kluczem obcym bez własnej wersji dostaje wersję usunięcia.**
 Kiedy: na B jest przepływ bez wpisu w `core_resource_versions` (na przykład z seeda, przed pierwszą

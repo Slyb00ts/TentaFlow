@@ -392,7 +392,7 @@ The only active sync path is `sync/ledger` + `sync/runtime`; wire is binary CBOR
 nodes receive which resources. Startup runs `ensure_default_core_sync_policies` +
 `ensure_trusted_nodes_in_sync_identity` so Flow Builder, shared settings, identity and RBAC
 reach the outbox without hand-seeding policies.
-Ledger pending work is indexed, not scanned: `FjallStore` keeps an in-memory index of unacknowledged outbox rows and unapplied inbox rows (per-author chains in `node_seq` order, merged by HLC, with the inbox writes of an addon store that does not answer held apart per (org, addon) and tried with one write per maintenance tick; rebuilt on open and after a partition reset), because applied/acked rows are never pruned and a scan would grow with every op ever written. Every write path updates it under the same lock as the read-modify-write. A core write, an ACK and a repair request wake the push scheduler (`wake_push_scheduler`, 150 ms debounce) instead of waiting for the 5 s tick; the permission backfill runs single-flight off the scheduler task. An addon instance replicated disabled still gets its aliases materialized (`materialize_installed_instance`), since an alias has one owner and the enable path runs on one node only.
+Ledger pending work is indexed, not scanned: `FjallStore` keeps an in-memory index of unacknowledged outbox rows and unapplied inbox rows (per-author chains in `node_seq` order, merged by HLC, with the inbox writes of an addon store that does not answer held apart per (org, addon) and tried with one write per maintenance tick; rebuilt on open and after a partition reset), because applied/acked rows are never pruned and a scan would grow with every op ever written. Every write path updates it under the same lock as the read-modify-write. A core write, an ACK and a repair request wake the push scheduler (`wake_push_scheduler`, 150 ms debounce) instead of waiting for the 5 s tick; the permission backfill runs single-flight off the scheduler task. An outbox row whose target is refused before it is sent is removed, never marked acknowledged: the backfill passes over every target that has a row, so an acknowledged one would keep the operation from a target that is allowed again. An addon instance replicated disabled still gets its aliases materialized (`materialize_installed_instance`), since an alias has one owner and the enable path runs on one node only.
 Model aliases (`core.model_alias`) are keyed by NAME, never by the local `id`; every write goes through
 `repository` capture helpers, and the receiver refreshes the router cache after apply. An addon-owned alias
 (`model_alias_owners.owner_type = 'addon'`) is node-local: not captured, never overwritten or deleted by a
@@ -417,7 +417,12 @@ write: it states a row at the version stored for it, and a baseline import takes
 with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. A version the
 snapshot carries without its row is a deletion: the import takes an older row away, accounts too (after the
 merge by e-mail), and a row changed here since stays and goes back to the donor with what went there only
-with it, just above the donor's version (`carry_what_went_with`). An account gets
+with it, just above the version known here (`carry_what_went_with`), but never with a right: such an account
+is in no group and organization and such a group has no members, on every node, because the import writes the
+removals (`end_members`, `end_org_membership`), always above the last version known, and the reseed states
+them. A membership of a group goes by a foreign key with its group or account and keeps its version, so no
+node can tell that loss from a removal, not even its own. The membership of an organization has no such key:
+deleting an account ends it in a write of its own (`remove_account_memberships_tx`). An account gets
 its first membership once, when it is created or first activated, through a captured write - never from
 a seed that runs on every start. A change that is not scoped to an organization (account, node
 assignment) bumps the sync epoch of every organization. An open connection reads its organization only
