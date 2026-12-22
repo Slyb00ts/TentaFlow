@@ -9,8 +9,9 @@
 // mirrored as an ML viewer would hold a membership they could never use. READ
 // handlers therefore run at `UserSession` and carry their own membership check
 // (`require_project_member`, or a repository call that joins `project_members`);
-// every MUTATING handler stays at `PowerUser`. Each read handler documents the
-// check it relies on.
+// every handler that changes a project, computes on it or takes a model out of
+// it asks for `mlstudio.write` and for the editor role
+// (`require_project_editor`). Each read handler documents the check it relies on.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
@@ -46,6 +47,15 @@ const PACKAGE_ID: &str = "ml-studio";
 const PERM_READ: &str = "mlstudio.read";
 const PERM_WRITE: &str = "mlstudio.write";
 
+/// Reason codes of a refusal, which the console says in the language of the
+/// user (`ml_studio.refusal.*`).
+const VIEWER_ONLY_LOOKS: &str = "viewer_only_looks";
+const OWNER_ONLY: &str = "owner_only";
+const ADMIN_ONLY: &str = "admin_only";
+const NO_WORK_PERMISSION: &str = "no_work_permission";
+const INVITE_POWER_USER: &str = "invite_power_user";
+const NO_PARAMS: [(&str, &str); 0] = [];
+
 // App-platform gate (P2.2): availability (installed + enabled instance) and
 // access come from the addon permission matrix. The former PowerUser tier maps
 // to `mlstudio.write` (default deny; admin bypasses via the checker
@@ -58,7 +68,12 @@ pub(crate) fn require_read(ctx: &HandlerContext) -> Result<&OrgContext, Protocol
 
 pub(crate) fn require_write(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
-    super::app_gate::require_app_permission(ctx, PACKAGE_ID, PERM_WRITE)?;
+    super::app_gate::require_app_permission(ctx, PACKAGE_ID, PERM_WRITE).map_err(|e| {
+        match e.code {
+            ProtocolErrorCode::PolicyDenied => e.because(NO_WORK_PERMISSION, NO_PARAMS),
+            _ => e,
+        }
+    })?;
     Ok(org)
 }
 
@@ -141,7 +156,7 @@ fn to_member(
 fn action_err(e: anyhow::Error) -> ProtocolError {
     let msg = e.to_string();
     if msg.contains("only the project owner") {
-        ProtocolError::new(ProtocolErrorCode::PolicyDenied, msg)
+        ProtocolError::new(ProtocolErrorCode::PolicyDenied, msg).because(OWNER_ONLY, NO_PARAMS)
     } else {
         ProtocolError::bad_request(msg)
     }
@@ -273,26 +288,36 @@ pub fn ml_studio_project_types_list(
 fn require_project_owner(user_id: &str, project_id: &str) -> Result<(), ProtocolError> {
     match repository::member_role(project_id, user_id).map_err(db_err)? {
         Some(role) if role == ProjectRole::Owner.slug() => Ok(()),
-        _ => Err(ProtocolError::new(
+        Some(_) => Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "only the project owner may manage members",
-        )),
+            "only the project owner may do this",
+        )
+        .because(OWNER_ONLY, NO_PARAMS)),
+        None => Err(project_not_found()),
     }
 }
 
-/// Asserts the caller may WRITE data into `project_id` - i.e. is its owner or an
-/// editor. Viewers and non-members are rejected with `PolicyDenied`. Read paths
-/// (list/profile) stay open to every member; only data mutation needs this gate.
+/// Asserts the caller may WORK in `project_id`, i.e. is its owner or an
+/// editor. A viewer only looks: whatever changes the project, starts a
+/// computation or takes a model out of it (export, deployment, publication)
+/// goes through this gate. Read paths stay open to every member.
 fn require_project_editor(user_id: &str, project_id: &str) -> Result<(), ProtocolError> {
     match repository::member_role(project_id, user_id).map_err(db_err)? {
         Some(role) if role == ProjectRole::Owner.slug() || role == ProjectRole::Editor.slug() => {
             Ok(())
         }
-        _ => Err(ProtocolError::new(
+        Some(_) => Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "tylko właściciel lub edytor może wgrywać dane",
-        )),
+            "you can only view this project; its owner can let you work in it",
+        )
+        .because(VIEWER_ONLY_LOOKS, NO_PARAMS)),
+        None => Err(project_not_found()),
     }
+}
+
+/// What a non-member is told: a project's existence is not leaked.
+fn project_not_found() -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::NotFound, "project not found")
 }
 
 /// Asserts the caller is an active member of `project_id` (any role). Read-only
@@ -303,10 +328,7 @@ fn require_project_member(user_id: &str, project_id: &str) -> Result<(), Protoco
         .map_err(db_err)?
         .is_none()
     {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::NotFound,
-            "project not found",
-        ));
+        return Err(project_not_found());
     }
     Ok(())
 }
@@ -352,8 +374,9 @@ fn require_invitee_power_user(invitee_user_id: &str) -> Result<(), ProtocolError
         Some((role, is_admin)) if is_admin || role == "power_user" => Ok(()),
         Some(_) => Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "można zapraszać tylko użytkowników Power User",
-        )),
+            "only a Power User or an administrator can be invited",
+        )
+        .because(INVITE_POWER_USER, NO_PARAMS)),
         None => Err(ProtocolError::bad_request("nie ma takiego użytkownika")),
     }
 }
@@ -709,7 +732,7 @@ pub fn ml_studio_schema_get(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     require_project_member(&org.user_id, &payload.project_id)?;
     let schema_json = repository::schema_get(&payload.project_id).map_err(db_err)?;
     Ok(MessageBody::MlStudioBody(
@@ -759,7 +782,7 @@ pub fn ml_studio_lookup_dicts_list(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     require_project_member(&org.user_id, &payload.project_id)?;
     let dicts = repository::lookup_dicts_list(&payload.project_id).map_err(db_err)?;
     let arr: Vec<serde_json::Value> = dicts
@@ -1426,7 +1449,7 @@ pub fn ml_studio_recog_build_status(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
 
     let prog = build_recog_dataset::build_progress(&payload.build_id)
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "build not found"))?;
@@ -1510,7 +1533,7 @@ pub fn ml_studio_dataset_profile(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
@@ -1546,7 +1569,7 @@ pub fn ml_studio_dataset_rows(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
@@ -1955,7 +1978,7 @@ pub fn ml_studio_project_resources(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     // A project member (any role) may see the resources allocated to the
     // project. Non-members are rejected - membership is the access boundary.
     if repository::member_role(&payload.project_id, &org.user_id)
@@ -2047,7 +2070,7 @@ pub async fn ml_studio_jobs_overview(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let rows = repository::list_active_runs_for_user(&org.user_id).map_err(db_err)?;
 
     let mut jobs = Vec::with_capacity(rows.len());
@@ -2225,7 +2248,7 @@ pub fn ml_studio_project_grants_list(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     require_project_member(&org.user_id, &payload.project_id)?;
     let grants = repository::list_grants_for_project(&payload.project_id)
         .map_err(db_err)?
@@ -2545,7 +2568,7 @@ pub async fn ml_studio_distill_generate_status(
     // Autoryzacja: postep widoczny TYLKO dla usera z dostepem do datasetu.
     // get_dataset jest auth-scoped (None gdy user nie jest czlonkiem projektu) -
     // bez tego dowolny user moglby pollowac status cudzego datasetu po id.
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("dataset not found"))?;
@@ -4030,7 +4053,7 @@ pub fn ml_studio_recog_images_list(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let dir = resolve_recog_dataset_dir(&org.user_id, &payload.dataset_id)?;
     let (images_json, categories_json) = crate::ml_studio::coco_annotate::list_images(&dir)
         .map_err(|e| ProtocolError::bad_request(format!("lista obrazów: {}", e)))?;
@@ -4059,7 +4082,7 @@ pub fn ml_studio_recog_image(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let dir = resolve_recog_dataset_dir(&org.user_id, &payload.dataset_id)?;
     match crate::ml_studio::coco_annotate::get_image(&dir, &payload.image_id) {
         Ok((image_b64, mime, orig_width, orig_height, annotations_json)) => Ok(
@@ -4103,6 +4126,10 @@ pub fn ml_studio_recog_save_annotations(
         }
     };
     let org = require_write(ctx)?;
+    let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
+    require_project_editor(&org.user_id, &dataset.project_id)?;
     let dir = resolve_recog_dataset_dir(&org.user_id, &payload.dataset_id)?;
     let (ok, error) = match crate::ml_studio::coco_annotate::save_annotations(
         &dir,
@@ -4193,7 +4220,7 @@ pub fn ml_studio_recog_autolabel_status(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
 
     let prog = crate::ml_studio::autolabel_recog_dataset::autolabel_progress(&payload.job_id)
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "job not found"))?;
@@ -4344,7 +4371,7 @@ pub async fn ml_studio_recog_detect(
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
-    require_project_member(&org.user_id, &model.project_id)?;
+    require_project_editor(&org.user_id, &model.project_id)?;
 
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
@@ -4475,7 +4502,7 @@ pub fn ml_studio_ft_export_start(
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
-    require_project_member(&org.user_id, &model.project_id)?;
+    require_project_editor(&org.user_id, &model.project_id)?;
 
     // Formaty wspierane przez serwis ml-training: f16/q8_0 wprost z konwertera,
     // K-quanty (Q4_K_M itd.) przez llama-quantize (konwersja f16 → docelowy typ).
@@ -4580,7 +4607,7 @@ pub fn ml_studio_ft_export_status(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
@@ -4694,7 +4721,7 @@ pub async fn ml_studio_ft_deploy(
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
-    require_project_member(&org.user_id, &model.project_id)?;
+    require_project_editor(&org.user_id, &model.project_id)?;
 
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics are corrupt: {}", e)))?;
@@ -5150,7 +5177,7 @@ pub async fn ml_studio_ft_chat(
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
-    require_project_member(&org.user_id, &model.project_id)?;
+    require_project_editor(&org.user_id, &model.project_id)?;
 
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
@@ -5526,7 +5553,7 @@ pub async fn ml_studio_vision_model_publish(
     let model = repository::get_model(&payload.model_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
-    require_project_member(&org.user_id, &model.project_id)?;
+    require_project_editor(&org.user_id, &model.project_id)?;
 
     let respond = |ok: bool, error: Option<String>| {
         Ok(MessageBody::MlStudioBody(
@@ -5723,7 +5750,7 @@ pub fn ml_studio_vision_models_list(
             ))
         }
     }
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let models = crate::db::repository::list_vision_models(&ctx.state.db, Some(&org.org_id))
         .map_err(|e| ProtocolError::internal(format!("vision models list: {e:#}")))?
         .into_iter()
@@ -5769,7 +5796,7 @@ pub fn ml_studio_vision_model_delete(
         ))
     };
     // Provenance-based authorization (mirror of publish): a row published from
-    // an ML Studio project may be deleted by that project's members; rows
+    // an ML Studio project may be deleted by that project's owner and editors; rows
     // without provenance (imported/synced) fall back to admin-only.
     let existing = crate::db::repository::get_vision_model(&ctx.state.db, &payload.model_name)
         .map_err(|e| ProtocolError::internal(format!("vision model read: {e:#}")))?
@@ -5781,7 +5808,7 @@ pub fn ml_studio_vision_model_delete(
         );
     };
     match existing.project_id.as_deref() {
-        Some(project_id) => require_project_member(&org.user_id, project_id)?,
+        Some(project_id) => require_project_editor(&org.user_id, project_id)?,
         None => {
             let pool = crate::db::global_pool()
                 .ok_or_else(|| ProtocolError::internal("core user directory unavailable"))?;
@@ -5792,8 +5819,9 @@ pub fn ml_studio_vision_model_delete(
             if !is_admin {
                 return Err(ProtocolError::new(
                     ProtocolErrorCode::PolicyDenied,
-                    "modele bez powiązanego projektu może usuwać tylko administrator",
-                ));
+                    "only an administrator may delete a model that comes from no project",
+                )
+                .because(ADMIN_ONLY, NO_PARAMS));
             }
         }
     }
@@ -6761,7 +6789,7 @@ pub fn ml_studio_recog_import_recordings_status(
             ))
         }
     };
-    let org = require_write(ctx)?;
+    let org = require_read(ctx)?;
     let progress = import_recordings::import_progress(&payload.job_id)
         .filter(|p| p.owner_user_id == org.user_id)
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "import job not found"))?;
@@ -6831,6 +6859,82 @@ mod policy_tests {
             "handlers without a matrix gate call: {ungated:?}"
         );
     }
+
+    /// What a project member may do without the editor role. A handler that is
+    /// not on this list must ask for the role itself (or be an administrator's),
+    /// so a new operation is closed to viewers until somebody decides otherwise.
+    const OPEN_WITHOUT_EDITOR_ROLE: &[&str] = &[
+        // Looking at a project.
+        "MlStudioProjectDetailRequest",
+        "MlStudioProjectMembersListRequest",
+        "MlStudioSchemaGetRequest",
+        "MlStudioLookupDictsListRequest",
+        "MlStudioRecogBuildStatusRequest",
+        "MlStudioDatasetsListRequest",
+        "MlStudioDatasetProfileRequest",
+        "MlStudioDatasetRowsRequest",
+        "MlStudioProjectResourcesRequest",
+        "MlStudioTrainingRunsListRequest",
+        "MlStudioModelsListRequest",
+        "MlStudioProjectGrantsListRequest",
+        "MlStudioDistillGenerateStatusRequest",
+        "MlStudioFtTrainStatusRequest",
+        "MlStudioRecogTrainStatusRequest",
+        "MlStudioGenericTrainStatusRequest",
+        "MlStudioRecogImagesListRequest",
+        "MlStudioRecogImageRequest",
+        "MlStudioRecogAutolabelStatusRequest",
+        "MlStudioFtExportStatusRequest",
+        "MlStudioRecogImportRecordingsStatusRequest",
+        // No project is named: the caller's own list, a catalogue, a new project.
+        "MlStudioProjectsListRequest",
+        "MlStudioProjectCreateRequest",
+        "MlStudioProjectTypesListRequest",
+        "MlStudioServiceModelsListRequest",
+        "MlStudioVisionModelsListRequest",
+        "MlStudioRecordingsListRequest",
+        "MlStudioJobsOverviewRequest",
+        // The caller's own transfer, bound to their account; joining an
+        // existing project asks for the role when it is applied.
+        "MlStudioProjectExportStatusRequest",
+        "MlStudioProjectImportUploadChunkRequest",
+        "MlStudioProjectImportUploadStatusRequest",
+        "MlStudioProjectImportPreviewRequest",
+        "MlStudioProjectImportStatusRequest",
+        "MlStudioProjectImportCancelRequest",
+        "MlStudioRemoteImportPreviewRequest",
+        "MlStudioRemoteImportStartRequest",
+        "MlStudioRemoteImportStatusRequest",
+    ];
+
+    #[test]
+    fn an_operation_is_closed_to_viewers_unless_it_is_listed() {
+        let mut open = Vec::new();
+        for source in [
+            include_str!("ml_studio.rs"),
+            include_str!("ml_studio_remote_import.rs"),
+        ] {
+            for block in source.split("#[handler(variant = \"").skip(1) {
+                let (variant, rest) = block.split_once('"').expect("variant name");
+                // The helpers between two handlers are not a gate of the first.
+                let body = rest.split("\n}\n").next().unwrap_or(rest);
+                let gated = ["require_project_editor(", "require_project_owner("]
+                    .iter()
+                    .any(|gate| body.contains(gate))
+                    || body.contains("#[policy(Admin)]");
+                if !gated {
+                    open.push(variant.to_string());
+                }
+            }
+        }
+        let mut listed: Vec<String> = OPEN_WITHOUT_EDITOR_ROLE
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        open.sort();
+        listed.sort();
+        assert_eq!(open, listed);
+    }
 }
 
 #[handler(variant = "MlStudioSpeechRequest", since = (1, 0))]
@@ -6855,3 +6959,7 @@ pub fn ml_studio_speech(
         result_json: result.to_string(),
     }))
 }
+
+#[cfg(test)]
+#[path = "ml_studio_role_tests.rs"]
+mod role_tests;

@@ -7177,7 +7177,15 @@
     }
   },
   "ml_studio": {
+    "refusal": {
+      "viewer_only_looks": "In diesem Projekt können Sie nur zusehen. Um darin zu arbeiten, bitten Sie den Eigentümer um die Rolle Bearbeiter.",
+      "owner_only": "Das kann nur der Eigentümer des Projekts tun.",
+      "admin_only": "Das kann nur ein Administrator tun.",
+      "no_work_permission": "Ihr Konto kann sich ML Studio nur ansehen. Das Recht zum Arbeiten erteilt ein Administrator.",
+      "invite_power_user": "Diese Person kann nicht eingeladen werden, weil ihr Konto sich ML Studio nur ansehen kann. Bitten Sie einen Administrator, ihr das Recht zum Arbeiten zu geben."
+    },
     "annotate": {
+      "select_box_view": "Klicken Sie auf eine Box, um Klasse und Attribute zu sehen.",
       "save": "Speichern",
       "save_and_approve": "Speichern und bestätigen",
       "approved": "Bestätigt",
@@ -7338,6 +7346,8 @@
       "tab_pending": "Dieser Tab ist in Vorbereitung - der nächste Abschnitt des ML-Studio-Moduls bindet hier Daten und Aktionen für diesen Projekttyp an."
     },
     "ov": {
+      "sc_runs_view": "Verlauf und Ergebnisse der Trainings",
+      "sc_data_view": "Datensätze und Datenprofil",
       "kpi_images": "Fotos",
       "kpi_classes": "Klassen",
       "kpi_annotated": "Annotiert",
@@ -7398,6 +7408,7 @@
     "col_date": "Datum",
     "unknown_error": "unbekannter Fehler",
     "data": {
+      "empty_view": "Die Daten lädt der Eigentümer oder ein Bearbeiter des Projekts hoch.",
       "type_categorical": "Kategorie",
       "type_integer": "Ganzzahl",
       "type_float": "Gleitkommazahl",
@@ -7442,6 +7453,8 @@
       "progress": "Auto-Labeling {done} / {total} (Erkennungen: {detections})…"
     },
     "train": {
+      "idle_message": "Wenn der Eigentümer oder ein Bearbeiter des Projekts ein Training startet, sehen Sie hier den Live-Fortschritt. Abgeschlossene Trainings finden Sie im Tab „Trainingsläufe“.",
+      "idle_title": "Gerade läuft kein Training",
       "task_regression": "Regression",
       "task_classification": "Klassifikation",
       "config_title": "Trainingskonfiguration",
@@ -7588,6 +7601,10 @@
       "real_repeat": "Wiederholungen realer Samples"
     },
     "distill": {
+      "view_truncated": "Sie sehen {loaded} von {total} Zeilen - von einem großen Datensatz wird nur der Anfang gezeigt.",
+      "view_pending": "Der Datensatz wird noch erstellt - Sie sehen, was bereits fertig ist.",
+      "view_hint": "Wählen Sie einen Datensatz und laden Sie ihn, um die enthaltenen Paare zu sehen.",
+      "view_title": "Vorschau des Datensatzes",
       "title": "Erzeugung des Destillations-Datasets",
       "intro": "Sammeln Sie FRAGEN (per Modell aus einem Ziel erzeugen oder aus einem Dataset importieren), und der gewählte TEACHER erzeugt die ANTWORTEN. Ergebnis: (Frage, Antwort)-Paare für das Training des Students.",
       "question_source": "Fragenquelle",
@@ -7792,6 +7809,7 @@
     "col_size": "Größe",
     "soon": "demnächst",
     "schema": {
+      "empty_view": "Die Klassen, die das Modell erkennen soll, legt der Eigentümer oder ein Bearbeiter des Projekts an.",
       "type_list": "Auswahlliste",
       "type_list_desc": "einer der Werte",
       "type_text": "Text",
@@ -7933,6 +7951,7 @@
       "load_failed": "Modelle konnten nicht geladen werden"
     },
     "vision": {
+      "empty_view": "Sobald der Eigentümer oder ein Bearbeiter des Projekts ein Modell für die Kameras veröffentlicht, erscheint es hier.",
       "set_adr_reader": "Als ADR-Leser festlegen",
       "publish_to_cameras": "Für Kameras veröffentlichen",
       "title": "Vision-Modelle",
@@ -8113,6 +8132,7 @@
       "api_key_required": "Geben Sie den API-Schlüssel ein."
     },
     "runs": {
+      "empty_view": "Trainings, die der Eigentümer oder ein Bearbeiter des Projekts startet, erscheinen hier.",
       "empty": "Keine Trainings",
       "empty_message": "Keine Trainings - starten Sie einen Job im Tab Trainieren/Training.",
       "sub": "- klicken Sie auf eine Zeile, um die Loss-Kurve zu sehen",
@@ -8173,8 +8193,8 @@
       "col_added_by": "Hinzugefügt von",
       "roles_title": "Was jede Rolle darf",
       "role_owner_desc": "Volle Berechtigungen + Zugriffsverwaltung: lädt ein, entfernt Mitglieder, ändert Rollen, löscht das Projekt. Einer pro Projekt (der Ersteller).",
-      "role_editor_desc": "Arbeitet am Projekt: Daten, Schema, Annotation, Trainingsstart und Export. Verwaltet keinen Zugriff.",
-      "role_viewer_desc": "Nur Ansicht: Daten, Schema, Ergebnisse und Modelle. Ändert keine Annotationen und startet kein Training.",
+      "role_editor_desc": "Arbeitet am Projekt: Daten, Schema, Annotationen und Trainings; probiert fertige Modelle aus, exportiert sie, stellt sie bereit und veröffentlicht sie für die Kameras. Verwaltet keinen Zugriff.",
+      "role_viewer_desc": "Sieht nur zu: Daten, Schema, Annotationen, Trainings und Modelle. Ändert nichts, startet keine Trainings und kann Modelle weder ausprobieren noch exportieren, bereitstellen oder veröffentlichen.",
       "owner_only": "Die Zugriffsverwaltung (Einladungen, Rollen, Entfernen) steht nur dem Projekteigentümer zur Verfügung.",
       "invite_title": "Zum Projekt einladen",
       "user_id": "Benutzerkennung",

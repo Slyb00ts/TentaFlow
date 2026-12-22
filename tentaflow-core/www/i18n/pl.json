@@ -7272,7 +7272,15 @@
     }
   },
   "ml_studio": {
+    "refusal": {
+      "viewer_only_looks": "W tym projekcie możesz tylko oglądać. Aby w nim pracować, poproś właściciela projektu o rolę edytora.",
+      "owner_only": "To może zrobić tylko właściciel projektu.",
+      "admin_only": "To może zrobić tylko administrator.",
+      "no_work_permission": "Twoje konto może w ML Studio tylko oglądać. Prawo do pracy nadaje administrator.",
+      "invite_power_user": "Tej osoby nie można zaprosić, bo jej konto może w ML Studio tylko oglądać. Poproś administratora, aby nadał jej prawo do pracy."
+    },
     "annotate": {
+      "select_box_view": "Kliknij ramkę, aby zobaczyć jej klasę i atrybuty.",
       "save": "Zapisz",
       "save_and_approve": "Zapisz i zatwierdź",
       "approved": "Zatwierdzone",
@@ -7433,6 +7441,8 @@
       "tab_pending": "Ta zakładka jest w przygotowaniu - kolejny plaster modułu ML Studio podłączy tu dane i akcje dla tego typu projektu."
     },
     "ov": {
+      "sc_runs_view": "przebieg i wyniki treningów",
+      "sc_data_view": "zbiory i profil danych",
       "kpi_images": "Zdjęcia",
       "kpi_classes": "Klasy",
       "kpi_annotated": "Oznaczone",
@@ -7493,6 +7503,7 @@
     "col_date": "Data",
     "unknown_error": "nieznany błąd",
     "data": {
+      "empty_view": "Dane do projektu wgrywa jego właściciel albo edytor.",
       "type_categorical": "kategoria",
       "type_integer": "całkowita",
       "type_float": "zmiennoprzecinkowa",
@@ -7537,6 +7548,8 @@
       "progress": "Auto-etykietowanie {done} / {total} (wykryć: {detections})…"
     },
     "train": {
+      "idle_message": "Gdy właściciel albo edytor projektu uruchomi trening, zobaczysz tu jego postęp na żywo. Zakończone treningi są w zakładce „Treningi”.",
+      "idle_title": "Teraz nic się nie trenuje",
       "task_regression": "regresja",
       "task_classification": "klasyfikacja",
       "config_title": "Konfiguracja treningu",
@@ -7683,6 +7696,10 @@
       "real_repeat": "powtórzenia realnych"
     },
     "distill": {
+      "view_truncated": "Widzisz {loaded} z {total} wierszy - pokazujemy tylko początek dużego zbioru.",
+      "view_pending": "Zbiór jeszcze powstaje - widzisz to, co już jest gotowe.",
+      "view_hint": "Wybierz zbiór i wczytaj go, aby zobaczyć zapisane w nim pary.",
+      "view_title": "Podgląd zbioru danych",
       "title": "Generowanie datasetu destylacji",
       "intro": "Zbierz PYTANIA (wygeneruj modelem z celu albo zaimportuj z datasetu), a wybrany TEACHER wygeneruje ODPOWIEDZI. Wynik: pary (pytanie, odpowiedź) do treningu ucznia.",
       "question_source": "Źródło pytań",
@@ -7887,6 +7904,7 @@
     "col_size": "Rozmiar",
     "soon": "wkrótce",
     "schema": {
+      "empty_view": "Klasy, które model ma wykrywać, dodaje właściciel albo edytor projektu.",
       "type_list": "Lista wyboru",
       "type_list_desc": "jedna z wartości",
       "type_text": "Tekst",
@@ -8028,6 +8046,7 @@
       "load_failed": "Nie udało się wczytać modeli"
     },
     "vision": {
+      "empty_view": "Gdy właściciel albo edytor projektu opublikuje model do kamer, pojawi się on tutaj.",
       "set_adr_reader": "Ustaw jako czytnik ADR",
       "publish_to_cameras": "Publikuj do kamer",
       "title": "Modele wizyjne",
@@ -8208,6 +8227,7 @@
       "api_key_required": "Podaj klucz API."
     },
     "runs": {
+      "empty_view": "Treningi, które uruchomi właściciel albo edytor projektu, pojawią się tutaj.",
       "empty": "Brak treningów",
       "empty_message": "Brak treningów - uruchom job w zakładce Trenuj/Trening.",
       "sub": "- kliknij wiersz, aby zobaczyć krzywą loss",
@@ -8268,8 +8288,8 @@
       "col_added_by": "Dodany przez",
       "roles_title": "Co potrafi każda rola",
       "role_owner_desc": "Pełnia uprawnień + zarządzanie dostępem: zaprasza, usuwa członków, zmienia role, usuwa projekt. Jeden na projekt (twórca).",
-      "role_editor_desc": "Pracuje na projekcie: dane, schemat, anotacja, uruchamianie treningu i eksport. Nie zarządza dostępem.",
-      "role_viewer_desc": "Tylko podgląd: dane, schemat, wyniki i modele. Nie zmienia anotacji ani nie uruchamia treningu.",
+      "role_editor_desc": "Pracuje na projekcie: dane, schemat, anotacje i treningi, a gotowe modele wypróbowuje, eksportuje, wdraża i publikuje do kamer. Nie zarządza dostępem.",
+      "role_viewer_desc": "Tylko ogląda: dane, schemat, anotacje, treningi i modele. Niczego nie zmienia, nie uruchamia treningów, a modeli nie wypróbowuje, nie eksportuje, nie wdraża i nie publikuje do kamer.",
       "owner_only": "Zarządzanie dostępem (zaproszenia, role, usuwanie) jest dostępne tylko dla właściciela projektu.",
       "invite_title": "Zaproś do projektu",
       "user_id": "Identyfikator użytkownika",
