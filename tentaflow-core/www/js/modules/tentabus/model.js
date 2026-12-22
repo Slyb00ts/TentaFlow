@@ -127,18 +127,32 @@ export function busHealth(nodes, replicaLags) {
  * replication failed to start, or this node sees only its own copies) leaves
  * replicated partitions unavailable, so it is never a plain "Działa"; nor is
  * a node that does not answer, a topic short of copies or a copy catching up.
+ * While the copies are not known - not read yet, or the last read failed
+ * (`replicasUnread`) - it does not say a plain "Działa" either.
  * `health` = `busHealth(...)`, `replication` = the instance's replication
  * state (`null` from an older node), `replicaTopics` = the per-topic replica
  * snapshots (`null` until they answered).
  */
-export function busStatus({ health, replication, replicaTopics }) {
+export function busStatus({ health, replication, replicaTopics, replicasUnread }) {
   if ((replication && REPLICATION_DOWN_STATES.includes(replication.state)) || seesOnlyItself(replicaTopics)) {
     return { tone: 'err', key: 'replication_down' };
   }
   if (health.down > 0) return { tone: 'warn', key: 'degraded', count: health.down };
   if (shortOfCopies(replicaTopics).length > 0) return { tone: 'warn', key: 'short' };
+  if (replicasUnread) return { tone: 'warn', key: 'copies_unknown' };
+  if (!replicaTopics) return { tone: 'neutral', key: 'checking' };
   if (health.catchingUp) return { tone: 'warn', key: 'catching_up' };
   return { tone: 'ok', key: 'ok' };
+}
+
+/**
+ * The sentence of a list of things that need attention when the list is empty:
+ * `noneKey` says all is well, which only a read of the copies can tell. Not
+ * read yet, or the last read failed, it says that instead.
+ */
+export function allClearKey(noneKey, { replicaTopics, replicasUnread }) {
+  if (replicasUnread) return 'shell.copies_unread';
+  return replicaTopics ? noneKey : 'shell.status_checking';
 }
 
 /**

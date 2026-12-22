@@ -16,7 +16,7 @@ import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, setClass }
 import { overviewTile, problemBridges, stateLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { T, fmtCount, fmtBytes, fmtSince, fmtLagSeconds, contentTypeLabel, consumerLabel } from '/js/modules/tentabus/format.js';
 import { computeAlerts, delayedGroups, seesOnlyItself } from '/js/modules/tentabus/alerts.js';
-import { overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
+import { allClearKey, overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
 import '/js/components/tf-stat-card.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -93,7 +93,7 @@ function fullHtml() {
         </div>
         <div data-role="alerts" class="tb-alert-list"></div>
         <div data-role="bridge-alerts" class="tb-alert-list"></div>
-        <div data-role="alerts-none" class="muted" hidden>${escapeHtml(T('overview.alerts_none'))}</div>
+        <div data-role="alerts-none" class="muted" hidden></div>
       </div>
     </div>
     <div class="tb-dash">
@@ -157,7 +157,7 @@ export function drawOverview(body, ctx) {
 
 /** Everything a statistics event can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicasUnread, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -190,6 +190,7 @@ export function paintOverview(body, ctx) {
     : '');
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
   paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, replicaTopics: replicaTopics || [], replication: replication || null, nowMs }), nowMs, problemBridges(bridges).length);
+  setText(body.querySelector('[data-role="alerts-none"]'), T(allClearKey('overview.alerts_none', { replicaTopics, replicasUnread })));
   paintBridgeAlerts(body, bridges);
   paintNodes(body, nodes, replicaTopics);
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));

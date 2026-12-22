@@ -318,6 +318,8 @@ const state = {
 
   topics: [],
   topicsLoaded: false,
+  // Reads of the copies started so far, whatever the instance (`replicaTurn`).
+  replicaTurns: 0,
   // The last failed topic-list load (Topiki shows it), `null` after a success.
   topicsError: null,
   // "Utworzono topik …" / "Usunięto topik …" above the list, until the tab is left.
@@ -449,6 +451,10 @@ function freshShellState() {
     ratePoints: [],
     nodes: null,
     replicaTopics: null,
+    // Whether the last read of the copies failed, for the instance or for a topic the user may read.
+    replicasUnread: false,
+    // The read of the copies that wrote last (`replicaTurn`).
+    replicaTurn: 0,
     // Whether bus replication runs on this node (`ReplicaListResponse.replication`), `null` from an older node.
     replication: null,
     failovers: [],
@@ -805,8 +811,8 @@ function syncLocation() {
 // The chip of a bus that answers (`busStatus`): replication that does not run, a node that does not answer,
 // missing copies or a copy still catching up is never a plain "Działa".
 function statsStatus(health) {
-  const { replication, replicaTopics } = state.shell;
-  const { tone, key, count } = busStatus({ health, replication, replicaTopics });
+  const { replication, replicaTopics, replicasUnread } = state.shell;
+  const { tone, key, count } = busStatus({ health, replication, replicaTopics, replicasUnread });
   return { tone, label: T(`shell.status_${key}`, count == null ? {} : { count: fmtCount(count), n: count }) };
 }
 
@@ -983,6 +989,7 @@ const tabContext = {
       topicList: state.topics,
       nodes: sh.nodes,
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
       replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
@@ -1352,32 +1359,53 @@ async function refreshLeaderReturn(instanceId) {
 const REMOTE_READ_MS = 8000;
 
 // The topic list moves with the other nodes' work (a topic created there appears here), so every replica cycle reads it again.
-// A failed read keeps the list the screen has; `true` when the list changed.
-async function syncTopicList(instanceId) {
+// A failed read keeps the list the screen has, and says so: the copies of a topic missing from that list are not known.
+async function syncTopicList(instanceId, turn) {
   let fresh;
   try {
     fresh = userTopics((await busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) })).topics);
   } catch {
-    return false;
+    return { changed: false, failed: true };
   }
-  if (state.instanceId !== instanceId) return false;
+  if (!turn.writes()) return { changed: false, failed: false };
   const signature = (list) => JSON.stringify(list.map((t) => [t.name, t.partitions]));
-  if (signature(fresh) === signature(state.topics)) return false;
+  const changed = Boolean(state.topicsError) || signature(fresh) !== signature(state.topics);
   state.topics = fresh;
   state.topicsError = null;
-  return true;
+  return { changed, failed: false };
+}
+
+// The reads of the copies overlap: "Odśwież" or a finished move asks while the cycle still waits for another node.
+// What a later one wrote, a failure included, an earlier one does not write over.
+function replicaTurn(instanceId) {
+  state.replicaTurns += 1;
+  const own = state.replicaTurns;
+  return {
+    writes() {
+      if (state.instanceId !== instanceId || state.shell.replicaTurn > own) return false;
+      state.shell.replicaTurn = own;
+      return true;
+    },
+  };
 }
 
 async function refreshReplicas() {
   const instanceId = state.instanceId;
   if (!instanceId || !state.topicsLoaded) return;
+  const turn = replicaTurn(instanceId);
   let all;
   try {
     all = await busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, ''));
   } catch {
+    // The last copies stay on the screen, but neither the header nor the page under it vouches for them any more.
+    if (!turn.writes()) return;
+    state.shell.replicasUnread = true;
+    state.shell.replicaTopics = state.shell.replicaTopics?.map((t) => ({ ...t, unread: true })) ?? null;
+    paintShell();
+    if (state.view?.kind === 'topic-detail' || (!state.view && (state.tab === 'overview' || state.tab === 'replication'))) renderPanel();
     return;
   }
-  const topicsChanged = await syncTopicList(instanceId);
+  const { changed: topicsChanged, failed: topicsUnread } = await syncTopicList(instanceId, turn);
   if (state.instanceId !== instanceId) return;
   const names = state.topics.map((t) => t.name);
   const listed = all?.nodes || [];
@@ -1385,13 +1413,16 @@ async function refreshReplicas() {
   // A topic's `__dlq.` partitions move with it and weigh into what a node leads, so they are read too, but
   // only where the leadership card is shown (two nodes); a topic without unprocessed messages has none.
   const withDlq = listed.length >= 2;
-  const partitionsOf = (topic) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic)).then((r) => r?.partitions || [], () => []);
+  const partitionsOf = (topic) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic)).then(
+    (r) => ({ partitions: r?.partitions || [], unread: false }),
+    (err) => ({ partitions: [], unread: loadErrorKind(err) !== 'denied' }),
+  );
   const perTopic = await Promise.all(names.map(async (topic) => ({
     topic,
-    partitions: await partitionsOf(topic),
-    dlqPartitions: withDlq ? await partitionsOf(`__dlq.${topic}`) : [],
+    ...await partitionsOf(topic),
+    dlqPartitions: withDlq ? (await partitionsOf(`__dlq.${topic}`)).partitions : [],
   })));
-  if (state.instanceId !== instanceId) return;
+  if (!turn.writes()) return;
   // A node that stopped a moment ago is still "reachable" for the mesh; the partitions and heartbeats say otherwise.
   const nodes = markSilent(listed, perTopic);
   const since = state.shell.reachableSince;
@@ -1415,6 +1446,7 @@ async function refreshReplicas() {
     state.shell.nodes = nodes;
     state.shell.replication = all?.replication || null;
     state.shell.replicaTopics = view;
+    state.shell.replicasUnread = topicsUnread || view.some((t) => t.unread);
     state.shell.replicaLags = laggingReplicas(view, nodes);
   };
   const repaint = (full) => {
@@ -1455,7 +1487,7 @@ async function refreshReplicas() {
       read: (nodeId) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, ''), { targetNodeId: nodeId, timeoutMs: REMOTE_READ_MS }),
     }),
   ]);
-  if (state.instanceId !== instanceId) return;
+  if (!turn.writes()) return;
   state.shell.leaderAnswers = answers;
   publish(overlaid(answers));
   state.shell.failovers = history.failovers;
@@ -1830,6 +1862,7 @@ const detailContext = {
       capabilities: state.capabilities,
       nodes: sh.nodes || [],
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
       replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
@@ -2473,6 +2506,7 @@ const replicationContext = {
     return {
       nodes: shellNodes(),
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
       failovers: sh.failovers,
       failoversIncomplete: sh.failoversIncomplete,
       topics: state.topics,

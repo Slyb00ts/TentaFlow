@@ -436,7 +436,12 @@ test('the header never says a plain "Działa" while replication does not run, a 
   const cut = { topic: 'skany-rtg', partitions: [{ partition: 0, replicas: ['B'], unavailableReason: 'replication_not_started', configuredReplicas: 2 }] };
   const status = (over) => busStatus({ health, replication: { state: 'up' }, replicaTopics: [], ...over });
   assert.deepEqual(status({}), { tone: 'ok', key: 'ok' });
-  assert.deepEqual(status({ replication: null, replicaTopics: null }), { tone: 'ok', key: 'ok' }, 'an older node and replicas not read yet say nothing worse');
+  assert.deepEqual(status({ replication: null }), { tone: 'ok', key: 'ok' }, 'an older node says nothing worse');
+  // Regression (TB-08 F6 review): copies not read yet, or a failed read, still said a green "Działa".
+  assert.deepEqual(status({ replicaTopics: null }), { tone: 'neutral', key: 'checking' }, 'not read yet');
+  assert.deepEqual(status({ replicaTopics: null, replicasUnread: true }), { tone: 'warn', key: 'copies_unknown' }, 'the first read failed');
+  assert.deepEqual(status({ replicasUnread: true }), { tone: 'warn', key: 'copies_unknown' }, 'a later read failed');
+  assert.deepEqual(status({ replicaTopics: perTopic, replicasUnread: true }), { tone: 'warn', key: 'short' }, 'what is known comes first');
   for (const state of ['mesh_failed', 'init_failed']) assert.deepEqual(status({ replication: { state } }), { tone: 'err', key: 'replication_down' }, state);
   assert.deepEqual(status({ replication: null, replicaTopics: [cut] }), { tone: 'err', key: 'replication_down' }, 'a node that sees only its own copies');
   assert.deepEqual(status({ replicaTopics: perTopic }), { tone: 'warn', key: 'short' });
@@ -444,6 +449,8 @@ test('the header never says a plain "Działa" while replication does not run, a 
   assert.deepEqual(status({ health: busHealth(nodes, [{ nodeId: 'B' }]) }), { tone: 'warn', key: 'catching_up' });
   assert.equal(T('shell.status_replication_down'), 'Replikacja nie działa');
   assert.equal(T('shell.status_short'), 'Działa, brakuje kopii');
+  assert.equal(T('shell.status_checking'), 'Sprawdzam kopie…');
+  assert.equal(T('shell.status_copies_unknown'), 'Działa, stan kopii nieznany');
 });
 
 test('Przegląd of an instance without topics still says that replication does not run', () => {
@@ -534,4 +541,25 @@ test('Stan of a topic short of copies says how many, where they are, where the m
   paintStateSection(cut, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication: { state: 'mesh_failed', failedAttempts: 2, failedSinceMs: NOW - 60_000 } }));
   assert.deepEqual(texts(cut).map((a) => a.key), ['replication-down']);
   assert.match(texts(cut)[0].title, /połączenie z innymi nodami nie wystartowało/);
+
+  // Regression (TB-08 F6 review): with no word on the whole instance's replication the same topic said "Nic nie wymaga uwagi".
+  for (const replication of [null, { state: 'up' }]) {
+    const alone = document.createElement('div');
+    paintStateSection(alone, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication }));
+    assert.deepEqual(texts(alone).map((a) => [a.key, a.title]), [['cut-off', 'Ten node nie łączy się z innymi nodami']]);
+  }
+
+  // Copies that could not be read are not copies in order: for this topic, or before any read worked.
+  for (const over of [
+    { replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [], unread: true }] },
+    { replicaTopics: null, replicasUnread: true },
+  ]) {
+    const unread = document.createElement('div');
+    paintStateSection(unread, view(over));
+    assert.deepEqual(texts(unread).map((a) => [a.key, a.title]), [['copies-unknown', 'Nie udało się sprawdzić kopii tego topiku']]);
+  }
+  // Another topic's failed read says nothing about this one.
+  const other = document.createElement('div');
+  paintStateSection(other, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [part(0, ['A', 'B'], 2)] }, { topic: 'inny', partitions: [], unread: true }], replicasUnread: true }));
+  assert.deepEqual(texts(other), []);
 });
