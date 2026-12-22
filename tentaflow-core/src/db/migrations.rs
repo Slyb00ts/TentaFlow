@@ -10247,6 +10247,12 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
     };
     vec![
         t(
+            "meeting_note_attendees",
+            "user_id",
+            "created by v244, long after the v56 identity flip: TEXT user_accounts(id) FK from \
+             the start, never an integer id",
+        ),
+        t(
             "service_sla_policies",
             "updated_by",
             "created by v211, long after the v56 identity flip: free-text audit attribution \
@@ -16740,6 +16746,8 @@ mod tests {
                 (240, "s3_cluster".into()),
                 (241, "private_document_access".into()),
                 (242, "knowledge_extraction_usage".into()),
+                (243, "assistant_and_minutes".into()),
+                (244, "meeting_note_exports".into()),
             ]
         );
         conn.execute(
@@ -16871,7 +16879,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 242);
+        assert_eq!(head, 244);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16892,7 +16900,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 63);
+        assert_eq!(applied_after_179.len(), 65);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16947,6 +16955,8 @@ mod tests {
         assert_eq!(applied_after_179[60], "s3_cluster");
         assert_eq!(applied_after_179[61], "private_document_access");
         assert_eq!(applied_after_179[62], "knowledge_extraction_usage");
+        assert_eq!(applied_after_179[63], "assistant_and_minutes");
+        assert_eq!(applied_after_179[64], "meeting_note_exports");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
