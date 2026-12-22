@@ -1705,6 +1705,7 @@ async fn stream_llm_member_turn(
                 finish_reason: None,
                 model: None,
                 error: None,
+                tools_unavailable: chunk.tools_unavailable,
             });
             if outbound.send(Ok(forwarded)).await.is_err() {
                 // Client disconnected; stop forwarding but let the iteration body
@@ -2680,6 +2681,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
         finish_reason: Some(finish_reason),
         model: None,
         error: post_error.clone(),
+        tools_unavailable: false,
     });
     let _ = outbound_tx.send(Ok(trailer)).await;
     drop(outbound_tx);

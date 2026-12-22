@@ -26,6 +26,7 @@ import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
+import { markWithoutTools, withoutToolsNote } from '/js/lib/tools-note.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 
 const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
@@ -51,6 +52,9 @@ const FENCE_HEADER_PX = 30;
 const THINK_COLLAPSED_PX = 40;
 // One generated-file card under an answer (name, size line, buttons, gap).
 const DOCUMENT_CARD_PX = 72;
+// The "answers without tools" explanation, and the short label that follows it.
+const TOOLS_NOTE_PX = 76;
+const TOOLS_LABEL_PX = 34;
 
 let conversations = [];
 let activeConvId = null;
@@ -422,6 +426,7 @@ function renderMessage(index, msg) {
         <div class="chat-msg__who">${whoLine(msg)}</div>
         <div class="chat-msg__txt">${bodyWithCaret}</div>
         ${waiting}
+        ${withoutToolsNote(msg)}
         ${streaming ? '' : documentCards(msg)}
         ${msg.failed ? failureBox(msg) : ''}
         ${streaming || (!chips && !acts) ? '' : `<div class="chat-msg__meta">${chips}${acts}</div>`}
@@ -465,6 +470,7 @@ function itemHeight(msg) {
     lineHeight: getDefaultLineHeight(),
   });
   if (!isUser) extra += (msg.documents?.length || 0) * DOCUMENT_CARD_PX;
+  if (msg.withoutTools) extra += msg.withoutTools === 'first' ? TOOLS_NOTE_PX : TOOLS_LABEL_PX;
   const chrome = isUser ? 22 + 24 : 22 + 44;
   // + the 20px gap that is real padding-bottom on .vlist-item.
   return Math.max(64, txt + extra + chrome + 20);
@@ -1026,6 +1032,7 @@ function regenerate(msgId) {
   answer.perf = undefined;
   answer.failed = undefined;
   answer.stopped = false;
+  answer.withoutTools = undefined;
   answer.ts = Date.now();
   answer.via = 'text';
   runTextTurn(conv, question, answer);
@@ -1594,7 +1601,14 @@ function rebindAgentActivity() {
       onStreamTick();
     },
     onEvent: (event) => {
-      if (followed === activeConvId) followBackgroundRun(event);
+      if (followed !== activeConvId) return;
+      if (event.kind === 'tools_unavailable') {
+        if (!markWithoutTools(activeConv().messages)) return;
+        saveConversations();
+        onStreamTick();
+        return;
+      }
+      followBackgroundRun(event);
     },
   });
 }

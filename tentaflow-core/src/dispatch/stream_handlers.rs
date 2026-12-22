@@ -1995,7 +1995,8 @@ impl Drop for AbortOnDrop {
 
 /// The status line a progress event becomes in the chat, as JSON: a block of
 /// the flow that started (`type`, optional `label`) or a tool an agent called
-/// (`tool`). Blocks that only move data in and out say nothing.
+/// (`tool`), or that the model answers without tools (`withoutTools`). Blocks
+/// that only move data in and out say nothing.
 fn chat_status(
     event: &crate::flow_engine::dispatchers::ProgressEvent,
     steps: &std::collections::HashMap<String, crate::flow_engine::block_names::FlowBlockName>,
@@ -2012,6 +2013,9 @@ fn chat_status(
         }
         ProgressEvent::ToolCallStarted { name, .. } => {
             Some(serde_json::json!({"tool": name}).to_string())
+        }
+        ProgressEvent::ToolsUnavailable { .. } => {
+            Some(serde_json::json!({"withoutTools": true}).to_string())
         }
         _ => None,
     }

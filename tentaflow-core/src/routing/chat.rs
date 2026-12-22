@@ -697,6 +697,7 @@ pub(crate) fn executor_error_to_core(
             backend,
             retry_after_ms,
         },
+        ExecutorError::ToolsUnsupported(message) => CoreError::ToolsUnsupported { message },
         ExecutorError::FlowFailed { model, error } => flow_error_to_core(&error, &model),
         other => CoreError::InternalError {
             message: format!("direct backend dispatch failed: {other}"),

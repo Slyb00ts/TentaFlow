@@ -115,6 +115,10 @@ fn to_wire(scope: &str, event: ProgressEvent) -> AgentRunEvent {
             e.name = name;
             e.status = status;
         }
+        ProgressEvent::ToolsUnavailable { node_id } => {
+            e.kind = "tools_unavailable".into();
+            e.node_id = node_id;
+        }
         ProgressEvent::Compaction { node_id } => {
             e.kind = "compaction".into();
             e.node_id = node_id;

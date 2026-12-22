@@ -30,6 +30,10 @@ args = [
     "--model", "${MODEL}",
     "--trust-remote-code",
     "--limit-mm-per-prompt", "{\"image\": ${MM_IMAGE_LIMIT:-1}}",
+    # vLLM refuses every request with tools without these two, and Chat always
+    # offers tools. Qwen3-VL writes its calls in the hermes format.
+    "--enable-auto-tool-choice",
+    "--tool-call-parser", "hermes",
     # Serwuj pod slugiem ktory core routuje (preset id), nie pod sciezka repo.
     "--served-model-name", "${SERVED_MODEL_NAME}",
     "--dtype", "auto",

@@ -45,6 +45,7 @@ export function activityLabels() {
     step_iteration: t('agent_activity.step_iteration'),
     step_tool: t('agent_activity.step_tool'),
     step_compaction: t('agent_activity.step_compaction'),
+    step_without_tools: t('agent_activity.step_without_tools'),
     step_router: t('agent_activity.step_router'),
     step_child: t('agent_activity.step_child'),
     // The word a multi-child spawn is stated with. `{count}` is kept as a

@@ -89,6 +89,9 @@ pub enum ProgressEvent {
         name: String,
         status: String,
     },
+    /// A model answered without the tools it was offered: its engine refuses
+    /// them. The reader has to know, the answer may lack what a tool would bring.
+    ToolsUnavailable { node_id: String },
     /// Context compaction ran for a node (phase 5 harness emits).
     Compaction { node_id: String },
     /// A background child run was spawned (phase 6 emits). `agent` names the

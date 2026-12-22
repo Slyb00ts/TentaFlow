@@ -115,6 +115,11 @@ pub enum ExecutorError {
         backend: String,
         retry_after_ms: u64,
     },
+    /// The engine refuses requests with tools (`CoreError::ToolsUnsupported`).
+    /// The chain moves on, another candidate may take them; when none answered,
+    /// this comes out so the caller can ask again without tools.
+    #[error("model.tools_unsupported: {0}")]
+    ToolsUnsupported(String),
     /// The flow a model resolved onto refused the call under its SLA policy
     /// (`Overloaded`) or ran past the policy's timeout (`TimedOut`). Typed, not
     /// flattened into `Internal`, so the edges answer 429 with `Retry-After` or
@@ -126,7 +131,8 @@ pub enum ExecutorError {
 impl ExecutorError {
     /// For the flow dispatchers: a busy backend stays a typed `CoreError` at the
     /// root of the error (so `DispatchError::from` can downcast it and the edge
-    /// answers 503); everything else becomes plain text, as before.
+    /// answers 503), so does a refusal of tools (the dispatcher asks again
+    /// without them); everything else becomes plain text, as before.
     pub(crate) fn into_anyhow(self) -> anyhow::Error {
         match self {
             Self::Busy {
@@ -137,6 +143,9 @@ impl ExecutorError {
                 retry_after_ms,
             }
             .into(),
+            Self::ToolsUnsupported(message) => {
+                crate::error::CoreError::ToolsUnsupported { message }.into()
+            }
             other => anyhow::anyhow!("{other}"),
         }
     }
@@ -153,7 +162,7 @@ impl ExecutorError {
 }
 
 /// Maps the failure of a call to an HTTP or QUIC backend. A refusal by the
-/// service's concurrency limit keeps its type; everything else is flattened to
+/// service's concurrency limit or of tools keeps its type; everything else is flattened to
 /// text as before, prefixed with `prefix` when there is one.
 fn call_failed(prefix: &str, e: impl Into<anyhow::Error>) -> ExecutorError {
     let e: anyhow::Error = e.into();
@@ -165,6 +174,9 @@ fn call_failed(prefix: &str, e: impl Into<anyhow::Error>) -> ExecutorError {
             backend: backend.clone(),
             retry_after_ms: *retry_after_ms,
         },
+        Some(crate::error::CoreError::ToolsUnsupported { message }) => {
+            ExecutorError::ToolsUnsupported(message.clone())
+        }
         _ if prefix.is_empty() => ExecutorError::Internal(e.to_string()),
         _ => ExecutorError::Internal(format!("{prefix}: {e}")),
     }
@@ -595,6 +607,7 @@ impl ModelRuntimeExecutor {
         let mut last_kind: &'static str = "unknown";
         let mut deferred_cutover: Option<&'static str> = None;
         let mut busy: Option<ExecutorError> = None;
+        let mut no_tools: Option<ExecutorError> = None;
 
         let requested_model = request.model.clone();
         let mut candidates = ranked.into_iter().peekable();
@@ -647,6 +660,7 @@ impl ModelRuntimeExecutor {
                     // Not a failure: the service is saturated, not broken.
                     busy = Some(e);
                 }
+                Err(e @ ExecutorError::ToolsUnsupported(_)) => no_tools = Some(e),
                 Err(e) if e.aborts_fallback_chain() => {
                     // Config-level failure: trying the next candidate
                     // cannot help. Surface the original error directly
@@ -672,6 +686,9 @@ impl ModelRuntimeExecutor {
             }
         }
 
+        if let Some(no_tools) = no_tools {
+            return Err(no_tools);
+        }
         if let Some(kind) = deferred_cutover {
             return Err(ExecutorError::TransportPendingCutover(kind));
         }
@@ -734,6 +751,7 @@ impl ModelRuntimeExecutor {
         let mut last_kind: &'static str = "unknown";
         let mut deferred_cutover: Option<&'static str> = None;
         let mut busy: Option<ExecutorError> = None;
+        let mut no_tools: Option<ExecutorError> = None;
 
         let requested_model = request.model.clone();
         let mut candidates = ranked.into_iter().peekable();
@@ -788,6 +806,7 @@ impl ModelRuntimeExecutor {
                     // Not a failure: the service is saturated, not broken.
                     busy = Some(e);
                 }
+                Err(e @ ExecutorError::ToolsUnsupported(_)) => no_tools = Some(e),
                 Err(e) if e.aborts_fallback_chain() => return Err(e),
                 Err(ExecutorError::TransportPendingCutover(kind)) => {
                     deferred_cutover.get_or_insert(kind);
@@ -803,6 +822,9 @@ impl ModelRuntimeExecutor {
             }
         }
 
+        if let Some(no_tools) = no_tools {
+            return Err(no_tools);
+        }
         if let Some(kind) = deferred_cutover {
             return Err(ExecutorError::TransportPendingCutover(kind));
         }

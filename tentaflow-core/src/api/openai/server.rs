@@ -124,7 +124,9 @@ pub(crate) fn stream_error_message(e: &anyhow::Error) -> String {
 fn error_type_of(err: &CoreError) -> &'static str {
     match err {
         CoreError::ModelNotFound { .. } => "model_not_found",
-        CoreError::InvalidRequest { .. } => "invalid_request_error",
+        CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported { .. } => {
+            "invalid_request_error"
+        }
         CoreError::AllBackendsUnavailable { .. }
         | CoreError::BackendUnavailable { .. }
         | CoreError::SttServiceUnavailable

@@ -276,7 +276,7 @@
 .chat-msg:hover .chat-msg__acts, .chat-msg__acts:focus-within { opacity: 1; }
 .chat-msg__acts-gap { width: 28px; flex-shrink: 0; }
 .chat-msg__acts .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
-.chat-msg__error { margin-top: 10px; }
+.chat-msg__error, .chat-msg__note { margin-top: 10px; }
 .chat-msg__error .tf-alert { padding: 12px 14px; }
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 18px; margin-top: 4px; }
 .chat-status__text { font-size: 12px; color: var(--text-2); }

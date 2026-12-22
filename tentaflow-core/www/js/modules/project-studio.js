@@ -33,6 +33,7 @@ import { TfAgentActivity } from '/js/components/tf-agent-activity.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
 import { DecodeMeter, SessionMetrics, sparkMarkup, fmtRate } from '/js/lib/chat-metrics.js';
 import { activityLabels } from '/js/lib/agent-activity-bridge.js';
+import { markWithoutTools, withoutToolsNote } from '/js/lib/tools-note.js';
 import { openActionMenu, openConfirmWindow, openHandoverWindow, showUndoToast } from '/js/lib/actions/index.js';
 import { openHandover } from '/js/modules/org-structure/handover-nav.js';
 import { PROJECT_AREAS, PERMISSION_LEVELS, BUILTIN_FUNCTIONS, allowsArea, canCreateTask, projectTabs, catalogueLabel, memberGroup, expiryToInstant, expiryToLocal } from './project-studio-access.js';
@@ -4374,7 +4375,7 @@ function assistantBodyHtml(m) {
     ? '<span class="chat-typing" aria-hidden="true"><span></span><span></span><span></span></span>'
     : '';
   const waiting = dots || status ? `<div class="chat-status">${dots}${status}</div>` : '';
-  return body + caret + waiting;
+  return body + caret + waiting + withoutToolsNote(m);
 }
 
 function scheduleAssistantBody(message) {
@@ -4511,15 +4512,17 @@ function updateChatMetrics() {
   byId('ps-m-ttft-unit').hidden = !metrics?.ttftMs;
 }
 
+function readChatStatus(raw) {
+  try { return JSON.parse(raw) ?? {}; } catch { return {}; }
+}
+
 /**
  * Words for a status chunk of the chat stream: the block of the flow that
  * started (its own name, else the name of its type) or the tool an agent called.
  */
-function chatStatusText(raw) {
-  let status;
-  try { status = JSON.parse(raw); } catch { return ''; }
-  if (status?.tool) return chatT('status_tool', { tool: status.tool });
-  if (!status?.type) return '';
+function chatStatusText(status) {
+  if (status.tool) return chatT('status_tool', { tool: status.tool });
+  if (!status.type) return '';
   if (status.label) return status.label;
   const key = `flows.node_names.${status.type}`;
   const name = I18n.t(key);
@@ -4618,7 +4621,9 @@ async function sendChatMessage(text) {
             if (body.text) assistant.content = body.text;
             scheduleAssistantBody(assistant);
           } else if (body.kind === 'status') {
-            assistant.status = chatStatusText(body.text);
+            const status = readChatStatus(body.text);
+            if (status.withoutTools) markWithoutTools(state.chatMessages);
+            else assistant.status = chatStatusText(status);
             scheduleAssistantBody(assistant);
           }
         },

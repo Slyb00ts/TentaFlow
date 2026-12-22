@@ -199,6 +199,16 @@ fn parse_nim_infer_regions(body: &serde_json::Value) -> Vec<tentaflow_protocol::
     regions
 }
 
+/// Whether an engine's error says it takes no tools: vLLM started without a tool
+/// parser, llama.cpp without `--jinja`, Ollama and hosted providers for a model
+/// that cannot call them. None of them has an error code for it.
+fn refuses_tools(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    ["--tool-call-parser", "tools param requires", "support tool"]
+        .iter()
+        .any(|said| error.contains(said))
+}
+
 /// Konwersja liczby JSON na f32 z domyślnym 0.0 (brakujące/nie-liczbowe pole).
 fn json_f32(v: Option<&serde_json::Value>) -> f32 {
     v.and_then(|v| v.as_f64()).unwrap_or(0.0) as f32
@@ -578,11 +588,7 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            // 4xx (client errors) NIE powinny triggerowac circuit breakera
-            if status.is_server_error() {
-                self.circuit_breaker.record_failure();
-            }
-            return self.handle_error_response(status, response).await;
+            return Err(self.chat_error(status, response, &body).await.into());
         }
 
         // Parsuj JSON response
@@ -679,13 +685,7 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            if status.is_server_error() {
-                self.circuit_breaker.record_failure();
-            }
-            // Dla streaming error response musimy przeczytac cale body
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Backend zwrócił błąd HTTP {}: {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.chat_error(status, response, &body).await.into());
         }
 
         // Konwertuj response na byte stream
@@ -801,35 +801,36 @@ impl BackendClient {
         }
     }
 
-    /// Obsluguje error response z backendu (HTTP 4xx/5xx).
-    ///
-    /// Probuje sparsowac ErrorResponse z body, jesli sie nie uda zwraca ogolny blad.
-    async fn handle_error_response(
+    /// The error behind a non-success answer to a chat request `sent`. A refusal
+    /// of tools has its own type, because the caller can ask again without them;
+    /// it says nothing about the engine's health, whatever status it comes with.
+    async fn chat_error(
         &self,
         status: StatusCode,
         response: reqwest::Response,
-    ) -> Result<ChatCompletionResponse> {
-        // Probuj sparsowac error body
-        let error_body = response.text().await.unwrap_or_else(|_| String::new());
-
-        // Probuj sparsowac jako ErrorResponse
-        let error_message =
-            if let Ok(error_response) = serde_json::from_str::<ErrorResponse>(&error_body) {
-                format!(
-                    "Backend error: {} ({})",
-                    error_response.error.message, error_response.error.error_type
-                )
-            } else {
-                format!(
-                    "Backend zwrócił błąd HTTP {}: {}",
-                    status,
-                    error_body.chars().take(200).collect::<String>()
-                )
-            };
-
-        error!("{}", error_message);
-
-        Err(self.status_error(status, error_message).into())
+        sent: &serde_json::Value,
+    ) -> CoreError {
+        let error_body = response.text().await.unwrap_or_default();
+        let message = match serde_json::from_str::<ErrorResponse>(&error_body) {
+            Ok(parsed) => format!(
+                "Backend error: {} ({})",
+                parsed.error.message, parsed.error.error_type
+            ),
+            Err(_) => format!(
+                "Backend zwrócił błąd HTTP {}: {}",
+                status,
+                error_body.chars().take(200).collect::<String>()
+            ),
+        };
+        if sent.get("tools").is_some() && refuses_tools(&error_body) {
+            return CoreError::ToolsUnsupported { message };
+        }
+        // A 4xx is the request being wrong, so the breaker does not count it.
+        if status.is_server_error() {
+            self.circuit_breaker.record_failure();
+        }
+        error!("{}", message);
+        self.status_error(status, message)
     }
 
     /// The error for a non-success HTTP status. A 5xx is the backend failing,

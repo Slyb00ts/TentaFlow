@@ -391,6 +391,7 @@ fn wrap_outcome_as_stream(
                     finish_reason: Some(finish),
                     model: None,
                     error: err,
+                    tools_unavailable: false,
                 }))
             }
         }

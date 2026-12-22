@@ -893,6 +893,14 @@ impl NodeAdapter for LlmNodeAdapter {
         let request = Self::build_llm_request(node, envelope, ctx)?;
         let budget = request.max_tokens;
         let mut response = Self::execute_chat_with_retry(node, ctx, request).await?;
+        if response.tools_unavailable {
+            ctx.progress.emit(
+                &ctx.progress_scope,
+                crate::flow_engine::dispatchers::ProgressEvent::ToolsUnavailable {
+                    node_id: node.id.clone(),
+                },
+            );
+        }
         if Self::is_doris(envelope) {
             response.content = doris::Agreement::default().push(&response.content, true);
         }
@@ -1071,11 +1079,27 @@ impl StreamProducerAdapter for LlmNodeAdapter {
         ctx: &ExecutionContext,
     ) -> Result<BoxStream<'static, Result<EnvelopeDelta>>> {
         let request = self.prepare_llm_request(node, inputs, ctx);
+        let (progress, scope, node_id) = (
+            ctx.progress.clone(),
+            ctx.progress_scope.clone(),
+            node.id.clone(),
+        );
         let adapter_stream = ctx
             .llm
             .stream_chat(request)
             .await
-            .map_err(|e| dispatcher_failure("stream_chat failed", e))?;
+            .map_err(|e| dispatcher_failure("stream_chat failed", e))?
+            .inspect(move |chunk| {
+                if chunk.as_ref().is_ok_and(|chunk| chunk.tools_unavailable) {
+                    progress.emit(
+                        &scope,
+                        crate::flow_engine::dispatchers::ProgressEvent::ToolsUnavailable {
+                            node_id: node_id.clone(),
+                        },
+                    );
+                }
+            })
+            .boxed();
         let envelope = inputs.first().map(|input| &*input.envelope).unwrap_or(&ctx.initial_envelope);
         let is_doris = Self::is_doris(envelope);
         let dialogue = Self::spoken_avatar(envelope).then(|| Self::dialogue(envelope));
@@ -1157,3 +1181,7 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "llm_tools_tests.rs"]
+mod tools_tests;

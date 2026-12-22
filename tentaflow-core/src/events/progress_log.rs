@@ -524,7 +524,7 @@ impl ScopeState {
     /// `request_started` instant seen by this subscriber (invariant 5), and the
     /// row has no payload beyond the status, so it is safe for every origin.
     ///
-    /// The variants deliberately dropped are `MapElement`, `Compaction`,
+    /// The variants deliberately dropped are `MapElement`, `ToolsUnavailable`, `Compaction`,
     /// `ChildSpawned`, `ChildFinished`, `RouterDecision`, `UserQuestion`,
     /// `PermissionRequest` and `InteractionResolved` - recording them would mean
     /// inventing a kind, and folding them into `step_*` would make step counts
@@ -776,6 +776,7 @@ impl ScopeState {
                 self.failure_reasons.insert(node_id, reason);
             }
             ProgressEvent::MapElement { .. }
+            | ProgressEvent::ToolsUnavailable { .. }
             | ProgressEvent::Compaction { .. }
             | ProgressEvent::ChildSpawned { .. }
             | ProgressEvent::ChildFinished { .. }

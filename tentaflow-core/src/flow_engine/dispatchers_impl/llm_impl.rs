@@ -24,6 +24,7 @@ use crate::api::openai::types::{
 use crate::auth::acl::UserContext;
 use crate::compliance::ai_gateway::{AiGateway, AiGatewayContext};
 use crate::db::DbPool;
+use crate::error::CoreError;
 use crate::flow_engine::blob_store::BlobStore;
 use crate::flow_engine::dispatcher::FlowOrigin;
 use crate::flow_engine::dispatchers::{LlmDispatcher, LlmRequest, LlmResponse, LlmToolSpec};
@@ -217,7 +218,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
     async fn execute_chat(&self, req: LlmRequest) -> Result<LlmResponse> {
         let cancel = req.cancel_token.clone();
         let deadline = req.deadline;
-        let api_req = build_chat_request(&req, false, self.blobs.as_ref()).await?;
+        let mut api_req = build_chat_request(&req, false, self.blobs.as_ref()).await?;
         // Harness §3.4: open one compliance_ai_events row per call BEFORE
         // dispatch so the prompt is recorded even if the backend hangs / the
         // request is cancelled mid-flight (the event then finishes failed).
@@ -242,13 +243,22 @@ impl LlmDispatcher for LlmDispatcherImpl {
                 return Err(e);
             }
         };
-        let response = match run_with_deadline_and_cancel(
-            runtime.execute_chat(api_req, &mut rctx),
+        let mut answer = run_with_deadline_and_cancel(
+            runtime.execute_chat(api_req.clone(), &mut rctx),
             deadline,
-            cancel,
+            cancel.clone(),
         )
-        .await
-        {
+        .await;
+        let tools_unavailable = drop_refused_tools(&mut api_req, answer.as_ref().err());
+        if tools_unavailable {
+            answer = run_with_deadline_and_cancel(
+                runtime.execute_chat(api_req, &mut rctx),
+                deadline,
+                cancel,
+            )
+            .await;
+        }
+        let response = match answer {
             Ok(r) => r,
             Err(e) => {
                 let msg = format!("LlmDispatcher execute_chat: {e}");
@@ -337,6 +347,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
             usage,
             finish_reason,
             tool_calls,
+            tools_unavailable,
         };
         // Finish the audit event with the real response (text, usage, the tool
         // calls the model REQUESTED - their execution outcome lands later via
@@ -357,7 +368,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
     ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>> {
         let cancel = req.cancel_token.clone();
         let deadline = req.deadline;
-        let api_req = build_chat_request(&req, true, self.blobs.as_ref()).await?;
+        let mut api_req = build_chat_request(&req, true, self.blobs.as_ref()).await?;
         // Per-call audit event with the RESOLVED model (api_req.model from the
         // node's config) - the streaming twin of the blocking `execute` path.
         // Without it the only token bump came from the session-level chat event,
@@ -381,13 +392,22 @@ impl LlmDispatcher for LlmDispatcherImpl {
                 return Err(e);
             }
         };
-        let stream = match run_with_deadline_and_cancel(
-            runtime.stream_chat(api_req, &mut rctx),
+        let mut answer = run_with_deadline_and_cancel(
+            runtime.stream_chat(api_req.clone(), &mut rctx),
             deadline,
             cancel.clone(),
         )
-        .await
-        {
+        .await;
+        let mut tools_unavailable = drop_refused_tools(&mut api_req, answer.as_ref().err());
+        if tools_unavailable {
+            answer = run_with_deadline_and_cancel(
+                runtime.stream_chat(api_req, &mut rctx),
+                deadline,
+                cancel.clone(),
+            )
+            .await;
+        }
+        let stream = match answer {
             Ok(stream) => stream,
             Err(e) => {
                 let message = format!("LlmDispatcher stream_chat: {e}");
@@ -400,8 +420,11 @@ impl LlmDispatcher for LlmDispatcherImpl {
         // (lub klient) anuluje request, stream kończy się przy najbliższym
         // poll'u. Stream EOF i tak zatrzyma backend producer.
         let cancel_for_stream = cancel;
-        let mapped = stream.map(|item| match item {
-            Ok(chunk) => Ok(chat_chunk_to_llm_chunk(chunk)),
+        let mapped = stream.map(move |item| match item {
+            Ok(chunk) => Ok(LlmStreamChunk {
+                tools_unavailable: std::mem::take(&mut tools_unavailable),
+                ..chat_chunk_to_llm_chunk(chunk)
+            }),
             Err(e) => Err(anyhow!("LlmDispatcher stream chunk: {e}")),
         });
         let bounded = StreamBoundary::new(Box::pin(mapped), deadline, cancel_for_stream);
@@ -410,6 +433,28 @@ impl LlmDispatcher for LlmDispatcherImpl {
             audit_event,
         )))
     }
+}
+
+/// Takes the tools out of `request` when `error` says the engine refuses them,
+/// so the same question can be asked again; answers whether it did. A caller
+/// that demanded a tool call gets the refusal: an answer without one is no use.
+fn drop_refused_tools(request: &mut ChatCompletionRequest, error: Option<&anyhow::Error>) -> bool {
+    let refused = matches!(
+        error.and_then(|error| error.downcast_ref::<CoreError>()),
+        Some(CoreError::ToolsUnsupported { .. })
+    );
+    let optional = match &request.tool_choice {
+        None => true,
+        Some(ToolChoice::String(choice)) => choice != "required",
+        Some(_) => false,
+    };
+    if !refused || !optional {
+        return false;
+    }
+    tracing::warn!(model = %request.model, "the engine refuses tools; asking again without them");
+    request.tools = None;
+    request.tool_choice = None;
+    true
 }
 
 /// Wykonuje future z deadline (`tokio::time::timeout`) + cancel
@@ -798,6 +843,7 @@ fn chat_chunk_to_llm_chunk(chunk: ChatCompletionChunk) -> LlmStreamChunk {
 
     LlmStreamChunk {
         flush_speech: false,
+        tools_unavailable: false,
         choice_index,
         text_delta,
         reasoning_delta,
