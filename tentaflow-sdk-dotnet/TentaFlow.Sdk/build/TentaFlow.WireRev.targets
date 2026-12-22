@@ -1,0 +1,50 @@
+<Project>
+
+  <!-- ===== File: TentaFlow.WireRev.targets - tentaflow.wire_rev in the published module ===== -->
+  <!-- Core admits a module by the custom section naming the wire revision its
+       SDK speaks. C# has no link sections, so the section is appended to the
+       published module. A module that already ends with it is left alone. -->
+
+  <UsingTask TaskName="TentaflowWriteWireRev"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Module ParameterType="System.String" Required="true" />
+      <Components ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var found = Regex.Match(File.ReadAllText(Components), @"class AddonWire \{\s*public const int Rev = (\d+);");
+        if (!found.Success)
+        {
+            Log.LogError(Components + ": no AddonWire.Rev");
+            return false;
+        }
+        var name = Encoding.ASCII.GetBytes("tentaflow.wire_rev");
+        var rev = uint.Parse(found.Groups[1].Value);
+        var section = new byte[] { 0, (byte)(1 + name.Length + 4), (byte)name.Length }
+            .Concat(name)
+            .Concat(new[] { (byte)rev, (byte)(rev >> 8), (byte)(rev >> 16), (byte)(rev >> 24) })
+            .ToArray();
+        var module = File.ReadAllBytes(Module);
+        if (!module.Skip(module.Length - section.Length).SequenceEqual(section))
+        {
+            File.WriteAllBytes(Module, module.Concat(section).ToArray());
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- CopyNativeBinary is the compiler's own step that puts the linked module
+       into the publish folder; it runs after Publish. -->
+  <Target Name="TentaflowWireRevPublish" AfterTargets="CopyNativeBinary">
+    <TentaflowWriteWireRev Module="$(PublishDir)$(AssemblyName).wasm"
+                           Components="$(MSBuildThisFileDirectory)../Components.g.cs" />
+  </Target>
+
+</Project>

@@ -19,6 +19,9 @@
   <!-- [ServerFn] exports and server_fns.cbor (SPEC §3.8). -->
   <Import Project="$(MSBuildThisFileDirectory)../../tentaflow-sdk-dotnet/TentaFlow.Sdk/build/TentaFlow.ServerFns.targets" />
 
+  <!-- The published module names its wire revision, as Core requires. -->
+  <Import Project="$(MSBuildThisFileDirectory)../../tentaflow-sdk-dotnet/TentaFlow.Sdk/build/TentaFlow.WireRev.targets" />
+
   <Target Name="TentaflowCheckIlcLlvmVersion" BeforeTargets="CollectPackageReferences;Restore">
     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(IlcLlvmVersion)', '^[0-9]+\.[0-9]+\.[0-9]+[-.0-9A-Za-z]*$'))"
            Text="DOTNET_ILCOMPILER_LLVM_VERSION is missing or malformed in $(TentaflowVersionsFile)." />
