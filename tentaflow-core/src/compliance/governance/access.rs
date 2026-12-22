@@ -4,7 +4,7 @@ use super::{Actor, Error, Result, REGISTER_PERMISSIONS};
 use crate::services::org::repo::{member_permissions, set_compliance_permissions_tx};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
-use tentaflow_protocol::compliance::DataResult;
+use tentaflow_protocol::compliance::{DataResult, MemberRights};
 
 /// The right of an organization to decide about its members, held by its
 /// administrators. The register rights themselves never let anybody pass them on.
@@ -14,7 +14,21 @@ struct Member {
     organization: String,
     role: String,
     from_role: BTreeSet<String>,
-    permissions: BTreeSet<String>,
+    own: Option<BTreeSet<String>>,
+}
+
+impl Member {
+    fn in_force(&self) -> &BTreeSet<String> {
+        self.own.as_ref().unwrap_or(&self.from_role)
+    }
+
+    fn rights(&self) -> MemberRights {
+        MemberRights {
+            role: self.role.clone(),
+            from_role: self.from_role.iter().cloned().collect(),
+            own: self.own.as_ref().map(|own| own.iter().cloned().collect()),
+        }
+    }
 }
 
 fn register_rights(role: &str, own: Option<&str>) -> Result<BTreeSet<String>> {
@@ -43,7 +57,9 @@ fn member(conn: &Connection, actor: &Actor, user: &str) -> Result<Member> {
         organization,
         role,
         from_role: register_rights(&rights, None)?,
-        permissions: register_rights(&rights, own.as_deref())?,
+        own: own
+            .map(|own| register_rights(&rights, Some(&own)))
+            .transpose()?,
     })
 }
 
@@ -81,10 +97,8 @@ pub(super) fn get(conn: &Connection, actor: &Actor, user: &str) -> Result<DataRe
         .collect();
     Ok(DataResult::MemberAccess {
         user_id: user.to_owned(),
+        rights: member.rights(),
         organization: member.organization,
-        role: member.role,
-        permissions: member.permissions.into_iter().collect(),
-        from_role: member.from_role.into_iter().collect(),
         grantable,
         editable: user != actor.id,
     })
@@ -94,31 +108,36 @@ pub(super) fn set(
     tx: &Transaction,
     actor: &Actor,
     user: &str,
-    previous: &[String],
-    permissions: &[String],
+    previous: &MemberRights,
+    permissions: Option<&[String]>,
 ) -> Result<DataResult> {
     actor.require(MANAGE)?;
     if user == actor.id {
         return Err(Error::Denied);
     }
     let current = member(tx, actor, user)?;
-    let chosen = selection(permissions)?;
-    if previous.iter().cloned().collect::<BTreeSet<_>>() != current.permissions {
+    let own = permissions.map(selection).transpose()?;
+    if *previous != current.rights() {
         return Err(Error::Conflict);
     }
+    let before = current.in_force();
+    let after = own.as_ref().unwrap_or(&current.from_role);
     // Nobody hands on a right taken away from them, but what the role gives may
     // always come back: two administrators who limited each other would
     // otherwise leave the organization with nobody able to restore it.
-    if chosen
-        .difference(&current.permissions)
+    if after
+        .difference(before)
         .any(|p| !actor.has(p) && !current.from_role.contains(p))
     {
         return Err(Error::Denied);
     }
-    if chosen != current.permissions {
-        // The same set as the role's is the role's: it follows a later upgrade.
-        let own = (chosen != current.from_role).then(|| chosen.iter().cloned().collect::<Vec<_>>());
-        let saved = set_compliance_permissions_tx(tx, actor.org, user, own.as_deref(), actor.id)
+    // An own set equal to the role's stays the member's own until somebody gives
+    // it back: a later role would otherwise return what was taken away here.
+    if own != current.own {
+        let stored = own
+            .as_ref()
+            .map(|own| own.iter().cloned().collect::<Vec<_>>());
+        let saved = set_compliance_permissions_tx(tx, actor.org, user, stored.as_deref(), actor.id)
             .map_err(anyhow::Error::from)?;
         if !saved {
             return Err(Error::Missing);
@@ -127,6 +146,7 @@ pub(super) fn set(
             let names: Vec<&str> = rights.into_iter().map(String::as_str).collect();
             names.join(",")
         };
+        let source = |own: &Option<BTreeSet<String>>| if own.is_some() { "own" } else { "role" };
         crate::db::repository::log_audit_tx(
             tx,
             Some(actor.id),
@@ -134,10 +154,12 @@ pub(super) fn set(
             "compliance.access.changed",
             Some(user),
             Some(&format!(
-                "org={} added={} removed={}",
+                "org={} from={} to={} added={} removed={}",
                 actor.org,
-                list(chosen.difference(&current.permissions).collect()),
-                list(current.permissions.difference(&chosen).collect()),
+                source(&current.own),
+                source(&own),
+                list(after.difference(before).collect()),
+                list(before.difference(after).collect()),
             )),
             None,
             Some(actor.node),

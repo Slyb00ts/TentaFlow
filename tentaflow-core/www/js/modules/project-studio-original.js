@@ -13,10 +13,11 @@ import '/js/components/tf-spinner.js';
 const DRAW_DEADLINE_MS = 60000;
 const t = (key, vars) => I18n.t(`project_files.${key}`, vars);
 
-/// Draws the original of a file into `place` and returns what takes it off the screen. All pages
-/// come from one version of the file. `me` is the answer `place` is drawn for; `outOfReach` hears
-/// that the reader may not see the file any more.
-export function showOriginal(place, { projectId, fileId, me, outOfReach }) {
+/// Draws the original of a file into `place`. All pages come from one version of the file. `me` is
+/// the answer `place` is drawn for, `version` the digest the file has now; `outOfReach` hears that
+/// the reader may not see the file any more. `follow(version)` of the result is told each time the
+/// file or its indexing changed, `close()` takes everything off the screen.
+export function showOriginal(place, { projectId, fileId, me, version, outOfReach }) {
   const host = document.createElement('section');
   host.className = 'ps-original';
   host.innerHTML = `
@@ -27,7 +28,7 @@ export function showOriginal(place, { projectId, fileId, me, outOfReach }) {
         <tf-input type="number" min="1" step="1" prefix="${escapeAttr(t('original_page'))}" data-page></tf-input>
         <tf-button variant="ghost" size="sm" icon="chevron-right" title="${escapeAttr(t('original_next'))}" aria-label="${escapeAttr(t('original_next'))}" data-next></tf-button>
       </div>
-      <tf-button variant="ghost" size="sm" icon="zoom-in" data-zoom hidden>${escapeHtml(t('original_enlarge'))}</tf-button>
+      <tf-button variant="ghost" size="sm" data-zoom hidden></tf-button>
     </div>
     <div class="ps-original-sheet" tabindex="0" role="group" aria-label="${escapeAttr(t('original_title'))}" data-sheet></div>`;
   place.replaceChildren(host);
@@ -63,6 +64,13 @@ export function showOriginal(place, { projectId, fileId, me, outOfReach }) {
     part('next').toggleAttribute('disabled', page >= pages - 1);
   }
 
+  // The button is called by what the next click does, so its name changes with the size of the page.
+  function resize(large) {
+    host.classList.toggle('is-large', large);
+    part('zoom').setAttribute('icon', large ? 'zoom-out' : 'zoom-in');
+    part('zoom').setAttribute('label', t(large ? 'original_reduce' : 'original_enlarge'));
+  }
+
   function turnTo(to) {
     const next = Math.min(Math.max(Math.trunc(to) || 0, 0), pages - 1);
     const turned = next !== page;
@@ -76,7 +84,7 @@ export function showOriginal(place, { projectId, fileId, me, outOfReach }) {
     if (isOutOfReach(error)) { say(''); outOfReach(); return; }
     const { text, again } = originalProblem(error);
     // A page that cannot be drawn leaves the way to the others; a new version has other pages.
-    if (error.code === 'Conflict') { revision = ''; pages = 0; page = 0; }
+    if (error.code === 'Conflict') { revision = ''; pages = 0; page = 0; resize(false); }
     host.classList.toggle('is-bare', !pages);
     mark();
     part('zoom').hidden = true;
@@ -122,25 +130,36 @@ export function showOriginal(place, { projectId, fileId, me, outOfReach }) {
   part('back').addEventListener('click', () => turnTo(page - 1));
   part('next').addEventListener('click', () => turnTo(page + 1));
   number.addEventListener('change', (event) => turnTo(Number(event.detail.value) - 1));
-  part('zoom').addEventListener('click', () => {
-    const large = host.classList.toggle('is-large');
-    part('zoom').setAttribute('icon', large ? 'zoom-out' : 'zoom-in');
-    part('zoom').setAttribute('data-pressed', String(large));
-  });
+  part('zoom').addEventListener('click', () => resize(!host.classList.contains('is-large')));
+
+  // Whether the page on the screen may still be seen and is still of this file. Sends no bytes.
+  function check() {
+    const shown = address;
+    ApiBinary.one('projectStudioSourceFileOriginalRequest', { projectId, fileId, revision, offset: 0, maxBytes: 0 })
+      .catch((error) => { if (address === shown) takeOff(error); });
+  }
 
   // Any right may have changed, or the connection was down. A page still on its way may have been
   // allowed before that, so it is asked for again; one on the screen is only checked.
   whileShown(host, me, null, () => {
     if (asking) { asking = null; load(); return; }
-    if (!address) return;
-    const shown = address;
-    ApiBinary.one('projectStudioSourceFileOriginalRequest', { projectId, fileId, revision, offset: 0, maxBytes: 0 })
-      .catch((error) => { if (address === shown) takeOff(error); });
+    if (address) check();
   });
+  resize(false);
   load();
-  return () => {
-    asking = null;
-    release();
-    host.remove();
+  return {
+    // Indexing the same bytes again leaves the page, its size and its scroll as they are.
+    follow(next) {
+      const replaced = next !== version;
+      version = next;
+      if (address) { if (revision !== version) check(); return; }
+      // What the server could not draw of one version says nothing about the next one.
+      if (replaced && !asking) load();
+    },
+    close() {
+      asking = null;
+      release();
+      host.remove();
+    },
   };
 }

@@ -483,6 +483,16 @@
   padding-left: 10px;
 }
 
+/* The text is indexed and only the graph is missing: attention, not a failure. */
+.ps-source-row.is-incomplete {
+  border-left: 2px solid var(--warning);
+  padding-left: 10px;
+}
+
+.ps-source-row.is-incomplete .ps-source-error {
+  color: var(--text);
+}
+
 .ps-source-ico {
   width: 34px;
   height: 34px;

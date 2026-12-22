@@ -538,10 +538,23 @@ pub enum DataAction {
     },
     SetMemberAccess {
         user_id: String,
-        /// The rights the editor was showing; a different current set is a conflict.
-        previous: Vec<String>,
-        permissions: Vec<String>,
+        /// What the editor was showing; a different current role, its rights or own set is a
+        /// conflict, also when the member may do the same with it.
+        previous: MemberRights,
+        /// The member's own set, or `None` to follow the role again.
+        permissions: Option<Vec<String>>,
     },
+}
+
+/// The rights of a member of an organization to the catalogue, registers and AI evidence.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRights {
+    pub role: String,
+    pub from_role: Vec<String>,
+    /// In force instead of `from_role`, whatever role the member is given; `None` while the
+    /// rights follow the role. The same rights as the role's are still a set of their own.
+    pub own: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -654,11 +667,7 @@ pub enum DataResult {
     MemberAccess {
         user_id: String,
         organization: String,
-        role: String,
-        /// The rights in force now.
-        permissions: Vec<String>,
-        /// What the role alone gives.
-        from_role: Vec<String>,
+        rights: MemberRights,
         /// What the caller may switch on for this member.
         grantable: Vec<String>,
         /// False for the caller's own membership.

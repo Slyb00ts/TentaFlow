@@ -652,7 +652,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "pii_filter",
             "transform",
             "Filtr PII",
-            "Usuwanie danych osobowych z tekstu",
+            "Zamienia tekst pasujący do własnych wzorców z ekranu Reguły, nie rozpoznaje osób ani nazwisk",
             "{}",
             "shield",
             "",

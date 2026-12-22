@@ -49,36 +49,47 @@ export function fileProblem(raw, canChange = true) {
   return { cause: t(cause), hint: hint ? t(canChange ? hint : 'hint_ask') : '', technical };
 }
 
+// Every file the last job read has its text and only the graph of some is missing. The server
+// keeps the counts of that job alone, so they speak for the whole source only when it read
+// exactly the files the source has now; otherwise another file may have failed before.
+function graphProblem([count, total], fileCount, canBuildGraph) {
+  const retry = canBuildGraph
+    ? t('hint_graph', { view: I18n.t('project_studio.kb_view_graph'), action: I18n.t('project_studio.tentagraf_build_failed') })
+    : t('hint_graph_ask');
+  if (total !== fileCount) {
+    return { text: t('problem_graph_part', { count }), hint: `${t('hint_graph_part')} ${retry}`, showFiles: true, showGraph: canBuildGraph };
+  }
+  const missing = t(total === 1 ? 'problem_graph' : 'problem_graphs', { count, total });
+  return { graphOnly: true, text: `${t('text_usable')} ${missing}`, hint: retry, showGraph: canBuildGraph };
+}
+
 /// What stopped the last indexing of a source, from the counts the server keeps for it.
 /// `fileError` is the error of its only file, once it is known; `needsFile` asks for it.
-/// `showFiles`: the causes stand beside the files.
-export function sourceProblem(raw, { canChange = true, fileCount = 0, fileError = '' } = {}) {
+/// `showFiles`: the causes stand beside the files. `graphOnly`: the text of the whole source
+/// is indexed; `showGraph`: its reader may build the graph again.
+export function sourceProblem(raw, { canChange = true, canBuildGraph = false, fileCount = 0, fileError = '' } = {}) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
   const numbers = (pattern) => pattern.exec(text)?.slice(1).map(Number);
   const failed = numbers(/(\d+) of (\d+) file\(s\) failed/);
   const graphs = numbers(/TentaGraf failed for (\d+) of (\d+) file\(s\)/);
-  if (!failed && !graphs) {
+  if (!failed) {
+    // Nothing but the graph is proved only by a text that names nothing else.
+    if (graphs && /^TentaGraf failed for \d+ of \d+ file\(s\)$/.test(text)) return graphProblem(graphs, fileCount, canBuildGraph);
     const problem = fileProblem(text, canChange);
     return { ...problem, text: `${t('problem_source')} ${problem.cause}` };
   }
-  const said = [];
-  if (failed) {
-    const [count, total] = failed;
-    const key = total === 1 ? (fileCount === 1 ? 'problem_file' : 'problem_file_one') : count === total ? 'problem_files_all' : 'problem_files';
-    said.push(t(key, { count, total }));
+  const [count, total] = failed;
+  const key = total === 1 ? (fileCount === 1 ? 'problem_file' : 'problem_file_one') : count === total ? 'problem_files_all' : 'problem_files';
+  const said = t(key, { count, total });
+  if (total > 1 || fileCount !== 1) {
+    const noGraph = graphs ? ` ${t('problem_graphs', { count: graphs[0], total: graphs[1] })}` : '';
+    return { text: said + noGraph, hint: t('hint_files'), showFiles: true };
   }
-  if (graphs) {
-    const [count, total] = graphs;
-    said.push(t(total === 1 ? 'problem_graph' : 'problem_graphs', { count, total }));
-  }
-  const again = t(canChange ? 'hint_retry' : 'hint_ask');
-  if (!failed) return { text: said.join(' '), hint: again };
-  if (failed[1] > 1 || fileCount !== 1) return { text: said.join(' '), hint: t('hint_files'), showFiles: true };
   const problem = fileProblem(fileError, canChange);
   return problem
-    ? { ...problem, text: `${said[0]} ${problem.cause}` }
-    : { text: said[0], hint: again, needsFile: true };
+    ? { ...problem, text: `${said} ${problem.cause}` }
+    : { text: said, hint: t(canChange ? 'hint_retry' : 'hint_ask'), needsFile: true };
 }
 
 /// The step and code of a problem, folded; '' when nothing but the sentence is known.
@@ -139,6 +150,7 @@ export const isOutOfReach = (error) => ['PolicyDenied', 'NotFound', 'AuthRequire
 export function originalProblem(error) {
   const text = String(error?.message ?? '');
   if (text === 'attachment_stream_reload') return { text: t('original_reload'), again: false };
+  if (text === 'attachment_stream_unavailable') return { text: I18n.t(`project_studio.${text}`), again: false };
   if (isOutOfReach(error) || /access denied|(?:file|project) not found/i.test(text)) return { text: t('index_denied'), again: false };
   if (/cannot be drawn/.test(text)) return { text: t('original_not_drawn'), again: false };
   if (/missing or damaged/.test(text)) return { text: `${t('problem_content')} ${t('original_damaged')}`, again: false };

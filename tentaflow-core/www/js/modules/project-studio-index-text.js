@@ -45,25 +45,40 @@ function refusal(error, canChange) {
   return /not proven/.test(message) ? `${t('index_unproven')} ${t(canChange ? 'hint_again' : 'hint_ask')}` : '';
 }
 
-/// Reads the indexed fragments of a file into `place`, part by part, and returns what takes them
-/// off the screen. All parts come from one indexing: the server refuses the next one after the
-/// file was replaced or indexed again. `me` is the answer `place` is drawn for; `canChange`:
-/// whether the reader may index the source again; `outOfReach` hears that the reader may not see
-/// the file any more.
+/// Reads the indexed fragments of a file into `place`, part by part. All parts come from one
+/// indexing: the server refuses the next one after the file was replaced or indexed again. `me` is
+/// the answer `place` is drawn for; `canChange`: whether the reader may index the source again;
+/// `outOfReach` hears that the reader may not see the file any more. `refresh()` of the result is
+/// called each time the indexing of the file moved on, `close()` takes everything off the screen.
 export function showIndexedText(place, { projectId, fileId, me, canChange, outOfReach }) {
   const host = document.createElement('div');
   host.className = 'ps-index-text';
+  host.tabIndex = -1;
   place.replaceChildren(host);
   // What is on the screen or on its way there. An answer to any other reading is dropped.
   let reading = null;
+  // How many fragments the reader had loaded: text that was indexed again is loaded as far.
+  let depth = 0;
   const live = (asked) => reading === asked && host.isConnected;
   const ask = (revision, offset, limit) => ApiBinary.one('projectStudioSourceFileIndexedTextRequest', {
     projectId, fileId, revision, offset, limit,
   });
 
+  // A reader whose focus is on what goes away must not be sent back to the start of the page.
+  function draw(html) {
+    const held = host.contains(document.activeElement);
+    host.innerHTML = html;
+    if (held) host.focus({ preventScroll: true });
+  }
+
   function start() {
+    draw(`<div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(I18n.t('project_studio.loading'))}</div>`);
+    readAgain();
+  }
+
+  // What is on the screen stays until the answer replaces it.
+  function readAgain() {
     reading = { revision: '', shown: 0, busy: false };
-    host.innerHTML = `<div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(I18n.t('project_studio.loading'))}</div>`;
     load(reading);
   }
 
@@ -71,7 +86,7 @@ export function showIndexedText(place, { projectId, fileId, me, canChange, outOf
     reading = null;
     if (isOutOfReach(error)) { outOfReach(); return; }
     const refused = refusal(error, canChange);
-    host.innerHTML = `<p class="ps-files-note" role="status">${escapeHtml(refused || t('index_failed'))}</p>`;
+    draw(`<p class="ps-files-note" role="status">${escapeHtml(refused || t('index_failed'))}</p>`);
     if (refused && error.code !== 'Conflict') return;
     host.insertAdjacentHTML('beforeend', `<tf-button variant="ghost" size="sm" icon="refresh" data-index-start>${escapeHtml(t('index_again'))}</tf-button>`);
     host.querySelector('[data-index-start]').addEventListener('click', start);
@@ -94,10 +109,10 @@ export function showIndexedText(place, { projectId, fileId, me, canChange, outOf
     asked.busy = false;
     if (!asked.revision) {
       asked.revision = part.revision;
-      host.innerHTML = `
+      draw(`
         <div class="ps-banner-info"><svg class="icon"><use href="#i-info"/></svg><span>${escapeHtml(noteOf(part.mime))} ${escapeHtml(t('index_place'))}</span></div>
         <div class="ps-index-foot"><span data-index-state role="status"></span>
-          <tf-button variant="ghost" size="sm" data-index-more>${escapeHtml(I18n.t('governance.more'))}</tf-button></div>`;
+          <tf-button variant="ghost" size="sm" data-index-more>${escapeHtml(I18n.t('governance.more'))}</tf-button></div>`);
       host.querySelector('[data-index-more]').addEventListener('click', () => load(asked));
     }
     if (part.masked && !host.querySelector('.ps-banner-warn')) host.insertAdjacentHTML('afterbegin', maskedHtml(canChange));
@@ -105,19 +120,30 @@ export function showIndexedText(place, { projectId, fileId, me, canChange, outOf
     host.querySelector('.ps-index-foot').insertAdjacentHTML('beforebegin', part.fragments.map(fragmentHtml).join(''));
     host.querySelector('[data-index-state]').textContent = t('index_shown', { shown: asked.shown, total: part.total });
     host.querySelector('[data-index-more]').hidden = asked.shown >= part.total;
+    depth = Math.max(depth, asked.shown);
+    if (part.fragments.length && asked.shown < Math.min(depth, part.total)) load(asked);
   }
 
-  // Any right may have changed, or the connection was down. A first part still on its way may
-  // have been allowed before that, so it is asked for again.
-  whileShown(host, me, null, () => {
-    if (!reading) return;
-    if (!reading.revision) { start(); return; }
+  // Text on the screen is only checked. Without any, or with a first part that may have been
+  // answered before the change, the text is asked for again.
+  function refresh() {
     const asked = reading;
-    ask(asked.revision, 0, 0).catch((error) => { if (live(asked)) takeOff(error); });
-  });
+    if (!asked?.revision) { readAgain(); return; }
+    ask(asked.revision, 0, 0).catch((error) => {
+      if (!live(asked)) return;
+      if (error.code === 'Conflict') readAgain();
+      else takeOff(error);
+    });
+  }
+
+  // Any right may have changed, or the connection was down.
+  whileShown(host, me, null, () => { if (reading) refresh(); });
   start();
-  return () => {
-    reading = null;
-    host.remove();
+  return {
+    refresh,
+    close() {
+      reading = null;
+      host.remove();
+    },
   };
 }

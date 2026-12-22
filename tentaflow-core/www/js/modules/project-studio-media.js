@@ -159,10 +159,18 @@ function installWorkerListener() {
   ApiBinary.onSessionChange(closeSessions);
 }
 
+// Files reach the page only through its Service Worker. A registered one serves the page once it is
+// loaded again. The browser registers none without a trusted certificate or without support for
+// it, and then loading the page again changes nothing.
+async function missingWorker() {
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  return new Error(registration ? 'attachment_stream_reload' : 'attachment_stream_unavailable');
+}
+
 /// Makes what `read(offset, maxBytes)` hands out an address of this page, for as long as the
 /// stream is open. `name` stands in when the server names no file.
 async function openStream(read, name) {
-  if (!navigator.serviceWorker?.controller) throw new Error('attachment_stream_reload');
+  if (!navigator.serviceWorker?.controller) throw await missingWorker();
   installWorkerListener();
   const account = ApiBinary.sessionGeneration();
   const first = chunkOf(await read(0, 1));

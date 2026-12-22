@@ -86,12 +86,19 @@ export async function showDataAccess(host, user, orgId, notice = '') {
 }
 
 function edit(host, user, orgId, access, notice) {
-  const current = new Set(access.permissions);
-  const fromRole = new Set(access.fromRole);
-  const allowed = new Set([...access.permissions, ...access.grantable]);
+  const { own, role: roleName } = access.rights;
+  const fromRole = new Set(access.rights.fromRole);
+  const current = new Set(own ?? fromRole);
+  const allowed = new Set([...current, ...access.grantable]);
   const chosen = new Set(current);
+  // The member's own set may equal the role's, so only Core or the restore button
+  // says that the rights follow the role, never the list of them.
+  let follow = !own;
+  const apart = () => !follow || !same(chosen, fromRole);
+  const changed = () => RIGHTS.filter((right) => chosen.has(right) !== current.has(right)).length;
+  const dirty = () => changed() > 0 || apart() !== Boolean(own);
   const usable = (right) => access.editable && [right, ...needs(right)].every((r) => allowed.has(r));
-  const role = ROLES.includes(access.role) ? t(`role_${access.role}`) : access.role;
+  const role = ROLES.includes(roleName) ? t(`role_${roleName}`) : roleName;
   const sections = SECTIONS.map(({ id, sensitive, areas }) => `
     <section class="ma-section">
       <header>
@@ -129,14 +136,13 @@ function edit(host, user, orgId, access, notice) {
       box.checked = chosen.has(box.dataset.right);
       box.toggleAttribute('disabled', saving || !usable(box.dataset.right));
     }
-    const own = !same(chosen, fromRole);
-    part('source').setAttribute('status', own ? 'accent' : 'neutral');
-    part('source').setAttribute('label', t(own ? 'set_apart' : 'follows_role'));
+    part('source').setAttribute('status', apart() ? 'accent' : 'neutral');
+    part('source').setAttribute('label', t(apart() ? 'set_apart' : 'follows_role'));
     if (!access.editable) return;
-    const changed = RIGHTS.filter((right) => chosen.has(right) !== current.has(right)).length;
-    part('state').textContent = changed ? t('unsaved', { count: changed }) : t('takes_effect');
-    part('save').toggleAttribute('disabled', saving || !changed);
-    part('restore').toggleAttribute('disabled', saving || !own);
+    const count = changed();
+    part('state').textContent = count ? t('unsaved', { count }) : t(dirty() ? 'unsaved_follow' : 'takes_effect');
+    part('save').toggleAttribute('disabled', saving || !dirty());
+    part('restore').toggleAttribute('disabled', saving || !apart());
   };
   refresh();
   if (!access.editable) return;
@@ -152,17 +158,18 @@ function edit(host, user, orgId, access, notice) {
   part('restore').addEventListener('click', () => {
     chosen.clear();
     for (const right of fromRole) chosen.add(right);
+    follow = true;
     refresh();
   });
   part('save').addEventListener('click', async () => {
-    if (saving || same(chosen, current)) return;
+    if (saving || !dirty()) return;
     saving = true;
     refresh();
     const name = user.displayName || user.username;
     let saved;
     try {
       saved = await request(orgId, 'SetMemberAccess', {
-        userId: access.userId, previous: access.permissions, permissions: [...chosen],
+        userId: access.userId, previous: access.rights, permissions: apart() ? [...chosen] : null,
       });
     } catch (error) {
       if (!host.isConnected) {

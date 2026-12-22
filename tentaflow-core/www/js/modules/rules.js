@@ -2,7 +2,9 @@
 // Plik: modules/rules.js
 // Opis: Ekran "Reguly" - trzy miejsca, w ktorych system zmienia tekst:
 //       korekty STT (co uslyszal silnik), reguly czytania TTS (co przeczyta
-//       glos) i maskowanie PII (co blok "Filtr PII" ukrywa przed modelem).
+//       glos) i filtr PII (co zamienia blok "Filtr PII" we flow lub procesie:
+//       tylko tekst pasujacy do wlasnych wzorcow, w miejscu, w ktorym blok
+//       stoi). Dane osob i nazwiska rozpoznaje osobny blok "Ochrona danych".
 //       Kazda zakladka to lista regul i tester obok. Testery i podglad w oknie
 //       edycji ida przez RulesBody::PreviewRequest, czyli przez ten sam silnik
 //       co transkrypcja, synteza i blok flow - tester pokazuje rzeczywistosc.
@@ -13,6 +15,9 @@ import { byId, escapeHtml, escapeAttr, toast, formatRelative, fmtMs } from '/js/
 import { I18n } from '/js/i18n.js';
 import { confirmDialog, showModalWindow } from '/js/lib/confirm-dialog.js';
 import { openMicSource, floatToWav, rmsOf } from '/js/lib/mic-capture.js';
+import { getNodeName } from '/js/modules/flows-builder/node-i18n.js';
+import { Router } from '/js/router.js';
+import '/js/components/tf-alert.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-searchbox.js';
@@ -30,7 +35,22 @@ import '/js/components/tf-window.js';
 const T = (key, params) => I18n.t(`rules.${key}`, params);
 
 const WIRE_SET = { stt: 'Stt', tts: 'Tts', pii: 'Pii' };
-const TAB_ICON = { stt: 'mic', tts: 'speaker', pii: 'shield' };
+const TAB_ICON = { stt: 'mic', tts: 'speaker', pii: 'filter' };
+// The way of the text around the rules of a tab. The voice path is fixed; where
+// the PII filter stands, before the model or after it, is up to the flow.
+const VOICE_PIPE = [
+  ['mic', 'pipe_mic', null],
+  [null, 'pipe_stt', null],
+  ['sparkles', 'pipe_stt_rules', 'stt'],
+  ['bot', 'pipe_model', null],
+  ['type', 'pipe_tts_rules', 'tts'],
+  ['speaker', 'pipe_voice', null],
+];
+const FLOW_PIPE = [
+  [null, 'pipe_block_before', null],
+  ['filter', 'pipe_pii', 'pii'],
+  [null, 'pipe_block_after', null],
+];
 const MODES = {
   stt: ['words', 'fragment', 'regex'],
   tts: ['words', 'fragment', 'after_number', 'regex'],
@@ -138,7 +158,7 @@ function categoryLabel(cat) {
 function fromTo(from, to) {
   const target = to === '' ? `<span class="rules-empty-target">${escapeHtml(T('read_nothing'))}</span>` : `<code class="rules-tok">${escapeHtml(to)}</code>`;
   return `<span class="rules-from-to"><code class="rules-tok" title="${escapeAttr(from)}">${escapeHtml(from)}</code>`
-    + `<svg class="icon rules-arrow"><use href="#i-arrow-right"/></svg>${target}</span>`;
+    + `<span class="rules-to"><svg class="icon rules-arrow"><use href="#i-arrow-right"/></svg>${target}</span></span>`;
 }
 
 function cellWithSub(main, sub) {
@@ -201,10 +221,10 @@ const RulesScreen = {
             <div class="sub">${escapeHtml(T('subtitle'))}</div>
           </div>
         </div>
-        <div class="rules-pipe" id="rules-pipe" aria-label="${escapeAttr(T('pipe_aria'))}"></div>
-        <tf-tabs variant="underline" value="${state.tab}" id="rules-tabs" class="rules-tabs">
+        <tf-tabs variant="underline" scroll-align="center" scroll-arrows value="${state.tab}" id="rules-tabs" class="rules-tabs">
           ${['stt', 'tts', 'pii'].map((tab) => `<tf-tab id="${tab}" icon="${TAB_ICON[tab]}">${escapeHtml(T(`tab_${tab}`))}</tf-tab>`).join('')}
         </tf-tabs>
+        <div class="rules-pipe" id="rules-pipe" role="group" aria-label="${escapeAttr(T('pipe_aria'))}"></div>
         <div class="rules-grid">
           <section class="rules-list" id="rules-list"></section>
           <aside class="rules-tester" id="rules-tester"></aside>
@@ -266,20 +286,12 @@ function updateCounts() {
 function drawPipe() {
   const host = byId('rules-pipe');
   if (!host) return;
-  const steps = [
-    ['mic', 'pipe_mic', null],
-    [null, 'pipe_stt', null],
-    ['sparkles', 'pipe_stt_rules', 'stt'],
-    ['shield', 'pipe_pii', 'pii'],
-    ['bot', 'pipe_model', null],
-    ['type', 'pipe_tts_rules', 'tts'],
-    ['speaker', 'pipe_voice', null],
-  ];
+  const steps = state.tab === 'pii' ? FLOW_PIPE : VOICE_PIPE;
   host.innerHTML = steps.map(([icon, key, tab], i) => {
     const cls = tab ? `rules-step rules-step--rule${tab === state.tab ? ' is-on' : ''}` : 'rules-step';
     const glyph = icon ? `<svg class="icon"><use href="#i-${icon}"/></svg>` : '';
-    const arrow = i < steps.length - 1 ? '<span class="rules-pipe-arrow"><svg class="icon"><use href="#i-arrow-right"/></svg></span>' : '';
-    return `<span class="${cls}">${glyph}${escapeHtml(T(key))}</span>${arrow}`;
+    const arrow = i > 0 ? '<span class="rules-pipe-arrow"><svg class="icon"><use href="#i-arrow-right"/></svg></span>' : '';
+    return `<span class="rules-stage">${arrow}<span class="${cls}">${glyph}${escapeHtml(T(key))}</span></span>`;
   }).join('');
 }
 
@@ -331,7 +343,6 @@ function toolbarHtml() {
         <option value="on">${escapeHtml(T('state_on'))}</option>
         <option value="off">${escapeHtml(T('state_off'))}</option>
       </tf-select>
-      <span class="tf-toolbar-spacer"></span>
       <tf-button variant="primary" icon="plus" id="rules-add">${escapeHtml(T(`add_${tab}`))}</tf-button>
     </div>`;
 }
@@ -360,11 +371,17 @@ function columnsHtml() {
     <tf-column key="active" label="${escapeAttr(T('col_active'))}" renderer="node"></tf-column>`;
 }
 
+// The switch of a rule is the same element in every redraw, so the one just used keeps the focus.
+const toggles = new WeakMap();
+
 function activeToggle(rule) {
+  const kept = toggles.get(rule);
+  if (kept) return kept;
   const toggle = document.createElement('tf-toggle');
+  toggles.set(rule, toggle);
   toggle.setAttribute('size', 'sm');
   toggle.toggleAttribute('checked', !!rule.isActive);
-  toggle.setAttribute('aria-label', T('col_active'));
+  toggle.setAttribute('aria-label', `${T('col_active')}: ${ruleLabel(state.tab, rule)}`);
   toggle.addEventListener('click', (e) => e.stopPropagation());
   toggle.addEventListener('change', async (e) => {
     const tab = state.tab;
@@ -372,7 +389,8 @@ function activeToggle(rule) {
     try {
       await call('rulesSaveRequest', { set: WIRE_SET[tab], rule: wireRule(tab, next) });
       rule.isActive = next.isActive;
-      drawList();
+      if (state.tab !== tab) return;
+      redrawRows();
       refreshTesterOutput();
     } catch {
       toggle.toggleAttribute('checked', !!rule.isActive);
@@ -383,7 +401,7 @@ function activeToggle(rule) {
 
 function rowOf(rule) {
   const tab = state.tab;
-  const row = { id: rule.id, active: activeToggle(rule), _class: rule.isActive ? '' : 'rules-row--off' };
+  const row = { id: rule.id, label: ruleLabel(tab, rule), active: activeToggle(rule), _class: rule.isActive ? '' : 'rules-row--off' };
   if (tab === 'stt') {
     const used = rule.lastUsedAt ? formatRelative(Date.parse(rule.lastUsedAt) / 1000) : T('never_used');
     const count = Number(rule.useCount) || 0;
@@ -413,11 +431,22 @@ function footerHtml(list) {
   const shown = list.length !== all.length ? `<span>${escapeHtml(T('footer_shown', { count: list.length }))}</span>` : '';
   return `
     <div class="rules-footer">
-      <span><b>${escapeHtml(count)}</b></span>
-      <span>${escapeHtml(T('footer_active', { count: active }))}</span>
-      ${shown}
-      <span class="rules-footer-note">${escapeHtml(T(`footer_${tab}_note`))}</span>
+      <div class="rules-footer-counts">
+        <span><b>${escapeHtml(count)}</b></span>
+        <span>${escapeHtml(T('footer_active', { count: active }))}</span>
+        ${shown}
+      </div>
+      <span>${escapeHtml(T(`footer_${tab}_note`, { block: getNodeName('pii_filter') }))}</span>
     </div>`;
+}
+
+/// What the filter does not do, said before its rules: a list of patterns looks
+/// like protection of personal data, which only the other block gives.
+function piiAboutHtml() {
+  return `
+    <tf-alert tone="info" inline-actions class="rules-about" title="${escapeAttr(T('pii_about_title'))}" message="${escapeAttr(T('pii_about', { block: getNodeName('data_protection') }))}">
+      <div slot="actions"><tf-button variant="secondary" size="sm" icon="flow" id="rules-open-flows">${escapeHtml(T('pii_open_flows'))}</tf-button></div>
+    </tf-alert>`;
 }
 
 function drawList() {
@@ -427,6 +456,7 @@ function drawList() {
   const list = filteredRules();
   const empty = state.rules[tab].length === 0 ? T(`empty_${tab}`) : T('empty_filtered');
   host.innerHTML = `
+    ${tab === 'pii' ? piiAboutHtml() : ''}
     ${toolbarHtml()}
     <div class="card rules-card">
       <tf-table variant="flush" id="rules-table" class="rules-table" empty-message="${escapeAttr(empty)}">${columnsHtml()}</tf-table>
@@ -436,10 +466,10 @@ function drawList() {
   table.rows = list.map(rowOf);
   table.rowActions = (row, _idx, currentRow) => {
     const wrap = document.createElement('span');
-    wrap.className = 'rules-row-actions';
-    wrap.innerHTML = `
-      <tf-button variant="ghost" size="sm" icon="edit" data-act="edit" title="${escapeAttr(T('edit'))}" aria-label="${escapeAttr(T('edit'))}"></tf-button>
-      <tf-button variant="ghost" size="sm" icon="trash" data-act="delete" title="${escapeAttr(T('delete'))}" aria-label="${escapeAttr(T('delete'))}"></tf-button>`;
+    wrap.className = 'tf-table__row-actions';
+    const button = (act, icon) => `
+      <tf-button variant="ghost" size="sm" icon="${icon}" data-act="${act}" title="${escapeAttr(T(act))}" aria-label="${escapeAttr(`${T(act)}: ${row.label}`)}"></tf-button>`;
+    wrap.innerHTML = button('edit', 'edit') + button('delete', 'trash');
     wrap.addEventListener('click', (e) => {
       e.stopPropagation();
       const act = e.target.closest('[data-act]')?.dataset.act;
@@ -463,6 +493,7 @@ function drawList() {
   byId('rules-f-lang')?.addEventListener('change', (e) => { state.language = e.detail.value; redrawRows(); });
   byId('rules-f-type')?.addEventListener('change', (e) => { state.ttsType = e.detail.value; redrawRows(); });
   byId('rules-add').addEventListener('click', () => openEditor(state.tab, null));
+  byId('rules-open-flows')?.addEventListener('click', () => Router.navigate('flows'));
 }
 
 function redrawRows() {
@@ -792,14 +823,14 @@ function drawPiiTester(host) {
   if (!s.text) s.text = T('pii_sample');
   host.innerHTML = `
     <div class="card rules-tester-card">
-      <h3 class="rules-tester-title"><svg class="icon"><use href="#i-shield"/></svg>${escapeHtml(T('tester_pii_title'))}</h3>
+      <h3 class="rules-tester-title"><svg class="icon"><use href="#i-filter"/></svg>${escapeHtml(T('tester_pii_title'))}</h3>
       <tf-textarea id="rules-pii-text" label="${escapeAttr(T('text_label'))}" rows="3" autogrow value="${escapeAttr(s.text)}"></tf-textarea>
       <div class="rules-out rules-out--final">
-        <div class="rules-out-label"><svg class="icon"><use href="#i-bot"/></svg>${escapeHtml(T('pii_out_label'))}</div>
+        <div class="rules-out-label"><svg class="icon"><use href="#i-filter"/></svg>${escapeHtml(T('pii_out_label'))}</div>
         <div class="rules-out-text" id="rules-pii-out">-</div>
         <div id="rules-pii-hits"></div>
       </div>
-      <div class="rules-note"><svg class="icon"><use href="#i-info"/></svg><span>${escapeHtml(T('pii_note'))}</span></div>
+      <div class="rules-note"><svg class="icon"><use href="#i-info"/></svg><span>${escapeHtml(T('pii_note', { block: getNodeName('pii_filter') }))}</span></div>
     </div>`;
   let timer = null;
   byId('rules-pii-text').addEventListener('input', (e) => {
