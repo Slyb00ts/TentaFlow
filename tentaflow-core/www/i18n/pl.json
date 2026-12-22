@@ -6647,8 +6647,9 @@
     "error": "Błąd przełączenia dodatku"
   },
   "addon_wire_rev": {
-    "missing": "Ten dodatek zbudowano dla starszej wersji TentaFlow i nie może tu działać: nie podaje rewizji formatu danych (wymagana {expected}). Zainstaluj aktualizację dodatku.",
-    "mismatch": "Ten dodatek używa rewizji formatu danych {found}, a ten węzeł wymaga {expected}. Dodatek nie zostanie uruchomiony; zainstaluj jego wersję zgodną z tym węzłem."
+    "missing": "Ten dodatek nie podaje wersji formatu danych, a ten serwer wymaga wersji {expected}. Zbuduj go jeszcze raz z SDK z tej samej wersji TentaFlow albo poproś autora o nowszą paczkę.",
+    "mismatch": "Ten dodatek zbudowano dla innej wersji TentaFlow: używa formatu danych {found}, a ten serwer wymaga {expected}. Zbuduj go jeszcze raz z SDK z wersji tego serwera albo poproś autora o pasującą paczkę.",
+    "client_code": "Ta paczka zawiera kod działający w przeglądarce. Z pliku ZIP instalujemy tylko dodatki bez niego. Usuń z dodatku sekcję [client] oraz funkcje #[client] i #[server] i zbuduj paczkę jeszcze raz."
   },
   "addon_uninstall": {
     "confirm_title": "Odinstaluj dodatek",

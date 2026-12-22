@@ -6585,8 +6585,9 @@
     "error": "Failed to toggle add-on"
   },
   "addon_wire_rev": {
-    "missing": "This add-on was built for an older TentaFlow and cannot run here: it does not declare its wire revision (required: {expected}). Install an update of the add-on.",
-    "mismatch": "This add-on uses wire revision {found}, but this node requires {expected}. It will not be started; install a version of the add-on built for this node."
+    "missing": "This add-on does not state its data format version, and this server needs version {expected}. Build it again with the SDK of the same TentaFlow version, or ask the author for a newer package.",
+    "mismatch": "This add-on was built for another TentaFlow version: it uses data format {found}, and this server needs {expected}. Build it again with the SDK of this server's version, or ask the author for a matching package.",
+    "client_code": "This package contains code that runs in the browser. Only add-ons without it can be installed from a ZIP file. Remove the [client] section and the #[client] and #[server] functions, then build the package again."
   },
   "addon_uninstall": {
     "confirm_title": "Uninstall add-on",

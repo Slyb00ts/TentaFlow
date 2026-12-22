@@ -4693,8 +4693,9 @@
     "error": "Addon konnte nicht umgeschaltet werden"
   },
   "addon_wire_rev": {
-    "missing": "Dieses Add-on wurde für eine ältere TentaFlow-Version erstellt und kann hier nicht laufen: Es gibt keine Wire-Revision an (erforderlich: {expected}). Installieren Sie ein Update des Add-ons.",
-    "mismatch": "Dieses Add-on verwendet Wire-Revision {found}, dieser Knoten erfordert jedoch {expected}. Es wird nicht gestartet; installieren Sie eine für diesen Knoten erstellte Version des Add-ons."
+    "missing": "Dieses Add-on nennt seine Datenformat-Version nicht, dieser Server verlangt Version {expected}. Bauen Sie es mit dem SDK derselben TentaFlow-Version neu oder bitten Sie den Autor um ein neueres Paket.",
+    "mismatch": "Dieses Add-on wurde für eine andere TentaFlow-Version gebaut: Es verwendet das Datenformat {found}, dieser Server verlangt {expected}. Bauen Sie es mit dem SDK der Version dieses Servers neu oder bitten Sie den Autor um ein passendes Paket.",
+    "client_code": "Dieses Paket enthält Code, der im Browser läuft. Aus einer ZIP-Datei lassen sich nur Add-ons ohne solchen Code installieren. Entfernen Sie den Abschnitt [client] und die Funktionen #[client] und #[server] und bauen Sie das Paket neu."
   },
   "addon_uninstall": {
     "confirm_title": "Addon deinstallieren",

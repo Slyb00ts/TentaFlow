@@ -4693,8 +4693,9 @@
     "error": "No se pudo cambiar el estado del complemento"
   },
   "addon_wire_rev": {
-    "missing": "Este complemento se creó para una versión anterior de TentaFlow y no puede ejecutarse aquí: no declara su revisión de formato (se requiere {expected}). Instale una actualización del complemento.",
-    "mismatch": "Este complemento usa la revisión de formato {found}, pero este nodo requiere {expected}. No se iniciará; instale una versión del complemento creada para este nodo."
+    "missing": "Este complemento no indica la versión de su formato de datos y este servidor necesita la versión {expected}. Compílelo de nuevo con el SDK de la misma versión de TentaFlow o pida al autor un paquete más reciente.",
+    "mismatch": "Este complemento se compiló para otra versión de TentaFlow: usa el formato de datos {found} y este servidor necesita {expected}. Compílelo de nuevo con el SDK de la versión de este servidor o pida al autor un paquete adecuado.",
+    "client_code": "Este paquete contiene código que se ejecuta en el navegador. Desde un archivo ZIP solo se instalan complementos sin él. Quite la sección [client] y las funciones #[client] y #[server] y compile el paquete de nuevo."
   },
   "addon_uninstall": {
     "confirm_title": "Desinstalar complemento",
