@@ -81,8 +81,6 @@ pub fn required_privilege(command: &MeshCommandType) -> CommandPrivilege {
         | C::CodeStudioPermissionProbe { .. }
         | C::MlTrainStatus { .. }
         | C::MlExportStatus { .. }
-        | C::MlDetect { .. }
-        | C::MlChat { .. }
         | C::WebResearch { .. }
         | C::VectorOp { .. }
         | C::CameraRecordingsList { .. }

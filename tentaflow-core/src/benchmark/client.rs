@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-use super::local::{LocalRunner, RouteNote};
+use super::local::{BenchmarkRuntime, RouteNote};
+use crate::services::runtime::protection::{prepare_external,ServiceInput};
 use super::types::{ApiType, RequestSample, TargetSpec};
 
 /// Dispatcher for all benchmark requests. Cloning is cheap (reqwest clients
@@ -14,10 +15,7 @@ use super::types::{ApiType, RequestSample, TargetSpec};
 #[derive(Clone)]
 pub struct BenchClient {
     http: reqwest::Client,
-    /// In-process path. `None` only when the runtime executor is not wired
-    /// (tests, a Router built without init) - an in-process target then fails
-    /// with a clear error instead of silently degrading to HTTP.
-    local: Option<LocalRunner>,
+    runtime: BenchmarkRuntime,
 }
 
 /// Raw observation of one streamed response. Timestamps are taken at chunk
@@ -51,11 +49,12 @@ impl StreamObservation {
 }
 
 impl BenchClient {
-    pub fn new(local: Option<LocalRunner>) -> anyhow::Result<Self> {
+    pub fn new(runtime: BenchmarkRuntime) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .build()?;
-        Ok(Self { http, local })
+        Ok(Self { http, runtime })
     }
 
     /// Executes one streamed request and turns the observation into a sample.
@@ -86,21 +85,32 @@ impl BenchClient {
     ) -> (RequestSample, RouteNote) {
         let start = Instant::now();
         let fut = async {
-            match target.api {
-                ApiType::OpenAi => self
-                    .stream_openai(target, prompt, max_tokens)
-                    .await
-                    .map(|obs| (obs, RouteNote::default())),
-                ApiType::Anthropic => self
-                    .stream_anthropic(target, prompt, max_tokens)
-                    .await
-                    .map(|obs| (obs, RouteNote::default())),
-                ApiType::Local => match &self.local {
-                    Some(runner) => runner.stream(&target.model, prompt, max_tokens).await,
-                    None => anyhow::bail!(
-                        "in-process target requires the model runtime executor, which is not wired"
-                    ),
-                },
+            target.validate()?;
+            if target.api == ApiType::Local {
+                return self.runtime.stream(&target.model, prompt, max_tokens).await;
+            }
+            let ctx = self.runtime.context();
+            let service = format!("benchmark/{}/{}",target.api.as_str(),target.base_url());
+            let mut include_usage = true;
+            loop {
+                let (safe,access) = prepare_external(
+                    self.runtime.db.clone(),ctx.clone(),service.clone(),target.model.clone(),
+                    ServiceInput { text: prompt.to_owned(), frame: None },
+                ).await.map_err(|e|anyhow::anyhow!("{e}"))?;
+                let result = if target.api == ApiType::OpenAi {
+                    self.stream_openai(target,&safe.text,max_tokens,include_usage).await
+                } else {
+                    self.stream_anthropic(target,&safe.text,max_tokens).await
+                };
+                access.complete(result.is_ok()).map_err(|e|anyhow::anyhow!("{e}"))?;
+                let status = result.as_ref().err().and_then(|e|e.downcast_ref::<reqwest::Error>()).and_then(reqwest::Error::status);
+                if target.api == ApiType::OpenAi && include_usage &&
+                    matches!(status,Some(reqwest::StatusCode::BAD_REQUEST|reqwest::StatusCode::UNPROCESSABLE_ENTITY)) {
+                    // Record the protocol retry as a second attempt of this same operation.
+                    include_usage=false;
+                    continue;
+                }
+                return result.map(|obs| (obs, RouteNote::default()));
             }
         };
         match tokio::time::timeout(timeout, fut).await {
@@ -127,6 +137,7 @@ impl BenchClient {
         target: &TargetSpec,
         prompt: &str,
         max_tokens: u32,
+        include_usage: bool,
     ) -> anyhow::Result<StreamObservation> {
         let base = target.base_url();
         // Service endpoint snapshots sometimes already end in /v1.
@@ -149,25 +160,11 @@ impl BenchClient {
             body
         };
 
-        let response = {
-            let resp = self.send_openai(&url, target, &make_body(true)).await?;
-            let status = resp.status();
-            // Older OpenAI-compatible servers reject the unknown `stream_options`
-            // field with 400/422. Retry once without it: the stream then works and
-            // usage-derived throughput (prefill/decode t/s) simply stays None.
-            if status == reqwest::StatusCode::BAD_REQUEST
-                || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
-            {
-                drop(resp);
-                self.send_openai(&url, target, &make_body(false)).await?
-            } else {
-                resp
-            }
-        };
+        let response = self.send_openai(&url,target,&make_body(include_usage)).await?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            anyhow::bail!("HTTP {}: {}", status, truncate(&body, 300));
+            response.error_for_status_ref()?;
+            anyhow::bail!("HTTP {status}");
         }
 
         let mut obs = StreamObservation::empty();
@@ -176,6 +173,7 @@ impl BenchClient {
                 return Ok(());
             }
             let chunk: Value = serde_json::from_str(payload)?;
+            anyhow::ensure!(chunk.get("error").is_none_or(Value::is_null), "OpenAI stream error");
             // Reasoning tokens are decode work too (see ExternalPerfStream):
             // chain-of-thought models stream reasoning_content before content.
             let has_content = chunk["choices"].as_array().is_some_and(|choices| {
@@ -257,12 +255,12 @@ impl BenchClient {
         let response = req.send().await?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            anyhow::bail!("HTTP {}: {}", status, truncate(&body, 300));
+            response.error_for_status_ref()?;
+            anyhow::bail!("HTTP {status}");
         }
 
         let mut obs = StreamObservation::empty();
-        let mut api_error: Option<String> = None;
+        let mut api_error = false;
         drain_sse(response, |payload| {
             let event: Value = serde_json::from_str(payload)?;
             match event["type"].as_str().unwrap_or("") {
@@ -294,12 +292,7 @@ impl BenchClient {
                     }
                 }
                 "error" => {
-                    api_error = Some(
-                        event["error"]["message"]
-                            .as_str()
-                            .unwrap_or("anthropic stream error")
-                            .to_string(),
-                    );
+                    api_error = true;
                 }
                 _ => {}
             }
@@ -307,8 +300,8 @@ impl BenchClient {
         })
         .await?;
         obs.stream_end_at = Some(Instant::now());
-        if let Some(e) = api_error {
-            anyhow::bail!("{}", e);
+        if api_error {
+            anyhow::bail!("Anthropic stream error");
         }
         Ok(obs)
     }
@@ -415,12 +408,5 @@ fn build_sample(start: Instant, obs: &StreamObservation) -> RequestSample {
         prompt_tokens: obs.prompt_tokens,
         completion_tokens: obs.completion_tokens,
         error: None,
-    }
-}
-
-fn truncate(s: &str, max: usize) -> &str {
-    match s.char_indices().nth(max) {
-        Some((idx, _)) => &s[..idx],
-        None => s,
     }
 }

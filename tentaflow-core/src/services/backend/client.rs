@@ -16,7 +16,7 @@ use crate::api::openai::types::*;
 use reqwest::{Client, StatusCode};
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{debug, error, warn};
+use tracing::{debug, warn};
 
 /// A reachable host accepts a connection within seconds; waiting the whole
 /// silence budget for one only delays the breaker and the next candidate.
@@ -70,9 +70,6 @@ pub struct BackendClient {
     /// Pre-built URL dla /rerank (cross-encoder reranking)
     rerank_url: String,
 
-    /// Pre-built URL dla /parse (RAG E1.2 - vision document parse, multipart image)
-    parse_url: String,
-
     /// Pre-built URL dla /infer (typed surface Documents - detektory struktury
     /// yolox/table/graphic/OCR; fundament flow-ingestu RAG)
     infer_url: String,
@@ -109,24 +106,52 @@ pub struct BackendClient {
     codex_creds: super::codex::CodexCredsCache,
 }
 
-/// Waliduje kształt odpowiedzi serwisu document-parse. `Ok(())` gdy odpowiedź
-/// jest poprawna (ma `markdown` jako string LUB `blocks` jako array i nie niesie
-/// pola `error`). `Err(detail)` gdy odpowiedź jest popsuta - wtedy caller MUSI
-/// zwrócić błąd zamiast cichego pustego sukcesu, żeby failover schodził dalej.
-/// "Walidny pusty wynik" (`{"markdown":"","blocks":[]}`) przechodzi jako Ok.
-fn validate_document_parse_shape(body: &serde_json::Value) -> std::result::Result<(), String> {
-    if body.get("error").is_some() {
-        return Err(body
-            .get("error")
-            .map(|e| e.to_string())
-            .unwrap_or_else(|| "error field present".to_string()));
+/// Reads the JSON a model answered with. The error and the log tell where and why the reading
+/// stopped, never what was read: the messages of serde_json quote the value they refuse.
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(
+    backend_url: &str,
+    phase: impl std::fmt::Display,
+    json: &[u8],
+) -> std::result::Result<T, CoreError> {
+    serde_json::from_slice(json).map_err(|e| {
+        let (kind, line, column) = (e.classify(), e.line(), e.column());
+        warn!(%phase, bytes = json.len(), ?kind, line, column, "unreadable model answer");
+        CoreError::BackendError {
+            backend_url: backend_url.to_string(),
+            message: format!(
+                "Nieprawidłowy JSON w odpowiedzi modelu ({phase}, {} B): {kind:?}, wiersz {line}, \
+                 kolumna {column}",
+                json.len()
+            ),
+            source: None,
+        }
+    })
+}
+
+/// The lines of an SSE body, each given out once it is complete. A read may end inside a letter,
+/// so nothing is decoded before the line feed, which is never a part of a longer UTF-8 character.
+#[derive(Default)]
+pub(super) struct SseLines {
+    buffer: Vec<u8>,
+    /// How much of the buffer has been given out.
+    taken: usize,
+    number: usize,
+}
+
+impl SseLines {
+    /// Adds the bytes of one network read.
+    pub(super) fn push(&mut self, received: &[u8]) {
+        self.buffer.drain(..std::mem::take(&mut self.taken));
+        self.buffer.extend_from_slice(received);
     }
-    let has_markdown = body.get("markdown").map(|v| v.is_string()).unwrap_or(false);
-    let has_blocks = body.get("blocks").map(|v| v.is_array()).unwrap_or(false);
-    if has_markdown || has_blocks {
-        Ok(())
-    } else {
-        Err("missing markdown(string)/blocks(array)".to_string())
+
+    /// The next complete line and its number.
+    pub(super) fn take(&mut self) -> Option<(usize, &[u8])> {
+        let rest = &self.buffer[self.taken..];
+        let end = rest.iter().position(|byte| *byte == b'\n')?;
+        self.taken += end + 1;
+        self.number += 1;
+        Some((self.number, &rest[..end]))
     }
 }
 
@@ -364,7 +389,6 @@ impl BackendClient {
         let audio_transcriptions_url = format!("{}/audio/transcriptions", base);
         let audio_speech_url = format!("{}/audio/speech", base);
         let rerank_url = format!("{}/rerank", base);
-        let parse_url = format!("{}/parse", base);
         let infer_url = format!("{}/infer", base);
 
         debug!(
@@ -386,7 +410,6 @@ impl BackendClient {
             audio_transcriptions_url,
             audio_speech_url,
             rerank_url,
-            parse_url,
             infer_url,
             request_overrides,
             accepted_fields: None,
@@ -588,30 +611,24 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            return Err(self.chat_error(status, response, &body).await.into());
+            return Err(self.chat_error(response, &body).await.into());
         }
+
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| CoreError::BackendError {
+                backend_url: self.url.clone(),
+                message: format!("Nie można odczytać odpowiedzi: {}", e),
+                source: Some(e.into()),
+            })?;
 
         // Parsuj JSON response
         // Jesli backend wymaga transformacji odpowiedzi (np. PaddleOCR), parsuj jako Value i transformuj
         let completion = if self.request_format.as_deref() == Some("paddleocr") {
-            let response_value = response.json::<serde_json::Value>().await.map_err(|e| {
-                CoreError::BackendError {
-                    backend_url: self.url.clone(),
-                    message: format!("Nie można sparsować odpowiedzi: {}", e),
-                    source: Some(e.into()),
-                }
-            })?;
-
-            self.transform_response(&response_value)?
+            self.transform_response(&read_json(&self.url, "chat", &body)?)?
         } else {
-            response
-                .json::<ChatCompletionResponse>()
-                .await
-                .map_err(|e| CoreError::BackendError {
-                    backend_url: self.url.clone(),
-                    message: format!("Nie można sparsować odpowiedzi: {}", e),
-                    source: Some(e.into()),
-                })?
+            read_json::<ChatCompletionResponse>(&self.url, "chat", &body)?
         };
 
         debug!(
@@ -685,7 +702,7 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            return Err(self.chat_error(status, response, &body).await.into());
+            return Err(self.chat_error(response, &body).await.into());
         }
 
         // Konwertuj response na byte stream
@@ -700,66 +717,11 @@ impl BackendClient {
                     source: e.into(),
                 })
             })
-            .scan(String::new(), move |buffer, chunk_result| {
-                let chunk = match chunk_result {
-                    Ok(c) => c,
-                    Err(e) => return futures::future::ready(Some(vec![Err(e)])),
+            .scan(SseLines::default(), move |lines, chunk_result| {
+                let results = match chunk_result {
+                    Ok(received) => Self::read_frames(lines, &received, &backend_url),
+                    Err(e) => vec![Err(e)],
                 };
-
-                // Dodaj nowe bajty do bufora (unika alokacji Cow::Owned gdy UTF-8 poprawne)
-                match std::str::from_utf8(&chunk) {
-                    Ok(s) => buffer.push_str(s),
-                    Err(_) => buffer.push_str(&String::from_utf8_lossy(&chunk)),
-                }
-
-                // Parsuj linie zakonczone \n
-                let mut results = Vec::new();
-                while let Some(newline_pos) = buffer.find('\n') {
-                    let line: String = buffer[..newline_pos].into();
-                    buffer.drain(..=newline_pos);
-
-                    // Pomin puste linie
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-
-                    // Parsuj SSE line: "data: {...}" lub "data: [DONE]"
-                    if let Some(json_str) = line.strip_prefix("data: ") {
-                        // Sprawdz czy to [DONE]
-                        if json_str.trim() == "[DONE]" {
-                            debug!("Stream zakonczony [DONE]");
-                            continue;
-                        }
-
-                        // Parsuj JSON do ChatCompletionChunk
-                        debug!("Raw SSE JSON: {}", json_str);
-                        match serde_json::from_str::<ChatCompletionChunk>(json_str) {
-                            Ok(chunk) => {
-                                debug!(
-                                    "Parsed chunk: id={}, choices={} deltas",
-                                    chunk.id,
-                                    chunk.choices.len()
-                                );
-                                if let Some(first_choice) = chunk.choices.first() {
-                                    debug!(
-                                        "   Delta content: {:?}, reasoning: {:?}",
-                                        first_choice.delta.content,
-                                        first_choice.delta.reasoning_content
-                                    );
-                                }
-                                results.push(Ok(chunk))
-                            }
-                            Err(e) => {
-                                warn!("Nie mozna sparsowac chunk: {} - blad: {}", json_str, e);
-                                results.push(Err(CoreError::BackendError {
-                                    backend_url: backend_url.clone(),
-                                    message: format!("Nieprawidłowy JSON w SSE chunk: {}", e),
-                                    source: Some(e.into()),
-                                }));
-                            }
-                        }
-                    }
-                }
 
                 // Zawsze zwracaj Some - None konczy stream!
                 // Pusta lista zostanie odfiltrowana przez flat_map
@@ -771,6 +733,34 @@ impl BackendClient {
         // The slot is held while the body is read, not only until the headers
         // arrive: the backend is busy for the whole generation.
         Ok(Box::pin(HoldUntilEnd::new(Box::pin(stream), slot)))
+    }
+
+    /// Adds the bytes of one network read and returns the frames that are now complete. A frame
+    /// that cannot be read is an error, never altered text.
+    fn read_frames(
+        lines: &mut SseLines,
+        received: &[u8],
+        backend_url: &str,
+    ) -> Vec<std::result::Result<ChatCompletionChunk, CoreError>> {
+        lines.push(received);
+        let mut results = Vec::new();
+        while let Some((number, line)) = lines.take() {
+            // Parsuj SSE line: "data: {...}" lub "data: [DONE]"
+            let Some(json) = line.strip_prefix(b"data: ") else {
+                continue;
+            };
+            if json.trim_ascii() == b"[DONE]" {
+                debug!(line = number, "Stream zakonczony [DONE]");
+                continue;
+            }
+            debug!(line = number, bytes = json.len(), "SSE frame");
+            results.push(read_json(
+                backend_url,
+                format_args!("stream, line {number}"),
+                json,
+            ));
+        }
+        results
     }
 
     /// Mapuje reqwest::Error na CoreError.
@@ -804,40 +794,28 @@ impl BackendClient {
     /// The error behind a non-success answer to a chat request `sent`. A refusal
     /// of tools has its own type, because the caller can ask again without them;
     /// it says nothing about the engine's health, whatever status it comes with.
-    async fn chat_error(
-        &self,
-        status: StatusCode,
-        response: reqwest::Response,
-        sent: &serde_json::Value,
-    ) -> CoreError {
-        let error_body = response.text().await.unwrap_or_default();
-        let message = match serde_json::from_str::<ErrorResponse>(&error_body) {
-            Ok(parsed) => format!(
-                "Backend error: {} ({})",
-                parsed.error.message, parsed.error.error_type
-            ),
-            Err(_) => format!(
-                "Backend zwrócił błąd HTTP {}: {}",
-                status,
-                error_body.chars().take(200).collect::<String>()
-            ),
-        };
-        if sent.get("tools").is_some() && refuses_tools(&error_body) {
-            return CoreError::ToolsUnsupported { message };
+    /// The answer is read only to recognise that refusal and is quoted nowhere: an
+    /// engine may repeat what the request said.
+    async fn chat_error(&self, response: reqwest::Response, sent: &serde_json::Value) -> CoreError {
+        let status = response.status();
+        if sent.get("tools").is_some() && refuses_tools(&response.text().await.unwrap_or_default())
+        {
+            return CoreError::ToolsUnsupported;
         }
         // A 4xx is the request being wrong, so the breaker does not count it.
         if status.is_server_error() {
             self.circuit_breaker.record_failure();
         }
-        error!("{}", message);
-        self.status_error(status, message)
+        self.status_error(status)
     }
 
     /// The error for a non-success HTTP status. A 5xx is the backend failing,
     /// not the request being wrong - the same split the circuit breaker makes -
     /// so it becomes `BackendUnavailable`, which callers above a flow run can
     /// still recognise after the run has flattened it to text.
-    fn status_error(&self, status: StatusCode, message: String) -> CoreError {
+    fn status_error(&self, status: StatusCode) -> CoreError {
+        // Providers may echo request bodies or unrelated personal data in their diagnostics.
+        let message = format!("Backend HTTP {status}");
         if status.is_server_error() {
             CoreError::BackendUnavailable {
                 backend_url: self.url.clone(),
@@ -916,9 +894,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Embeddings API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         // Parsuj JSON response
@@ -982,9 +958,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Rerank API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         let rerank_response =
@@ -1001,106 +975,6 @@ impl BackendClient {
         Ok(rerank_response)
     }
 
-    /// RAG E1.2 - wysyla obraz strony dokumentu do serwisu vision-parse.
-    ///
-    /// POST multipart/form-data (pole `image`) do `/parse` (np. nemotron-parse).
-    /// Serwis zwraca `{markdown, blocks:[{class, bbox:[x1,y1,x2,y2], text}]}`,
-    /// które mapujemy na `DocumentParseResponse`. Reużywa circuit-breakera jak
-    /// `rerank_request` - 5xx i błąd transportu otwierają obwód, 4xx nie.
-    pub async fn parse_document(
-        &self,
-        model: &str,
-        image_bytes: &[u8],
-        mime: &str,
-    ) -> Result<crate::services::runtime::executor::DocumentParseResponse> {
-        // The slot comes first: a request that gave up waiting for one must not
-        // have used up a half-open probe of the breaker.
-        let _slot = self.acquire_slot().await?;
-        let _probe = self.check_circuit_breaker()?;
-
-        let url = &self.parse_url;
-        debug!(
-            "Wysylanie document parse request do: {} (model: {}, rozmiar: {} bajtow, mime: {})",
-            url,
-            model,
-            image_bytes.len(),
-            mime
-        );
-
-        let file_part = reqwest::multipart::Part::bytes(image_bytes.to_vec())
-            .file_name("page")
-            .mime_str(mime)
-            .map_err(|e| CoreError::InternalError {
-                message: "Nie można utworzyć image part".to_string(),
-                source: Some(e.into()),
-            })?;
-        let form = reqwest::multipart::Form::new().part("image", file_part);
-
-        let response = self
-            .client
-            .post(url)
-            .header("Authorization", self.auth_header_value.as_str())
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|e| {
-                let error = self.map_reqwest_error(e);
-                self.circuit_breaker.record_failure();
-                error
-            })?;
-
-        let status = response.status();
-        debug!("Document parse response status: {}", status);
-
-        if !status.is_success() {
-            if status.is_server_error() {
-                self.circuit_breaker.record_failure();
-            }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Document parse API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
-        }
-
-        let body =
-            response
-                .json::<serde_json::Value>()
-                .await
-                .map_err(|e| CoreError::BackendError {
-                    backend_url: self.url.clone(),
-                    message: format!("Nie można sparsować document parse response: {}", e),
-                    source: Some(e.into()),
-                })?;
-
-        // Walidacja kształtu PRZED oznaczeniem sukcesu w circuit-breakerze.
-        // Backend zwracający `200 {"error":"..."}` albo odpowiedź bez pola
-        // `markdown` i bez `blocks` to NIE jest pusty wynik - to popsuta
-        // odpowiedź. Cichy "pusty sukces" zatrzymałby failover, więc taką
-        // odpowiedź zgłaszamy jako Err (pętla schodzi na kolejnego kandydata).
-        if let Err(detail) = validate_document_parse_shape(&body) {
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Document parse response invalid shape: {}", detail),
-                source: None,
-            }
-            .into());
-        }
-
-        // Kształt poprawny - dopiero teraz sukces circuit-breakera.
-        self.circuit_breaker.record_success();
-
-        let markdown = body
-            .get("markdown")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        let blocks = crate::services::runtime::executor::parse_blocks_json(body.get("blocks"));
-        Ok(crate::services::runtime::executor::DocumentParseResponse {
-            markdown,
-            blocks,
-            usage: None,
-        })
-    }
-
     /// Typed surface `Documents` - POST `/v1/infer` do detektorów NVIDIA NIM
     /// (yolox: page-elements / table-structure / graphic-elements, oraz OCR).
     /// Kontrakt jest NIM-owy, NIE `{model,image,task}`: `model`/`task` służą
@@ -1115,7 +989,7 @@ impl BackendClient {
     ///   bounding_box:{points:[{x,y}×4]}}]` → jeden `DocRegion{class:"text",
     ///   ocr_spans}` z bboxem z obwiedni poligonu i `score` z confidence.
     ///
-    /// Reużywa circuit-breakera jak `rerank_request`/`parse_document` - 5xx i
+    /// Reużywa circuit-breakera jak `rerank_request` - 5xx i
     /// błąd transportu otwierają obwód, 4xx nie.
     pub async fn document_infer(
         &self,
@@ -1166,9 +1040,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Document infer API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         let body =
@@ -1294,9 +1166,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Audio transcription API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         // Parsuj JSON response
@@ -1448,9 +1318,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Audio speech API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         Ok((response, slot, probe))
@@ -1619,9 +1487,7 @@ impl BackendClient {
             if status.is_server_error() {
                 self.circuit_breaker.record_failure();
             }
-            let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            let message = format!("Vision API error ({}): {}", status, error_body);
-            return Err(self.status_error(status, message).into());
+            return Err(self.status_error(status).into());
         }
 
         // Parsuj JSON response
@@ -1765,13 +1631,12 @@ impl BackendClient {
                     input_content = serde_json::Value::Array(filtered_items);
                 }
 
+                debug!(
+                    items = input_content.as_array().map_or(0, Vec::len),
+                    "PaddleOCR request"
+                );
                 // Utworz request PaddleOCR
-                let paddleocr_request = serde_json::json!({
-                    "input": input_content
-                });
-
-                debug!("PaddleOCR request: {}", paddleocr_request);
-                Ok(paddleocr_request)
+                Ok(serde_json::json!({ "input": input_content }))
             }
             _ => {
                 // Domyslnie: zwroc request bez zmian (OpenAI format)
@@ -1898,5 +1763,50 @@ mod tests {
         let mut open = request.clone();
         super::BackendClient::retain_accepted(&mut open, None);
         assert_eq!(open, request);
+    }
+
+    /// The network cuts an answer anywhere, also inside a letter. The letters arrive as they were
+    /// sent, and a complete frame does not wait for the next one. A frame that is cut short or
+    /// damaged gives no text, and the error does not quote it.
+    #[test]
+    fn a_letter_cut_between_two_reads_arrives_whole_and_a_damaged_frame_gives_no_text() {
+        let read = |lines: &mut super::SseLines, bytes: &[u8]| {
+            super::BackendClient::read_frames(lines, bytes, "test")
+        };
+        let text = "Zażółć gęślą jaźń. Smørrebrød, größe, ευχαριστώ, спасибо, ありがとう 🙂";
+        let frame = |content: serde_json::Value| {
+            let choice = serde_json::json!({"index": 0, "delta": {"content": content}});
+            format!("data: {}\n\n", serde_json::json!({"choices": [choice]}))
+        };
+        let body = [frame("Początek. ".into()), frame(text.into())].concat();
+        for size in 1..=body.len() {
+            let mut lines = super::SseLines::default();
+            let (mut answer, mut ends, mut frames) = (String::new(), 0, 0);
+            for part in body.as_bytes().chunks(size) {
+                for frame in read(&mut lines, part) {
+                    answer.push_str(frame.unwrap().choices[0].delta.content.as_deref().unwrap());
+                    frames += 1;
+                }
+                ends += part.iter().filter(|byte| **byte == b'\n').count();
+                assert_eq!(frames, usize::div_ceil(ends, 2), "reads of {size} bytes");
+            }
+            assert_eq!(answer, format!("Początek. {text}"), "reads of {size} bytes");
+        }
+
+        let whole = frame(text.into()).into_bytes();
+        let letter = whole.iter().position(|byte| !byte.is_ascii()).unwrap();
+        assert!(read(&mut super::SseLines::default(), &whole[..whole.len() - 4]).is_empty());
+        let mut encoding = whole.clone();
+        encoding[letter + 1] = b' ';
+        let cut = [&whole[..whole.len() - 6], b"\n"].concat();
+        // The message of serde_json for a wrong type quotes the value.
+        let wrong_type = format!("data: {}\n", serde_json::json!({"choices": text})).into_bytes();
+        for damaged in [encoding, cut, wrong_type] {
+            let frames = read(&mut super::SseLines::default(), &damaged);
+            let [Err(error)] = frames.as_slice() else {
+                panic!("a damaged frame is an error");
+            };
+            assert!(!format!("{error:?} {error}").contains("Smørrebrød"));
+        }
     }
 }

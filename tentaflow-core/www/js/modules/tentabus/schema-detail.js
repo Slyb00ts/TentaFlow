@@ -27,6 +27,7 @@ import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import { schemaFormatLabel, schemaState, compatLabel, deleteBlocker, listText } from '/js/modules/tentabus/schemas.js';
 import { effectiveVersion } from '/js/modules/tentabus/schema-windows.js';
 import { hl7FieldLabel, hl7SegmentLabel, orderSegments } from '/js/modules/tentabus/hl7-fields.js';
+import { copyText } from '/js/lib/clipboard.js';
 import { downloadText } from '/js/lib/download.js';
 import { valueRow } from '/js/modules/tentabus/topic-settings.js';
 import { showHidden } from '/js/modules/tentabus/hidden-characters.js';
@@ -521,16 +522,6 @@ export function withdrawnText(info, effective, canAdmin) {
 /** Why a new version cannot be added, or `null` when it can. */
 export function newVersionBlocker(info) {
   return info.deprecatedAtMs != null ? T('schemas.detail.no_new_version') : null;
-}
-
-/** Copies `text` to the clipboard; resolves `false` when the browser refuses. */
-export async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,8 @@ use crate::config::ProtocolConfig;
 use crate::db::DbPool;
 use crate::error::{CoreError, Result};
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
+use crate::compliance::governance::material::Part;
+use crate::services::runtime::{context::ExecutionContext, executor::ModelRuntimeExecutor, protection::ImageInput};
 use crate::routing::router::Router;
 use crate::services::catalog::{CatalogEntry, CatalogEntryKind, CatalogSnapshot};
 
@@ -123,8 +125,9 @@ pub(crate) fn stream_error_message(e: &anyhow::Error) -> String {
 /// The `error.type` the JSON path reports for `err`.
 fn error_type_of(err: &CoreError) -> &'static str {
     match err {
+        CoreError::DataProtection { .. } => "data_protection_error",
         CoreError::ModelNotFound { .. } => "model_not_found",
-        CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported { .. } => {
+        CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported => {
             "invalid_request_error"
         }
         CoreError::AllBackendsUnavailable { .. }
@@ -505,8 +508,6 @@ pub async fn handle_request(
             .await
         }
 
-        // Rerank - reverse-proxy do serwisów vLLM `--task score`
-        // (nemotron-rerank, nemotron-rerank-vl). Body forwardowane verbatim.
         ("POST", "/v1/rerank") => {
             handle_passthrough(
                 req,
@@ -903,6 +904,7 @@ async fn handle_image_generation(
         .cloned();
     let principal = req.extensions().get::<Principal>().cloned();
 
+    let actor = v1_actor(&req);
     let body_bytes = req.collect().await?.to_bytes();
 
     let request: ImageGenerationRequest = match serde_json::from_slice(&body_bytes) {
@@ -932,12 +934,13 @@ async fn handle_image_generation(
     // Resolve do lokalnego serwisu (target niesie handle + service_id). Surface
     // ImageGen, wejscie Text, wyjscie Image - zgodnie z manifestem comfyui.
     let context_label = "image-gen /v1/images/generations";
-    let target = match resolve_local_v1_target(
+    let mut context = ExecutionContext::new(user_ctx, FlowOrigin::Api, actor);
+    let (executor, target) = match resolve_local_v1_target(
         &router,
         &request.model,
         crate::services::catalog::ServiceSurface::ImageGen,
         &[crate::services::catalog::InputModality::Text],
-        user_ctx,
+        &mut context,
         context_label,
     ) {
         Ok(t) => t,
@@ -1068,16 +1071,23 @@ async fn handle_image_generation(
         request.model, width, height, batch_size
     );
 
-    let images = match client.text2img(&params).await {
+    let (params, access) = match executor.prepare_proxy(&target, &context, params).await {
+        Ok(call) => call,
+        Err(e) => return Ok(core_error_to_response(&crate::routing::embeddings::executor_err_to_core(e, &request.model).into())),
+    };
+    let generated = client.text2img(&params).await;
+    if let Err(e) = access.complete(generated.is_ok()) {
+        return Ok(core_error_to_response(&e.into()));
+    }
+    let images = match generated {
         Ok(imgs) => imgs,
         Err(e) => {
-            error!("Image-gen: ComfyUI: {}", e);
             let (status, code) = match &e {
                 ComfyError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "timeout_error"),
                 ComfyError::Http(_) => (StatusCode::BAD_GATEWAY, "service_unavailable"),
                 ComfyError::Backend(_) => (StatusCode::BAD_GATEWAY, "service_unavailable"),
             };
-            return Ok(error_response(status, code, e.to_string()));
+            return Ok(error_response(status, code, "Image generation failed".into()));
         }
     };
 
@@ -1509,7 +1519,7 @@ async fn handle_audio_tts_stream(
 /// - User-defined flow z `tts_stream_bridge` → audio per-zdanie (LLM tokeny
 ///   buforowane do sentence boundary, każde zdanie osobny TTS synthesize).
 /// - User-defined blocking flow z `FlowValue::Audio` na output → single
-///   chunk z całością bytes (`wrap_blocking_as_stream` fetchuje BlobStore
+///   chunk z całością bytes (`outcome_as_stream` fetchuje BlobStore
 ///   przed emitem).
 /// - Direct TTS (gdy admin nie skonfigurował jawnego flow) → blocking path →
 ///   single chunk.
@@ -2077,7 +2087,6 @@ async fn handle_passthrough(
 
     let body_bytes = req.collect().await?.to_bytes();
 
-    // Parsujemy tylko po to, by odczytać pole `model`; reszta leci verbatim.
     let parsed: serde_json::Value = match serde_json::from_slice(&body_bytes) {
         Ok(v) => v,
         Err(e) => {
@@ -2104,29 +2113,65 @@ async fn handle_passthrough(
         return Ok(resp);
     }
 
+    if forward_path == "/v1/rerank" {
+        let include = parsed.get("return_documents").and_then(|v| v.as_bool()).unwrap_or(false);
+        let request = match serde_json::from_value(parsed) {
+            Ok(request) => request,
+            Err(_) => return Ok(error_response(StatusCode::BAD_REQUEST, "invalid_request_error",
+                "Expected a query and text documents".into())),
+        };
+        let context = crate::services::runtime::context::ExecutionContext::new(user_ctx, FlowOrigin::Api, actor);
+        return Ok(match rerank_forward(&router, request, include, context).await {
+            Ok(ranked) => {
+                let results = ranked.results.into_iter().map(|item| {
+                    let mut row = serde_json::json!({"index":item.index, "relevance_score":item.relevance_score});
+                    if let Some(text) = item.document {
+                        row["document"] = serde_json::json!({"text": text});
+                    }
+                    row
+                }).collect::<Vec<_>>();
+                json_response(StatusCode::OK, serde_json::json!({"model":ranked.model, "results":results}).to_string().into_bytes())
+            }
+            Err(error) => core_error_to_response(&error),
+        });
+    }
     let context_label = format!("passthrough {}", forward_path);
-    let target = match resolve_local_v1_target(
+    let mut context = ExecutionContext::new(user_ctx, FlowOrigin::Api, actor);
+    let (executor, target) = match resolve_local_v1_target(
         &router,
         &model,
         surface,
         input_modalities,
-        user_ctx,
+        &mut context,
         &context_label,
     ) {
         Ok(t) => t,
         Err(resp) => return Ok(resp),
     };
 
-    // Embedded vision (`/v1/infer`): silniki wkompilowane w binarkę (detekcja
-    // twarzy/pozy/emocji + OCR) nie wystawiają HTTP - uruchamiamy je in-process
-    // przez `crate::vision`, zamiast forwardować po sieci. Reszta (`/v1/rerank`,
-    // kontenery HTTP) idzie niezmienioną ścieżką passthrough poniżej.
+    // Restrict media proxies to inline images. Unknown fields can carry uninspected prompts.
+    let valid = parsed.as_object().is_some_and(|object| {
+        object.keys().all(|key| matches!(key.as_str(), "model" | "input"))
+            && object.get("input").and_then(|v| v.as_array()).is_some_and(|images| {
+                !images.is_empty() && images.iter().all(|image| image.as_object().is_some_and(|fields| {
+                    fields.keys().all(|key| matches!(key.as_str(), "type" | "url"))
+                        && fields.get("type").is_none_or(|v| v == "image_url")
+                        && fields.get("url").and_then(|v| v.as_str()).is_some_and(|data| {
+                            data.starts_with("data:image/") && data.contains(";base64,")
+                        })
+                }))
+            })
+    });
+    if !valid {
+        return Ok(error_response(StatusCode::BAD_REQUEST, "invalid_request_error", "Expected inline images only".into()));
+    }
     if let Some(response) = serve_embedded_infer(
         &target,
         forward_path,
         &parsed,
         router.executor.clone(),
-        actor,
+        &executor,
+        &context,
     )
     .await
     {
@@ -2170,7 +2215,11 @@ async fn handle_passthrough(
         format!("{}{}", base, forward_path)
     };
 
+    // The picture goes only to the local address that is checked below: a proxy or a redirect
+    // would carry it on.
     let client = match reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(300))
         .build()
     {
@@ -2185,57 +2234,42 @@ async fn handle_passthrough(
         }
     };
 
-    let upstream = client
-        .post(&target_url)
-        .header("Content-Type", "application/json")
-        .body(body_bytes.to_vec())
-        .send()
-        .await;
-
+    let kind = if forward_path == "/v1/depth" { "vision.depth" } else { "vision.infer" };
+    let images = parsed["input"].as_array().into_iter().flatten()
+        .filter_map(|image| Part::image(image["url"].as_str()?).map(Part::into_owned))
+        .collect();
+    let (_, access) = match executor.prepare_proxy(&target, &context, ImageInput { kind, images }).await {
+        Ok(call) => call,
+        Err(e) => return Ok(core_error_to_response(&crate::routing::embeddings::executor_err_to_core(e, &model).into())),
+    };
+    let mut body = parsed;
+    body["model"] = serde_json::Value::String(target.requested_model().to_owned());
+    let upstream = async {
+        let response = client.post(&target_url).json(&body).send().await?.error_for_status()?;
+        let status = response.status();
+        let data = response.bytes().await?;
+        Ok::<_, reqwest::Error>((status, data))
+    }.await;
+    if let Err(e) = access.complete(upstream.is_ok()) {
+        return Ok(core_error_to_response(&e.into()));
+    }
     match upstream {
-        Ok(resp) => {
-            let status =
-                StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            match resp.bytes().await {
-                Ok(bytes) => Ok(json_response(status, bytes.to_vec())),
-                Err(e) => {
-                    error!(
-                        "Passthrough {}: odczyt body z upstream: {}",
-                        forward_path, e
-                    );
-                    Ok(error_response(
-                        StatusCode::BAD_GATEWAY,
-                        "service_unavailable",
-                        format!("błąd odczytu odpowiedzi z serwisu: {}", e),
-                    ))
-                }
-            }
-        }
-        Err(e) => {
-            error!("Passthrough {} → {}: {}", forward_path, target_url, e);
-            Ok(error_response(
-                StatusCode::BAD_GATEWAY,
-                "service_unavailable",
-                format!("błąd forwardu do serwisu: {}", e),
-            ))
-        }
+        Ok((status, data)) => Ok(json_response(status, data.to_vec())),
+        Err(_) => Ok(error_response(StatusCode::BAD_GATEWAY, "service_unavailable", "Image processing failed".into())),
     }
 }
 
 /// Rozwiązuje `ResolvedExecutionTarget` przez ten sam resolver/ACL co reszta
 /// `/v1` (autoryzacja MUSI być sprawdzona wcześniej przez `v1_authorize`).
-/// Współdzielone przez passthrough, który dla `/v1/infer` musi rozróżnić
-/// serwis HTTP od silnika embedded - `resolve_local_v1_base_url` tej różnicy
-/// nie zachowuje (zwraca tylko URL albo błąd).
 fn resolve_local_v1_target(
     router: &Router,
     model: &str,
     surface: crate::services::catalog::ServiceSurface,
     input_modalities: &[crate::services::catalog::InputModality],
-    user_ctx: Option<crate::auth::acl::UserContext>,
+    ctx: &mut ExecutionContext,
     context_label: &str,
 ) -> std::result::Result<
-    crate::services::runtime::target::ResolvedExecutionTarget,
+    (Arc<ModelRuntimeExecutor>, crate::services::runtime::target::ResolvedExecutionTarget),
     Response<OpenAIBody>,
 > {
     let executor = match router.executor() {
@@ -2249,16 +2283,8 @@ fn resolve_local_v1_target(
         }
     };
 
-    // §2.5 - /v1 target resolution only. This context resolves a backend and
-    // never dispatches a flow, so no event carries its actor; the authenticated
-    // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
-    let mut ctx = crate::services::runtime::context::ExecutionContext::new(
-        user_ctx,
-        crate::flow_engine::dispatcher::FlowOrigin::Api,
-        crate::flow_engine::dispatcher::FlowActor::system_component("v1_target_resolve"),
-    );
-    match executor.resolve_proxy_target(model, surface, input_modalities, &mut ctx) {
-        Ok(t) => Ok(t),
+    match executor.resolve_proxy_target(model, surface, input_modalities, ctx) {
+        Ok(t) => Ok((executor, t)),
         Err(e) => {
             warn!("{} resolve dla '{}': {}", context_label, model, e);
             Err(error_response(
@@ -2305,7 +2331,8 @@ async fn serve_embedded_infer(
     forward_path: &str,
     parsed: &serde_json::Value,
     runtime: crate::flow_engine::dispatchers_impl::ModelRuntimeSlot,
-    actor: crate::flow_engine::dispatcher::FlowActor,
+    executor: &ModelRuntimeExecutor,
+    context: &ExecutionContext,
 ) -> Option<Response<OpenAIBody>> {
     let crate::services::runtime::target::ResolvedExecutionTarget::Local {
         handle: crate::services::handles_cache::BackendHandle::Embedded { engine_id, .. },
@@ -2322,7 +2349,7 @@ async fn serve_embedded_infer(
         Ok(slot) => slot,
         Err(e) => return Some(core_error_to_response(&e)),
     };
-    Some(infer_embedded_vision(parsed, model_name, engine_id, runtime, actor).await)
+    Some(infer_embedded_vision(parsed, model_name, engine_id, runtime, executor, context).await)
 }
 
 /// Engines whose `/v1/infer` call runs OCR through the runtime executor.
@@ -2351,67 +2378,6 @@ async fn infer_slot(
         }
     }
     local_service_slot(target).await
-}
-
-/// A failure of a `/v1` call that carries its text and, for a busy service,
-/// how long to wait; the edge answers 503 and sets `Retry-After` from it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct V1Failure {
-    pub message: String,
-    pub retry_after_secs: Option<u64>,
-}
-
-impl From<String> for V1Failure {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            retry_after_secs: None,
-        }
-    }
-}
-
-impl V1Failure {
-    /// A failure whose cause stays in the server log: the client gets only
-    /// `client_message`, since the cause can name nodes, addresses, resolver
-    /// internals or an upstream body.
-    fn internal(
-        context: &str,
-        client_message: impl Into<String>,
-        cause: impl std::fmt::Display,
-    ) -> Self {
-        warn!("{}: {}", context, cause);
-        client_message.into().into()
-    }
-
-    fn of_refused_slot(e: &anyhow::Error) -> Self {
-        Self {
-            message: slot_refusal_message(e),
-            retry_after_secs: e
-                .downcast_ref::<CoreError>()
-                .and_then(CoreError::retry_after_secs),
-        }
-    }
-
-    /// The 503 the edge answers with.
-    fn into_response(self) -> Response<OpenAIBody> {
-        let response = error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            self.message,
-        );
-        match self.retry_after_secs {
-            Some(secs) => with_retry_after(response, secs),
-            None => response,
-        }
-    }
-}
-
-/// Client-safe text of a refused slot for paths whose errors are plain strings.
-fn slot_refusal_message(e: &anyhow::Error) -> String {
-    match e.downcast_ref::<CoreError>() {
-        Some(err) => err.client_message(),
-        None => "service unavailable".to_string(),
-    }
 }
 
 /// Wyciąga bazowy `<...>/v1` URL z już rozwiązanego targetu HTTP. Embedded jest
@@ -2463,8 +2429,8 @@ async fn infer_embedded_vision(
     model_name: &str,
     engine_id: &str,
     runtime_slot: crate::flow_engine::dispatchers_impl::ModelRuntimeSlot,
-    // §2.5 - the authenticated `/v1` caller, minted while the API key was verified.
-    actor: FlowActor,
+    executor: &ModelRuntimeExecutor,
+    context: &ExecutionContext,
 ) -> Response<OpenAIBody> {
     let url = match parsed
         .get("input")
@@ -2527,9 +2493,9 @@ async fn infer_embedded_vision(
             caller_addon_id: None,
             // §2.5 - external `/v1` integration, with the key's own actor.
             provenance: crate::flow_engine::dispatcher::CallProvenance::new(
-                crate::flow_engine::dispatcher::FlowOrigin::Api,
-                actor,
-            ),
+                context.origin,
+                context.actor.clone(),
+            ).with_org(context.org_id.clone()),
         };
         use crate::flow_engine::dispatchers::VisionDispatcher;
         return match dispatcher.ocr(req).await {
@@ -2551,7 +2517,7 @@ async fn infer_embedded_vision(
     }
 
     // Detekcja: silnik wybierany leniwie po nazwie modelu/serwisu w registry.
-    let out = match crate::vision::infer(model_name, &rgb, width, height) {
+    let out = match executor.infer_image(context, model_name, &rgb, width, height) {
         Ok(o) => o,
         Err(e) => {
             error!("embedded vision '{}': {:#}", model_name, e);
@@ -2674,313 +2640,39 @@ fn vision_infer_to_json(out: crate::vision::InferOutput, w: f32, h: f32) -> serd
     }
 }
 
-/// Rdzeń rozwiązywania lokalnego `<base>/v1` - bez warstwy HTTP. Zwraca czysty
-/// `Err(String)` z gotowym komunikatem, żeby mógł go użyć zarówno `rerank_forward`
-/// (propaguje `String` dalej do wywołującego handlera protokołu binarnego jako
-/// `ProtocolError`) jak i inni callerzy, którzy sami decydują jak opakować błąd.
-/// Współdzielona, jedyna implementacja resolve dla obu tierów - bez duplikacji
-/// logiki katalogu/ACL.
-///
-/// Alongside the base URL it returns the service's in-flight slot; the caller
-/// holds it until its forward ends.
-pub async fn resolve_local_v1_base_url(
+pub(crate) async fn rerank_forward(
     router: &Router,
-    model: &str,
-    surface: crate::services::catalog::ServiceSurface,
-    input_modalities: &[crate::services::catalog::InputModality],
-    user_ctx: Option<crate::auth::acl::UserContext>,
-    context_label: &str,
-) -> std::result::Result<(String, Option<crate::services::limiter::ServicePermit>), V1Failure> {
-    let executor = match router.executor() {
-        Some(e) => e,
-        None => return Err("Executor niedostępny".to_string().into()),
-    };
-
-    // §2.5 - /v1 target resolution only. This context resolves a backend and
-    // never dispatches a flow, so no event carries its actor; the authenticated
-    // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
-    let mut ctx = crate::services::runtime::context::ExecutionContext::new(
-        user_ctx,
-        crate::flow_engine::dispatcher::FlowOrigin::Api,
-        crate::flow_engine::dispatcher::FlowActor::system_component("v1_target_resolve"),
-    );
-    let target = match executor.resolve_proxy_target(model, surface, input_modalities, &mut ctx) {
-        Ok(t) => t,
-        Err(e) => {
-            return Err(V1Failure::internal(
-                context_label,
-                format!("model '{}' unavailable", model),
-                format!("resolve for '{}': {}", model, e),
-            ));
-        }
-    };
-
-    // Endpoint bierzemy WPROST z żywego `handle` zwróconego przez resolver, a nie
-    // ze snapshotu `service_manager`: `service_id` z resolvera (przestrzeń
-    // katalogu) nie pokrywa się z kluczami `services_by_id`, a serwis tuż po
-    // reconcile (status `starting`) bywa chwilowo nieobecny w snapshocie mimo
-    // żywego handle. `client.url()` to bazowy `endpoint_url` (np. `.../v1`).
-    match &target {
-        crate::services::runtime::target::ResolvedExecutionTarget::Local { handle, .. } => {
-            match crate::services::runtime::transport_client::resolve_http_client(
-                handle,
-                context_label,
-            ) {
-                Ok(resolved) => {
-                    let slot = resolved
-                        .client
-                        .acquire_slot()
-                        .await
-                        .map_err(|e| V1Failure::of_refused_slot(&e))?;
-                    Ok((
-                        resolved.client.url().trim_end_matches('/').to_string(),
-                        slot,
-                    ))
-                }
-                Err(e) => Err(V1Failure::internal(
-                    context_label,
-                    format!("model '{}' is not a local HTTP service", model),
-                    e,
-                )),
-            }
-        }
-        crate::services::runtime::target::ResolvedExecutionTarget::MeshForward {
-            node_id, ..
-        } => Err(V1Failure::internal(
-            context_label,
-            format!("model '{}' is not served by a local HTTP service", model),
-            format!("'{}' lives only on remote node '{}'", model, node_id),
-        )),
-        crate::services::runtime::target::ResolvedExecutionTarget::Flow { .. } => {
-            Err(V1Failure::internal(
-                context_label,
-                format!("model '{}' is not served by a local HTTP service", model),
-                format!("'{}' resolved to a flow", model),
-            ))
-        }
-    }
-}
-
-/// Embedded reranker (llama.cpp GGUF or MLX) - scores IN-PROCESS through the
-/// same `embedded_rerank` the executor uses instead of an HTTP forward. `None`
-/// when the rerank service is not embedded (the caller takes the HTTP path).
-async fn try_embedded_rerank(
-    router: &Router,
-    model: &str,
-    query: &str,
-    documents: &[String],
-    top_n: Option<u32>,
+    request: crate::api::openai::types::RerankRequest,
     return_documents: bool,
-    user_ctx: Option<crate::auth::acl::UserContext>,
-    context_label: &str,
-) -> Option<std::result::Result<tentaflow_protocol::RerankResult, V1Failure>> {
-    let executor = router.executor()?;
-    // §2.5 - /v1 target resolution only. This context resolves a backend and
-    // never dispatches a flow, so no event carries its actor; the authenticated
-    // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
-    let mut ctx = crate::services::runtime::context::ExecutionContext::new(
-        user_ctx,
-        crate::flow_engine::dispatcher::FlowOrigin::Api,
-        crate::flow_engine::dispatcher::FlowActor::system_component("v1_target_resolve"),
-    );
-    let target = executor
-        .resolve_proxy_target(
-            model,
-            crate::services::catalog::ServiceSurface::Rerank,
-            &[crate::services::catalog::InputModality::Text],
-            &mut ctx,
-        )
-        .ok()?;
-    // Tylko embedded local handle idzie in-process; reszta (HTTP/mesh/flow) -> None.
-    let engine_id = match &target {
-        crate::services::runtime::target::ResolvedExecutionTarget::Local {
-            handle: crate::services::handles_cache::BackendHandle::Embedded { engine_id, .. },
-            ..
-        } => engine_id.clone(),
-        _ => return None,
-    };
-    let _slot = match local_service_slot(&target).await {
-        Ok(slot) => slot,
-        Err(e) => return Some(Err(V1Failure::of_refused_slot(&e))),
-    };
-    let request = crate::api::openai::types::RerankRequest {
-        model: model.to_string(),
-        query: query.to_string(),
-        documents: documents.to_vec(),
-        top_n,
-    };
-    let ranked =
-        match crate::services::runtime::executor::embedded_rerank(&engine_id, &request).await {
-            Ok(r) => r,
-            Err(e) => {
-                return Some(Err(V1Failure::internal(
-                    context_label,
-                    "embedded rerank failed",
-                    e,
-                )));
-            }
-        };
-    let results = ranked
-        .results
-        .into_iter()
-        .map(|r| tentaflow_protocol::RerankResultItem {
-            index: r.index,
-            relevance_score: r.relevance_score,
-            document: if return_documents {
-                documents.get(r.index).cloned()
-            } else {
-                None
-            },
-        })
-        .collect();
-    Some(Ok(tentaflow_protocol::RerankResult {
-        results,
-        model: model.to_string(),
-    }))
-}
-
-/// Współdzielona ścieżka forwardu rerankingu (resolve serwisu Rerank + POST na
-/// Cohere-style `<base>/v1/rerank` + parsowanie odpowiedzi vLLM). Używana przez
-/// HTTP `/v1/ranking` (Tier 2) ORAZ natywny handler `RerankRequest` (Tier 1) -
-/// jedna implementacja forwardu, zero duplikacji logiki HTTP.
-///
-/// Autoryzacja modelu (`v1_authorize` / `#[policy]`) MUSI być sprawdzona przez
-/// wywołującego przed wejściem tu.
-pub async fn rerank_forward(
-    router: &Router,
-    model: &str,
-    query: &str,
-    documents: &[String],
-    top_n: Option<u32>,
-    return_documents: bool,
-    user_ctx: Option<crate::auth::acl::UserContext>,
-    context_label: &str,
-) -> std::result::Result<tentaflow_protocol::RerankResult, V1Failure> {
-    // Embedded MLX reranker liczy in-process; brak (None) -> forward HTTP nizej.
-    if let Some(result) = try_embedded_rerank(
-        router,
-        model,
-        query,
-        documents,
-        top_n,
-        return_documents,
-        user_ctx.clone(),
-        context_label,
-    )
-    .await
-    {
-        return result;
+    mut context: crate::services::runtime::context::ExecutionContext,
+) -> crate::error::Result<tentaflow_protocol::RerankResult> {
+    let model = request.model.clone();
+    if request.documents.is_empty() || request.query.is_empty() || model.trim().is_empty() {
+        return Err(CoreError::InvalidRequest {
+            message: "Empty model, query or document list".into(),
+            details: None,
+        }.into());
     }
-
-    let (base, _slot) = resolve_local_v1_base_url(
-        router,
-        model,
-        crate::services::catalog::ServiceSurface::Rerank,
-        &[crate::services::catalog::InputModality::Text],
-        user_ctx,
-        context_label,
-    )
-    .await?;
-
-    // Forward leci ZAWSZE na Cohere-style `/v1/rerank` (kontener vLLM nie zna
-    // `/v1/ranking`). `endpoint_url` zwykle kończy się na `/v1`.
-    let target_url = if base.ends_with("/v1") {
-        format!("{}/rerank", base)
-    } else {
-        format!("{}/v1/rerank", base)
-    };
-
-    // vLLM przyjmuje `top_n` jako opcjonalne; przekazujemy gdy podane.
-    let mut upstream_body = serde_json::json!({
-        "model": model,
-        "query": query,
-        "documents": documents,
-        "return_documents": return_documents,
-    });
-    if let Some(n) = top_n {
-        upstream_body["top_n"] = serde_json::json!(n);
-    }
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .map_err(|e| V1Failure::internal(context_label, "rerank service unavailable", e))?;
-
-    let resp = client
-        .post(&target_url)
-        .json(&upstream_body)
-        .send()
-        .await
-        .map_err(|e| {
-            V1Failure::internal(
-                context_label,
-                "rerank service unavailable",
-                format!("forward to {}: {}", target_url, e),
-            )
-        })?;
-
-    let upstream_status = resp.status();
-    let upstream_bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| V1Failure::internal(context_label, "rerank service unavailable", e))?;
-
-    if !upstream_status.is_success() {
-        let detail = String::from_utf8_lossy(&upstream_bytes);
-        return Err(V1Failure::internal(
-            context_label,
-            format!("rerank service returned {}", upstream_status),
-            format!(
-                "upstream {} returned {}: {}",
-                target_url, upstream_status, detail
-            ),
-        ));
-    }
-
-    let vllm: serde_json::Value = serde_json::from_slice(&upstream_bytes).map_err(|e| {
-        V1Failure::internal(
-            context_label,
-            "rerank service returned an invalid response",
-            e,
-        )
+    let executor = router.executor().ok_or_else(|| CoreError::AllBackendsUnavailable {
+        model_name: model.clone(),
     })?;
-
-    let results_arr = vllm
-        .get("results")
-        .and_then(|r| r.as_array())
-        .ok_or_else(|| {
-            V1Failure::internal(
-                context_label,
-                "rerank service returned an invalid response",
-                "missing 'results'",
-            )
-        })?;
-
-    let results = results_arr
-        .iter()
-        .filter_map(|item| {
-            let index = item.get("index").and_then(|i| i.as_u64())? as usize;
-            let relevance_score = item.get("relevance_score").and_then(|s| s.as_f64())? as f32;
-            let document = item
-                .get("document")
-                .and_then(|d| {
-                    d.get("text")
-                        .and_then(|t| t.as_str())
-                        .or_else(|| d.as_str())
-                })
-                .map(|s| s.to_string());
-            Some(tentaflow_protocol::RerankResultItem {
-                index,
-                relevance_score,
-                document,
-            })
-        })
-        .collect();
-
-    Ok(tentaflow_protocol::RerankResult {
-        results,
-        model: model.to_string(),
-    })
+    // The ranker sees sanitized documents. Returned text always comes from the caller.
+    let originals = return_documents.then(|| request.documents.clone());
+    let count = request.documents.len();
+    let response = executor.execute_rerank(request, &mut context).await
+        .map_err(|e| crate::routing::embeddings::executor_err_to_core(e, &model))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::with_capacity(response.results.len());
+    for item in response.results {
+        anyhow::ensure!(item.index < count && seen.insert(item.index) && item.relevance_score.is_finite(),
+            "Invalid ranking response");
+        results.push(tentaflow_protocol::RerankResultItem {
+            index: item.index,
+            relevance_score: item.relevance_score,
+            document: originals.as_ref().map(|docs| docs[item.index].clone()),
+        });
+    }
+    Ok(tentaflow_protocol::RerankResult { results, model })
 }
 
 /// Handler dla `POST /v1/ranking` (kontrakt NVIDIA NeMo Retriever reranking).
@@ -3011,6 +2703,7 @@ async fn handle_ranking(
         .cloned();
     let principal = req.extensions().get::<Principal>().cloned();
 
+    let actor = v1_actor(&req);
     let body_bytes = req.collect().await?.to_bytes();
 
     let parsed: serde_json::Value = match serde_json::from_slice(&body_bytes) {
@@ -3102,20 +2795,11 @@ async fn handle_ranking(
     // natywnym handlerem `RerankRequest` - Tier 2 dokleja tylko tłumaczenie
     // kontraktu NVIDIA (request `passages` → `documents`, response `results`
     // → `rankings` z `logit`).
-    let rerank = match rerank_forward(
-        &router,
-        &model,
-        &query,
-        &documents,
-        None,
-        false,
-        user_ctx,
-        "/v1/ranking",
-    )
-    .await
-    {
+    let request = crate::api::openai::types::RerankRequest { model, query, documents, top_n: None };
+    let context = crate::services::runtime::context::ExecutionContext::new(user_ctx, FlowOrigin::Api, actor);
+    let rerank = match rerank_forward(&router, request, false, context).await {
         Ok(r) => r,
-        Err(failure) => return Ok(failure.into_response()),
+        Err(error) => return Ok(core_error_to_response(&error)),
     };
 
     // vLLM zwraca `results` już posortowane malejąco po score; zachowujemy ten

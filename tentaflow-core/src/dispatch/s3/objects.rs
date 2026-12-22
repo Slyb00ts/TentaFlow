@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::{
-    S3DeleteResult, S3DeletedFile, S3ExpectedFile, S3KeptVersion, S3Link, S3ObjectDetail,
-    S3ObjectEntry, S3Pair, S3Protection, S3Secret,
+    S3CatalogueKey, S3DeleteResult, S3DeletedFile, S3ExpectedFile, S3KeptVersion, S3Link,
+    S3ObjectDetail, S3ObjectEntry, S3Pair, S3Protection, S3Secret,
 };
 use tentaflow_protocol::ErrorReason;
 use tentaflow_s3::local::Expected;
@@ -688,9 +688,15 @@ pub(super) fn head(
     bucket: &str,
     key: &str,
     version_id: Option<&str>,
+    source_version: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     let person = person(ctx, instance_id, bucket)?;
-    let object = block_on(detail(ctx, instance_id, &person, bucket, key, version_id))??;
+    let object = block_on(async {
+        match source_version {
+            Some(write) => written(ctx, instance_id, &person, bucket, key, write).await,
+            None => detail(ctx, instance_id, &person, bucket, key, version_id).await,
+        }
+    })??;
     Ok(S3Payload::ObjectHeadResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -711,6 +717,48 @@ async fn state_of(
         other => other.map_err(engine_err)?,
     };
     Ok(found.pop().flatten())
+}
+
+/// [`detail`] of the version that one write made, wherever it stands by now.
+async fn written(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    person: &Person,
+    bucket: &str,
+    key: &str,
+    write: &str,
+) -> Result<S3ObjectDetail, ProtocolError> {
+    let find = || async {
+        match person.version_written(bucket, key, write).await {
+            Err(tentaflow_s3::Error::NoSuchBucket) => Err(refuse("no_such_bucket", [])),
+            other => other.map_err(engine_err),
+        }
+    };
+    let found = find().await?;
+    let asked = match &found {
+        // Whoever reads the file need not have the right to read versions.
+        Some((_, true)) => None,
+        Some((version_id, false)) => Some(version_id.as_str()),
+        // Names no version: the refusal is the one this person gets for any
+        // version that is not there.
+        None => Some(write),
+    };
+    let object = detail(ctx, instance_id, person, bucket, key, asked).await?;
+    // The file may have been written anew while it was read, and a bucket
+    // without versions gives the new one the same version id.
+    match find().await? {
+        None => Err(refuse("no_such_version", [])),
+        Some((version_id, _))
+            if version_id == object.entry.version_id
+                && object
+                    .catalogue
+                    .as_ref()
+                    .is_some_and(|c| c.source_version == write) =>
+        {
+            Ok(object)
+        }
+        Some(_) => Err(refuse("object_changed", [])),
+    }
 }
 
 async fn detail(
@@ -822,6 +870,15 @@ async fn detail(
         .map(|(name, value)| S3Pair { name, value })
         .collect();
     metadata.sort_by(|a, b| a.name.cmp(&b.name));
+    let settings = person.settings(bucket).await.map_err(engine_err)?;
+    let catalogue = match (settings, &s.object_id, &s.write_id) {
+        (Some((bucket_id, _)), Some(object), Some(write)) => Some(S3CatalogueKey {
+            bucket_id,
+            native_id: app::governance::native_id(object, key),
+            source_version: write.clone(),
+        }),
+        _ => None,
+    };
     Ok(S3ObjectDetail {
         entry: entry(&mut names, line, s, seen)?,
         content_type: answer.header("content-type"),
@@ -837,6 +894,7 @@ async fn detail(
         encryption: answer.header("x-amz-server-side-encryption"),
         expires_at_ms,
         expiry_rule,
+        catalogue,
     })
 }
 

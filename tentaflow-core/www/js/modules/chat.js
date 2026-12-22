@@ -9,13 +9,20 @@
 // host stays full width and the scrollbar sits at the edge of the screen.
 // The decode speed and TTFT in the bar come only from the stream of the
 // active conversation (lib/chat-metrics.js), never from node-wide counters.
-// Conversations: persisted locally (localStorage) - server history API is
-// a future addition.
+// Conversations: persisted locally per account and organization
+// (lib/chat-history.js) - server history API is a future addition.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { Router } from '/js/router.js';
+import {
+  answerFiles, applyTurn, beginRepeat, hasSharedHistory, historyKey, loadHistory, saveHistory,
+} from '/js/lib/chat-history.js';
+import {
+  MAX_FILES, MAX_FILE_BYTES, MAX_UNSENT_BYTES, addFile, draftOf, forgetDraft, hasDraft, moveDraft, openDrafts,
+} from '/js/lib/chat-drafts.js';
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 import { renderMarkdown, extractPlainText } from '/js/lib/md-lite.js';
@@ -27,9 +34,10 @@ import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
 import { markWithoutTools, withoutToolsNote } from '/js/lib/tools-note.js';
+import { protectionStop } from '/js/lib/protection-stop.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
+import { downloadBytes } from '/js/lib/download.js';
 
-const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
 // The seeded "Default Chat" flow (db/seed.rs) - the same id on every node.
 // Chat has no flow picker: every turn, typed or spoken, runs on this one.
 const DEFAULT_CHAT_FLOW_ID = '00000000-0000-4000-8000-000000000010';
@@ -38,10 +46,17 @@ const MIC_PLACEHOLDER = '🎤';
 const STREAM_SAVE_MS = 400;
 const SAMPLE_INTERVAL_MS = 1000;
 const WEEK_MS = 7 * 86_400_000;
+// What became of an answer is read from the database, so a server that takes longer is not there.
+const CHECK_DEADLINE_MS = 10_000;
+// How soon an answer still being written elsewhere is asked about again.
+const RECHECK_MS = 3000;
+// The server answers for this many questions at a time (dispatch/chat_turns.rs).
+const REVIEW_PART = 200;
 
-// Attachments are inlined into the prompt, so they are text and they are small.
-const ATTACH_MAX_FILES = 5;
-const ATTACH_MAX_BYTES = 256 * 1024;
+// What the texts about attachments (`attach_*`) say of the limits.
+const ATTACH_LIMITS = { count: MAX_FILES, kb: MAX_FILE_BYTES / 1024, mb: MAX_UNSENT_BYTES / 1024 / 1024 };
+// Such a text names the file and says what to do about it, so it takes longer to read.
+const ATTACH_TOAST_MS = 9000;
 const ATTACH_ACCEPT = 'text/*,.md,.json,.csv,.log,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql';
 
 // Reading column: 28px avatar + 12px gap; the user bubble is capped like the CSS.
@@ -58,6 +73,14 @@ const TOOLS_LABEL_PX = 34;
 
 let conversations = [];
 let activeConvId = null;
+// Storage key of the account and organization the conversations on screen belong
+// to; null while nobody is confirmed, and then nothing is shown or written.
+let owner = null;
+// Numbers the owner checks: an answer that comes after a newer check, a lost
+// link, a changed session or leaving the screen is not acted on.
+let ownerCheck = 0;
+// The reader may open Zdarzenia, so an answer offers the way to its own run.
+let canOpenRuns = false;
 let vlist = null;
 let listWidth = 736;
 let nextMsgId = 1;
@@ -71,22 +94,31 @@ let agentActivityTeardown = null;
 // model id at all. null when the flow is missing.
 let defaultChatFlow = null;
 
-// One generation at a time: { conv, msg, meter, sampler, unsub, cancelled, kind }.
+// One generation at a time: { conv, msg, meter, sampler, opened, unsub, cancelled, kind }.
 let turn = null;
+// Requests that find out what became of an answer, by message; the newest one counts.
+const checks = new WeakMap();
+// Executions this page has sent. Their streams end with it, so it may stop them; any other one
+// belongs to another window.
+const sentTurns = new Set();
+let recheckTimer = null;
+// The conversation whose unsent message waits until its last answer is known.
+let queuedConv = null;
 // The question an agent of this conversation waits on (the activity widget's
 // `pendingQuestion()`), or null. While it waits, the composer is its answer.
 let pendingAsk = null;
 // Decode/TTFT series per conversation, seeded from the answers already stored.
 const metricsByConv = new Map();
-// Files picked for the next message.
-let pendingFiles = [];
 let userInitials = '?';
+// The window with a file of a sent question, while one is open.
+let fileWindow = null;
 // Conversation the open ⋮ menu belongs to.
 let menuConvId = null;
 
 // Server link as the UI sees it; the platform overlay owns the reconnect UI.
 let conn = { lost: false };
 let offLifecycle = null;
+let offSession = null;
 
 let audioView = null;
 let faceHandle = null;
@@ -104,36 +136,15 @@ const t = (key, vars) => I18n.t(`chat.${key}`, vars);
 
 // ---- Persistence ---------------------------------------------------------
 
-function loadConversations() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    // A page that was closed or reloaded mid-answer saved it while streaming;
-    // no stream exists any more, so it becomes an interrupted answer.
-    for (const conv of parsed) {
-      for (const msg of conv.messages || []) {
-        if (!msg.streaming) continue;
-        msg.streaming = false;
-        msg.status = '';
-        msg.failed = { kind: 'interrupted' };
-      }
-    }
-    return parsed;
-  } catch {
-    return [];
-  }
-}
-
 function saveConversations() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
-  } catch {
-    // Quota exceeded - drop oldest half, retry once.
-    conversations = conversations.slice(-Math.ceil(conversations.length / 2));
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations)); } catch { /* give up */ }
+  if (!owner) return;
+  const kept = saveHistory(owner, conversations);
+  // A full browser drops the oldest conversations, and nobody can come back to what was unsent
+  // in them. The one on screen still has its composer.
+  if (kept !== conversations) {
+    for (const { id } of conversations) if (id !== activeConvId && !kept.some((c) => c.id === id)) forgetDraft(id);
   }
+  conversations = kept;
 }
 
 function newConversation() {
@@ -164,6 +175,82 @@ function migrateConversations(list) {
     if (!c.renamed && c.messages.length === 0) c.title = '';
     for (const m of c.messages) delete m.modelLabel;
   }
+}
+
+// Takes everything that belongs to the current owner off the screen. An answer
+// still arriving keeps, in that owner's storage, the part that came.
+function closeHistory() {
+  closeFile();
+  if (turn) {
+    abandonTurn(turn);
+    saveConversations();
+  }
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  clearTimeout(recheckTimer);
+  stopAudioPipeline();
+  owner = null;
+  canOpenRuns = false;
+  conversations = [];
+  activeConvId = null;
+  menuConvId = null;
+  nextMsgId = 1;
+  metricsByConv.clear();
+  thinkOpenState.clear();
+  searchFilter = '';
+  userInitials = '?';
+}
+
+// Finds out who is signed in and in which organization, and opens that
+// person's conversations. Answers false when the result came too late to use.
+async function openHistory() {
+  const check = ++ownerCheck;
+  const me = await ApiBinary.one('authMeRequest').catch((err) => {
+    console.warn('[chat] cannot tell whose conversations to open:', err?.message);
+    return null;
+  });
+  if (check !== ownerCheck) return false;
+  const next = me ? historyKey(me) : null;
+  if (next !== owner) {
+    closeHistory();
+    owner = next;
+    if (owner) {
+      openDrafts(owner);
+      conversations = loadHistory(owner);
+      migrateConversations(conversations);
+      activeConvId = conversations[0]?.id || null;
+      for (const c of conversations) for (const m of c.messages) nextMsgId = Math.max(nextMsgId, m.id + 1);
+    }
+  }
+  if (me) {
+    userInitials = me.username.slice(0, 2).toUpperCase();
+    canOpenRuns = ['events.read', 'events.read_all'].some((right) => me.orgPermissions?.includes(right));
+  }
+  return true;
+}
+
+// Repaints the whole screen for the conversations now open.
+function showHistory() {
+  const search = byId('chat-search');
+  if (search) search.value = '';
+  showDraft();
+  onQuestionChange(null);
+  rebindAgentActivity();
+  renderConvList();
+  applyMode(activeConv());
+  updateMetrics();
+}
+
+// Nothing may be written before it is known whose conversation it is.
+function ownerKnown() {
+  if (!owner) toast(t('history_unavailable'), 'error');
+  return !!owner;
+}
+
+function onSessionChange() {
+  ownerCheck += 1;
+  closeHistory();
+  showHistory();
 }
 
 function activeConv() {
@@ -246,8 +333,10 @@ function convWhen(conv) {
 
 function convMeta(conv) {
   const when = convWhen(conv);
-  if (conv.messages.length === 0) return t('conv_empty');
-  return isVoiceConv(conv) ? t('voice_meta', { time: when }) : when;
+  // The composer shows the draft of the active conversation itself.
+  const unsent = conv.id !== activeConvId && hasDraft(conv.id) ? t('conv_unsent') : '';
+  if (conv.messages.length === 0) return unsent || t('conv_empty');
+  return [isVoiceConv(conv) ? t('voice_meta', { time: when }) : when, unsent].filter(Boolean).join(' · ');
 }
 
 function convMatches(conv, needle) {
@@ -275,7 +364,14 @@ function renderConvList() {
   const filtered = (needle ? conversations.filter((c) => convMatches(c, needle)) : conversations.slice())
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const foot = byId('chat-conv-foot');
-  if (foot) foot.textContent = t('conv_footer', { count: conversations.length });
+  if (foot) {
+    foot.textContent = owner ? t('conv_footer', { count: conversations.length }) : t('history_unavailable');
+    if (owner && hasSharedHistory()) {
+      const note = document.createElement('p');
+      note.textContent = t('history_unassigned');
+      foot.append(note);
+    }
+  }
   if (filtered.length === 0) {
     host.innerHTML = `<div class="conv-empty">${escapeHtml(t('no_conversations'))}</div>`;
     return;
@@ -305,10 +401,19 @@ function whoLine(msg) {
   return `${escapeHtml(name)} · ${escapeHtml(clock(msg.ts))}`;
 }
 
+// A file name with its end always in sight; the whole of it is in the bubble. `place` is where the
+// file stands in its message. It can be taken out of one being written, and read in a sent one.
+function fileChip(name, place, sent = false) {
+  const label = escapeHtml(name);
+  const chip = (attrs) => `<tf-chip icon="file" mono truncate="middle" ${attrs}>${label}</tf-chip>`;
+  if (!sent) return `<tf-tooltip class="chat-file" fixed block text="${label}" data-file="${place}">${chip(`removable remove-label="${escapeHtml(t('attach_remove', { name }))}"`)}</tf-tooltip>`;
+  const show = escapeHtml(t('file_show', { name }));
+  return `<tf-tooltip class="chat-file" fixed block side="bottom" text="${show}">${chip(`clickable data-act="file" data-file="${place}" aria-haspopup="dialog" aria-label="${show}"`)}</tf-tooltip>`;
+}
+
 function attachmentChips(msg) {
   if (!msg.attachments?.length) return '';
-  const chips = msg.attachments.map((a) => `<tf-chip icon="file" mono>${escapeHtml(a.name)}</tf-chip>`).join('');
-  return `<div class="chat-msg__files">${chips}</div>`;
+  return `<div class="chat-msg__files">${msg.attachments.map((file, place) => fileChip(file.name, place, true)).join('')}</div>`;
 }
 
 // Files the answer created (core.document_create), one card each.
@@ -340,7 +445,7 @@ function metaChips(msg) {
   if (p.decodeTps > 0) chips.push(`<tf-chip tag variant="outline" mono status="accent" icon="zap">${escapeHtml(fmtRate(p.decodeTps, lang()))} ${escapeHtml(t('perf_decode'))}</tf-chip>`);
   if (p.ttftMs > 0) chips.push(`<tf-chip tag variant="outline" mono status="neutral">${escapeHtml(t('perf_ttft'))} ${Math.round(p.ttftMs)} ms</tf-chip>`);
   if (p.completionTokens > 0) chips.push(`<tf-chip tag variant="outline" mono status="neutral">${Math.round(p.completionTokens)} ${escapeHtml(t('perf_tokens'))}</tf-chip>`);
-  if (msg.stopped) chips.push(`<tf-chip tag variant="outline" mono status="warn">${escapeHtml(t('stopped'))}</tf-chip>`);
+  if (msg.late) chips.push(`<tf-chip tag variant="outline" status="neutral">${escapeHtml(t('stored_before_stop'))}</tf-chip>`);
   return chips.join('');
 }
 
@@ -352,16 +457,108 @@ const FAILURE_TEXT = {
   empty: { kept: 'err_generic', none: 'err_empty' },
 };
 
-function failureBox(msg) {
-  const chars = (msg.text || '').length;
-  const title = chars > 0 ? t('err_title', { count: chars }) : t('err_title_empty');
-  const detail = t(FAILURE_TEXT[msg.failed.kind][chars > 0 ? 'kept' : 'none']);
+function runButton(runId) {
+  return runId && canOpenRuns
+    ? `<tf-button variant="ghost" size="sm" icon="clock-glance" data-act="open-run" data-run="${escapeHtml(runId)}" label="${escapeHtml(I18n.t('governance.open_events'))}"></tf-button>`
+    : '';
+}
+
+// The text of an answer on screen. While a question is asked again, its answer stays in sight
+// until the new one has a first word.
+function shownText(msg) {
+  return msg.text || msg.previous?.text || '';
+}
+
+// What the reader can do about an answer, by the state it is in.
+const ANSWER_ACTIONS = {
+  regenerate: { label: 'regenerate', icon: 'refresh' },
+  resume: { label: 'err_resume', icon: 'play' },
+  resend: { label: 'resend', icon: 'send' },
+  anew: { label: 'ask_anew', icon: 'send' },
+  check: { label: 'check_again', icon: 'refresh' },
+};
+
+// Only the last question can be executed again, and only one the server knows by `turnId`. One
+// that never got there is sent as it was. For any other the way to an answer is a new question.
+function answerAction(conv, msg) {
+  if (msg.check) return msg.check === 'failed' ? 'check' : null;
+  if (msg !== conv.messages.at(-1) || msg.failed?.final || !questionOf(conv, msg)) return null;
+  if (msg.unsent) return 'resend';
+  if (!msg.turnId || msg.past) return 'anew';
+  return msg.failed ? 'resume' : 'regenerate';
+}
+
+function notice({ tone, icon, title, message }, actions = '') {
   return `
     <div class="chat-msg__error">
-      <tf-alert tone="danger" icon="alert" inline-actions title="${escapeHtml(title)}" message="${escapeHtml(detail)}">
-        <div slot="actions"><tf-button variant="secondary" size="sm" icon="play" data-act="resume">${escapeHtml(t('err_resume'))}</tf-button></div>
+      <tf-alert tone="${tone}"${icon ? ` icon="${icon}"` : ''} inline-actions title="${escapeHtml(title)}" message="${escapeHtml(message)}">
+        ${actions ? `<div slot="actions">${actions}</div>` : ''}
       </tf-alert>
     </div>`;
+}
+
+const sentences = (...parts) => parts.filter(Boolean).join(' ');
+
+// What there is to say about an answer that is not simply there; null for one that is.
+function answerState(msg, action) {
+  if (msg.check === 'running') return { tone: 'info', title: t('check_running'), message: t('check_running_text') };
+  if (msg.check === 'failed') return { tone: 'warning', title: t('check_failed'), message: t('check_failed_text') };
+  const after = sentences(msg.unsaved && t('outside'), action === 'anew' && t('ask_anew_hint'));
+  if (msg.withheld) return { tone: 'warning', icon: 'lock', title: t('withheld'), message: sentences(t('withheld_text'), after) };
+  if (msg.unsent) return { tone: msg.failed ? 'danger' : 'info', title: t('err_unsent'), message: sentences(msg.failed?.reason, after) };
+  if (msg.failed) {
+    const chars = (msg.text || '').length;
+    const { reason } = msg.failed;
+    // Its text speaks of resuming, which only some of the interrupted answers can be.
+    const kind = msg.failed.kind === 'interrupted' && chars > 0 && action !== 'resume' ? 'fault' : msg.failed.kind;
+    return {
+      tone: 'danger',
+      icon: 'alert',
+      title: chars > 0 ? t('err_title', { count: chars }) : t('err_title_empty'),
+      message: sentences(reason || t(FAILURE_TEXT[kind][chars > 0 ? 'kept' : 'none']), after),
+    };
+  }
+  if (msg.stopped) return { tone: 'info', title: t('stopped'), message: after };
+  return null;
+}
+
+// Why the answer above is not the new one that was asked for.
+function repeatNotice({ repeat: { kind, reason, runId, other }, unsaved }) {
+  const why = reason || t({ stopped: 'repeat_stopped', interrupted: 'repeat_interrupted', unavailable: 'unavailable' }[kind] ?? 'repeat_failed');
+  return notice({
+    tone: kind === 'stopped' ? 'info' : 'warning',
+    title: t(other ? 'repeat_other' : 'repeat_kept'),
+    message: sentences(why, unsaved && t('outside')),
+  }, runButton(runId));
+}
+
+function answerNotices(msg, state, action) {
+  const button = action
+    ? `<tf-button variant="secondary" size="sm" icon="${ANSWER_ACTIONS[action].icon}" data-act="${action}">${escapeHtml(t(ANSWER_ACTIONS[action].label))}</tf-button>`
+    : '';
+  const notices = [];
+  if (state) notices.push(notice(state, button));
+  if (msg.repeat && !msg.check) notices.push(repeatNotice(msg));
+  else if (!state && msg.unsaved) notices.push(notice({ tone: 'info', title: t('outside_title'), message: t('outside') }));
+  return notices.join('');
+}
+
+// The buttons beside an answer. What its notice already offers is not repeated here.
+function answerButtons(conv, msg, state, action) {
+  const copy = shownText(msg)
+    ? `<tf-button variant="ghost" size="sm" icon="copy" data-act="copy" aria-label="${escapeHtml(t('copy'))}" title="${escapeHtml(t('copy'))}"></tf-button>`
+    : '';
+  let again = '<span class="chat-msg__acts-gap" aria-hidden="true"></span>';
+  if (!state && action === 'regenerate') {
+    const label = escapeHtml(t('regenerate'));
+    again = `<tf-button variant="ghost" size="sm" icon="refresh" data-act="regenerate" aria-label="${label}" title="${label}"></tf-button>`;
+  } else if (!state && action === 'anew') {
+    again = `<tf-tooltip fixed text="${escapeHtml(t('ask_anew_hint'))}"><tf-button variant="ghost" size="sm" icon="send" data-act="anew">${escapeHtml(t('ask_anew'))}</tf-button></tf-tooltip>`;
+  } else if (!state && msg === conv.messages.at(-1)) {
+    const why = escapeHtml(t('repeat_unavailable'));
+    again = `<tf-tooltip fixed text="${why}"><span tabindex="0" role="note" aria-label="${why}"><tf-button variant="ghost" size="sm" icon="refresh" disabled></tf-button></span></tf-tooltip>`;
+  }
+  return `<span class="chat-msg__acts">${copy}${again}</span>`;
 }
 
 // The entry animation belongs to the first insertion only: updateTail
@@ -374,7 +571,7 @@ function enterClass(msg) {
   return ' chat-msg--enter';
 }
 
-function renderMessage(index, msg) {
+function renderMessage(msg) {
   const isUser = msg.role === 'user';
   const streaming = msg.streaming === true;
   if (isUser) {
@@ -389,10 +586,10 @@ function renderMessage(index, msg) {
       </div>`;
   }
   const conv = activeConv();
-  const isLast = !!conv && index === conv.messages.length - 1;
-  const hasText = (msg.text || '').length > 0;
+  const text = shownText(msg);
+  const hasText = text.length > 0;
   const body = hasText
-    ? renderMarkdown(msg.text, { streaming, thinkKeyPrefix: String(msg.id), getThinkOpen: getThinkOpenState })
+    ? renderMarkdown(text, { streaming, thinkKeyPrefix: String(msg.id), getThinkOpen: getThinkOpenState })
     : '';
   const caret = streaming ? '<span class="chat-caret"></span>' : '';
   // The caret has to sit inside the last block, or it lands on a line of its own.
@@ -406,19 +603,16 @@ function renderMessage(index, msg) {
   const dots = streaming && !hasText
     ? '<span class="chat-typing" aria-hidden="true"><span></span><span></span><span></span></span>'
     : '';
-  const status = streaming && msg.status
-    ? `<span class="chat-status__text">${escapeHtml(msg.status)}</span>`
-    : '';
+  // Until the server said what became of an answer, there is nothing else to say or do about it.
+  const quiet = streaming || msg.check === 'asking';
+  const step = streaming ? msg.status : quiet && t('check_asking');
+  const status = step ? `<span class="chat-status__text">${escapeHtml(step)}</span>` : '';
   const waiting = dots || status
     ? `<div class="chat-status" role="status" aria-live="polite">${dots}${status}</div>`
     : '';
-  const settled = !streaming && !msg.failed;
-  const chips = settled ? metaChips(msg) : '';
-  const acts = streaming ? '' : `
-    <span class="chat-msg__acts">
-      <tf-button variant="ghost" size="sm" icon="copy" data-act="copy" aria-label="${escapeHtml(t('copy'))}" title="${escapeHtml(t('copy'))}"></tf-button>
-      ${isLast ? `<tf-button variant="ghost" size="sm" icon="refresh" data-act="regenerate" aria-label="${escapeHtml(t('regenerate'))}" title="${escapeHtml(t('regenerate'))}"></tf-button>` : '<span class="chat-msg__acts-gap" aria-hidden="true"></span>'}
-    </span>`;
+  const action = quiet ? null : answerAction(conv, msg);
+  const state = quiet ? null : answerState(msg, action);
+  const chips = msg.check || msg.failed ? '' : metaChips(msg);
   return `
     <div class="chat-msg ai${enterClass(msg)}" data-msg-id="${msg.id}">
       <div class="chat-msg__av" aria-hidden="true">${sprite('sparkles')}</div>
@@ -428,8 +622,8 @@ function renderMessage(index, msg) {
         ${waiting}
         ${withoutToolsNote(msg)}
         ${streaming ? '' : documentCards(msg)}
-        ${msg.failed ? failureBox(msg) : ''}
-        ${streaming || (!chips && !acts) ? '' : `<div class="chat-msg__meta">${chips}${acts}</div>`}
+        ${quiet ? '' : `${answerNotices(msg, state, action)}
+        <div class="chat-msg__meta">${chips}${runButton(msg.runId)}${answerButtons(conv, msg, state, action)}</div>`}
       </div>
     </div>`;
 }
@@ -444,7 +638,7 @@ function itemHeight(msg) {
   const isUser = msg.role === 'user';
   const colWidth = inner - AVATAR_AND_GAP_PX;
   const bubbleMax = isUser ? Math.min(USER_BUBBLE_MAX, colWidth * 0.8) - USER_BUBBLE_PADDING_PX : colWidth;
-  const text = msg.text || '';
+  const text = shownText(msg);
 
   let extra = 0;
   let measured = text;
@@ -524,10 +718,11 @@ function mountBody() {
   const host = byId('chat-body');
   if (!host) return;
   destroyList();
+  // A list opens at its end.
+  showNewPill(false);
   const conv = activeConv();
   if (!conv || conv.messages.length === 0) {
     host.innerHTML = emptyStateMarkup();
-    byId('chat-new-pill')?.classList.remove('visible');
     return;
   }
   host.innerHTML = '';
@@ -546,9 +741,9 @@ function mountVList(conv) {
     measureHeights: true,
     overscan: 10,
     getItemHeight: (_i, msg) => itemHeight(msg),
-    renderItem: (i, msg) => renderMessage(i, msg),
+    renderItem: (_i, msg) => renderMessage(msg),
     onScroll: (_top, _dist, { pinned }) => {
-      if (pinned) byId('chat-new-pill')?.classList.remove('visible');
+      if (pinned) showNewPill(false);
     },
   });
 }
@@ -605,15 +800,23 @@ function onStreamTick() {
   if (!vlist) return;
   const wasPinned = vlist.pinned;
   vlist.updateTail();
+  showNewPill(!wasPinned);
+}
+
+// "New messages" lies over the end of the list and goes once that is in sight. Whoever got to it
+// with the keyboard goes on in the composer: a control that is gone takes the focus with it.
+function showNewPill(visible) {
   const pill = byId('chat-new-pill');
   if (!pill) return;
-  pill.classList.toggle('visible', !wasPinned);
+  if (!visible && pill.querySelector(':focus-visible')) byId('chat-input')?.focus();
+  pill.classList.toggle('visible', visible);
 }
 
 // Re-renders every visible message: buttons that depend on position (the
 // regenerate action sits on the newest answer only) need it after the list grew.
+// The same items given again are drawn again, also where the reader has scrolled up.
 function refreshList() {
-  vlist?.refresh();
+  vlist?.setItems(vlist.items);
 }
 
 // ---- Top bar: decode speed and TTFT --------------------------------------
@@ -670,12 +873,14 @@ function updateMetrics() {
 
 // What the UI does when the server link drops or returns. A generation in
 // flight cannot continue (its stream died with the socket), so it is marked
-// interrupted and offered for resume; the voice pipeline is paused, not stopped.
+// interrupted, and the returning link brings word of what became of it; the
+// voice pipeline is paused, not stopped.
 function applyConnection() {
   updateMetrics();
   if (audioPipeline) audioPipeline.setSuspended(conn.lost);
   syncAudioView();
   if (!conn.lost) {
+    reviewAnswers();
     queueMicrotask(presentBackgroundResults);
     return;
   }
@@ -683,23 +888,13 @@ function applyConnection() {
 }
 
 // The stream died with the socket: what arrived stays, nothing is measured
-// from a truncated answer and the user can resume.
+// from a truncated answer and the server says later whether it has the rest.
 function interruptTurn(tn) {
   abandonTurn(tn);
   discardTurnSamples(tn);
-  tn.msg.streaming = false;
-  tn.msg.status = '';
   tn.msg.failed = { kind: 'interrupted' };
-  dropUnrecognizedUtterance(tn);
-  tn.conv.updatedAt = Date.now();
-  saveConversations();
-  onStreamTick();
-  refreshList();
-  renderConvList();
-  if (tn.kind === 'voice') {
-    audioPipeline?.feedAssistantError();
-    if (tn.conv.id === activeConvId) audioView?.render(tn.conv);
-  }
+  settleTurn(tn);
+  if (tn.kind === 'voice') audioPipeline?.feedAssistantError();
 }
 
 // A voice turn that failed before any transcript arrived has nothing to show:
@@ -717,12 +912,21 @@ function isTransportLoss(end) {
 
 function onLifecycle(ev) {
   if (ev.type === 'open') {
-    conn = { lost: false };
+    resumeConnection();
   } else if (ev.type === 'disconnected' || ev.type === 'close' || ev.type === 'reconnect-scheduled') {
+    ownerCheck += 1;
     conn.lost = true;
-  } else {
-    return;
+    applyConnection();
   }
+}
+
+// The new socket may carry another session, or the account may have moved to
+// another organization meanwhile: nothing goes out before that is known.
+async function resumeConnection() {
+  const before = owner;
+  if (!(await openHistory())) return;
+  conn = { lost: false };
+  if (owner !== before) showHistory();
   applyConnection();
 }
 
@@ -731,7 +935,7 @@ function onLifecycle(ev) {
 function beginTurn(conv, msg, kind) {
   const meter = new DecodeMeter();
   const metrics = metricsFor(conv);
-  const tn = { conv, msg, meter, sampler: null, unsub: null, cancelled: false, kind, pushed: 0 };
+  const tn = { conv, msg, meter, sampler: null, opened: null, unsub: null, cancelled: false, kind, pushed: 0 };
   tn.sampler = setInterval(() => {
     const rate = meter.sample();
     if (rate === null) return;
@@ -752,7 +956,7 @@ function discardTurnSamples(tn) {
 }
 
 function attachUnsub(tn, promise) {
-  promise.then((unsub) => {
+  tn.opened = promise.then((unsub) => {
     tn.unsub = unsub;
     if (tn.cancelled) unsub();
   }).catch((err) => failTurn(tn, err));
@@ -796,88 +1000,218 @@ function finishMetrics(tn, end) {
   };
 }
 
-function settleTurn(tn) {
+// The stream of a turn is over. Its answer is final here only when the server said it is in the
+// conversation (`stored`); for any other the server is asked which answer stands. Returns whether
+// anything of the turn is left to show.
+function settleTurn(tn, stored = false) {
   clearInterval(tn.sampler);
   if (turn === tn) turn = null;
   setSendMode(false);
-  queueMicrotask(presentBackgroundResults);
-  tn.conv.updatedAt = Date.now();
+  const { conv, msg } = tn;
+  msg.streaming = false;
+  msg.status = '';
+  const heard = stored || !dropUnrecognizedUtterance(tn);
+  if (stored) applyTurn(msg, { state: 'Answered', answer: { turnId: msg.turnId, stored } });
+  else if (heard) checkAnswer(conv, msg, tn.opened);
+  conv.updatedAt = Date.now();
   saveConversations();
   onStreamTick();
   renderConvList();
   updateMetrics();
-  if (tn.conv.mode === 'audio' && tn.conv.id === activeConvId) audioView?.render(tn.conv);
+  queueMicrotask(presentBackgroundResults);
+  return heard;
 }
 
 function failTurn(tn, err) {
   if (tn.cancelled) return;
-  clearInterval(tn.sampler);
-  if (turn === tn) turn = null;
-  setSendMode(false);
-  tn.msg.streaming = false;
-  tn.msg.status = '';
   const raw = String(err?.message || err || '');
-  discardTurnSamples(tn);
-  if (conn.lost) tn.msg.failed = { kind: 'interrupted' };
-  else tn.msg.failed = { kind: /no model/i.test(raw) ? 'unavailable' : 'fault' };
   // Detail stays in the console: it can name a backend the UI must not show.
   console.warn('[chat] generation failed:', raw);
-  if (dropUnrecognizedUtterance(tn)) toast(t('audio_stt_failed'), 'error');
-  settleTurn(tn);
+  discardTurnSamples(tn);
+  if (conn.lost) {
+    tn.msg.failed = { kind: 'interrupted' };
+  } else {
+    const files = refusedFiles(tn, raw);
+    tn.msg.failed = {
+      kind: /no model/i.test(raw) ? 'unavailable' : 'fault',
+      reason: protectionStop(raw) || files || refusedRepeat(raw),
+      // The same files would be refused again.
+      final: files !== '',
+    };
+  }
+  if (tn.msg.previous && /repeat refused \((?:unavailable|changed)\)/.test(raw)) tn.msg.previous.past = true;
+  if (!settleTurn(tn)) toast(t('audio_stt_failed'), 'error');
   if (tn.kind === 'voice' && audioPipeline) audioPipeline.feedAssistantError(err);
 }
 
-// The user pressed Stop: the server stream is closed (that cancels generation
-// upstream) and what arrived so far stays as the answer.
 // A stream that ended without a single token is a failed answer, not a finished one.
 function emptyAnswer(tn) {
   discardTurnSamples(tn);
   tn.msg.failed = { kind: 'empty' };
+  if (!settleTurn(tn)) toast(t('audio_empty_transcript'), 'info');
+}
+
+// Ends a turn its reader no longer wants: the server stream is closed, which cancels the
+// generation upstream. What arrived stays, unless the answer had been stored before that.
+function cutTurn(tn) {
+  abandonTurn(tn);
+  tn.msg.stopped = true;
+  finishMetrics(tn, null);
   settleTurn(tn);
 }
 
 function stopTurn() {
   const tn = turn;
   if (!tn) return;
-  abandonTurn(tn);
-  tn.msg.streaming = false;
-  tn.msg.status = '';
-  tn.msg.stopped = true;
-  finishMetrics(tn, null);
-  if (tn.kind === 'voice' && audioPipeline) audioPipeline.abort();
-  settleTurn(tn);
+  cutTurn(tn);
+  if (tn.kind === 'voice') audioPipeline?.abort();
 }
 
-function composePrompt(userMsg) {
-  if (!userMsg.attachments?.length) return userMsg.text;
-  const files = userMsg.attachments.map((a) => `--- ${a.name} ---\n${a.content}`).join('\n\n');
-  return `${userMsg.text}\n\n${files}`;
+// ---- What became of an answer --------------------------------------------
+
+function askTurns(conv, messages, { stop, texts }) {
+  const turnIds = messages.map((msg) => msg.turnId);
+  return ApiBinary.action('chatTurnsRequest', { sessionId: conv.id, turnIds, stop, texts }, { timeoutMs: CHECK_DEADLINE_MS })
+    .then(({ turns }) => turns)
+    .catch((err) => {
+      console.warn('[chat] cannot tell what became of an answer:', err?.message);
+      return null;
+    });
+}
+
+// Finds out what became of an answer whose end was not seen here, and brings it to that. The
+// answer may have been stored just before the stop, and only the server knows. `opened` settles
+// once the question is on its way, because a stop must not overtake it.
+function checkAnswer(conv, msg, opened = null) {
+  // One written in another window is still being written until it is known otherwise.
+  if (msg.check !== 'running') msg.check = 'asking';
+  // The returning link asks (reviewAnswers).
+  if (conn.lost) return;
+  const asking = (async () => {
+    await opened;
+    const turns = await askTurns(conv, [msg], { stop: sentTurns.has(msg.turnId), texts: true });
+    if (checks.get(msg) !== asking) return;
+    checks.delete(msg);
+    // Somebody else may be signed in by now, or the conversation deleted.
+    if (!conversations.includes(conv)) return;
+    if (turns) applyTurn(msg, turns[0]);
+    else if (!conn.lost) msg.check = 'failed';
+    answerChanged(conv);
+  })();
+  checks.set(msg, asking);
+}
+
+// Asks about every answer of the conversation on screen. One may have been replaced in another
+// window, or made from a document its reader has since lost the right to.
+async function reviewAnswers() {
+  const conv = activeConv();
+  if (!conv || conn.lost) return;
+  const known = conv.messages.filter((msg) => msg.turnId && !msg.streaming);
+  for (const msg of known) if (msg.check) checkAnswer(conv, msg);
+  const settled = known.filter((msg) => !msg.check);
+  let changed = false;
+  for (let at = 0; at < settled.length; at += REVIEW_PART) {
+    const part = settled.slice(at, at + REVIEW_PART);
+    const turns = await askTurns(conv, part, { stop: false, texts: false });
+    if (!turns || !conversations.includes(conv)) break;
+    turns.forEach((status, i) => {
+      const msg = part[i];
+      // The question was asked again meanwhile.
+      if (msg.streaming || msg.check || msg.turnId !== status.turnId) return;
+      const before = JSON.stringify(msg);
+      const { state, answer } = status;
+      const missing = msg.withheld || msg.failed || msg.stopped || answer?.turnId !== msg.turnId;
+      if (state === 'Answered' && answer.stored && missing) checkAnswer(conv, msg);
+      else applyTurn(msg, status);
+      changed ||= JSON.stringify(msg) !== before;
+    });
+  }
+  if (changed) answerChanged(conv);
+}
+
+function answerChanged(conv) {
+  if (!conversations.includes(conv)) return;
+  saveConversations();
+  if (conv !== activeConv()) return;
+  if (conv.mode === 'audio') audioView?.render(conv);
+  else refreshList();
+  queueMicrotask(presentBackgroundResults);
+  clearTimeout(recheckTimer);
+  const elsewhere = conv.messages.filter((msg) => msg.check === 'running');
+  if (!elsewhere.length) return;
+  recheckTimer = setTimeout(() => {
+    if (conv === activeConv()) for (const msg of elsewhere) checkAnswer(conv, msg);
+  }, RECHECK_MS);
+}
+
+// Waits until it is known what became of the last answer: a question sent sooner could be read
+// before that answer is stored. Answers false when the reader has gone on to something else.
+async function lastAnswerKnown(conv) {
+  for (let check; (check = checks.get(conv.messages.at(-1))); ) await check;
+  return conv === activeConv() && !turn && !conn.lost;
+}
+
+const REFUSED_FILES = /chat attachments? (?:(\d+) )?refused \((limit|name|too_big|binary|empty)\)/;
+
+// Why the server turned the files of a question down; '' for any other failure. It tells a file
+// by its place, because its log must not hold what the file is called.
+function refusedFiles(tn, raw) {
+  const [, place, reason] = REFUSED_FILES.exec(raw) ?? [];
+  if (!reason) return '';
+  const { messages } = tn.conv;
+  const name = messages[messages.indexOf(tn.msg) - 1]?.attachments?.[place - 1]?.name ?? '';
+  return t(`attach_${reason}`, { ...ATTACH_LIMITS, name });
+}
+
+// Why the server would not execute the question (flow_engine/chat_turn.rs); '' for any other failure.
+function refusedRepeat(raw) {
+  const [, reason] = /chat repeat refused \((unavailable|changed|running)\)/.exec(raw) ?? [];
+  return reason ? t(`repeat_${reason}`) : '';
 }
 
 // The two tags stream_handlers.rs puts in front of a failed stream's error text.
 // Exact names, so an answer that merely starts with "[Warning error] ..." stays an answer.
 const STREAM_FAULT_PREFIX = /^\s*\[(?:routing|stream) error\]\s/;
 
-function runTextTurn(conv, userMsg, assistantMsg) {
+// The server names the run once Events holds it, before the first token, so a stopped or failed
+// answer leads to its own run too.
+function bindRun(msg, runId) {
+  msg.runId = runId;
+  scheduleSave();
+}
+
+// An answer about to be written. This page names its execution before anything is sent, so it can
+// ask what became of it even when not a word came back.
+function newAnswer(fields) {
+  return { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, turnId: crypto.randomUUID(), ...fields };
+}
+
+// `repeatOf` names the execution whose answer is written again; without it this is a new question.
+function runTextTurn(conv, userMsg, assistantMsg, repeatOf = null) {
   if (!defaultChatFlow) {
     toast(t('unavailable'), 'error');
     return;
   }
   assistantMsg.streaming = true;
   assistantMsg.status = activityLabels().thinking;
+  sentTurns.add(assistantMsg.turnId);
   // Whatever came back from delegated runs so far is read by this turn.
   if (background.pending.size === 0) background.undelivered = false;
   const tn = beginTurn(conv, assistantMsg, 'text');
   tn.fresh = true;
+  const utf8 = new TextEncoder();
+  const attachments = (userMsg.attachments ?? []).map((file) => ({ name: file.name, bytes: utf8.encode(file.content) }));
   attachUnsub(tn, ApiBinary.subscribe(
     'chatStreamRequest',
     // conv.id is the flow session id - lets conversation_history / memory nodes
     // in Default Chat key off the conversation. modelId stays empty on purpose:
     // the models come from the flow's blocks.
-    { modelId: '', userMessage: composePrompt(userMsg), flowId: defaultChatFlow.id, sessionId: conv.id },
+    { modelId: '', userMessage: userMsg.text, attachments, flowId: defaultChatFlow.id, sessionId: conv.id, turnId: assistantMsg.turnId, repeatOf },
     {
       onChunk: (body) => {
-        if (tn.cancelled || body._variant !== 'ChatStreamChunkBody' || !body.delta) return;
+        if (tn.cancelled || body._variant !== 'ChatStreamChunkBody') return;
+        if (body.runId) bindRun(assistantMsg, body.runId);
+        if (!body.delta) return;
         // Its text names internals, so it is a turn failure, never part of the answer.
         if (STREAM_FAULT_PREFIX.test(body.delta)) {
           failTurn(tn, new Error(body.delta.trim()));
@@ -900,28 +1234,21 @@ function runTextTurn(conv, userMsg, assistantMsg) {
           interruptTurn(tn);
           return;
         }
-        assistantMsg.streaming = false;
-        assistantMsg.status = '';
         // ChatStreamEnd.text is the whole text from the server - used when the
         // joined deltas are empty (lost chunks).
         if (tn.fresh && typeof end?.text === 'string' && end.text !== '') {
           assistantMsg.text = end.text;
           tn.fresh = false;
         }
-        if (Array.isArray(end?.documents) && end.documents.length) {
-          assistantMsg.documents = end.documents.map((d) => ({
-            id: d.id, fileName: d.fileName, format: d.format, title: d.title,
-            sizeBytes: Number(d.sizeBytes) || 0, purposeName: d.purposeName || '',
-          }));
-        }
+        assistantMsg.documents = answerFiles(end?.documents);
         // A small model may end its turn right after creating a file: the file
         // is the answer then, not an empty one.
-        if (tn.fresh && !assistantMsg.documents?.length) {
+        if (tn.fresh && !assistantMsg.documents) {
           emptyAnswer(tn);
           return;
         }
         finishMetrics(tn, end);
-        settleTurn(tn);
+        settleTurn(tn, end?.stored);
       },
       onError: (err) => failTurn(tn, err),
     },
@@ -930,13 +1257,18 @@ function runTextTurn(conv, userMsg, assistantMsg) {
 
 // A voice utterance goes to the flow engine as one FlowInvoke: audio → STT →
 // LLM → TTS, answered with interleaved text and audio chunks.
-function sendVoiceUtterance(wav, sampleRate, text) {
+async function sendVoiceUtterance(wav, sampleRate, text) {
   const conv = ensureActiveConv();
   if (!defaultChatFlow) {
     toast(t('unavailable'), 'error');
     return;
   }
-  if (turn) abandonTurn(turn);
+  if (turn) cutTurn(turn);
+  const pipeline = audioPipeline;
+  if (!(await lastAnswerKnown(conv)) || audioPipeline !== pipeline) {
+    if (audioPipeline === pipeline) pipeline?.feedAssistantError();
+    return;
+  }
 
   // The user bubble starts as a mic placeholder; the flow's `transcript` chunk
   // (emitted before the first assistant token) replaces it with the STT text.
@@ -945,7 +1277,8 @@ function sendVoiceUtterance(wav, sampleRate, text) {
     : null;
   if (userMsg) pushMessage(conv, userMsg);
   if (!background.pending.size) background.undelivered = false;
-  const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'voice' };
+  const assistantMsg = newAnswer({ via: 'voice', asked: text ?? undefined });
+  sentTurns.add(assistantMsg.turnId);
   pushMessage(conv, assistantMsg);
 
   const tn = beginTurn(conv, assistantMsg, 'voice');
@@ -963,6 +1296,7 @@ function sendVoiceUtterance(wav, sampleRate, text) {
       text,
       language: conv.audioConfig?.language || lang(),
       sessionId: conv.id,
+      turnId: assistantMsg.turnId,
       outputAudio: true,
     },
     {
@@ -986,6 +1320,8 @@ function sendVoiceUtterance(wav, sampleRate, text) {
           onStreamTick();
         } else if (body._variant === 'FlowInvokeChunkBody.Audio') {
           audioPipeline?.playAudioChunk(body.bytes, body.mime, body.text, body.sampleRate);
+        } else if (body._variant === 'FlowInvokeChunkBody.Run') {
+          bindRun(assistantMsg, body.runId);
         }
       },
       onEnd: (end) => {
@@ -994,7 +1330,6 @@ function sendVoiceUtterance(wav, sampleRate, text) {
           interruptTurn(tn);
           return;
         }
-        assistantMsg.streaming = false;
         if (end?.error) {
           failTurn(tn, new Error(end.error));
           return;
@@ -1008,7 +1343,7 @@ function sendVoiceUtterance(wav, sampleRate, text) {
           return;
         }
         finishMetrics(tn, null);
-        settleTurn(tn);
+        settleTurn(tn, end?.stored);
         audioPipeline?.finishResponse();
       },
       onError: (err) => failTurn(tn, err),
@@ -1016,26 +1351,52 @@ function sendVoiceUtterance(wav, sampleRate, text) {
   ));
 }
 
-// Resends the question of an answer and replaces that answer in place, so the
-// transcript never carries two answers to one question.
-function regenerate(msgId) {
-  if (turn || conn.lost) return;
+// What an answer answers: the message before it, or what this screen asked by itself
+// (`asked`), which no message shows. null when nobody knows what was said.
+function questionOf(conv, answer) {
+  if (answer.asked) return { text: answer.asked, asked: true };
+  const before = conv.messages[conv.messages.indexOf(answer) - 1];
+  return before?.role === 'user' && before.text !== MIC_PLACEHOLDER ? before : null;
+}
+
+// Does what the button of an answer offers (ANSWER_ACTIONS). Another answer takes the place of the
+// one there, so the transcript never carries two answers to one question.
+function onAnswerAction(msg) {
   const conv = activeConv();
-  if (!conv) return;
-  const idx = conv.messages.findIndex((m) => m.id === msgId);
-  if (idx < 1 || idx !== conv.messages.length - 1) return;
-  const answer = conv.messages[idx];
-  const question = conv.messages[idx - 1];
-  if (answer.role !== 'assistant' || question.role !== 'user' || question.text === MIC_PLACEHOLDER) return;
-  // The old fragment stays until the new stream delivers its first token, so a
-  // resume that fails leaves exactly what the failure box promised to keep.
-  answer.perf = undefined;
-  answer.failed = undefined;
-  answer.stopped = false;
-  answer.withoutTools = undefined;
-  answer.ts = Date.now();
-  answer.via = 'text';
-  runTextTurn(conv, question, answer);
+  const action = answerAction(conv, msg);
+  if (action === 'check') {
+    checkAnswer(conv, msg);
+    refreshList();
+    return;
+  }
+  if (!action || turn || conn.lost) return;
+  if (!defaultChatFlow) {
+    toast(t('unavailable'), 'error');
+    return;
+  }
+  const question = questionOf(conv, msg);
+  if (action === 'anew') {
+    askQuestion(conv, question);
+    return;
+  }
+  const { turnId } = msg;
+  beginRepeat(msg);
+  // The server has never had the question, so this is still its first execution.
+  if (action === 'resend') delete msg.previous;
+  msg.turnId = action === 'resend' ? turnId : crypto.randomUUID();
+  runTextTurn(conv, question, msg, action === 'resend' ? null : turnId);
+  saveConversations();
+  refreshList();
+  vlist?.scrollToBottom();
+}
+
+// Adds a question with its answer to the conversation on screen and sends it. One that the screen
+// asks by itself (`asked`) is not shown.
+function askQuestion(conv, { text, attachments, asked }) {
+  if (!asked) pushMessage(conv, { id: nextMsgId++, role: 'user', text, ts: Date.now(), via: 'text', attachments });
+  const answer = newAnswer({ via: 'text', asked: asked ? text : undefined });
+  pushMessage(conv, answer);
+  runTextTurn(conv, { text, attachments }, answer);
   refreshList();
   vlist?.scrollToBottom();
 }
@@ -1047,6 +1408,8 @@ function ensureActiveConv() {
   if (existing) return existing;
   const conv = newConversation();
   conversations.push(conv);
+  // The composer stays as it is, so what is in it belongs to the conversation it starts.
+  moveDraft(activeConvId, conv.id);
   activeConvId = conv.id;
   saveConversations();
   rebindAgentActivity();
@@ -1062,33 +1425,59 @@ function currentInputValue() {
 function setInputValue(value) {
   const input = byId('chat-input');
   if (input) input.value = value;
+  onInputChange();
+}
+
+function onInputChange() {
+  currentDraft().text = currentInputValue();
   updateInputCounter();
 }
 
-function sendMessage() {
-  if (turn || conn.lost) return;
+// The unsent message of the conversation on screen. Nothing is kept before it is known whose
+// conversation it is.
+function currentDraft() {
+  return owner ? draftOf(activeConvId) : { text: '', files: [] };
+}
+
+function showDraft() {
+  setInputValue(currentDraft().text);
+  renderAttachments();
+}
+
+async function sendMessage() {
+  if (turn || conn.lost || !ownerKnown()) return;
   const text = currentInputValue().trim();
-  if (!text) return;
+  if (!text) {
+    byId('chat-input')?.focus();
+    return;
+  }
   if (!defaultChatFlow) {
     toast(t('unavailable'), 'error');
     return;
   }
+  const { files } = currentDraft();
+  // Sent now, the message would go without them.
+  if (files.some((file) => file.content === null)) {
+    toast(t('attach_reading'), 'info');
+    return;
+  }
   const conv = ensureActiveConv();
+  if (checks.has(conv.messages.at(-1))) {
+    if (queuedConv === conv) return;
+    queuedConv = conv;
+    const known = await lastAnswerKnown(conv);
+    if (queuedConv === conv) queuedConv = null;
+    // The message waited in the composer, so it goes as it is there now.
+    if (known) sendMessage();
+    return;
+  }
   if (!conv.renamed && !conv.title && conv.messages.length === 0) {
     conv.title = titleFrom(text);
   }
-  const userMsg = { id: nextMsgId++, role: 'user', text, ts: Date.now(), via: 'text' };
-  if (pendingFiles.length) userMsg.attachments = pendingFiles;
-  pendingFiles = [];
-  renderAttachments();
-  setInputValue('');
-  pushMessage(conv, userMsg);
-  const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'text' };
-  pushMessage(conv, assistantMsg);
+  forgetDraft(conv.id);
+  showDraft();
+  askQuestion(conv, { text, attachments: files.length ? files : undefined });
   renderConvList();
-  runTextTurn(conv, userMsg, assistantMsg);
-  refreshList();
-  vlist?.scrollToBottom();
 }
 
 // One button is both Send and Stop: while a turn runs it stops it. While an
@@ -1154,38 +1543,98 @@ function updateInputCounter() {
 
 function renderAttachments() {
   const host = byId('chat-attachments');
-  if (!host) return;
-  host.innerHTML = pendingFiles
-    .map((f, i) => `<tf-chip icon="file" mono removable data-file="${i}">${escapeHtml(f.name)}</tf-chip>`)
-    .join('');
+  if (host) host.innerHTML = currentDraft().files.map((file, place) => fileChip(file.name, place)).join('');
 }
 
-async function onFilesPicked(files) {
-  for (const file of Array.from(files || [])) {
-    if (pendingFiles.length >= ATTACH_MAX_FILES) {
-      toast(t('attach_limit', { count: ATTACH_MAX_FILES }), 'error');
-      break;
-    }
-    if (file.size > ATTACH_MAX_BYTES) {
-      toast(t('attach_too_big', { name: file.name, kb: ATTACH_MAX_BYTES / 1024 }), 'error');
-      continue;
-    }
-    let content;
-    try {
-      content = await file.text();
-    } catch {
-      toast(t('attach_read_failed', { name: file.name }), 'error');
-      continue;
-    }
-    // A NUL byte means a binary file; its decoded text would only be noise in the prompt.
-    if (content.includes('\u0000')) {
-      toast(t('attach_binary', { name: file.name }), 'error');
-      continue;
-    }
-    pendingFiles.push({ name: file.name, size: file.size, content });
+// A file goes to the message it was picked for, whichever conversation is on screen once it is read.
+function onFilesPicked(picked) {
+  const files = Array.from(picked ?? []);
+  byId('chat-attach')?.clear();
+  if (!files.length || !ownerKnown()) return;
+  const draft = currentDraft();
+  const told = new Set();
+  for (const file of files) {
+    addFile(draft, file).then((refused) => {
+      if (!refused) return;
+      const reason = t(`attach_${refused}`, { ...ATTACH_LIMITS, name: file.name });
+      if (!told.has(reason)) toast(reason, 'error', ATTACH_TOAST_MS);
+      told.add(reason);
+      renderAttachments();
+      renderConvList();
+    });
   }
   renderAttachments();
-  byId('chat-attach')?.clear?.();
+}
+
+function onFileRemoved({ target }) {
+  const place = Number(target.closest('[data-file]').dataset.file);
+  const byKeyboard = !!target.querySelector(':focus-visible');
+  currentDraft().files.splice(place, 1);
+  renderAttachments();
+  if (!byKeyboard) return;
+  // The button that had the focus is gone; the next one takes it over, or the one that adds files.
+  const left = byId('chat-attachments').querySelectorAll('.tf-chip__remove');
+  (left[Math.min(place, left.length - 1)] ?? byId('chat-attach').querySelector('[role="button"]')).focus();
+}
+
+// The bytes of a sent file, or null when the conversation holds only its text. Older builds read a
+// file leniently: the mark of the encoding was dropped and what was not UTF-8 became U+FFFD.
+function sentBytes({ content, size, exact }) {
+  const bytes = new TextEncoder().encode(content);
+  return bytes.length === size && (exact || !content.includes('\uFFFD')) ? bytes : null;
+}
+
+// Shows what was sent with a question. It is read from the conversation of the reader in this
+// browser and nothing is asked for: the catalogue knows the same bytes without their name.
+function showFile(msg, place) {
+  closeFile();
+  const file = msg.attachments[place];
+  const bytes = sentBytes(file);
+  const view = document.createElement('div');
+  view.className = 'chat-file-view';
+  view.tabIndex = 0;
+  view.setAttribute('role', 'region');
+  view.setAttribute('aria-label', file.name);
+  view.innerHTML = '<h3></h3><p></p><pre></pre>';
+  view.querySelector('h3').textContent = file.name;
+  view.querySelector('p').textContent = [file.size && formatSize(file.size, lang()), bytes ? '' : t('file_text_only')].filter(Boolean).join(' · ');
+  view.querySelector('pre').textContent = file.content;
+  TfWindow.open({
+    title: t('file_title'),
+    icon: 'file',
+    width: 760,
+    modal: true,
+    body: view,
+    footer: `
+      <tf-button variant="secondary" data-action="close">${escapeHtml(I18n.t('common.close'))}</tf-button>
+      ${bytes ? `<tf-button variant="primary" icon="download" data-download>${escapeHtml(t('doc_download'))}</tf-button>` : ''}`,
+  });
+  fileWindow = view.closest('tf-window');
+  fileWindow.querySelector('[data-download]')?.addEventListener('click', () => downloadBytes(file.name, bytes));
+  // Closed by the reader, and not by `closeFile`. The window gives the focus back in a microtask.
+  fileWindow.addEventListener('closing', () => queueMicrotask(() => returnToFile(msg, place)));
+}
+
+// The list may have drawn its rows again under the window, elsewhere and as other elements: a new
+// width does that. The focus the window could give to nobody goes to the name of the same file,
+// and the name is brought into sight.
+function returnToFile(msg, place) {
+  const list = byId('chat-body');
+  if (!list || !activeConv()?.messages.includes(msg)) return;
+  const name = () => list.querySelector(`.chat-msg[data-msg-id="${msg.id}"] [data-act="file"][data-file="${place}"]`);
+  const active = document.activeElement;
+  if (active !== document.body && active !== name()) return;
+  const frame = list.getBoundingClientRect();
+  const seen = name()?.getBoundingClientRect();
+  if (!seen || seen.top < frame.top || seen.bottom > frame.bottom) vlist?.scrollToIndex(vlist.items.indexOf(msg));
+  name()?.focus();
+}
+
+// Taken off at once, without the closing animation, which would keep the text in front of whoever
+// comes next.
+function closeFile() {
+  fileWindow?.remove();
+  fileWindow = null;
 }
 
 // ---- Click delegation inside messages ------------------------------------
@@ -1215,8 +1664,14 @@ function onBodyClick(e) {
     run(doc).catch((err) => toast(t('doc_failed', { message: err.message }), 'error'));
     return;
   }
-  if (act.dataset.act === 'copy') copyText(msg.text || '');
-  else if (act.dataset.act === 'regenerate' || act.dataset.act === 'resume') regenerate(msg.id);
+  if (act.dataset.act === 'file') showFile(msg, Number(act.dataset.file));
+  else if (act.dataset.act === 'open-run') Router.navigate('events', { run: act.dataset.run });
+  else if (act.dataset.act === 'copy') copyText(shownText(msg));
+  else if (act.dataset.act in ANSWER_ACTIONS) {
+    // The button goes with the state it belongs to; whoever pressed a key on it goes on below.
+    if (act.querySelector(':focus-visible')) byId('chat-input')?.focus();
+    onAnswerAction(msg);
+  }
 }
 
 function copyText(text) {
@@ -1239,20 +1694,24 @@ function onSuggestion(id) {
 
 function pruneEmptyConversations(exceptId) {
   const before = conversations.length;
-  conversations = conversations.filter((c) => c.id === exceptId || c.messages.length > 0 || c.renamed);
+  conversations = conversations.filter((c) => c.id === exceptId || c.messages.length > 0 || c.renamed || hasDraft(c.id));
   if (conversations.length !== before) saveConversations();
 }
 
 function startNewConversation() {
-  const current = activeConv();
+  if (!ownerKnown()) return;
+  // What was written before there was any conversation becomes one, to wait in.
+  const current = hasDraft(activeConvId) ? ensureActiveConv() : activeConv();
   // An empty conversation already is a new one.
-  if (current && current.messages.length === 0 && current.mode === 'text') {
+  if (current && current.messages.length === 0 && current.mode === 'text' && !hasDraft(current.id)) {
     byId('chat-input')?.focus();
     closeDrawer();
     return;
   }
   const conv = newConversation();
   conversations.push(conv);
+  // Leaving the screen must not lose the conversation a draft waits in.
+  saveConversations();
   activateConversation(conv.id);
   byId('chat-input')?.focus();
 }
@@ -1268,13 +1727,16 @@ function selectConversation(id) {
 function activateConversation(id) {
   if (turn) stopTurn();
   stopAudioPipeline();
+  if (!hasDraft(activeConvId)) forgetDraft(activeConvId);
   activeConvId = id;
   pruneEmptyConversations(id);
   rebindAgentActivity();
+  showDraft();
   renderConvList();
   applyMode(activeConv());
   updateMetrics();
   closeDrawer();
+  reviewAnswers();
 }
 
 async function renameConversation(id) {
@@ -1284,14 +1746,10 @@ async function renameConversation(id) {
   body.innerHTML = `<tf-input id="chat-rename-input" maxlength="120" aria-label="${escapeHtml(t('rename_label'))}" label="${escapeHtml(t('rename_label'))}"></tf-input>`;
   const input = body.querySelector('tf-input');
   input.setAttribute('value', conv.title || '');
-  const footer = document.createElement('div');
-  footer.innerHTML = `
-    <tf-button variant="secondary" data-action="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
-    <tf-button variant="primary" data-action="save" id="chat-rename-save">${escapeHtml(t('rename_save'))}</tf-button>`;
   body.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
-      footer.querySelector('[data-action="save"]').click();
+      byId('chat-rename-save').click();
     }
   });
   const closed = TfWindow.open({
@@ -1301,7 +1759,9 @@ async function renameConversation(id) {
     modal: true,
     buttons: 'close',
     body,
-    footer,
+    footer: `
+      <tf-button variant="secondary" data-action="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" data-action="save" id="chat-rename-save">${escapeHtml(t('rename_save'))}</tf-button>`,
   });
   requestAnimationFrame(() => input.focus?.());
   const { action } = await closed;
@@ -1332,15 +1792,18 @@ async function deleteConversation(id) {
   }
   conversations = conversations.filter((c) => c.id !== id);
   metricsByConv.delete(id);
+  forgetDraft(id);
   if (wasActive) {
     activeConvId = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id || null;
     rebindAgentActivity();
+    showDraft();
   }
   saveConversations();
   renderConvList();
   if (wasActive) {
     applyMode(activeConv());
     updateMetrics();
+    reviewAnswers();
   }
   toast(t('delete_done'), 'info');
 }
@@ -1385,6 +1848,10 @@ function onConvListKey(e) {
 // ---- Audio mode ----------------------------------------------------------
 
 function switchMode(target) {
+  if (!ownerKnown()) {
+    syncModeSwitch('text');
+    return;
+  }
   const conv = ensureActiveConv();
   if (conv.mode === target) {
     syncModeSwitch(target);
@@ -1410,6 +1877,7 @@ function syncModeSwitch(mode) {
 
 // Swaps the body between the text view and the audio stage for the conversation.
 function applyMode(conv) {
+  closeFile();
   const body = byId('chat-body');
   const col = byId('chat-col');
   if (!body || !col) return;
@@ -1652,6 +2120,8 @@ function presentBackgroundResults() {
   if (!background.undelivered || background.pending.size > 0 || turn || conn.lost) return;
   const conv = activeConv();
   if (!conv || !defaultChatFlow) return;
+  // It is presented once the last answer is known (answerChanged).
+  if (['asking', 'running'].includes(conv.messages.at(-1)?.check)) return;
   if (conv.mode === 'audio') {
     if (!audioPipeline?.beginBackgroundResponse()) return;
     sendVoiceUtterance(null, null, t('background_results_prompt'));
@@ -1659,11 +2129,7 @@ function presentBackgroundResults() {
   }
   if (conv.mode !== 'text') return;
   background.undelivered = false;
-  const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'text' };
-  pushMessage(conv, assistantMsg);
-  runTextTurn(conv, { text: t('background_results_prompt') }, assistantMsg);
-  refreshList();
-  vlist?.scrollToBottom();
+  askQuestion(conv, { text: t('background_results_prompt'), asked: true });
 }
 
 // ---- Screen --------------------------------------------------------------
@@ -1715,17 +2181,18 @@ const ChatScreen = {
                 </div>
               </header>
               <div class="chat-body" id="chat-body"></div>
-              <div class="chat-new-pill" id="chat-new-pill">${sprite('chevron-down')}<span>${escapeHtml(t('new_messages'))}</span></div>
+              <tf-button class="chat-new-pill" id="chat-new-pill" variant="secondary" icon="chevron-down">${escapeHtml(t('new_messages'))}</tf-button>
               <div class="chat-composer-wrap" id="chat-composer-wrap">
                 <div class="chat-activity"><tf-agent-activity id="chat-agent-activity" variant="chat" background-only answer-in="host"></tf-agent-activity></div>
                 <div class="chat-attachments" id="chat-attachments"></div>
                 <div class="chat-composer" id="chat-composer">
                   <tf-file-input id="chat-attach" variant="icon" icon="paperclip" multiple accept="${ATTACH_ACCEPT}"
-                    label="${escapeHtml(t('attach'))}"></tf-file-input>
+                    label="${escapeHtml(`${t('attach')}. ${t('attach_hint', ATTACH_LIMITS)}`)}"></tf-file-input>
                   <tf-textarea id="chat-input" autogrow rows="1" maxlength="${MAX_INPUT_CHARS}"
                     aria-label="${escapeHtml(t('placeholder'))}" placeholder="${escapeHtml(t('placeholder'))}"></tf-textarea>
                   <tf-button variant="primary" size="sm" icon="send" id="chat-send" aria-label="${escapeHtml(t('send'))}" title="${escapeHtml(t('send'))}"></tf-button>
                 </div>
+                <div class="chat-attach-hint">${sprite('paperclip')}<span>${escapeHtml(t('attach_hint', ATTACH_LIMITS))}</span></div>
                 <div class="chat-hints" id="chat-hints">
                   <tf-button class="conv-opener" id="chat-conv-open" variant="ghost" size="sm" icon="message"
                     aria-label="${escapeHtml(t('conv_open'))}" title="${escapeHtml(t('conv_open'))}">${escapeHtml(t('conv_open'))}</tf-button>
@@ -1743,23 +2210,12 @@ const ChatScreen = {
   },
 
   async mount() {
-    conversations = loadConversations();
-    migrateConversations(conversations);
-    conversations.sort((a, b) => b.updatedAt - a.updatedAt);
-    activeConvId = conversations[0]?.id || null;
-    let maxId = 0;
-    for (const c of conversations) for (const m of c.messages) if (m.id > maxId) maxId = m.id;
-    nextMsgId = maxId + 1;
-    metricsByConv.clear();
-    pendingFiles = [];
-    turn = null;
-    conn = { lost: !ApiBinary.isConnected() };
-
-    // Avatar initials of the signed-in user, as the app shell shows them.
-    ApiBinary.one('authMeRequest').then((me) => {
-      userInitials = (me?.username ?? '?').slice(0, 2).toUpperCase();
-      refreshList();
-    }).catch(() => {});
+    closeHistory();
+    // Leaving the screen, or a session that ends, while it loads: what is still
+    // awaited belongs to someone who is no longer looking at it.
+    offSession = ApiBinary.onSessionChange(onSessionChange);
+    if (!(await openHistory())) return;
+    const check = ownerCheck;
 
     // Chat runs on ONE flow - the seeded Default Chat. Resolve it by its stable
     // id; the `isDefault` flag is the fallback for an installation whose admin
@@ -1784,9 +2240,14 @@ const ChatScreen = {
       toast(error.message, 'error');
     }
 
+    if (check !== ownerCheck) return;
+
+    conn = { lost: !ApiBinary.isConnected() };
     renderConvList();
     applyMode(activeConv());
-    updateInputCounter();
+    // Somebody may have begun to write while the screen was loading.
+    currentDraft().text = [currentDraft().text, currentInputValue()].filter(Boolean).join('\n');
+    showDraft();
     updateMetrics();
     setSendMode(false);
 
@@ -1841,20 +2302,15 @@ const ChatScreen = {
     byId('chat-scrim')?.addEventListener('click', closeDrawer);
 
     byId('chat-new-pill')?.addEventListener('click', () => {
+      showNewPill(false);
       vlist?.scrollToBottom();
-      byId('chat-new-pill')?.classList.remove('visible');
     });
 
     byId('chat-send')?.addEventListener('click', onSendClick);
     byId('chat-agent-activity')?.addEventListener('question-change', (e) => onQuestionChange(e.detail));
     byId('chat-attach')?.addEventListener('change', (e) => onFilesPicked(e.detail?.files));
-    byId('chat-attachments')?.addEventListener('remove', (e) => {
-      const idx = Number(e.target.closest('[data-file]')?.dataset.file);
-      if (Number.isInteger(idx)) {
-        pendingFiles.splice(idx, 1);
-        renderAttachments();
-      }
-    });
+    // A chip's `remove` does not bubble, so it is met on the way down.
+    byId('chat-attachments')?.addEventListener('remove', onFileRemoved, true);
 
     // Composer keymap: bare Enter sends, Shift/Alt+Enter inserts a newline,
     // Cmd/Ctrl+Enter is kept as a power-user alias. IME composition passes
@@ -1863,10 +2319,12 @@ const ChatScreen = {
       const { key, shiftKey, altKey, original } = e.detail;
       if (original?.isComposing || key !== 'Enter' || shiftKey || altKey) return;
       original?.preventDefault();
+      // Enter still held after it pressed "New messages", which handed the focus over to here.
+      if (original?.repeat) return;
       if (pendingAsk) answerQuestion();
       else sendMessage();
     });
-    byId('chat-input')?.addEventListener('input', updateInputCounter);
+    byId('chat-input')?.addEventListener('input', onInputChange);
 
     const body = byId('chat-body');
     body?.addEventListener('click', onBodyClick);
@@ -1877,18 +2335,16 @@ const ChatScreen = {
 
     offLifecycle = ApiBinary.onLifecycle(onLifecycle);
     rebindAgentActivity();
+    reviewAnswers();
   },
 
   async unmount() {
-    if (turn) {
-      abandonTurn(turn);
-      saveConversations();
-    }
-    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    ownerCheck += 1;
+    if (offSession) { offSession(); offSession = null; }
+    closeHistory();
     if (pageHideHandler) { window.removeEventListener('pagehide', pageHideHandler); pageHideHandler = null; }
     if (agentActivityTeardown) { agentActivityTeardown(); agentActivityTeardown = null; }
     destroyList();
-    stopAudioPipeline();
     destroyAudioView();
     if (offLifecycle) { offLifecycle(); offLifecycle = null; }
     if (bodyResizeObserver) { bodyResizeObserver.disconnect(); bodyResizeObserver = null; }

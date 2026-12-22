@@ -762,7 +762,14 @@ pub(crate) fn transcribe(
         audit("error", Some("recording_not_found"));
         return answer(String::new(), Some(CollabTaskError::NotFound));
     };
-    match exports.transcribe(addon, &h.user_id, recording.bytes, &recording.mime, alias) {
+    match exports.transcribe(
+        addon,
+        &h.room.org_id,
+        &h.user_id,
+        recording.bytes,
+        &recording.mime,
+        alias,
+    ) {
         Ok(text) => {
             audit("ok", None);
             answer(text, None)

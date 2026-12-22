@@ -19,14 +19,19 @@ use tracing::Instrument;
 
 use crate::db::models::NewFlowExecution;
 use crate::db::{repository, DbPool};
+use crate::error::CoreError;
+use crate::flow_engine::blob_store::BlobStore;
 use crate::flow_engine::cache::CompiledFlow;
+use crate::flow_engine::dispatchers_impl::{failure_text, protection_reason, step_failure};
 use crate::flow_engine::envelope::{
-    ChatMessage, EnvelopeDelta, FinishReason, FlowEnvelope, FlowExecutionOutcome, FlowValue,
+    AudioStreamChunk, ChatMessage, EnvelopeDelta, FinishReason, FlowEnvelope, FlowExecutionOutcome, FlowValue,
     GenPerf, LlmStreamChunk, NodeInput, TokenUsage, TraceStatus, TraceStep,
 };
 use crate::flow_engine::io_mapping;
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
-use crate::flow_engine::types::FlowNode;
+use crate::flow_engine::node_adapters::data_protection;
+use crate::flow_engine::types::{FlowEdge, FlowNode};
+use crate::flow_engine::dispatchers::progress::{StepInvocation, ProgressTurn};
 
 const MAX_NODES_PER_EXECUTION: usize = 256;
 
@@ -34,17 +39,22 @@ const MAX_NODES_PER_EXECUTION: usize = 256;
 /// emitted here; iteration/map/tool/child/router variants belong to the phases
 /// (5/6) that own those blocks. Mapping `TraceStatus` → wire label keeps the
 /// UI free of the full trace step.
-fn emit_node_started(ctx: &ExecutionContext, node_id: &str, node_type: &str) {
+fn emit_node_started(
+    ctx: &ExecutionContext, node_id: &str, node_type: &str,
+) -> super::dispatchers::progress::StepInvocation {
+    let invocation = super::dispatchers::progress::StepInvocation::new();
     ctx.progress.emit(
         &ctx.progress_scope,
         crate::flow_engine::dispatchers::ProgressEvent::NodeStarted {
             node_id: node_id.to_string(),
             node_type: node_type.to_string(),
+            invocation: invocation.clone(),
         },
     );
+    invocation
 }
 
-fn emit_node_finished(ctx: &ExecutionContext, node_id: &str, status: &TraceStatus) {
+fn emit_node_finished(ctx: &ExecutionContext, node_id: &str, call_id: &str, status: &TraceStatus) {
     let label = match status {
         TraceStatus::Ok => "ok",
         TraceStatus::Error { .. } => "error",
@@ -53,24 +63,63 @@ fn emit_node_finished(ctx: &ExecutionContext, node_id: &str, status: &TraceStatu
     ctx.progress.emit(
         &ctx.progress_scope,
         crate::flow_engine::dispatchers::ProgressEvent::NodeFinished {
-            node_id: node_id.to_string(),
+            call_id: call_id.to_owned(), node_id: node_id.to_string(),
             status: label.to_string(),
         },
     );
 }
 
-/// Passes on why a node failed when its adapter raised a
-/// [`SafeFailure`]. Any other error text stays out of the event log: it
-/// may quote the content the node was handling.
-fn emit_node_failure_reason(ctx: &ExecutionContext, node_id: &str, error: &anyhow::Error) {
-    if let Some(failure) = error.downcast_ref::<crate::flow_engine::dispatchers::SafeFailure>() {
+/// Why a node failed, when its error says so in words that are safe to keep: a
+/// [`SafeFailure`] of its adapter or a refusal of data protection. Any other error
+/// text stays out of the event log: it may quote the content the node was handling.
+fn safe_failure_reason(error: &anyhow::Error) -> Option<String> {
+    match error.downcast_ref::<crate::flow_engine::dispatchers::SafeFailure>() {
+        Some(failure) => Some(failure.reason().to_string()),
+        None => protection_reason(error).map(|_| failure_text(error)),
+    }
+}
+
+/// Reports a failed node with the reason the event log may keep. Returns the
+/// status its trace step carries.
+fn emit_node_failed(
+    ctx: &ExecutionContext,
+    node_id: &str,
+    call_id: &str,
+    error: &anyhow::Error,
+) -> TraceStatus {
+    if let Some(reason) = safe_failure_reason(error) {
         ctx.progress.emit(
             &ctx.progress_scope,
             crate::flow_engine::dispatchers::ProgressEvent::NodeFailed {
+                call_id: call_id.to_owned(),
                 node_id: node_id.to_string(),
-                reason: failure.reason().to_string(),
+                reason,
             },
         );
+    }
+    let status = TraceStatus::Error {
+        message: failure_text(error),
+    };
+    emit_node_finished(ctx, node_id, call_id, &status);
+    status
+}
+
+/// Whether a stored error is the bare code of a data protection refusal, which
+/// names a rule and never the content.
+fn is_protection_code(message: &str) -> bool {
+    message
+        .strip_prefix("data_protection.")
+        .is_some_and(|code| {
+            !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+}
+
+/// A failure as the reader of a stream gets it: a refusal of data protection by
+/// its code alone, anything else by its message.
+fn stream_failure(error: &anyhow::Error) -> anyhow::Error {
+    match protection_reason(error) {
+        Some(reason) => CoreError::DataProtection { reason }.into(),
+        None => anyhow!("{error}"),
     }
 }
 
@@ -233,6 +282,7 @@ fn snapshot_text(value: &serde_json::Value) -> String {
 /// Reports a node's content to the progress sink, when the sink keeps it.
 fn emit_node_io(
     ctx: &ExecutionContext,
+    call_id: &str,
     node_id: &str,
     input: Option<String>,
     output: Option<String>,
@@ -240,7 +290,7 @@ fn emit_node_io(
     ctx.progress.emit(
         &ctx.progress_scope,
         crate::flow_engine::dispatchers::ProgressEvent::NodeIo {
-            node_id: node_id.to_string(),
+            call_id: call_id.to_owned(), node_id: node_id.to_string(),
             input: input.map(crate::events::step_io::limit_side),
             output: output.map(crate::events::step_io::limit_side),
         },
@@ -275,6 +325,78 @@ pub struct StreamingExecution {
     /// combine, …) finish before `execute_streaming` returns, so a handler can
     /// read their meta (e.g. `stt_transcript`) without waiting for the stream.
     pub producer_input: Arc<FlowEnvelope>,
+}
+
+/// Hands the result of a finished run to a caller that reads a stream: the whole
+/// payload as one terminal delta. Audio is fetched from the blob store, so an audio
+/// reader gets real frames.
+///
+/// A failed run hands over its error and nothing else. Its envelope holds what the
+/// last finished step left, which is not an answer and may be content a later step
+/// was there to protect.
+pub(crate) fn outcome_as_stream(
+    outcome: FlowExecutionOutcome,
+    blobs: Arc<dyn BlobStore>,
+) -> StreamingExecution {
+    let payload = if outcome.error.is_some() {
+        FlowValue::Empty
+    } else {
+        outcome.final_envelope.payload.clone()
+    };
+    let usage = outcome.usage;
+    let perf = outcome.perf;
+    let finish = outcome.finish_reason;
+    let error = outcome.error.clone();
+    let stream = futures::stream::once(async move {
+        let text_delta = match payload {
+            FlowValue::Audio {
+                blob_ref,
+                mime,
+                sample_rate,
+            } => {
+                let bytes_delta = blobs
+                    .get(&blob_ref)
+                    .await
+                    .map_err(|e| anyhow!("audio blob fetch: {e}"))?;
+                return Ok(EnvelopeDelta::Audio(AudioStreamChunk {
+                    choice_index: 0,
+                    bytes_delta,
+                    mime,
+                    sample_rate,
+                    finish_reason: Some(finish),
+                    text: None,
+                }));
+            }
+            FlowValue::Text(text) => text,
+            FlowValue::Empty => String::new(),
+            other => serde_json::to_string(&crate::flow_engine::converter::payload_to_json(&other))
+                .unwrap_or_default(),
+        };
+        Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+            flush_speech: false,
+            choice_index: 0,
+            text_delta,
+            reasoning_delta: None,
+            tool_calls: Vec::new(),
+            usage: Some(usage),
+            perf,
+            finish_reason: Some(finish),
+            model: None,
+            error,
+            tools_unavailable: false,
+        }))
+    })
+    .boxed();
+    // No producer ran here - the final envelope is the closest equivalent, it
+    // carries the meta every node wrote on the way.
+    let producer_input = Arc::new(outcome.final_envelope.clone());
+    let (tx, rx) = oneshot::channel();
+    let _ = tx.send(outcome);
+    StreamingExecution {
+        stream,
+        outcome: rx,
+        producer_input,
+    }
 }
 
 /// Blocking execution. Dataflow scheduler: node startuje gdy wszystkie jego
@@ -363,6 +485,7 @@ async fn execute_blocking_inner(
     let mut trace: Vec<TraceStep> = Vec::with_capacity(n);
     let mut error: Option<String> = None;
     let mut last_finish_reason: Option<FinishReason> = None;
+    let mut refusal: Option<anyhow::Error> = None;
 
     let mut join_set: JoinSet<NodeRun> = JoinSet::new();
     // Seed: wszystkie nody bez poprzedników (trigger) gotowe od razu.
@@ -399,16 +522,13 @@ async fn execute_blocking_inner(
                     status: TraceStatus::Ok,
                     usage: None,
                 });
-                emit_node_finished(&ctx, &run.node_id, &TraceStatus::Ok);
+                emit_node_finished(&ctx, &run.progress_node, &run.invocation.id, &TraceStatus::Ok);
                 active_by_pos[run.pos] =
                     compute_active_ports(&compiled, adapters.as_ref(), run.pos, &envelope);
                 outputs[run.pos] = Some(Arc::new(envelope));
             }
-            Err(msg) => {
-                let status = TraceStatus::Error {
-                    message: msg.clone(),
-                };
-                emit_node_finished(&ctx, &run.node_id, &status);
+            Err(e) => {
+                let status = emit_node_failed(&ctx, &run.progress_node, &run.invocation.id, &e);
                 trace.push(TraceStep {
                     node_id: run.node_id.clone(),
                     node_type: run.node_type.clone(),
@@ -417,7 +537,8 @@ async fn execute_blocking_inner(
                     status,
                     usage: None,
                 });
-                if continue_on_error {
+                let refused = protection_reason(&e).is_some();
+                if continue_on_error && !refused {
                     // Propaguj envelope sprzed błędu - następniki dostaną
                     // pierwsze dostępne wejście tego noda, fallback initial.
                     // Błędny node nie bramkuje (wszystkie porty aktywne), żeby
@@ -429,7 +550,10 @@ async fn execute_blocking_inner(
                         .unwrap_or_else(|| initial_arc.clone());
                     outputs[run.pos] = Some(propagated);
                 } else {
-                    error = Some(msg);
+                    // Going on after a refusal would hand the content that was
+                    // refused to the next block, so it always ends the run.
+                    error = Some(failure_text(&e));
+                    refusal = refused.then_some(e);
                     last_finish_reason = Some(FinishReason::Error);
                     abort_join_set(&mut join_set).await;
                     break;
@@ -496,8 +620,8 @@ async fn execute_blocking_inner(
                         let now_ms = ctx.clock.now_ms();
                         // §3.11 C - a skipped node still surfaces as reached:
                         // started then finished with status `skipped`.
-                        emit_node_started(&ctx, &node.id, &node.node_type);
-                        emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
+                        let invocation = emit_node_started(&ctx, &node.id, &node.node_type);
+                        emit_node_finished(&ctx, &node.id, &invocation.id, &TraceStatus::Skipped);
                         trace.push(TraceStep {
                             node_id: node.id.clone(),
                             node_type: node.node_type.clone(),
@@ -531,7 +655,10 @@ async fn execute_blocking_inner(
         error = Some("ACTIVITY_RESULT_NOT_PRODUCED: the result terminal did not complete".into());
         last_finish_reason = Some(FinishReason::Error);
     }
-    let final_envelope = pick_final_envelope(&compiled, &outputs, &initial_arc);
+    let final_envelope = match &refusal {
+        Some(_) => FlowEnvelope::empty(),
+        None => pick_final_envelope(&compiled, &outputs, &initial_arc),
+    };
     let aggregate_usage = aggregate_usage(&trace);
     let total_latency_ms = started.elapsed().as_millis() as i64;
     let finish_reason = last_finish_reason.unwrap_or(if error.is_some() {
@@ -551,7 +678,12 @@ async fn execute_blocking_inner(
     };
 
     persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
-    Ok(outcome)
+    // The caller learns about a refusal from its type, never from an outcome it could
+    // take for an answer.
+    match refusal {
+        Some(refusal) => Err(refusal),
+        None => Ok(outcome),
+    }
 }
 
 /// Direct single-capability execution - no DAG, no trigger/output wrapper, no
@@ -605,22 +737,15 @@ async fn execute_direct_blocking_inner(
 
     let step_started = ctx.clock.now_ms();
     let attempt = Instant::now();
-    emit_node_started(&ctx, &node.id, &node.node_type);
-    let final_envelope = match adapter.execute(&node, &inputs, &ctx).await {
+    let invocation = emit_node_started(&ctx, &node.id, &node.node_type);
+    let branch = ctx.on_branch(&inputs);
+    let final_envelope = match invocation.run(adapter.execute(&node, &inputs, &branch)).await {
         Ok(env) => {
-            emit_node_finished(&ctx, &node.id, &TraceStatus::Ok);
+            emit_node_finished(&ctx, &node.id, &invocation.id, &TraceStatus::Ok);
             env
         }
         Err(e) => {
-            let msg = e.to_string();
-            emit_node_failure_reason(&ctx, &node.id, &e);
-            emit_node_finished(
-                &ctx,
-                &node.id,
-                &TraceStatus::Error {
-                    message: msg.clone(),
-                },
-            );
+            emit_node_failed(&ctx, &node.id, &invocation.id, &e);
             // `context` (not a fresh `anyhow!`) keeps the adapter's typed error
             // downcastable for `DispatchError::from`.
             return Err(e.context(format!("direct '{}' execution failed", node.node_type)));
@@ -700,19 +825,13 @@ async fn execute_direct_streaming_inner(
     }];
 
     let producer_step_started = ctx.clock.now_ms();
-    emit_node_started(&ctx, &node.id, &node.node_type);
-    let envelope_stream = producer
-        .produce_stream(&node, &inputs, &ctx)
+    let invocation = emit_node_started(&ctx, &node.id, &node.node_type);
+    let branch = ctx.on_branch(&inputs);
+    let envelope_stream = invocation.run(producer.produce_stream(&node, &inputs, &branch))
         .await
         .map_err(|e| {
-            emit_node_finished(
-                &ctx,
-                &node.id,
-                &TraceStatus::Error {
-                    message: e.to_string(),
-                },
-            );
-            anyhow!("direct stream producer '{}' failed: {e}", node.id)
+            emit_node_failed(&ctx, &node.id, &invocation.id, &e);
+            step_failure(&format!("direct stream producer '{}' failed", node.id), e)
         })?;
 
     let cancel = ctx.cancel_token.clone();
@@ -721,13 +840,14 @@ async fn execute_direct_streaming_inner(
     let (outbound_tx, outbound_rx) = mpsc::channel::<Result<EnvelopeDelta>>(64);
     let (outcome_tx, outcome_rx) = oneshot::channel::<FlowExecutionOutcome>();
 
-    tokio::spawn(finalize_streaming_flow(
+    invocation.spawn_with_parent(finalize_streaming_flow(
         0,
         envelope_stream,
         outbound_tx,
         outcome_tx,
         cancel,
         FinalizerInputs {
+            invocation: invocation.clone(),
             started,
             settle: ctx.settle.clone(),
             usage_sink: ctx.usage_sink.clone(),
@@ -735,7 +855,7 @@ async fn execute_direct_streaming_inner(
             producer_node_id: node.id.clone(),
             producer_node_type: node.node_type.clone(),
             producer_input_envelope: initial_arc.clone(),
-            trace: Vec::new(),
+            pass: StreamPass::default(),
             db,
             progress,
             progress_scope,
@@ -758,12 +878,14 @@ async fn execute_direct_streaming_inner(
 /// Wynik wykonania pojedynczego node'a w schedulerze dataflow - wraca z taska
 /// `JoinSet` do pętli koordynującej.
 struct NodeRun {
+    invocation: StepInvocation,
+    progress_node: String,
     pos: usize,
     node_id: String,
     node_type: String,
     step_started_ms: u64,
     duration_ms: u64,
-    result: std::result::Result<FlowEnvelope, String>,
+    result: Result<FlowEnvelope>,
 }
 
 /// Graf zależności sterujący schedulerem dataflow + bramkowaniem gałęzi.
@@ -863,11 +985,19 @@ fn compute_active_ports(
     pos: usize,
     result: &FlowEnvelope,
 ) -> Option<HashSet<String>> {
-    let def_idx = compiled.execution_order[pos];
-    let node = &compiled.definition.nodes[def_idx];
+    let node = answering_node(compiled, pos);
     adapters
         .get(&node.node_type)
         .and_then(|a| a.active_output_ports(node, result))
+}
+
+/// The node whose output stands at `pos`: a loop region answers with its exit
+/// block, and the edges leaving the region leave from that block's ports.
+fn answering_node(compiled: &CompiledFlow, pos: usize) -> &FlowNode {
+    let pos = compiled
+        .region_at_entry(pos)
+        .map_or(pos, |region| region.exit_pos);
+    &compiled.definition.nodes[compiled.execution_order[pos]]
 }
 
 /// Buduje inputs z ukończonych poprzedników i spawnuje adapter node'a jako task.
@@ -898,7 +1028,7 @@ fn spawn_node(
     // §3.11 C - NodeStarted emitted on the coordinator thread before the task
     // spawns, so events keep the scheduler's resolution order (NodeFinished is
     // emitted back in the join loop).
-    emit_node_started(ctx, &node.id, &node.node_type);
+    let invocation = emit_node_started(ctx, &node.id, &node.node_type);
     let compiled = compiled.clone();
     let ctx = ctx.clone();
     let initial = ctx.initial_envelope.clone();
@@ -916,18 +1046,16 @@ fn spawn_node(
         // into the result's variables.
         let inbound: &FlowEnvelope =
             io_mapping_inbound(&inputs).unwrap_or_else(|| initial.as_ref());
-        let result = run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, &ctx).await;
+        let result = invocation.run(run_node_with_io_mapping(&compiled, adapter.as_ref(), node, inbound, &inputs, &ctx)).await;
         let duration_ms = attempt.elapsed().as_millis() as u64;
-        if let Err(e) = &result {
-            emit_node_failure_reason(&ctx, &node.id, e);
-        }
         NodeRun {
+            invocation, progress_node: node.id.clone(),
             pos,
             node_id: node.id.clone(),
             node_type: node.node_type.clone(),
             step_started_ms,
             duration_ms,
-            result: result.map_err(|e| e.to_string()),
+            result,
         }
     });
     Ok(())
@@ -965,89 +1093,36 @@ fn spawn_unit(
     let entry_node_type = entry_node.node_type.clone();
     // Seed envelope = the region's single external input (falls back to the
     // flow's initial envelope for a triggerless harness).
-    let inputs = build_inputs(compiled, region.entry_pos, outputs, active_ports);
-    let seed: FlowEnvelope = inputs
-        .first()
-        .map(|i| (*i.envelope).clone())
-        .unwrap_or_else(|| (*ctx.initial_envelope).clone());
+    let seed = region_seed(&build_inputs(compiled, region.entry_pos, outputs, active_ports), ctx);
 
-    emit_node_started(ctx, &entry_node_id, &entry_node_type);
+    let invocation = emit_node_started(ctx, &region.id, "loop_region");
     let compiled = compiled.clone();
     let adapters = adapters.clone();
     let ctx = ctx.clone();
     let step_started_ms = ctx.clock.now_ms();
     join_set.spawn(async move {
         let attempt = Instant::now();
-        let result = run_loop_region(&compiled, &adapters, &ctx, &region, seed).await;
+        let result = invocation.run(run_loop_region(&compiled, &adapters, &ctx, &region, seed)).await;
         let duration_ms = attempt.elapsed().as_millis() as u64;
         NodeRun {
+            invocation, progress_node: region.id.clone(),
             pos: region.entry_pos,
             node_id: entry_node_id,
             node_type: entry_node_type,
             step_started_ms,
             duration_ms,
-            result: result.map_err(|e| e.to_string()),
+            result,
         }
     });
     Ok(())
 }
 
-/// What a region that ran ahead of the stream producer hands back to the
-/// streaming pass: its final envelope and the one trace step that stands for
-/// the whole region, as on the blocking path.
-struct RegionStep {
-    envelope: FlowEnvelope,
-    trace: TraceStep,
-}
-
-/// Runs a loop region that sits BEFORE the flow's stream producer (a search
-/// loop feeding the block that streams the answer). The streaming pass walks
-/// positions one by one, and a region member's output is read from the region's
-/// entry slot, so running the members as plain nodes would hand each of them
-/// the entry's output instead of its predecessor's.
-async fn run_region_before_producer(
-    compiled: &Arc<CompiledFlow>,
-    adapters: &Arc<AdapterRegistry>,
-    ctx: &ExecutionContext,
-    region: &crate::flow_engine::cache::LoopRegion,
-    outputs: &[Option<Arc<FlowEnvelope>>],
-    active_ports: &[Option<HashSet<String>>],
-) -> Result<RegionStep> {
-    let entry_node = &compiled.definition.nodes[compiled.execution_order[region.entry_pos]];
-    let inputs = build_inputs(compiled, region.entry_pos, outputs, active_ports);
-    let seed: FlowEnvelope = inputs
+/// What a loop region starts from: its single external input, or the flow's own
+/// input when the region is where the flow begins.
+fn region_seed(inputs: &[NodeInput], ctx: &ExecutionContext) -> FlowEnvelope {
+    inputs
         .first()
-        .map(|i| (*i.envelope).clone())
-        .unwrap_or_else(|| (*ctx.initial_envelope).clone());
-    let started_at_ms = ctx.clock.now_ms();
-    let attempt = Instant::now();
-    emit_node_started(ctx, &entry_node.id, &entry_node.node_type);
-    let region_ctx = Arc::new(ctx.clone());
-    let envelope = run_loop_region(compiled, adapters, &region_ctx, region, seed)
-        .await
-        .map_err(|e| {
-            emit_node_failure_reason(ctx, &entry_node.id, &e);
-            emit_node_finished(
-                ctx,
-                &entry_node.id,
-                &TraceStatus::Error {
-                    message: e.to_string(),
-                },
-            );
-            e.context(format!("loop region '{}' failed", region.id))
-        })?;
-    emit_node_finished(ctx, &entry_node.id, &TraceStatus::Ok);
-    Ok(RegionStep {
-        envelope,
-        trace: TraceStep {
-            node_id: entry_node.id.clone(),
-            node_type: entry_node.node_type.clone(),
-            started_at_ms,
-            duration_ms: attempt.elapsed().as_millis() as u64,
-            status: TraceStatus::Ok,
-            usage: take_node_usage(ctx, &entry_node.id),
-        },
-    })
+        .map_or_else(|| (*ctx.initial_envelope).clone(), |i| (*i.envelope).clone())
 }
 
 /// Runs an inline loop region: the region's internal sub-DAG executes
@@ -1105,15 +1180,8 @@ async fn run_loop_region(
             break "max_iterations";
         }
 
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationStarted {
-                node_id: region.id.clone(),
-                n: iterations + 1,
-                max: max_iterations,
-            },
-        );
-        current = execute_subdag(compiled, adapters, ctx, region, current).await?;
+        let turn = ProgressTurn::start(ctx, &region.id, iterations + 1, max_iterations);
+        current = turn.run(execute_subdag(compiled, adapters, ctx, region, current)).await?;
         iterations += 1;
         // Lepkosc uciecia: znacznik jedzie w envelope, wiec przezywa kolejne
         // iteracje sam z siebie - ale trzymamy go OBOK, zeby zadna zmiana w ciele
@@ -1124,14 +1192,11 @@ async fn run_loop_region(
             .get(crate::flow_engine::cache::LLM_TRUNCATED_META)
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationFinished {
-                node_id: region.id.clone(),
-                n: iterations,
-            },
-        );
 
+        // Another round would start from the case number instead of the content.
+        if refused_at(compiled, region.entry_pos, &current) {
+            break "data_protection";
+        }
         if region.gated {
             // A gated region spins over deterministic work (delegate → wait →
             // judge), where no assistant turn carries tool calls, so the tool
@@ -1167,24 +1232,10 @@ async fn run_loop_region(
         current
             .meta
             .insert("loop_final_pass".into(), serde_json::Value::Bool(true));
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationStarted {
-                node_id: region.id.clone(),
-                n: iterations + 1,
-                max: max_iterations,
-            },
-        );
-        current = execute_subdag(compiled, adapters, ctx, region, current).await?;
+        let turn = ProgressTurn::start(ctx, &region.id, iterations + 1, max_iterations);
+        current = turn.run(execute_subdag(compiled, adapters, ctx, region, current)).await?;
         iterations += 1;
         current.meta.remove("loop_final_pass");
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationFinished {
-                node_id: region.id.clone(),
-                n: iterations,
-            },
-        );
         if ctx.cancel_token.is_cancelled()
             || ctx
                 .effective_deadline()
@@ -1227,6 +1278,122 @@ async fn run_loop_region(
     Ok(current)
 }
 
+async fn run_region_member(
+    compiled: &CompiledFlow,
+    adapter: &dyn NodeAdapter,
+    node: &FlowNode,
+    inbound: &FlowEnvelope,
+    inputs: &[NodeInput],
+    ctx: &ExecutionContext,
+) -> Result<FlowEnvelope> {
+    let invocation = emit_node_started(ctx, &node.id, &node.node_type);
+    let result = invocation.run(run_node_with_io_mapping(compiled, adapter, node, inbound, inputs, ctx)).await;
+    match &result {
+        Ok(_) => emit_node_finished(ctx, &node.id, &invocation.id, &TraceStatus::Ok),
+        Err(error) => {
+            emit_node_failed(ctx, &node.id, &invocation.id, error);
+        }
+    }
+    result
+}
+
+/// Whether the unit at `pos` is a data protection block that gave its input back
+/// and produced `output`, a case for its author's branch.
+fn refused_at(compiled: &CompiledFlow, pos: usize, output: &FlowEnvelope) -> bool {
+    answering_node(compiled, pos).node_type == data_protection::NODE_TYPE
+        && data_protection::is_refused(output)
+}
+
+/// What the members of a loop region produced in one round; `None` for a member no
+/// branch reached.
+type RoundOutputs = HashMap<usize, Option<Arc<FlowEnvelope>>>;
+
+/// The edges a region member is fed by from inside the region in one round.
+fn internal_edges<'a>(
+    compiled: &'a CompiledFlow,
+    region: &'a crate::flow_engine::cache::LoopRegion,
+    pos: usize,
+) -> impl Iterator<Item = (&'a FlowEdge, usize)> + 'a {
+    compiled.incoming_edges_per_pos[pos]
+        .iter()
+        .map(move |&edge_idx| &compiled.definition.edges[edge_idx])
+        .filter(|edge| !edge.is_loop_back())
+        .filter_map(move |edge| {
+            let from_pos = *compiled.run_idx_by_id.get(edge.from.as_str())?;
+            region
+                .member_pos
+                .contains(&from_pos)
+                .then_some((edge, from_pos))
+        })
+}
+
+/// The inputs of a region member in one round, or `None` when no branch reached it.
+///
+/// Data protection is the one block whose ports divide the branches inside a region:
+/// the block wired to its content port must not run on a case number, nor the block
+/// that handles the case on the content.
+fn region_member_inputs(
+    compiled: &CompiledFlow,
+    region: &crate::flow_engine::cache::LoopRegion,
+    pos: usize,
+    done: &RoundOutputs,
+    seed: &Arc<FlowEnvelope>,
+) -> Option<Vec<NodeInput>> {
+    let mut fed_inside = false;
+    let mut inputs = Vec::new();
+    for (edge, from_pos) in internal_edges(compiled, region, pos) {
+        fed_inside = true;
+        let Some(envelope) = done.get(&from_pos).and_then(Option::as_ref) else {
+            continue;
+        };
+        let from = &compiled.definition.nodes[compiled.execution_order[from_pos]];
+        if from.node_type == data_protection::NODE_TYPE
+            && data_protection::port(envelope) != edge.from_port
+        {
+            continue;
+        }
+        inputs.push(NodeInput {
+            from_node_id: edge.from.clone(),
+            from_port: edge.from_port.clone(),
+            envelope: envelope.clone(),
+        });
+    }
+    // The entry additionally takes the seed, which carries the accumulated state
+    // from the previous iteration.
+    if pos == region.entry_pos {
+        inputs.push(NodeInput {
+            from_node_id: "__loop_region_seed__".to_string(),
+            from_port: "full".to_string(),
+            envelope: seed.clone(),
+        });
+    }
+    (!inputs.is_empty() || !fed_inside).then_some(inputs)
+}
+
+/// Reports a region member no branch reached in this round.
+fn skip_region_member(ctx: &ExecutionContext, node: &FlowNode) {
+    let invocation = emit_node_started(ctx, &node.id, &node.node_type);
+    emit_node_finished(ctx, &node.id, &invocation.id, &TraceStatus::Skipped);
+}
+
+/// The result of one round. Only data protection can leave the exit block without
+/// input, so a round without a result is a refusal nobody in the region answered for.
+fn round_result(
+    region: &crate::flow_engine::cache::LoopRegion,
+    mut done: RoundOutputs,
+) -> Result<FlowEnvelope> {
+    let output = done.remove(&region.exit_pos).flatten().ok_or_else(|| {
+        anyhow::Error::new(CoreError::DataProtection {
+            reason: "unhandled_refusal",
+        })
+        .context(format!(
+            "loop region '{}': exit node produced no output",
+            region.id
+        ))
+    })?;
+    Ok(Arc::try_unwrap(output).unwrap_or_else(|arc| (*arc).clone()))
+}
+
 /// Runs the region's internal sub-DAG once over `seed`, returning the evolved
 /// envelope. Members whose internal predecessors have all produced run
 /// together, so two branches leaving one member (a vector search beside a
@@ -1239,28 +1406,13 @@ async fn execute_subdag(
     region: &crate::flow_engine::cache::LoopRegion,
     seed: FlowEnvelope,
 ) -> Result<FlowEnvelope> {
-    let member_set: HashSet<usize> = region.member_pos.iter().copied().collect();
-    // Internal inputs of a member: edges from other members, loop_back excluded.
-    let internal_edges = |pos: usize| {
-        compiled.incoming_edges_per_pos[pos]
-            .iter()
-            .map(|&edge_idx| &compiled.definition.edges[edge_idx])
-            .filter(|edge| !edge.is_loop_back())
-            .filter_map(|edge| {
-                let from_pos = *compiled.run_idx_by_id.get(edge.from.as_str())?;
-                member_set.contains(&from_pos).then_some((edge, from_pos))
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut member_out: HashMap<usize, Arc<FlowEnvelope>> = HashMap::new();
+    let mut done = RoundOutputs::new();
     let seed_arc = Arc::new(seed);
 
     let mut waiting: Vec<usize> = region.member_pos.clone();
     while !waiting.is_empty() {
         let (ready, rest): (Vec<usize>, Vec<usize>) = waiting.into_iter().partition(|&pos| {
-            internal_edges(pos)
-                .iter()
-                .all(|(_, from_pos)| member_out.contains_key(from_pos))
+            internal_edges(compiled, region, pos).all(|(_, from_pos)| done.contains_key(&from_pos))
         });
         if ready.is_empty() {
             return Err(anyhow!(
@@ -1270,27 +1422,13 @@ async fn execute_subdag(
         }
         let runs = ready.iter().map(|&pos| {
             let node = &compiled.definition.nodes[compiled.execution_order[pos]];
-            // The entry additionally takes the seed, which carries the
-            // accumulated state from the previous iteration.
-            let mut inputs: Vec<NodeInput> = internal_edges(pos)
-                .into_iter()
-                .filter_map(|(edge, from_pos)| {
-                    Some(NodeInput {
-                        from_node_id: edge.from.clone(),
-                        from_port: edge.from_port.clone(),
-                        envelope: member_out.get(&from_pos)?.clone(),
-                    })
-                })
-                .collect();
-            if pos == region.entry_pos {
-                inputs.push(NodeInput {
-                    from_node_id: "__loop_region_seed__".to_string(),
-                    from_port: "full".to_string(),
-                    envelope: seed_arc.clone(),
-                });
-            }
+            let inputs = region_member_inputs(compiled, region, pos, &done, &seed_arc);
             let seed_arc = &seed_arc;
             async move {
+                let Some(inputs) = inputs else {
+                    skip_region_member(ctx, node);
+                    return Ok::<_, anyhow::Error>((pos, None));
+                };
                 let adapter = adapters.get(&node.node_type).ok_or_else(|| {
                     anyhow!(
                         "no adapter for node '{}' (type '{}')",
@@ -1304,40 +1442,16 @@ async fn execute_subdag(
                 // so the event log times each block and keeps what it was
                 // given and returned per round. The entry is the exception:
                 // its node id already names the step that spans the region.
-                let reported = pos != region.entry_pos;
-                if reported {
-                    emit_node_started(ctx, &node.id, &node.node_type);
-                }
-                let result =
-                    run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await;
-                if reported {
-                    match &result {
-                        Ok(_) => emit_node_finished(ctx, &node.id, &TraceStatus::Ok),
-                        Err(e) => {
-                            emit_node_failure_reason(ctx, &node.id, e);
-                            emit_node_finished(
-                                ctx,
-                                &node.id,
-                                &TraceStatus::Error {
-                                    message: e.to_string(),
-                                },
-                            );
-                        }
-                    }
-                }
-                Ok::<_, anyhow::Error>((pos, result?))
+                let output =
+                    run_region_member(compiled, adapter.as_ref(), node, inbound, &inputs, ctx).await?;
+                Ok((pos, Some(Arc::new(output))))
             }
         });
-        for (pos, result) in futures::future::try_join_all(runs).await? {
-            member_out.insert(pos, Arc::new(result));
-        }
+        let finished = futures::future::try_join_all(runs).await?;
+        done.extend(finished);
         waiting = rest;
     }
-
-    let exit_out = member_out
-        .remove(&region.exit_pos)
-        .ok_or_else(|| anyhow!("loop region '{}': exit node produced no output", region.id))?;
-    Ok(Arc::try_unwrap(exit_out).unwrap_or_else(|arc| (*arc).clone()))
+    round_result(region, done)
 }
 
 /// Streams an inline loop region (codex-style live token streaming). Behaves
@@ -1391,26 +1505,12 @@ async fn run_loop_region_streaming(
             break "max_iterations";
         }
 
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationStarted {
-                node_id: region.id.clone(),
-                n: iterations + 1,
-                max: max_iterations,
-            },
-        );
-        current = execute_subdag_streaming(
+        let turn = ProgressTurn::start(ctx, &region.id, iterations + 1, max_iterations);
+        current = turn.run(execute_subdag_streaming(
             compiled, adapters, ctx, region, current, outbound, last_usage, last_perf,
-        )
+        ))
         .await?;
         iterations += 1;
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationFinished {
-                node_id: region.id.clone(),
-                n: iterations,
-            },
-        );
 
         if !last_assistant_has_tool_calls(&current) {
             break "no_tool_calls";
@@ -1425,27 +1525,13 @@ async fn run_loop_region_streaming(
         current
             .meta
             .insert("loop_final_pass".into(), serde_json::Value::Bool(true));
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationStarted {
-                node_id: region.id.clone(),
-                n: iterations + 1,
-                max: max_iterations,
-            },
-        );
-        current = execute_subdag_streaming(
+        let turn = ProgressTurn::start(ctx, &region.id, iterations + 1, max_iterations);
+        current = turn.run(execute_subdag_streaming(
             compiled, adapters, ctx, region, current, outbound, last_usage, last_perf,
-        )
+        ))
         .await?;
         iterations += 1;
         current.meta.remove("loop_final_pass");
-        ctx.progress.emit(
-            &ctx.progress_scope,
-            crate::flow_engine::dispatchers::ProgressEvent::IterationFinished {
-                node_id: region.id.clone(),
-                n: iterations,
-            },
-        );
         if ctx.cancel_token.is_cancelled()
             || ctx
                 .effective_deadline()
@@ -1498,41 +1584,17 @@ async fn execute_subdag_streaming(
     last_usage: &mut Option<TokenUsage>,
     last_perf: &mut Option<GenPerf>,
 ) -> Result<FlowEnvelope> {
-    let member_set: HashSet<usize> = region.member_pos.iter().copied().collect();
-    let mut member_out: HashMap<usize, Arc<FlowEnvelope>> = HashMap::new();
+    let mut done = RoundOutputs::new();
     let seed_arc = Arc::new(seed);
 
     for &pos in &region.member_pos {
         let def_idx = compiled.execution_order[pos];
         let node = &compiled.definition.nodes[def_idx];
-
-        let mut inputs: Vec<NodeInput> = Vec::new();
-        for &edge_idx in &compiled.incoming_edges_per_pos[pos] {
-            let edge = &compiled.definition.edges[edge_idx];
-            if edge.is_loop_back() {
-                continue;
-            }
-            let Some(&from_pos) = compiled.run_idx_by_id.get(edge.from.as_str()) else {
-                continue;
-            };
-            if !member_set.contains(&from_pos) {
-                continue;
-            }
-            if let Some(env) = member_out.get(&from_pos) {
-                inputs.push(NodeInput {
-                    from_node_id: edge.from.clone(),
-                    from_port: edge.from_port.clone(),
-                    envelope: env.clone(),
-                });
-            }
-        }
-        if pos == region.entry_pos {
-            inputs.push(NodeInput {
-                from_node_id: "__loop_region_seed__".to_string(),
-                from_port: "full".to_string(),
-                envelope: seed_arc.clone(),
-            });
-        }
+        let Some(inputs) = region_member_inputs(compiled, region, pos, &done, &seed_arc) else {
+            skip_region_member(ctx, node);
+            done.insert(pos, None);
+            continue;
+        };
 
         // The `llm` member streams; every other member runs blocking. io-mapping
         // never overlays a stream producer (R7), so the streamed member takes the
@@ -1552,15 +1614,11 @@ async fn execute_subdag_streaming(
                     node.node_type
                 )
             })?;
-            run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await?
+            run_region_member(compiled, adapter.as_ref(), node, inbound, &inputs, ctx).await?
         };
-        member_out.insert(pos, Arc::new(result));
+        done.insert(pos, Some(Arc::new(result)));
     }
-
-    let exit_out = member_out
-        .remove(&region.exit_pos)
-        .ok_or_else(|| anyhow!("loop region '{}': exit node produced no output", region.id))?;
-    Ok(Arc::try_unwrap(exit_out).unwrap_or_else(|arc| (*arc).clone()))
+    round_result(region, done)
 }
 
 /// Runs the region's `llm` member as a live stream: drives `produce_stream`,
@@ -1581,23 +1639,19 @@ async fn stream_llm_member(
 ) -> Result<FlowEnvelope> {
     // Each model call of the loop is a step of its own: the request the model was
     // given (reported by the adapter as it builds it) and the turn it produced.
-    emit_node_started(ctx, &node.id, &node.node_type);
+    let invocation = emit_node_started(ctx, &node.id, &node.node_type);
     let result =
-        stream_llm_member_turn(adapters, node, inputs, ctx, outbound, last_usage, last_perf).await;
+        invocation.run(stream_llm_member_turn(adapters, node, inputs, ctx, outbound, last_usage, last_perf)).await;
     match &result {
         Ok(envelope) => {
             if ctx.progress.wants_io() {
-                emit_node_io(ctx, &node.id, None, Some(llm_turn_snapshot(envelope)));
+                emit_node_io(ctx, &invocation.id, &node.id, None, Some(llm_turn_snapshot(envelope)));
             }
-            emit_node_finished(ctx, &node.id, &TraceStatus::Ok);
+            emit_node_finished(ctx, &node.id, &invocation.id, &TraceStatus::Ok);
         }
-        Err(error) => emit_node_finished(
-            ctx,
-            &node.id,
-            &TraceStatus::Error {
-                message: error.to_string(),
-            },
-        ),
+        Err(error) => {
+            emit_node_failed(ctx, &node.id, &invocation.id, error);
+        }
     }
     result
 }
@@ -1618,7 +1672,11 @@ async fn stream_llm_member_turn(
             node.node_type
         )
     })?;
-    let mut stream = producer.produce_stream(node, inputs, ctx).await?;
+    // The step `stream_llm_member` opened: every event of this turn carries its id.
+    let call_id = StepInvocation::current()
+        .ok_or_else(|| anyhow!("streaming step has no invocation"))?;
+    let branch = ctx.on_branch(inputs);
+    let mut stream = producer.produce_stream(node, inputs, &branch).await?;
 
     let mut content = String::new();
     let mut reasoning_content = String::new();
@@ -1641,20 +1699,24 @@ async fn stream_llm_member_turn(
                 ));
             }
             Err(e) => {
-                let msg = format!("{e}");
-                let _ = outbound.send(Err(anyhow!("{msg}"))).await;
-                return Err(anyhow!(
-                    "region llm member '{}' stream error: {msg}",
-                    node.id
+                let _ = outbound.send(Err(stream_failure(&e))).await;
+                return Err(step_failure(
+                    &format!("region llm member '{}' stream error", node.id),
+                    e,
                 ));
             }
         };
+        // A run nested in this member reports its failure on its last chunk.
+        if let Some(message) = &chunk.error {
+            return Err(anyhow!("{message}"));
+        }
 
         if !first_token_emitted && chunk_carries_first_token(&chunk) {
             first_token_emitted = true;
             ctx.progress.emit(
                 &ctx.progress_scope,
                 crate::flow_engine::dispatchers::ProgressEvent::FirstToken {
+                    call_id: call_id.clone(),
                     node_id: node.id.clone(),
                 },
             );
@@ -1674,6 +1736,7 @@ async fn stream_llm_member_turn(
                 ctx.progress.emit(
                     &ctx.progress_scope,
                     crate::flow_engine::dispatchers::ProgressEvent::NodeModel {
+                        call_id: call_id.clone(),
                         node_id: node.id.clone(),
                         requested: None,
                         served: chunk.model.clone(),
@@ -1708,10 +1771,9 @@ async fn stream_llm_member_turn(
                 tools_unavailable: chunk.tools_unavailable,
             });
             if outbound.send(Ok(forwarded)).await.is_err() {
-                // Client disconnected; stop forwarding but let the iteration body
-                // finish so the region's accumulation stays consistent. The next
-                // cancel/deadline check in the loop ends the run.
-                break;
+                // What was read so far is a piece of an answer. Handed on as the
+                // turn it would be stored as the whole one.
+                return Err(anyhow!("cancelled"));
             }
         }
     }
@@ -1927,6 +1989,7 @@ fn is_container_node_type(node_type: &str) -> bool {
 /// zero-cost fast path (no scope built, no node clone). io-mapping expression
 /// failures become node errors (with node name + expression + cause).
 async fn run_node_with_io_mapping(
+    compiled: &CompiledFlow,
     adapter: &dyn NodeAdapter,
     node: &FlowNode,
     inbound: &FlowEnvelope,
@@ -1937,14 +2000,14 @@ async fn run_node_with_io_mapping(
     // own budget - bounding the container here would kill the whole loop at one
     // node's budget instead of at `max_iterations`.
     if is_container_node_type(node.node_type.as_str()) {
-        return run_node_io_inner(adapter, node, inbound, inputs, ctx).await;
+        return run_node_io_inner(compiled, adapter, node, inbound, inputs, ctx).await;
     }
 
     let node_id = node.id.clone();
     let budget = node_timeout(node);
     let result = match tokio::time::timeout(
         budget,
-        run_node_io_inner(adapter, node, inbound, inputs, ctx),
+        run_node_io_inner(compiled, adapter, node, inbound, inputs, ctx),
     )
     .await
     {
@@ -1953,8 +2016,9 @@ async fn run_node_with_io_mapping(
             "node '{node_id}' timeout after {}s",
             budget.as_secs()
         )),
-    };
-    if ctx.progress.wants_io() {
+    }
+    .map_err(|error| uninspected(node, error));
+    if let (true, Some(call_id)) = (ctx.progress.wants_io(), StepInvocation::current()) {
         // The llm adapter reports the exact prompt it sent; the envelope it was
         // built from would replace it as the step's recorded input.
         let input = match inputs {
@@ -1974,23 +2038,75 @@ async fn run_node_with_io_mapping(
                 envelope,
                 inputs.first().map(|i| i.envelope.as_ref()),
             )),
+            Err(error) if protection_reason(error).is_some() => failure_text(error),
             Err(error) => format!("error: {error:#}"),
         };
-        emit_node_io(ctx, &node_id, input, Some(output));
+        emit_node_io(ctx, &call_id, &node_id, input, Some(output));
     }
     result
 }
 
+/// A data protection block that broke down inspected nothing, so its input may not
+/// travel on whatever the flow allows after a failed step: the failure becomes a
+/// refusal, which always ends the run.
+fn uninspected(node: &FlowNode, error: anyhow::Error) -> anyhow::Error {
+    if node.node_type != data_protection::NODE_TYPE || protection_reason(&error).is_some() {
+        return error;
+    }
+    tracing::warn!(node = %node.id, "data protection could not inspect its input: {error:#}");
+    anyhow::Error::new(CoreError::DataProtection {
+        reason: "inspection_unavailable",
+    })
+    .context(format!("{error:#}"))
+}
+
+/// What a refusal of data protection becomes. A branch wired to the port it names
+/// goes on with a case number and a reason code; without one the refusal stays an
+/// error, because nobody would answer for the content.
+fn refusal_or_case(
+    compiled: &CompiledFlow,
+    node: &FlowNode,
+    error: anyhow::Error,
+) -> Result<FlowEnvelope> {
+    let case = error
+        .downcast_ref::<data_protection::Refusal>()
+        .filter(|_| node.node_type == data_protection::NODE_TYPE)
+        .filter(|refusal| {
+            compiled.definition.edges.iter().any(|edge| {
+                edge.from == node.id && edge.from_port == refusal.port && !edge.is_loop_back()
+            })
+        })
+        .map(data_protection::Refusal::case);
+    case.ok_or(error)
+}
+
+/// Marks a result with everything the block read: the passages, and the
+/// destinations the content was anonymized for. Content anonymized just now answers
+/// for its own destination only.
+fn mark_branch(node: &FlowNode, result: &mut FlowEnvelope, ctx: &ExecutionContext) {
+    result.passages.extend(ctx.passages.iter().cloned());
+    if node.node_type != data_protection::NODE_TYPE || result.releases.is_empty() {
+        result.releases.extend(ctx.releases.iter().cloned());
+    }
+}
+
 /// Wewnętrzna ścieżka io-mapping bez wrapu timeoutu (timeout nakłada wołający).
 async fn run_node_io_inner(
+    compiled: &CompiledFlow,
     adapter: &dyn NodeAdapter,
     node: &FlowNode,
     inbound: &FlowEnvelope,
     inputs: &[NodeInput],
     ctx: &ExecutionContext,
 ) -> Result<FlowEnvelope> {
+    let ctx = ctx.on_branch(inputs);
     if !io_mapping::has_io_mapping(node) {
-        return adapter.execute(node, inputs, ctx).await;
+        let mut result = match adapter.execute(node, inputs, &ctx).await {
+            Ok(result) => result,
+            Err(error) => refusal_or_case(compiled, node, error)?,
+        };
+        mark_branch(node, &mut result, &ctx);
+        return Ok(result);
     }
 
     let overlaid_config = io_mapping::apply_input_mapping(node, inbound).map_err(|e| anyhow!(e))?;
@@ -1999,7 +2115,8 @@ async fn run_node_io_inner(
     let mut mapped_node = node.clone();
     mapped_node.config = overlaid_config;
 
-    let mut result = adapter.execute(&mapped_node, inputs, ctx).await?;
+    let mut result = adapter.execute(&mapped_node, inputs, &ctx).await?;
+    mark_branch(node, &mut result, &ctx);
     io_mapping::apply_output_mapping(node, &mut result).map_err(|e| anyhow!(e))?;
     Ok(result)
 }
@@ -2067,141 +2184,278 @@ async fn execute_streaming_inner(
     run_end: RunEnd,
 ) -> Result<StreamingExecution> {
     let started = Instant::now();
-    let initial_arc = Arc::new(initial);
-    ctx.initial_envelope = initial_arc.clone();
+    ctx.initial_envelope = Arc::new(initial);
+    ctx.execution_id = create_execution_record(&db, &compiled.flow_id, &ctx).await?;
 
+    let mut pass = StreamPass::new(compiled.execution_order.len());
     // An inline loop region wired as the stream producer (its exit emits a
     // `from_port="stream"` edge) streams every iteration's narration and the
     // final answer token-by-token. The region runner drives the iterations
     // inline and the post-producer blocking nodes (`persist_turn`, `output`) run
     // over the fully accumulated turn once the stream settles.
-    if compiled.stream_producer_region(adapters.as_ref()).is_some() {
-        return execute_streaming_region(
-            db,
+    let result = if compiled.stream_producer_region(adapters.as_ref()).is_some() {
+        start_region_stream(
+            db.clone(),
             compiled,
-            initial_arc,
-            ctx,
+            ctx.clone(),
             adapters,
             started,
             run_end,
+            &mut pass,
         )
-        .await;
+        .await
+    } else {
+        start_node_stream(
+            db.clone(),
+            compiled,
+            ctx.clone(),
+            adapters,
+            started,
+            run_end,
+            &mut pass,
+        )
+        .await
+    };
+    if let Err(error) = &result {
+        // No finalizer took the run over, so its row would stay `running` for good.
+        attribute_usage(&ctx, &mut pass.trace);
+        let outcome = FlowExecutionOutcome {
+            final_envelope: FlowEnvelope::empty(),
+            usage: aggregate_usage(&pass.trace),
+            trace: pass.trace,
+            model: ctx.usage_sink.model(),
+            perf: None,
+            finish_reason: if ctx.cancel_token.is_cancelled() {
+                FinishReason::Cancelled
+            } else {
+                FinishReason::Error
+            },
+            total_latency_ms: started.elapsed().as_millis() as i64,
+            error: Some(failure_text(error)),
+        };
+        persist_execution(&db, ctx.execution_id, &outcome, ctx.has_private_documents()).await;
+    }
+    result
+}
+
+/// What a streaming run has resolved so far, by position in the execution order.
+#[derive(Default)]
+struct StreamPass {
+    outputs: Vec<Option<Arc<FlowEnvelope>>>,
+    /// Gating as in `execute_blocking`: `None` = every port active, an empty set =
+    /// the node was skipped.
+    active_by_pos: Vec<Option<HashSet<String>>>,
+    trace: Vec<TraceStep>,
+}
+
+impl StreamPass {
+    fn new(nodes: usize) -> Self {
+        Self {
+            outputs: vec![None; nodes],
+            active_by_pos: vec![None; nodes],
+            trace: Vec::with_capacity(nodes),
+        }
     }
 
-    let execution_id = create_execution_record(&db, &compiled.flow_id, &ctx).await?;
-    ctx.execution_id = execution_id;
+    fn reaches(&self, compiled: &CompiledFlow, pos: usize) -> bool {
+        node_has_live_input(compiled, pos, &self.outputs, &self.active_by_pos)
+    }
 
+    fn inputs(&self, compiled: &CompiledFlow, pos: usize) -> Vec<NodeInput> {
+        build_inputs(compiled, pos, &self.outputs, &self.active_by_pos)
+    }
+
+    /// Records the output of the unit at `pos` and the ports it leaves by.
+    fn resolve(
+        &mut self,
+        compiled: &CompiledFlow,
+        adapters: &AdapterRegistry,
+        pos: usize,
+        output: Arc<FlowEnvelope>,
+    ) {
+        self.active_by_pos[pos] = compute_active_ports(compiled, adapters, pos, &output);
+        self.outputs[pos] = Some(output);
+    }
+}
+
+/// Runs the unit at `pos`, a single node or a whole loop region, over what the
+/// blocks before it produced. A unit no live branch reaches is skipped, and its
+/// empty port set passes the skip on.
+///
+/// A region runs through its own runner: a member's output is read from the
+/// region's entry slot, so running the members as plain nodes would hand each of
+/// them the entry's output instead of its predecessor's.
+async fn run_step(
+    compiled: &Arc<CompiledFlow>,
+    adapters: &Arc<AdapterRegistry>,
+    ctx: &ExecutionContext,
+    pos: usize,
+    pass: &mut StreamPass,
+) -> Result<()> {
+    let node = &compiled.definition.nodes[compiled.execution_order[pos]];
+    let started_at_ms = ctx.clock.now_ms();
+    if !pass.reaches(compiled, pos) {
+        let invocation = emit_node_started(ctx, &node.id, &node.node_type);
+        emit_node_finished(ctx, &node.id, &invocation.id, &TraceStatus::Skipped);
+        pass.trace.push(TraceStep {
+            node_id: node.id.clone(),
+            node_type: node.node_type.clone(),
+            started_at_ms,
+            duration_ms: 0,
+            status: TraceStatus::Skipped,
+            usage: None,
+        });
+        pass.active_by_pos[pos] = Some(HashSet::new());
+        return Ok(());
+    }
+    let inputs = pass.inputs(compiled, pos);
+    let attempt = Instant::now();
+    let region = compiled.region_at_entry(pos);
+    let (step_id, step_type) = match region {
+        Some(region) => (region.id.as_str(), "loop_region"),
+        None => (node.id.as_str(), node.node_type.as_str()),
+    };
+    let invocation = emit_node_started(ctx, step_id, step_type);
+    let result = if let Some(region) = region {
+        let region_ctx = Arc::new(ctx.clone());
+        let seed = region_seed(&inputs, ctx);
+        invocation
+            .run(run_loop_region(compiled, adapters, &region_ctx, region, seed))
+            .await
+    } else if let Some(adapter) = adapters.get(&node.node_type) {
+        // Same io-mapping seam as the blocking path: input_mapping overlay before
+        // execute, output_mapping write after, over a deterministically chosen
+        // inbound scope (see `io_mapping_inbound`).
+        let inbound = io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
+        invocation
+            .run(run_node_with_io_mapping(
+                compiled,
+                adapter.as_ref(),
+                node,
+                inbound,
+                &inputs,
+                ctx,
+            ))
+            .await
+    } else {
+        Err(anyhow!(
+            "no adapter for node '{}' (type '{}')",
+            node.id,
+            node.node_type
+        ))
+    };
+    let status = match &result {
+        Ok(_) => {
+            emit_node_finished(ctx, step_id, &invocation.id, &TraceStatus::Ok);
+            TraceStatus::Ok
+        }
+        Err(error) => emit_node_failed(ctx, step_id, &invocation.id, error),
+    };
+    pass.trace.push(TraceStep {
+        node_id: node.id.clone(),
+        node_type: node.node_type.clone(),
+        started_at_ms,
+        duration_ms: attempt.elapsed().as_millis() as u64,
+        status,
+        usage: take_node_usage(ctx, &node.id),
+    });
+    pass.resolve(compiled, adapters, pos, Arc::new(result?));
+    Ok(())
+}
+
+/// Runs the given positions one by one. Cancel and deadline are checked between
+/// nodes, the same contract as `execute_blocking`.
+async fn run_in_order(
+    compiled: &Arc<CompiledFlow>,
+    adapters: &Arc<AdapterRegistry>,
+    ctx: &ExecutionContext,
+    positions: std::ops::Range<usize>,
+    pass: &mut StreamPass,
+) -> Result<()> {
+    for pos in positions {
+        if ctx.cancel_token.is_cancelled() {
+            return Err(anyhow!("cancelled"));
+        }
+        if ctx.effective_deadline().is_some_and(|d| Instant::now() >= d) {
+            return Err(anyhow!(DEADLINE_EXCEEDED));
+        }
+        if compiled.position_is_region_internal(pos) {
+            continue;
+        }
+        // `context` keeps the adapter's typed error (e.g. "no STT service")
+        // downcastable for `DispatchError::from`.
+        run_step(compiled, adapters, ctx, pos, pass)
+            .await
+            .map_err(|e| {
+                let node = &compiled.definition.nodes[compiled.execution_order[pos]];
+                e.context(format!("node '{}' failed", node.id))
+            })?;
+    }
+    Ok(())
+}
+
+/// Ends a streaming run whose producer no branch reaches.
+///
+/// When data protection gave the content back and its author wired that port, the
+/// branch handling the case is the run, and its result is the answer. Any other
+/// flow that leaves its producer without input is broken and says so.
+#[allow(clippy::too_many_arguments)]
+async fn finish_without_producer(
+    db: &DbPool,
+    compiled: &Arc<CompiledFlow>,
+    adapters: &Arc<AdapterRegistry>,
+    ctx: &ExecutionContext,
+    started: Instant,
+    run_end: &RunEnd,
+    producer_run_idx: usize,
+    pass: &mut StreamPass,
+) -> Result<StreamingExecution> {
+    if refused_branch(compiled, &pass.outputs).is_none() {
+        return Err(anyhow!(
+            "stream producer '{}' has no live inputs (all upstream branches skipped)",
+            compiled.definition.nodes[compiled.execution_order[producer_run_idx]].id
+        ));
+    }
+    let rest = producer_run_idx..compiled.execution_order.len();
+    run_in_order(compiled, adapters, ctx, rest, pass).await?;
+    attribute_usage(ctx, &mut pass.trace);
+    let trace = std::mem::take(&mut pass.trace);
+    let outcome = FlowExecutionOutcome {
+        final_envelope: pick_final_envelope(compiled, &pass.outputs, &ctx.initial_envelope),
+        usage: aggregate_usage(&trace),
+        trace,
+        model: ctx.usage_sink.model(),
+        perf: None,
+        finish_reason: FinishReason::Stop,
+        total_latency_ms: started.elapsed().as_millis() as i64,
+        error: None,
+    };
+    run_end.finish_with(&outcome);
+    persist_execution(db, ctx.execution_id, &outcome, ctx.has_private_documents()).await;
+    Ok(outcome_as_stream(outcome, ctx.blobs.clone()))
+}
+
+/// Streaming dispatch for a flow whose stream producer is a single node: runs the
+/// blocks before it, opens its stream and hands it to the finalizer.
+async fn start_node_stream(
+    db: DbPool,
+    compiled: Arc<CompiledFlow>,
+    ctx: ExecutionContext,
+    adapters: Arc<AdapterRegistry>,
+    started: Instant,
+    run_end: RunEnd,
+    pass: &mut StreamPass,
+) -> Result<StreamingExecution> {
     let producer_run_idx = compiled
         .stream_producer_run_idx(adapters.as_ref())
         .ok_or_else(|| anyhow!("execute_streaming called on non-streaming flow"))?;
     let producer_def_idx = compiled.execution_order[producer_run_idx];
     let producer_node = &compiled.definition.nodes[producer_def_idx];
 
-    let n = compiled.execution_order.len();
-    let mut outputs: Vec<Option<Arc<FlowEnvelope>>> = vec![None; n];
-    // Bramkowanie gałęzi (§3.11 A) jak w `execute_blocking`: aktywne porty per
-    // rozwiązany node (None = wszystkie, Some(pusty) = Skipped). Topo loop
-    // gwarantuje, że poprzednicy są rozwiązani przed następnikiem.
-    let mut active_by_pos: Vec<Option<HashSet<String>>> = vec![None; n];
-    let mut trace: Vec<TraceStep> = Vec::with_capacity(n);
-
-    // Pre-producer topo loop. Cancel/deadline checked between nodes - same
-    // contract as `execute_blocking`. The producer's streaming dispatch has
-    // its own finalizer honouring these flags during the stream.
-    for run_idx in 0..producer_run_idx {
-        if ctx.cancel_token.is_cancelled() {
-            return Err(anyhow!("cancelled"));
-        }
-        if let Some(dl) = ctx.effective_deadline() {
-            if Instant::now() >= dl {
-                return Err(anyhow!(DEADLINE_EXCEEDED));
-            }
-        }
-        let def_idx = compiled.execution_order[run_idx];
-        let node = &compiled.definition.nodes[def_idx];
-        if compiled.position_is_region_internal(run_idx) {
-            continue;
-        }
-        // Node ze wszystkimi krawędziami wejściowymi nieaktywnymi (np. gałąź
-        // STT przy payloadzie Text) jest Skipped - nie wykonuje się, a jego
-        // pusty zbiór aktywnych portów propaguje skip na następniki.
-        if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
-            emit_node_started(&ctx, &node.id, &node.node_type);
-            emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
-            trace.push(TraceStep {
-                node_id: node.id.clone(),
-                node_type: node.node_type.clone(),
-                started_at_ms: ctx.clock.now_ms(),
-                duration_ms: 0,
-                status: TraceStatus::Skipped,
-                usage: None,
-            });
-            active_by_pos[run_idx] = Some(HashSet::new());
-            continue;
-        }
-        // A region is skipped like any node when its input branch is: the
-        // entry's only live edges come from outside the region.
-        if let Some(region) = compiled.region_at_entry(run_idx) {
-            let step = run_region_before_producer(
-                &compiled,
-                &adapters,
-                &ctx,
-                region,
-                &outputs,
-                &active_by_pos,
-            )
-            .await?;
-            trace.push(step.trace);
-            outputs[run_idx] = Some(Arc::new(step.envelope));
-            continue;
-        }
-        let inputs = build_inputs(&compiled, run_idx, &outputs, &active_by_pos);
-        let adapter = adapters.get(&node.node_type).ok_or_else(|| {
-            anyhow!(
-                "no adapter for node '{}' (type '{}')",
-                node.id,
-                node.node_type
-            )
-        })?;
-        let step_started = ctx.clock.now_ms();
-        let attempt_started = Instant::now();
-        emit_node_started(&ctx, &node.id, &node.node_type);
-        // Same io-mapping seam as the blocking path: input_mapping overlay
-        // before execute, output_mapping write after. Variables computed by a
-        // pre-producer node are visible to the streaming producer downstream.
-        // Inbound scope chosen deterministically (see `io_mapping_inbound`).
-        let inbound: &FlowEnvelope =
-            io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
-        let envelope = run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, &ctx)
-            .await
-            .map_err(|e| {
-                emit_node_failure_reason(&ctx, &node.id, &e);
-                emit_node_finished(
-                    &ctx,
-                    &node.id,
-                    &TraceStatus::Error {
-                        message: e.to_string(),
-                    },
-                );
-                // `context` keeps the adapter's typed error (e.g. "no STT
-                // service") downcastable for `DispatchError::from`.
-                e.context(format!("pre-producer node '{}' failed", node.id))
-            })?;
-        emit_node_finished(&ctx, &node.id, &TraceStatus::Ok);
-        let duration_ms = attempt_started.elapsed().as_millis() as u64;
-        let usage = take_node_usage(&ctx, &node.id);
-        trace.push(TraceStep {
-            node_id: node.id.clone(),
-            node_type: node.node_type.clone(),
-            started_at_ms: step_started,
-            duration_ms,
-            status: TraceStatus::Ok,
-            usage,
-        });
-        active_by_pos[run_idx] =
-            compute_active_ports(&compiled, adapters.as_ref(), run_idx, &envelope);
-        outputs[run_idx] = Some(Arc::new(envelope));
-    }
+    // The producer's streaming dispatch has its own finalizer honouring cancel and
+    // deadline during the stream. Variables computed by a node before it are visible
+    // to the producer.
+    run_in_order(&compiled, &adapters, &ctx, 0..producer_run_idx, pass).await?;
 
     // §3.11 B - streaming dispatch via the generalized stream producer slot
     // (LLM is one such producer). The producer builds the EnvelopeDelta stream;
@@ -2209,13 +2463,13 @@ async fn execute_streaming_inner(
     // passed raw (no io-mapping overlay): R7 rejects io-mapping on a stream
     // producer at validation precisely because this path cannot apply it, so
     // blocking and streaming dispatch never diverge on the same saved flow.
-    if !node_has_live_input(&compiled, producer_run_idx, &outputs, &active_by_pos) {
-        return Err(anyhow!(
-            "stream producer '{}' has no live inputs (all upstream branches skipped)",
-            producer_node.id
-        ));
+    if !pass.reaches(&compiled, producer_run_idx) {
+        return finish_without_producer(
+            &db, &compiled, &adapters, &ctx, started, &run_end, producer_run_idx, pass,
+        )
+        .await;
     }
-    let producer_inputs = build_inputs(&compiled, producer_run_idx, &outputs, &active_by_pos);
+    let producer_inputs = pass.inputs(&compiled, producer_run_idx);
     let producer = adapters
         .stream_producer(&producer_node.node_type)
         .ok_or_else(|| {
@@ -2226,19 +2480,21 @@ async fn execute_streaming_inner(
             )
         })?;
     let producer_step_started = ctx.clock.now_ms();
-    emit_node_started(&ctx, &producer_node.id, &producer_node.node_type);
-    let mut envelope_stream: BoxStream<'static, Result<EnvelopeDelta>> = producer
-        .produce_stream(producer_node, &producer_inputs, &ctx)
+    let invocation = emit_node_started(&ctx, &producer_node.id, &producer_node.node_type);
+    let branch = ctx.on_branch(&producer_inputs);
+    let mut envelope_stream: BoxStream<'static, Result<EnvelopeDelta>> = invocation.run(producer.produce_stream(producer_node, &producer_inputs, &branch))
         .await
         .map_err(|e| {
-            emit_node_finished(
-                &ctx,
-                &producer_node.id,
-                &TraceStatus::Error {
-                    message: e.to_string(),
-                },
-            );
-            anyhow!("stream producer '{}' failed: {e}", producer_node.id)
+            let status = emit_node_failed(&ctx, &producer_node.id, &invocation.id, &e);
+            pass.trace.push(TraceStep {
+                node_id: producer_node.id.clone(),
+                node_type: producer_node.node_type.clone(),
+                started_at_ms: producer_step_started,
+                duration_ms: ctx.clock.now_ms().saturating_sub(producer_step_started),
+                status,
+                usage: None,
+            });
+            step_failure(&format!("stream producer '{}' failed", producer_node.id), e)
         })?;
 
     // Stage 3d Krok 2c-2: fold streaming chain (intermediate streaming-aware
@@ -2248,7 +2504,7 @@ async fn execute_streaming_inner(
     let producer_input_envelope = producer_inputs
         .first()
         .map(|i| i.envelope.clone())
-        .unwrap_or_else(|| initial_arc.clone());
+        .unwrap_or_else(|| ctx.initial_envelope.clone());
     let chain_run_idxs = compiled.streaming_chain_run_idxs(adapters.as_ref());
     for &chain_run_idx in &chain_run_idxs {
         let chain_def_idx = compiled.execution_order[chain_run_idx];
@@ -2271,7 +2527,9 @@ async fn execute_streaming_inner(
                 &ctx,
             )
             .await
-            .map_err(|e| anyhow!("chain node '{}' process_stream failed: {e}", chain_node.id))?;
+            .map_err(|e| {
+                step_failure(&format!("chain node '{}' process_stream failed", chain_node.id), e)
+            })?;
     }
 
     let cancel = ctx.cancel_token.clone();
@@ -2286,14 +2544,15 @@ async fn execute_streaming_inner(
     // producer identity captured here so the spawned task stays self-contained.
     let progress = ctx.progress.clone();
     let progress_scope = ctx.progress_scope.clone();
-
-    tokio::spawn(finalize_streaming_flow(
+    let execution_id = ctx.execution_id;
+    invocation.spawn_with_parent(finalize_streaming_flow(
         execution_id,
         envelope_stream,
         outbound_tx,
         outcome_tx,
         cancel,
         FinalizerInputs {
+            invocation: invocation.clone(),
             started,
             settle: ctx.settle.clone(),
             usage_sink: ctx.usage_sink.clone(),
@@ -2301,7 +2560,7 @@ async fn execute_streaming_inner(
             producer_node_id,
             producer_node_type,
             producer_input_envelope: producer_input_envelope.clone(),
-            trace,
+            pass: std::mem::take(pass),
             db: db_for_task,
             progress,
             progress_scope,
@@ -2312,8 +2571,6 @@ async fn execute_streaming_inner(
                 ctx,
                 producer_run_idx,
                 chain: chain_run_idxs,
-                outputs,
-                active_by_pos,
             }),
         },
     ));
@@ -2330,152 +2587,58 @@ async fn execute_streaming_inner(
 }
 
 /// Streaming dispatch for a flow whose stream producer is an inline loop region.
-/// Pre-producer nodes (positions before the region entry) run blocking in topo
-/// order; the region then streams every iteration's narration + final answer to
-/// the client live; once the stream settles, the post-producer blocking nodes
-/// (`persist_turn`, `output`) run over the fully accumulated turn so the durable
-/// history and outcome reflect the complete conversation. The whole tail runs in
-/// a spawned task so `StreamingExecution` returns immediately.
-async fn execute_streaming_region(
+/// The blocks before the region run blocking in topo order; the region then streams
+/// every iteration's narration + final answer to the client live; once the stream
+/// settles, the post-producer blocking nodes (`persist_turn`, `output`) run over the
+/// fully accumulated turn so the durable history and outcome reflect the complete
+/// conversation. The whole tail runs in a spawned task so `StreamingExecution`
+/// returns immediately.
+async fn start_region_stream(
     db: DbPool,
     compiled: Arc<CompiledFlow>,
-    initial_arc: Arc<FlowEnvelope>,
-    mut ctx: ExecutionContext,
+    ctx: ExecutionContext,
     adapters: Arc<AdapterRegistry>,
     started: Instant,
     run_end: RunEnd,
+    pass: &mut StreamPass,
 ) -> Result<StreamingExecution> {
-    let execution_id = create_execution_record(&db, &compiled.flow_id, &ctx).await?;
-    ctx.execution_id = execution_id;
-
     let region = compiled
         .stream_producer_region(adapters.as_ref())
-        .ok_or_else(|| anyhow!("execute_streaming_region called on a non-region flow"))?
+        .ok_or_else(|| anyhow!("start_region_stream called on a non-region flow"))?
         .clone();
     let producer_run_idx = region.entry_pos;
 
-    let n = compiled.execution_order.len();
-    let mut outputs: Vec<Option<Arc<FlowEnvelope>>> = vec![None; n];
-    let mut active_by_pos: Vec<Option<HashSet<String>>> = vec![None; n];
-    let mut trace: Vec<TraceStep> = Vec::with_capacity(n);
-
-    // Pre-producer topo pass (conversation_history, agent_context, …). Mirrors
-    // the generic streaming path: skip-gating, io-mapping seam, cancel/deadline.
-    for run_idx in 0..producer_run_idx {
-        if ctx.cancel_token.is_cancelled() {
-            return Err(anyhow!("cancelled"));
-        }
-        if let Some(dl) = ctx.effective_deadline() {
-            if Instant::now() >= dl {
-                return Err(anyhow!(DEADLINE_EXCEEDED));
-            }
-        }
-        let def_idx = compiled.execution_order[run_idx];
-        let node = &compiled.definition.nodes[def_idx];
-        if compiled.position_is_region_internal(run_idx) {
-            continue;
-        }
-        if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
-            emit_node_started(&ctx, &node.id, &node.node_type);
-            emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
-            trace.push(TraceStep {
-                node_id: node.id.clone(),
-                node_type: node.node_type.clone(),
-                started_at_ms: ctx.clock.now_ms(),
-                duration_ms: 0,
-                status: TraceStatus::Skipped,
-                usage: None,
-            });
-            active_by_pos[run_idx] = Some(HashSet::new());
-            continue;
-        }
-        // A region is skipped like any node when its input branch is: the
-        // entry's only live edges come from outside the region.
-        if let Some(region) = compiled.region_at_entry(run_idx) {
-            let step = run_region_before_producer(
-                &compiled,
-                &adapters,
-                &ctx,
-                region,
-                &outputs,
-                &active_by_pos,
-            )
-            .await?;
-            trace.push(step.trace);
-            outputs[run_idx] = Some(Arc::new(step.envelope));
-            continue;
-        }
-        let inputs = build_inputs(&compiled, run_idx, &outputs, &active_by_pos);
-        let adapter = adapters.get(&node.node_type).ok_or_else(|| {
-            anyhow!(
-                "no adapter for node '{}' (type '{}')",
-                node.id,
-                node.node_type
-            )
-        })?;
-        let step_started = ctx.clock.now_ms();
-        let attempt_started = Instant::now();
-        emit_node_started(&ctx, &node.id, &node.node_type);
-        let inbound: &FlowEnvelope =
-            io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
-        let envelope = run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, &ctx)
-            .await
-            .map_err(|e| {
-                emit_node_failure_reason(&ctx, &node.id, &e);
-                emit_node_finished(
-                    &ctx,
-                    &node.id,
-                    &TraceStatus::Error {
-                        message: e.to_string(),
-                    },
-                );
-                anyhow!("pre-producer node '{}' failed: {e:#}", node.id)
-            })?;
-        emit_node_finished(&ctx, &node.id, &TraceStatus::Ok);
-        let duration_ms = attempt_started.elapsed().as_millis() as u64;
-        let usage = take_node_usage(&ctx, &node.id);
-        trace.push(TraceStep {
-            node_id: node.id.clone(),
-            node_type: node.node_type.clone(),
-            started_at_ms: step_started,
-            duration_ms,
-            status: TraceStatus::Ok,
-            usage,
-        });
-        active_by_pos[run_idx] =
-            compute_active_ports(&compiled, adapters.as_ref(), run_idx, &envelope);
-        outputs[run_idx] = Some(Arc::new(envelope));
+    run_in_order(&compiled, &adapters, &ctx, 0..producer_run_idx, pass).await?;
+    // Falling back to the flow's own input here would stream an answer over content
+    // the branch before the region held back.
+    if !pass.reaches(&compiled, producer_run_idx) {
+        return finish_without_producer(
+            &db, &compiled, &adapters, &ctx, started, &run_end, producer_run_idx, pass,
+        )
+        .await;
     }
-
-    // Region seed = the region's single external input (entry inputs), falling
-    // back to the flow's initial envelope.
-    let seed_inputs = build_inputs(&compiled, producer_run_idx, &outputs, &active_by_pos);
-    let seed: FlowEnvelope = seed_inputs
-        .first()
-        .map(|i| (*i.envelope).clone())
-        .unwrap_or_else(|| (*initial_arc).clone());
+    let seed = region_seed(&pass.inputs(&compiled, producer_run_idx), &ctx);
     let producer_input = Arc::new(seed.clone());
 
     let entry_def_idx = compiled.execution_order[region.entry_pos];
     let producer_node_id = compiled.definition.nodes[entry_def_idx].id.clone();
     let producer_node_type = compiled.definition.nodes[entry_def_idx].node_type.clone();
     let producer_step_started = ctx.clock.now_ms();
-    emit_node_started(&ctx, &producer_node_id, &producer_node_type);
+    let invocation = emit_node_started(&ctx, &region.id, "loop_region");
 
     let ctx = Arc::new(ctx);
     let (outbound_tx, outbound_rx) = mpsc::channel::<Result<EnvelopeDelta>>(64);
     let (outcome_tx, outcome_rx) = oneshot::channel::<FlowExecutionOutcome>();
 
-    tokio::spawn(run_region_stream_finalizer(RegionFinalizerInputs {
-        execution_id,
+    invocation.spawn_with_parent(run_region_stream_finalizer(RegionFinalizerInputs {
+        invocation: invocation.clone(),
+        execution_id: ctx.execution_id,
         compiled,
         adapters,
         ctx,
         region,
         seed,
-        outputs,
-        active_by_pos,
-        trace,
+        pass: std::mem::take(pass),
         outbound_tx,
         outcome_tx,
         db,
@@ -2499,15 +2662,14 @@ async fn execute_streaming_region(
 }
 
 struct RegionFinalizerInputs {
+    invocation: StepInvocation,
     execution_id: i64,
     compiled: Arc<CompiledFlow>,
     adapters: Arc<AdapterRegistry>,
     ctx: Arc<ExecutionContext>,
     region: crate::flow_engine::cache::LoopRegion,
     seed: FlowEnvelope,
-    outputs: Vec<Option<Arc<FlowEnvelope>>>,
-    active_by_pos: Vec<Option<HashSet<String>>>,
-    trace: Vec<TraceStep>,
+    pass: StreamPass,
     outbound_tx: mpsc::Sender<Result<EnvelopeDelta>>,
     outcome_tx: oneshot::Sender<FlowExecutionOutcome>,
     db: DbPool,
@@ -2526,15 +2688,14 @@ struct RegionFinalizerInputs {
 /// `output` so the durable history and the outcome reflect the complete turn.
 async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     let RegionFinalizerInputs {
+        invocation,
         execution_id,
         compiled,
         adapters,
         ctx,
         region,
         seed,
-        mut outputs,
-        mut active_by_pos,
-        mut trace,
+        mut pass,
         outbound_tx,
         outcome_tx,
         db,
@@ -2551,7 +2712,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     let mut last_perf: Option<GenPerf> = None;
     let mut last_finish: Option<FinishReason> = None;
 
-    let region_result = run_loop_region_streaming(
+    let region_result = invocation.run(run_loop_region_streaming(
         &compiled,
         &adapters,
         &ctx,
@@ -2561,7 +2722,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
         &mut last_usage,
         &mut last_perf,
         &mut last_finish,
-    )
+    ))
     .await;
 
     let producer_duration_ms = producer_attempt.elapsed().as_millis() as u64;
@@ -2571,13 +2732,13 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
             if ctx.progress.wants_io() {
                 emit_node_io(
                     &ctx,
-                    &producer_node_id,
+                    &invocation.id, &region.id,
                     None,
                     Some(snapshot_text(&envelope_snapshot(&env, None))),
                 );
             }
-            emit_node_finished(&ctx, &producer_node_id, &TraceStatus::Ok);
-            trace.push(TraceStep {
+            emit_node_finished(&ctx, &region.id, &invocation.id, &TraceStatus::Ok);
+            pass.trace.push(TraceStep {
                 node_id: producer_node_id.clone(),
                 node_type: producer_node_type.clone(),
                 started_at_ms: producer_step_started,
@@ -2588,22 +2749,13 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
             env
         }
         Err(e) => {
-            let msg = e.to_string();
-            emit_node_finished(
-                &ctx,
-                &producer_node_id,
-                &TraceStatus::Error {
-                    message: msg.clone(),
-                },
-            );
-            trace.push(TraceStep {
+            let status = emit_node_failed(&ctx, &region.id, &invocation.id, &e);
+            pass.trace.push(TraceStep {
                 node_id: producer_node_id.clone(),
                 node_type: producer_node_type.clone(),
                 started_at_ms: producer_step_started,
                 duration_ms: producer_duration_ms,
-                status: TraceStatus::Error {
-                    message: msg.clone(),
-                },
+                status,
                 usage: last_usage.filter(|u| *u != TokenUsage::default()),
             });
             // A backend error was already forwarded by the member that met it, but
@@ -2612,9 +2764,9 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
             // of stream, which is an empty answer reported as a success. A nested
             // run's outcome is dropped by whoever forwards its stream, so the
             // stream is the only place its parent can learn the run failed.
-            let cancelled = ctx.cancel_token.is_cancelled();
+            let cancelled = ctx.cancel_token.is_cancelled() || outbound_tx.is_closed();
             if !cancelled {
-                let _ = outbound_tx.send(Err(anyhow!("{msg}"))).await;
+                let _ = outbound_tx.send(Err(stream_failure(&e))).await;
             }
             let finish = if cancelled {
                 FinishReason::Cancelled
@@ -2622,14 +2774,14 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
                 FinishReason::Error
             };
             let outcome = FlowExecutionOutcome {
-                final_envelope: (*ctx.initial_envelope).clone(),
-                trace,
+                final_envelope: FlowEnvelope::empty(),
+                trace: pass.trace,
                 usage: TokenUsage::default(),
                 model: ctx.usage_sink.model(),
                 perf: last_perf,
                 finish_reason: finish,
                 total_latency_ms: started.elapsed().as_millis() as i64,
-                error: Some(msg),
+                error: Some(failure_text(&e)),
             };
             run_end.finish_with(&outcome);
             persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
@@ -2642,28 +2794,18 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     // position), so post-producer nodes resolve their inputs through it exactly
     // as the blocking scheduler's contraction does.
     let final_arc = Arc::new(final_envelope);
-    outputs[producer_run_idx] = Some(final_arc.clone());
-    active_by_pos[producer_run_idx] =
-        compute_active_ports(&compiled, adapters.as_ref(), producer_run_idx, &final_arc);
+    pass.resolve(&compiled, adapters.as_ref(), producer_run_idx, final_arc.clone());
 
-    let post_error = run_post_producer_nodes(
-        &compiled,
-        adapters.as_ref(),
-        &ctx,
-        producer_run_idx,
-        &[],
-        &mut outputs,
-        &mut active_by_pos,
-        &mut trace,
-    )
-    .await;
+    let post_error =
+        run_post_producer_nodes(&compiled, &adapters, &ctx, producer_run_idx, &[], &mut pass).await;
 
     // Trailer: one terminal finish marker so the client's stream settles with a
     // finish_reason (intermediate iteration finishes were suppressed).
-    let finish_reason = if post_error.is_some() {
-        FinishReason::Error
-    } else {
-        last_finish.unwrap_or(FinishReason::Stop)
+    let finish_reason = match &post_error {
+        // A block that found the run stopped did not fail.
+        Some(_) if ctx.cancel_token.is_cancelled() => FinishReason::Cancelled,
+        Some(_) => FinishReason::Error,
+        None => last_finish.unwrap_or(FinishReason::Stop),
     };
     // Announced before the trailer reaches the client and before the outcome
     // is persisted, so the client's next request on this scope cannot overtake
@@ -2680,12 +2822,24 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
         perf: last_perf,
         finish_reason: Some(finish_reason),
         model: None,
-        error: post_error.clone(),
+        error: post_error
+            .as_ref()
+            .filter(|failure| protection_reason(failure).is_none())
+            .map(failure_text),
         tools_unavailable: false,
     });
     let _ = outbound_tx.send(Ok(trailer)).await;
+    // The text of a chunk would lose the type of a refusal, which decides above
+    // that nothing may go on and gives the client its code.
+    if let Some(refusal) = post_error
+        .as_ref()
+        .filter(|failure| protection_reason(failure).is_some())
+    {
+        let _ = outbound_tx.send(Err(stream_failure(refusal))).await;
+    }
     drop(outbound_tx);
 
+    let mut trace = pass.trace;
     trace.sort_by_key(|s| s.started_at_ms);
     // The blocking path drains the sink onto its trace steps before summing;
     // the streaming finalizer summed a trace nobody had attributed, so every
@@ -2701,7 +2855,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
         perf: last_perf,
         finish_reason,
         total_latency_ms: started.elapsed().as_millis() as i64,
-        error: post_error,
+        error: post_error.as_ref().map(failure_text),
     };
     persist_execution(&db, execution_id, &outcome, ctx.has_private_documents()).await;
     let _ = outcome_tx.send(outcome);
@@ -2712,93 +2866,36 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
 /// that writes the turn, the node that checks the answer. The `output` sink
 /// never runs as a node on the streaming path - the stream IS the output - and
 /// `skip` names the stream chain, which already ran as part of the stream.
-/// Returns the failure that stopped the tail, if any.
-#[allow(clippy::too_many_arguments)]
+/// Returns the failure that stopped the tail, if any; a refusal of data
+/// protection keeps its type.
 async fn run_post_producer_nodes(
-    compiled: &CompiledFlow,
-    adapters: &AdapterRegistry,
+    compiled: &Arc<CompiledFlow>,
+    adapters: &Arc<AdapterRegistry>,
     ctx: &ExecutionContext,
     producer_run_idx: usize,
     skip: &[usize],
-    outputs: &mut [Option<Arc<FlowEnvelope>>],
-    active_by_pos: &mut [Option<HashSet<String>>],
-    trace: &mut Vec<TraceStep>,
-) -> Option<String> {
-    let n = compiled.execution_order.len();
-    let mut post_error: Option<String> = None;
-    for run_idx in (producer_run_idx + 1)..n {
-        let def_idx = compiled.execution_order[run_idx];
-        let node = &compiled.definition.nodes[def_idx];
-        if node.node_type == "output" {
+    pass: &mut StreamPass,
+) -> Option<anyhow::Error> {
+    for pos in (producer_run_idx + 1)..compiled.execution_order.len() {
+        let node = &compiled.definition.nodes[compiled.execution_order[pos]];
+        if node.node_type == "output"
+            || compiled.position_is_region_internal(pos)
+            || skip.contains(&pos)
+        {
             continue;
         }
-        if compiled.position_is_region_internal(run_idx) || skip.contains(&run_idx) {
-            continue;
-        }
-        if !node_has_live_input(compiled, run_idx, outputs, active_by_pos) {
-            active_by_pos[run_idx] = Some(HashSet::new());
-            continue;
-        }
-        let inputs = build_inputs(compiled, run_idx, outputs, active_by_pos);
-        let adapter = match adapters.get(&node.node_type) {
-            Some(a) => a,
-            None => {
-                post_error = Some(format!(
-                    "no adapter for post-producer node '{}' (type '{}')",
-                    node.id, node.node_type
-                ));
-                break;
-            }
-        };
-        let step_started = ctx.clock.now_ms();
-        let attempt = Instant::now();
-        emit_node_started(ctx, &node.id, &node.node_type);
-        let inbound: &FlowEnvelope =
-            io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
-        match run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await {
-            Ok(env) => {
-                emit_node_finished(ctx, &node.id, &TraceStatus::Ok);
-                trace.push(TraceStep {
-                    node_id: node.id.clone(),
-                    node_type: node.node_type.clone(),
-                    started_at_ms: step_started,
-                    duration_ms: attempt.elapsed().as_millis() as u64,
-                    status: TraceStatus::Ok,
-                    usage: take_node_usage(ctx, &node.id),
-                });
-                active_by_pos[run_idx] =
-                    compute_active_ports(compiled, adapters, run_idx, &env);
-                outputs[run_idx] = Some(Arc::new(env));
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                emit_node_failure_reason(ctx, &node.id, &e);
-                emit_node_finished(
-                    ctx,
-                    &node.id,
-                    &TraceStatus::Error {
-                        message: msg.clone(),
-                    },
-                );
-                trace.push(TraceStep {
-                    node_id: node.id.clone(),
-                    node_type: node.node_type.clone(),
-                    started_at_ms: step_started,
-                    duration_ms: attempt.elapsed().as_millis() as u64,
-                    status: TraceStatus::Error {
-                        message: msg.clone(),
-                    },
-                    usage: None,
-                });
-                post_error = Some(format!("post-producer node '{}' failed: {msg}", node.id));
-                break;
-            }
+        if let Err(error) = run_step(compiled, adapters, ctx, pos, pass).await {
+            return Some(match protection_reason(&error) {
+                Some(_) => error,
+                None => anyhow!("post-producer node '{}' failed: {error}", node.id),
+            });
         }
     }
-    post_error
+    None
 }
 
 struct FinalizerInputs {
+    invocation: StepInvocation,
     started: Instant,
     settle: Arc<crate::flow_engine::node_adapter::RunSettle>,
     /// Shared with the executing flow: the finalizer settles the outcome, so it
@@ -2808,7 +2905,7 @@ struct FinalizerInputs {
     producer_node_id: String,
     producer_node_type: String,
     producer_input_envelope: Arc<FlowEnvelope>,
-    trace: Vec<TraceStep>,
+    pass: StreamPass,
     db: DbPool,
     /// §3.11 C - NodeFinished for the streaming producer is emitted here once
     /// the stream settles (the producer's start was emitted by the executor).
@@ -2828,8 +2925,6 @@ struct PostProducer {
     producer_run_idx: usize,
     /// Stream chain positions: they ran as part of the stream.
     chain: Vec<usize>,
-    outputs: Vec<Option<Arc<FlowEnvelope>>>,
-    active_by_pos: Vec<Option<HashSet<String>>>,
 }
 
 async fn finalize_streaming_flow(
@@ -2841,6 +2936,8 @@ async fn finalize_streaming_flow(
     mut inputs: FinalizerInputs,
 ) {
     let mut error: Option<String> = None;
+    let mut failure_reason: Option<String> = None;
+    let mut refused = false;
     let mut cancelled = false;
     let mut text_buf = String::new();
     let mut reasoning_buf = String::new();
@@ -2873,7 +2970,7 @@ async fn finalize_streaming_flow(
                         inputs.progress.emit(
                             &inputs.progress_scope,
                             crate::flow_engine::dispatchers::ProgressEvent::FirstToken {
-                                node_id: inputs.producer_node_id.clone(),
+                                call_id: inputs.invocation.id.clone(), node_id: inputs.producer_node_id.clone(),
                             },
                         );
                     }
@@ -2892,7 +2989,7 @@ async fn finalize_streaming_flow(
                             inputs.progress.emit(
                                 &inputs.progress_scope,
                                 crate::flow_engine::dispatchers::ProgressEvent::NodeModel {
-                                    node_id: inputs.producer_node_id.clone(),
+                                    call_id: inputs.invocation.id.clone(), node_id: inputs.producer_node_id.clone(),
                                     requested: None,
                                     served: c.model.clone(),
                                     prompt_tokens: Some(u.prompt_tokens),
@@ -2903,6 +3000,11 @@ async fn finalize_streaming_flow(
                     }
                     if let Some(p) = c.perf {
                         last_perf = Some(p);
+                    }
+                    // A run nested in the producer reports its failure on its last chunk,
+                    // and a refusal of data protection as an error of the stream.
+                    if let Some(message) = &c.error {
+                        error = Some(message.clone());
                     }
                     tokio::select! {
                         biased;
@@ -2946,7 +3048,10 @@ async fn finalize_streaming_flow(
                     }
                 }
                 Some(Err(e)) => {
-                    error = Some(format!("{e}"));
+                    error = Some(failure_text(&e));
+                    failure_reason = safe_failure_reason(&e);
+                    refused = protection_reason(&e).is_some();
+                    let e = if refused { stream_failure(&e) } else { e };
                     // Błąd MUSI dotrzeć do konsumenta strumienia - bez forwardu
                     // klient widzi czysty EOF z zerem chunków ("pusta odpowiedź")
                     // zamiast komunikatu błędu. Outcome i tak niesie error, ale
@@ -3033,9 +3138,19 @@ async fn finalize_streaming_flow(
         inputs.progress.emit(
             &inputs.progress_scope,
             crate::flow_engine::dispatchers::ProgressEvent::NodeIo {
-                node_id: inputs.producer_node_id.clone(),
+                call_id: inputs.invocation.id.clone(), node_id: inputs.producer_node_id.clone(),
                 input: None,
                 output: Some(crate::events::step_io::limit_side(answer)),
+            },
+        );
+    }
+    if let Some(reason) = failure_reason {
+        inputs.progress.emit(
+            &inputs.progress_scope,
+            crate::flow_engine::dispatchers::ProgressEvent::NodeFailed {
+                call_id: inputs.invocation.id.clone(),
+                node_id: inputs.producer_node_id.clone(),
+                reason,
             },
         );
     }
@@ -3048,12 +3163,12 @@ async fn finalize_streaming_flow(
         inputs.progress.emit(
             &inputs.progress_scope,
             crate::flow_engine::dispatchers::ProgressEvent::NodeFinished {
-                node_id: inputs.producer_node_id.clone(),
+                call_id: inputs.invocation.id.clone(), node_id: inputs.producer_node_id.clone(),
                 status: label.to_string(),
             },
         );
     }
-    inputs.trace.push(TraceStep {
+    inputs.pass.trace.push(TraceStep {
         node_id: inputs.producer_node_id.clone(),
         node_type: inputs.producer_node_type.clone(),
         started_at_ms: inputs.producer_step_started,
@@ -3066,6 +3181,7 @@ async fn finalize_streaming_flow(
         },
     });
 
+    let mut post_error: Option<anyhow::Error> = None;
     // The blocking nodes behind the producer see the settled answer; what the
     // last of them wrote into `meta` (a verdict on the answer) is part of the
     // outcome, while the payload stays the answer the client was streamed.
@@ -3076,25 +3192,26 @@ async fn finalize_streaming_flow(
             ctx,
             producer_run_idx,
             chain,
-            mut outputs,
-            mut active_by_pos,
         } = post;
-        let settled = Arc::new(final_envelope.clone());
-        active_by_pos[producer_run_idx] =
-            compute_active_ports(&compiled, adapters.as_ref(), producer_run_idx, &settled);
-        outputs[producer_run_idx] = Some(settled);
-        error = run_post_producer_nodes(
+        inputs.pass.resolve(
             &compiled,
             adapters.as_ref(),
+            producer_run_idx,
+            Arc::new(final_envelope.clone()),
+        );
+        post_error = run_post_producer_nodes(
+            &compiled,
+            &adapters,
             &ctx,
             producer_run_idx,
             &chain,
-            &mut outputs,
-            &mut active_by_pos,
-            &mut inputs.trace,
+            &mut inputs.pass,
         )
         .await;
-        let last = outputs[producer_run_idx + 1..]
+        error = post_error.as_ref().map(failure_text);
+        // A block that found the run stopped did not fail.
+        cancelled = post_error.is_some() && cancel.is_cancelled();
+        let last = inputs.pass.outputs[producer_run_idx + 1..]
             .iter()
             .enumerate()
             .rev()
@@ -3107,7 +3224,8 @@ async fn finalize_streaming_flow(
         }
     }
 
-    let aggregate_usage = aggregate_usage(&inputs.trace);
+    let trace = std::mem::take(&mut inputs.pass.trace);
+    let aggregate_usage = aggregate_usage(&trace);
     let total_latency_ms = inputs.started.elapsed().as_millis() as i64;
     // finish_reason priority: cancel/error > audio_finish (chain
     // terminal) > llm_finish > Stop default.
@@ -3128,11 +3246,38 @@ async fn finalize_streaming_flow(
     inputs
         .run_end
         .finish(run_status(finish_reason, error.is_some() || cancelled));
+    // The answer has already gone out with its own finish. Whoever forwards the stream
+    // of a nested run reads nothing else of it, so the failure of a block behind the
+    // answer has to travel in the stream too, or the run above reports a success.
+    if let Some(failure) = post_error {
+        // A refusal goes as an error: the text of a chunk would lose its type.
+        let last = match protection_reason(&failure) {
+            Some(_) => Err(stream_failure(&failure)),
+            None => Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                flush_speech: false,
+                choice_index: 0,
+                text_delta: String::new(),
+                reasoning_delta: None,
+                tool_calls: Vec::new(),
+                usage: None,
+                perf: None,
+                finish_reason: Some(FinishReason::Error),
+                model: None,
+                error: Some(failure.to_string()),
+                tools_unavailable: false,
+            })),
+        };
+        let _ = outbound_tx.send(last).await;
+    }
     drop(outbound_tx);
 
     let outcome = FlowExecutionOutcome {
-        final_envelope,
-        trace: inputs.trace,
+        final_envelope: if refused {
+            FlowEnvelope::empty()
+        } else {
+            final_envelope
+        },
+        trace,
         usage: aggregate_usage,
         model: inputs.usage_sink.model(),
         perf: last_perf,
@@ -3250,28 +3395,64 @@ fn build_inputs(
 /// otherwise of the block that comes last in the execution order. With
 /// parallel branches "last" is an accident of their lengths, which is what the
 /// marker block is for.
+///
+/// Once data protection gave its input back, "last" could be a side branch that
+/// still holds that input. The answer is then what reached the flow's `output`, or
+/// the end of the branch that handled the case.
 fn pick_final_envelope(
     compiled: &CompiledFlow,
     outputs: &[Option<Arc<FlowEnvelope>>],
     initial: &Arc<FlowEnvelope>,
 ) -> FlowEnvelope {
     use crate::flow_engine::node_adapters::flow_result::NODE_TYPE as RESULT;
-    let marked = compiled
-        .execution_order
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, def)| compiled.definition.nodes[**def].node_type == RESULT)
-        .find_map(|(pos, _)| outputs.get(pos).and_then(|slot| slot.as_ref()));
-    if let Some(env) = marked {
-        return (**env).clone();
-    }
-    for slot in outputs.iter().rev() {
-        if let Some(env) = slot {
-            return (**env).clone();
+    let last = |wanted: &dyn Fn(usize) -> bool| {
+        (0..outputs.len())
+            .rev()
+            .filter(|&pos| wanted(pos))
+            .find_map(|pos| outputs[pos].as_ref())
+    };
+    let is = |pos: usize, node_type: &str| {
+        compiled.definition.nodes[compiled.execution_order[pos]].node_type == node_type
+    };
+    let answer = last(&|pos| is(pos, RESULT)).or_else(|| match refused_branch(compiled, outputs) {
+        Some(branch) => {
+            last(&|pos| is(pos, "output")).or_else(|| last(&|pos| branch.contains(&pos)))
+        }
+        None => last(&|_| true),
+    });
+    (**answer.unwrap_or(initial)).clone()
+}
+
+/// The positions that handle a case data protection gave back on a wired port: the
+/// block itself and everything that port feeds. `None` when nothing was given back.
+fn refused_branch(
+    compiled: &CompiledFlow,
+    outputs: &[Option<Arc<FlowEnvelope>>],
+) -> Option<HashSet<usize>> {
+    let refused = |pos: usize| {
+        outputs[pos]
+            .as_ref()
+            .filter(|output| refused_at(compiled, pos, output))
+    };
+    let mut branch = HashSet::new();
+    for pos in 0..outputs.len() {
+        let fed = || {
+            compiled.incoming_edges_per_pos[pos].iter().any(|&edge_idx| {
+                let edge = &compiled.definition.edges[edge_idx];
+                let Some(&from) = compiled.run_idx_by_id.get(edge.from.as_str()) else {
+                    return false;
+                };
+                let from = compiled.contracted_producer_pos(from);
+                branch.contains(&from)
+                    && refused(from)
+                        .is_none_or(|output| data_protection::port(output) == edge.from_port)
+            })
+        };
+        if refused(pos).is_some() || fed() {
+            branch.insert(pos);
         }
     }
-    (**initial).clone()
+    (!branch.is_empty()).then_some(branch)
 }
 
 fn take_node_usage(ctx: &ExecutionContext, node_id: &str) -> Option<TokenUsage> {
@@ -3407,7 +3588,9 @@ async fn persist_execution(
     {
         for step in trace.to_mut() {
             if let TraceStatus::Error { message } = &mut step.status {
-                *message = "private document processing failed".to_owned();
+                if !is_protection_code(message) {
+                    *message = "private document processing failed".to_owned();
+                }
             }
         }
     }
@@ -4119,3 +4302,277 @@ mod provenance_persistence_tests {
 
 }
 
+#[cfg(test)]
+mod refusal_tests {
+    //! Content that data protection gave back, or approved for one destination, has to
+    //! stay there: neither executor may answer with it, hand it to the block behind the
+    //! `full` port or publish it somewhere else.
+    use super::*;
+    use crate::flow_engine::dispatchers::ProgressEvent;
+    use crate::flow_engine::node_adapter::test_support::{
+        stub_ctx, CapturingProgress, TestStreamProducer,
+    };
+    use crate::flow_engine::node_adapter::PortSpec;
+    use crate::flow_engine::node_adapters::{
+        BusPublishNodeAdapter, CombineNodeAdapter, OutputNodeAdapter, TriggerNodeAdapter,
+    };
+    use crate::flow_engine::types::FlowDataType;
+    use async_trait::async_trait;
+    use serde_json::{json, Value};
+
+    /// Answers with an envelope of its own, like a model or an addon block.
+    struct Rewrite;
+    #[async_trait]
+    impl NodeAdapter for Rewrite {
+        fn node_type(&self) -> &str {
+            "rewrite"
+        }
+        fn input_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("in", FlowDataType::Any)]
+        }
+        fn output_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("full", FlowDataType::Text)]
+        }
+        async fn execute(
+            &self,
+            _: &FlowNode,
+            _: &[NodeInput],
+            _: &ExecutionContext,
+        ) -> Result<FlowEnvelope> {
+            let mut out = FlowEnvelope::empty();
+            out.payload = FlowValue::Text("rewritten".into());
+            Ok(out)
+        }
+    }
+
+    fn registry() -> Arc<AdapterRegistry> {
+        let mut r = AdapterRegistry::new();
+        r.register(Arc::new(TriggerNodeAdapter::new()));
+        r.register(Arc::new(OutputNodeAdapter::new()));
+        r.register(Arc::new(CombineNodeAdapter::new()));
+        r.register(Arc::new(BusPublishNodeAdapter::new()));
+        r.register(Arc::new(data_protection::DataProtection));
+        r.register(Arc::new(Rewrite));
+        r.register_stream_producer(Arc::new(TestStreamProducer::new("model")));
+        Arc::new(r)
+    }
+
+    fn db() -> DbPool {
+        let pool = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        pool.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO flows (id, name, flow_json, status) VALUES ('0', 'test', '{}', 'active')",
+                [],
+            )
+            .unwrap();
+        pool
+    }
+
+    /// The answer of a run, or the text it failed with.
+    async fn answer(
+        db: &DbPool,
+        graph: &Value,
+        initial: FlowEnvelope,
+        streaming: bool,
+        progress: Arc<CapturingProgress>,
+    ) -> std::result::Result<String, String> {
+        let reg = registry();
+        let compiled = Arc::new(CompiledFlow::from_json("0", &graph.to_string(), &reg).unwrap());
+        let mut ctx = stub_ctx();
+        ctx.evidence = Some((db.clone(), "node".into()));
+        ctx.progress = progress;
+        let (text, outcome) = if streaming {
+            let mut run = execute_streaming(db.clone(), compiled, initial, ctx, reg)
+                .await
+                .map_err(|e| failure_text(&e))?;
+            let mut text = String::new();
+            while let Some(delta) = run.stream.next().await {
+                if let EnvelopeDelta::Llm(chunk) = delta.map_err(|e| failure_text(&e))? {
+                    text.push_str(&chunk.text_delta);
+                }
+            }
+            (text, run.outcome.await.unwrap())
+        } else {
+            let outcome = execute_blocking(db.clone(), compiled, initial, ctx, reg)
+                .await
+                .map_err(|e| failure_text(&e))?;
+            let text = outcome.final_envelope.payload.as_text().unwrap_or_default();
+            (text.to_owned(), outcome)
+        };
+        match outcome.error {
+            Some(error) => Err(error),
+            None => Ok(text),
+        }
+    }
+
+    #[tokio::test]
+    async fn content_given_back_reaches_only_the_branch_wired_for_it() {
+        let image = FlowValue::Image {
+            blob_ref: Default::default(),
+            mime: "image/png".into(),
+            dims: None,
+        };
+        let anonymize = json!({"mode":"anonymize","purpose":"status","profile":"bus",
+            "scope":"tentabus-0000000a","target":"never-approved"});
+        let cases = [
+            ("review", "image", image, json!({"mode":"detect"}), "unsupported_payload"),
+            ("blocked", "text", FlowValue::Text("SECRET".into()), anonymize, "release_not_approved"),
+        ];
+        for (port, modality, payload, settings, code) in cases {
+            for (streaming, wired) in [(false, false), (true, false), (false, true), (true, true)] {
+                let case = format!("{port}, streaming {streaming}, wired {wired}");
+                let db = db();
+                let (answers, mode) = if streaming { ("stream", "stream") } else { ("full", "blocking") };
+                let mut graph = json!({"nodes":[
+                    {"id":"t","type":"trigger","config":{"continue_on_error":true}},
+                    {"id":"p","type":"data_protection","config":settings},
+                    {"id":"m","type":"model","config":{}},
+                    {"id":"c","type":"combine","config":{}},
+                    {"id":"o","type":"output","config":{"mode":mode}}
+                ],"edges":[
+                    {"from":"t","to":"p","from_port":modality,"to_port":"in"},
+                    {"from":"p","to":"m","from_port":"full","to_port":"in"},
+                    {"from":"m","to":"o","from_port":answers,"to_port":"text"},
+                    {"from":"p","to":"c","from_port":port,"to_port":"in"},
+                    {"from":"c","to":"o","from_port":"full","to_port":"text"}
+                ]});
+                if !wired {
+                    graph["nodes"].as_array_mut().unwrap().remove(3);
+                    graph["edges"].as_array_mut().unwrap().truncate(3);
+                }
+                let mut initial = FlowEnvelope::empty();
+                initial.payload = payload.clone();
+                let progress = Arc::new(CapturingProgress::new());
+                let result = answer(&db, &graph, initial, streaming, progress.clone()).await;
+
+                let status = repository::list_flow_executions_for_flow(&db, "0", 10).unwrap()[0]
+                    .status
+                    .clone();
+                if wired {
+                    let given: Value = serde_json::from_str(&result.unwrap()).expect(&case);
+                    assert_eq!(given["reason"], code, "{case}");
+                    assert_eq!(given.as_object().unwrap().len(), 2, "{case}");
+                    assert_eq!(status.as_deref(), Some("completed"), "{case}");
+                } else {
+                    assert_eq!(result, Err(format!("data_protection.{code}")), "{case}");
+                    assert_eq!(status.as_deref(), Some("error"), "{case}");
+                }
+                let reached = progress.events().iter().any(|(_, event)| {
+                    matches!(event, ProgressEvent::NodeFinished { node_id, status, .. }
+                        if node_id == "m" && status == "ok")
+                });
+                assert!(!reached, "{case}");
+            }
+        }
+    }
+
+    /// The answer is out before the block behind it refuses, so only the stream can still
+    /// tell its reader, and by the type: the text of an outcome is no refusal to anyone above.
+    #[tokio::test]
+    async fn a_refusal_behind_a_streamed_answer_keeps_its_type() {
+        let db = db();
+        let graph = json!({"nodes":[
+            {"id":"t","type":"trigger","config":{}},
+            {"id":"m","type":"model","config":{}},
+            {"id":"p","type":"data_protection","config":{"mode":"anonymize","purpose":"status",
+                "profile":"bus","scope":"tentabus-0000000a","target":"never-approved"}},
+            {"id":"o","type":"output","config":{"mode":"stream"}}
+        ],"edges":[
+            {"from":"t","to":"m","from_port":"text","to_port":"in"},
+            {"from":"m","to":"o","from_port":"stream","to_port":"text"},
+            {"from":"m","to":"p","from_port":"full","to_port":"in"}
+        ]});
+        let reg = registry();
+        let compiled = Arc::new(CompiledFlow::from_json("0", &graph.to_string(), &reg).unwrap());
+        let mut ctx = stub_ctx();
+        ctx.evidence = Some((db.clone(), "node".into()));
+        let mut initial = FlowEnvelope::empty();
+        initial.payload = FlowValue::Text("question".into());
+        let run = execute_streaming(db, compiled, initial, ctx, reg)
+            .await
+            .unwrap();
+        let mut deltas: Vec<_> = run.stream.collect().await;
+        let refusal = deltas.pop().unwrap().unwrap_err();
+        assert_eq!(protection_reason(&refusal), Some("release_not_approved"));
+        assert!(!deltas.is_empty() && deltas.iter().all(|delta| delta.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_streams_its_error_without_the_content_it_stopped_on() {
+        let mut left_behind = FlowEnvelope::empty();
+        left_behind.payload = FlowValue::Text("[[TF_OSOBA_1]]".into());
+        let failed = FlowExecutionOutcome {
+            final_envelope: left_behind,
+            trace: Vec::new(),
+            usage: TokenUsage::default(),
+            model: None,
+            perf: None,
+            finish_reason: FinishReason::Error,
+            total_latency_ms: 0,
+            error: Some("model unavailable".into()),
+        };
+        let run = outcome_as_stream(failed, stub_ctx().blobs);
+        let deltas: Vec<_> = run.stream.collect().await;
+        assert!(matches!(&deltas[..], [Ok(EnvelopeDelta::Llm(chunk))]
+            if chunk.text_delta.is_empty() && chunk.error.as_deref() == Some("model unavailable")));
+    }
+
+    #[tokio::test]
+    async fn anonymized_content_is_published_only_where_it_was_approved_for() {
+        const BUS: &str = "tentabus-0000000a";
+        let db = db();
+        for target in ["approved", "other"] {
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO compliance_releases(org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+                     VALUES (?1,'bus',?2,?3,?4,2,'tester',datetime('now'))",
+                    rusqlite::params![
+                        crate::services::org::DEFAULT_ORG_ID,
+                        BUS,
+                        target,
+                        json!({"destination":"bus","scope":BUS,"target":target,"format":"text",
+                            "private_fields":[],"public_fields":[],"purpose":"status","recipient":"quality",
+                            "risk_assessment":"none","enabled":true})
+                        .to_string()
+                    ],
+                )
+                .unwrap();
+        }
+        let graph = |topic: &str| {
+            json!({"nodes":[
+                {"id":"t","type":"trigger","config":{}},
+                {"id":"r","type":"rewrite","config":{}},
+                {"id":"b","type":"bus_publish","config":{"instance_id":BUS,"topic":topic}}
+            ],"edges":[
+                {"from":"t","to":"r","from_port":"text","to_port":"in"},
+                {"from":"r","to":"b","from_port":"full","to_port":"in"}
+            ]})
+        };
+        let released = |destination: &str, revision| data_protection::Release {
+            org: crate::services::org::DEFAULT_ORG_ID.into(),
+            destination: destination.into(),
+            scope: BUS.into(),
+            target: "approved".into(),
+            revision,
+        };
+        // No bus runs here, so a publish that was let through stops at the missing instance.
+        for (release, topic, expected) in [
+            (Some(released("bus", 2)), "approved", "is not running"),
+            (None, "other", "is not running"),
+            (Some(released("bus", 2)), "other", "data_protection.release_target_mismatch"),
+            (Some(released("training", 2)), "approved", "data_protection.release_target_mismatch"),
+            (Some(released("bus", 1)), "approved", "data_protection.release_not_approved"),
+        ] {
+            let mut initial = FlowEnvelope::empty();
+            initial.payload = FlowValue::Text("anonymized".into());
+            initial.releases.extend(release.clone());
+            let progress = Arc::new(CapturingProgress::new());
+            let error = answer(&db, &graph(topic), initial, false, progress)
+                .await
+                .unwrap_err();
+            assert!(error.contains(expected), "{release:?} to {topic}: {error}");
+        }
+    }
+}

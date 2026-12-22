@@ -3,6 +3,8 @@
 // Opis: Helpery: escapeHtml, formatDate, byId, toast, fmtCompact/fmtExact/fmtCurrency/fmtPct/fmtMs/fmtDuration.
 // =============================================================================
 
+import { sessionToken } from '/js/protocol/session-token.js';
+
 export function escapeHtml(s) {
   if (s === null || s === undefined) return '';
   return String(s)
@@ -171,11 +173,9 @@ export function shortHex(bytes, len = 8) {
   return bytesToHex(bytes).slice(0, len);
 }
 
-const JWT_STORAGE_KEY = 'tentaflow_jwt';
-
-/// REST GET z naglowkiem JWT z localStorage. Rzuca blad przy non-2xx.
+/// REST GET z naglowkiem JWT tej strony. Rzuca blad przy non-2xx.
 export async function apiGet(path) {
-  const jwt = localStorage.getItem(JWT_STORAGE_KEY);
+  const jwt = sessionToken();
   const resp = await fetch(path, {
     headers: jwt ? { Authorization: `Bearer ${jwt}` } : {},
   });
@@ -188,7 +188,7 @@ export async function apiGet(path) {
 
 /// REST POST z JSON body i JWT.
 export async function apiPost(path, body) {
-  const jwt = localStorage.getItem(JWT_STORAGE_KEY);
+  const jwt = sessionToken();
   const headers = { 'Content-Type': 'application/json' };
   if (jwt) headers.Authorization = `Bearer ${jwt}`;
   const resp = await fetch(path, {
@@ -206,7 +206,7 @@ export async function apiPost(path, body) {
 
 /// REST PUT z JSON body i JWT.
 export async function apiPut(path, body) {
-  const jwt = localStorage.getItem(JWT_STORAGE_KEY);
+  const jwt = sessionToken();
   const headers = { 'Content-Type': 'application/json' };
   if (jwt) headers.Authorization = `Bearer ${jwt}`;
   const resp = await fetch(path, {
@@ -224,7 +224,7 @@ export async function apiPut(path, body) {
 
 /// REST DELETE.
 export async function apiDelete(path) {
-  const jwt = localStorage.getItem(JWT_STORAGE_KEY);
+  const jwt = sessionToken();
   const resp = await fetch(path, {
     method: 'DELETE',
     headers: jwt ? { Authorization: `Bearer ${jwt}` } : {},

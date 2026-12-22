@@ -325,7 +325,7 @@ impl NodeAdapter for RagFollowupNodeAdapter {
         };
         let stored = match ctx
             .history
-            .conversation(&session, MAX_READ_MESSAGES, Some(ctx))
+            .conversation(&session, MAX_READ_MESSAGES, ctx)
             .await
         {
             Ok(stored) => stored,
@@ -424,6 +424,7 @@ async fn decide(
             5,
             1800,
         ) as u64),
+        task_kind: None,
     };
     let response = model_call::chat(
         node,

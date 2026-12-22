@@ -11,7 +11,7 @@ import {
 import { TfWindow } from '/js/components/tf-window.js';
 import { openFlowBuilder } from '/js/modules/flows-builder.js';
 import { I18n } from '/js/i18n.js';
-import { executionsTableHtml } from '/js/lib/flow-executions.js';
+import { executionsTable } from '/js/lib/flow-executions.js';
 import { emptyProcessModel, processCommand } from './flows-builder/bpmn.js';
 import { openProcessInstances } from './flows-builder/process-monitor.js';
 import { busConsumerText, busConsumerChipStatus } from './flows-builder/bus-consumer.js';
@@ -79,10 +79,13 @@ const FlowsScreen = {
   async mount(params = {}) {
     const state = {
       host: byId('flows-host'), generation: 0, offset: 0, canCreateFlow: false,
-      policies: new Map(), policyList: [], canManagePolicies: false, statuses: new Map(), polling: false, timer: null, execState: null, execs: newestRequest(),
+      canOpenEvents: false, policies: new Map(), policyList: [], canManagePolicies: false, statuses: new Map(), polling: false, timer: null, execState: null, execs: newestRequest(),
     };
     mounted = state;
-    if (params?.tab === 'sla') { mode = 'sla'; byId('flows-mode').value = mode; }
+    if (params?.tab === 'sla') mode = 'sla';
+    // The address of an open history: Back from a run's Events timeline, a reload and a language switch come here.
+    else if (params?.history) mode = 'flow';
+    byId('flows-mode').value = mode;
     byId('btn-new-flow').addEventListener('click', () => {
       if (mode === 'sla') policyHandlers().onNew();
       else if (mode === 'bpmn') newProcess();
@@ -94,21 +97,22 @@ const FlowsScreen = {
       mode = event.detail.value;
       state.offset = 0;
       state.execs.cancel();
-      stopExecState();
-      byId('execs-host').replaceChildren();
+      clearExecs();
       load();
     });
     try {
       const me = await ApiBinary.one('authMeRequest');
       if (mounted !== state || !state.host.isConnected) return;
       state.canCreateFlow = ['admin', 'power_user'].includes(me.role);
-      if (!state.canCreateFlow && mode === 'flow') { mode = 'bpmn'; byId('flows-mode').value = mode; }
+      state.canOpenEvents = ['events.read', 'events.read_all'].some((right) => me.orgPermissions?.includes(right));
+      if (!state.canCreateFlow && mode === 'flow' && !params?.history) { mode = 'bpmn'; byId('flows-mode').value = mode; }
     } catch (error) {
       if (mounted !== state || !state.host.isConnected) return;
       toast(I18n.t('bpmn.request_error', { error: error.message }), 'error');
     }
     state.timer = setInterval(pollSla, SLA_POLL_MS);
-    await load();
+    const listed = await load();
+    if (listed && params?.history && mode === 'flow') await reopenExecs(params.history);
   },
   unmount() {
     if (mounted?.timer) clearInterval(mounted.timer);
@@ -118,6 +122,7 @@ const FlowsScreen = {
   },
 };
 
+/** Draws the list of the open tab; true when the flows themselves are on screen. */
 async function load() {
   const state = mounted;
   if (!state || !state.host.isConnected) return;
@@ -162,6 +167,7 @@ async function load() {
       state.canManagePolicies = policies.canManage;
     }
     renderTable(flows.length);
+    return true;
   } catch (err) {
     if (stale()) return;
     toast(selectedMode === 'sla' ? failureText(err) : `${I18n.t('flows.error_prefix')}: ${err.message}`, 'error');
@@ -309,13 +315,15 @@ function bindRowActions() {
       if (disabled) button.setAttribute('disabled', '');
       else button.addEventListener('click', () => action(current()));
       group.append(button);
+      return button;
     };
     const assign = process ? { show: false } : assignAction({ flow: row, kind: row.slaKind, canManage: mounted.canManagePolicies, canEditFlows: mounted.canCreateFlow });
     if (assign.show) {
       add('shield', assign.title, (selected) => openAssignPolicyWindow({ flow: selected, policies: mounted.policyList, onChanged: () => load() }), 'ghost', assign.disabled);
     }
     add(row.isSystem ? 'eye' : 'settings', I18n.t(row.isSystem ? 'flows.preview' : 'flows.edit_title'), (selected) => openFlowBuilder(process ? selected.definitionId : selected.id, { mode: process ? 'bpmn' : 'flow' }));
-    add('clock', I18n.t('flows.history_title_short'), (selected) => process ? openProcessInstances(selected.definitionId) : showExecs(selected.id));
+    const history = add('clock', I18n.t('flows.history_title_short'), (selected) => process ? openProcessInstances(selected.definitionId) : showExecs(selected.id));
+    if (!process) history.dataset.flowHistory = row.id;
     if (!process && row.isFactory) add('refresh', I18n.t('flows.factory_restore'), (selected) => restoreFactoryFlow(selected.id, selected.name));
     if (!process && !row.isSystem && !row.isFactory) add('trash', I18n.t('flows.delete_title'), (selected) => deleteFlow(selected.id, selected.name), 'danger');
     return group;
@@ -389,6 +397,7 @@ async function deleteFlow(flowId, flowName) {
     const r = await ApiBinary.action('flowDeleteRequest', { flowId });
     if (r.deleted) {
       toast(I18n.t('flows.deleted_ok'), 'success');
+      if (Router.currentParams()?.history === flowId) clearExecs();
       await load();
     } else {
       toast(I18n.t('flows.delete_not_found'), 'warning');
@@ -429,19 +438,23 @@ async function showExecs(flowId) {
     const governed = Boolean(flow?.slaPolicyId) && !flow.isSystem;
     host.innerHTML = `
       ${governed ? '<div id="sla-state-host"></div>' : ''}
-      <div class="card" style="margin-top: var(--space-4);">
+      <section class="card flows-execs" id="execs-panel" tabindex="-1" aria-labelledby="execs-title">
         <div class="card-header">
           <div>
-            <h3 class="card-title">${escapeHtml(I18n.t('flows.exec_title', { name: flow?.name || flowId }))}</h3>
-            <div class="hint" style="margin:0">${escapeHtml(I18n.t(execMetaKey(execs.length), { id: flowId, count: execs.length, n: execs.length, status: I18n.t(`flows.status_${statusKey(flow?.status || (flow?.enabled ? 'active' : 'draft'))}`) }))}</div>
+            <h3 class="card-title" id="execs-title">${escapeHtml(I18n.t('flows.exec_title', { name: flow?.name || I18n.t('references.unavailable.flows') }))}</h3>
+            <div class="hint" style="margin:0">${escapeHtml(I18n.t(execMetaKey(execs.length), { count: execs.length, n: execs.length, status: I18n.t(`flows.status_${statusKey(flow?.status || (flow?.enabled ? 'active' : 'draft'))}`) }))}</div>
           </div>
           <tf-button variant="ghost" size="sm" icon="x" id="execs-close" title="${escapeAttr(I18n.t('flows.close_title'))}"></tf-button>
         </div>
         ${execs.length === 0 ? `
           <div class="empty-state"><div class="empty-state-text">${escapeHtml(I18n.t('flows.exec_empty'))}</div></div>
-        ` : executionsTableHtml(execs)}
-      </div>`;
-    byId('execs-close')?.addEventListener('click', () => { stopExecState(); host.innerHTML = ''; });
+        ` : ''}
+      </section>`;
+    const panel = byId('execs-panel');
+    if (execs.length) panel.append(executionsTable(execs, { timeline: state.canOpenEvents }));
+    // The address changes without a new entry: the link to Events adds one, and Back from it returns here.
+    Router.replaceParams({ history: flowId });
+    byId('execs-close').addEventListener('click', () => closeExecs(flowId));
     if (governed) {
       mounted.execState = startSlaState({
         host: byId('sla-state-host'),
@@ -449,10 +462,40 @@ async function showExecs(flowId) {
         onOpenPolicies: () => Router.navigate('flows', { tab: 'sla' }),
       });
     }
+    // The panel is drawn below a list that is usually taller than the window.
+    panel.focus({ preventScroll: true });
+    // A frame later the table has its styles, so the page is as tall as it will
+    // be and the panel can reach the top of the window.
+    requestAnimationFrame(() => { if (panel.isConnected) host.scrollIntoView({ block: 'start' }); });
   } catch (err) {
     if (!current()) return;
     toast(`${I18n.t('flows.error_prefix')}: ${err.message}`, 'error');
   }
+}
+
+/** Opens the history named by the address, unless its flow is gone or not shared with this user. */
+async function reopenExecs(flowId) {
+  if (flows.some((flow) => flow.id === flowId)) {
+    await showExecs(flowId);
+    return;
+  }
+  clearExecs();
+  toast(I18n.t('references.unavailable.flows'), 'warning');
+}
+
+/** Takes the history off the screen and out of the address. */
+function clearExecs() {
+  stopExecState();
+  byId('execs-host').replaceChildren();
+  if (Router.currentParams()?.history) Router.replaceParams(null);
+}
+
+/** Closes the history and returns to the button of the flow it was opened from. */
+function closeExecs(flowId) {
+  clearExecs();
+  const source = byId('flows-table')?.shadowRoot.querySelector(`[data-flow-history="${CSS.escape(flowId)}"] button`);
+  source?.scrollIntoView({ block: 'center' });
+  source?.focus({ preventScroll: true });
 }
 
 export default FlowsScreen;

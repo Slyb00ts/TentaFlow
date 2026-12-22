@@ -148,6 +148,9 @@ pub fn init_core_state(
         error!("Blad inicjalizacji bazy Project Studio: {}", e);
         e
     })?;
+    if let Err(error) = crate::flow_engine::dispatchers_impl::settle_known_owners(db) {
+        warn!("Older conversations stay unread until their owners are known: {error:#}");
+    }
     // The ingest queue has its own writer (a claim/heartbeat/finish would
     // otherwise serialise behind every write on the main database) and a file
     // separate from `events.db`, whose retention must never drop queued work.
@@ -240,6 +243,13 @@ pub fn init_core_state(
         &local_node_id[..16.min(local_node_id.len())]
     );
     init_sync_ledger(db, &mesh_security);
+    let interrupted = crate::compliance::governance::jobs::recover(db, &local_node_id)
+        .context("Unable to reconcile interrupted model attempts")?;
+    if interrupted > 0 {
+        info!(interrupted, "Model attempts interrupted before a durable outcome");
+    }
+    crate::ml_studio::resume(db, &local_node_id)
+        .context("Unable to take up the trainings left with other nodes")?;
 
     Ok(CoreIdentity {
         settings_cipher,
@@ -457,6 +467,9 @@ pub async fn build_router(
     // A job recovered after a restart has no request context to take the
     // router and the pool from, so the workers get them here.
     crate::project_studio::ingest::start_workers(db.clone(), router.clone());
+    crate::compliance::governance::discovery::start(db.clone(),identity.local_node_id.clone());
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    crate::s3::governance::start(db.clone());
 
     // The supervisor shares the router's `LiveHandlesCache`, so reconcile()
     // updates the cache the routing call sites read: router first, supervisor
@@ -819,21 +832,20 @@ impl MeshStarter {
         // A remote node uses this router to serve the requests it forwards.
         let router_for_forward = router.clone();
         mesh_mgr
-            .set_forward_handler(Arc::new(move |payload: Vec<u8>| {
+            .set_forward_handler(Arc::new(move |peer: String, payload: Vec<u8>| {
                 let router = router_for_forward.clone();
                 Box::pin(async move {
                     use tentaflow_protocol::*;
-                    let request: ModelRequest = match tentaflow_protocol::cbor::decode(&payload) {
+                    let (request, context) = match crate::services::runtime::protection::forward::receive(
+                        router.db.as_ref(), peer, payload, false,
+                    ).await {
                         Ok(r) => r,
                         Err(e) => {
-                            error!("Forward handler: blad deserializacji ModelRequest: {}", e);
+                            warn!("protected mesh inference refused: {e:?}");
+                            let refused = crate::services::runtime::protection::forward::refused;
                             let error_response = ModelResponse {
                                 request_id: String::new(),
-                                result: ModelResult::Error(ErrorInfo {
-                                    error_type: ErrorType::InternalError,
-                                    message: format!("Forward handler deserialize: {}", e),
-                                    details: None,
-                                }),
+                                result: ModelResult::Error(refused("access_denied")),
                                 metrics: None,
                             };
                             return tentaflow_protocol::cbor::encode(&error_response)
@@ -842,7 +854,7 @@ impl MeshStarter {
                     };
 
                     let response = crate::mesh::inference_proxy::dispatch_reverse_request(
-                        &router, request, None,
+                        &router, request, crate::mesh::inference_proxy::ReverseSource::Mesh(Box::new(context)),
                     )
                     .await;
 
@@ -854,25 +866,20 @@ impl MeshStarter {
         let router_for_stream_forward = router.clone();
         mesh_mgr
             .set_forward_stream_handler(Arc::new(
-                move |payload: Vec<u8>, tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>| {
+                move |peer: String, payload: Vec<u8>, tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>| {
                     let router = router_for_stream_forward.clone();
                     Box::pin(async move {
                         use tentaflow_protocol::*;
-                        let request: ModelRequest = match tentaflow_protocol::cbor::decode(&payload)
-                        {
+                        let (request, context) = match crate::services::runtime::protection::forward::receive(
+                            router.db.as_ref(), peer, payload, true,
+                        ).await {
                             Ok(r) => r,
                             Err(e) => {
-                                error!(
-                                    "Forward stream handler: blad deserializacji ModelRequest: {}",
-                                    e
-                                );
+                                warn!("protected mesh stream refused: {e:?}");
+                                let refused = crate::services::runtime::protection::forward::refused;
                                 let chunk = ModelStreamChunk {
                                     request_id: String::new(),
-                                    chunk: StreamChunkType::Error(ErrorInfo {
-                                        error_type: ErrorType::InternalError,
-                                        message: format!("Forward stream deserialize: {}", e),
-                                        details: None,
-                                    }),
+                                    chunk: StreamChunkType::Error(refused("access_denied")),
                                 };
                                 if let Ok(bytes) = tentaflow_protocol::cbor::encode(&chunk) {
                                     let _ = tx.send(bytes);
@@ -881,7 +888,7 @@ impl MeshStarter {
                             }
                         };
                         crate::mesh::inference_proxy::dispatch_reverse_stream_request(
-                            &router, request, tx, None,
+                            &router, request, tx, crate::mesh::inference_proxy::ReverseSource::Mesh(Box::new(context)),
                         )
                         .await;
                     })
@@ -935,7 +942,6 @@ impl MeshStarter {
                             db: self.db.clone(),
                             port_allocator,
                             iroh: mesh_mgr.clone(),
-                            router: router.clone(),
                             addon_manager: addon_manager.clone(),
                         },
                     )

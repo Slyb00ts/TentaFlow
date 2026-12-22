@@ -126,6 +126,8 @@ fn main() {
         );
         rerun_if_changed_recursive(&sdk_crate.join("src"));
     }
+    // The embeddings-chunker addon compiles this file of Core through `#[path]`.
+    println!("cargo:rerun-if-changed=src/services/document/chunks.rs");
     // Bundled C# addons reference the C# SDK project, its [ServerFn] source
     // generator and build/TentaFlow.ServerFns.targets: a change there changes
     // their exports and server_fns.cbor on every platform.

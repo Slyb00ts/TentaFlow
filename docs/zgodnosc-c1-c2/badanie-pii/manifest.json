@@ -1,0 +1,710 @@
+{
+  "datasets": {
+    "eval.jsonl": {
+      "sha256": "dc58778a7200d7fbc2be0440d1fd93b8bbdd9cb81e7e4a2f653ca37340c55a25",
+      "url": "https://huggingface.co/datasets/rafalrudol/pl-pii-synthetic-v1/resolve/f454cb5f86c5fddf4ad31f56b126102d4eed94c9/data/pl_pii_v1.jsonl"
+    },
+    "source.tar.gz": {
+      "sha256": "7d1f9953a21aa9af882ffde48ecd28d05ec0e9349818fb50aaa17bd25bde4f00",
+      "url": "https://codeload.github.com/pl-pii-bench/pl-pii-bench/tar.gz/ddd2a8148d1b4b45789bf4d016cf286aced8f984"
+    }
+  },
+  "models": {
+    "bards": {
+      "files": {
+        "config.json": {
+          "bytes": 6415,
+          "sha256": "9f34718817db63125b1dcd85b0b6923381ea7c443802675e81dd163d1f12b06c"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 308593401,
+          "sha256": "762c851fd948915cc40c5b226f0c8d19dd3a48064a171368fbc56ba97a8d1ce5"
+        },
+        "tokenizer.json": {
+          "bytes": 34363188,
+          "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f"
+        },
+        "tokenizer_config.json": {
+          "bytes": 573,
+          "sha256": "02055b886266b1a475bc324da83e273fe96e4974002f9d970f26e94aa73e5885"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "bardsai/eu-pii-anonimization-multilang-v3",
+      "revision": "091984b5fbce4c161abc4776ed0f4e3206e1b374"
+    },
+    "bards1": {
+      "files": {
+        "config.json": {
+          "bytes": 4979,
+          "sha256": "33424b38df39e6df478e73b5fee6790367a8fffb45befb911b8d83d49793b3dd"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 278736360,
+          "sha256": "8c9f555c743ed14eb7e505ff9d9c7785775a1671fd14031af33f424de8bd0e7b"
+        },
+        "tokenizer.json": {
+          "bytes": 16781584,
+          "sha256": "2464f9721707cb3d5edcf9a3d73454b13e8a7b3bb8fdba94b3de3d843f30e946"
+        },
+        "tokenizer_config.json": {
+          "bytes": 314,
+          "sha256": "c019e3e4f7f901adf680dde303c7d964de86675a13e089bcc0f614d3fce75333"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "bardsai/eu-pii-anonimization-multilang",
+      "revision": "ce15d8ff8bf2161ab0c04f3346ff951f5dae72d4"
+    },
+    "bards2": {
+      "files": {
+        "config.json": {
+          "bytes": 6269,
+          "sha256": "94805ed3a9b851a0a5c49d85c4e2dada1fe57d84838cfca8cddfca5aa53acffa"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 308618574,
+          "sha256": "1ee975af537a3ae507769703c03fc83880cce7e2706bc6d2dc1fd9db861acfa1"
+        },
+        "tokenizer.json": {
+          "bytes": 34363188,
+          "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f"
+        },
+        "tokenizer_config.json": {
+          "bytes": 574,
+          "sha256": "14b147f2a4f939d9b12ab36e9633917040dd948fa78ce283b03402e4cf2c9cba"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "bardsai/eu-pii-anonimization-multilang-v2",
+      "revision": "07a9a69b0d75c551f5f9450b290f864bfc7dfb51"
+    },
+    "bardsfp": {
+      "files": {
+        "config.json": {
+          "bytes": 6415,
+          "sha256": "9f34718817db63125b1dcd85b0b6923381ea7c443802675e81dd163d1f12b06c"
+        },
+        "onnx/model.onnx": {
+          "bytes": 1230934625,
+          "sha256": "5612139cb594bf524dd47e5fe0ade4d13ec018b556ab853c819e7cd0e9abdf6d"
+        },
+        "tokenizer.json": {
+          "bytes": 34363188,
+          "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f"
+        },
+        "tokenizer_config.json": {
+          "bytes": 573,
+          "sha256": "02055b886266b1a475bc324da83e273fe96e4974002f9d970f26e94aa73e5885"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "bardsai/eu-pii-anonimization-multilang-v3",
+      "revision": "091984b5fbce4c161abc4776ed0f4e3206e1b374"
+    },
+    "bastion": {
+      "files": {
+        "config.json": {
+          "bytes": 1319,
+          "sha256": "f1264c2b8b88cce537e08e102bda3c7409fe1fe249cf3e9440557bc11e9910e1"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 280620093,
+          "sha256": "116bc5b82af96bd48da2c5ea815fa896fd5206df014f13e503ad1f9b90610e26"
+        },
+        "tokenizer.json": {
+          "bytes": 17098185,
+          "sha256": "71862307e99fee53de7df83ad5fc7c6c6208848e1d5a25011c9451bf1cbfe5c5"
+        },
+        "tokenizer_config.json": {
+          "bytes": 343,
+          "sha256": "5d84c938d902dbd684af806ccc920e4c99812d897b0f271eebf856361a4337f6"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "Project-Bastion/multilingual-pii-detector",
+      "revision": "3f1e5828168cc17d9c984e16ab083deb38a4ab9d"
+    },
+    "eupl": {
+      "files": {
+        "config.json": {
+          "bytes": 5099,
+          "sha256": "e25f879b0b4c6a660481ce0a86fdf667c013ac5fff953708f0edeb7c2e77a62d"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 278737914,
+          "sha256": "49f6dad1f0632a621c141547462ee602d142b8e80d756164bd18a0adba6e87bc"
+        },
+        "tokenizer.json": {
+          "bytes": 16781584,
+          "sha256": "2464f9721707cb3d5edcf9a3d73454b13e8a7b3bb8fdba94b3de3d843f30e946"
+        },
+        "tokenizer_config.json": {
+          "bytes": 314,
+          "sha256": "c019e3e4f7f901adf680dde303c7d964de86675a13e089bcc0f614d3fce75333"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "wjarka/eu-pii-anonimization-pl",
+      "revision": "a88e549e6586ca999c09660c16cc35547e17d44b"
+    },
+    "granite_tokenizer": {
+      "files": {
+        "added_tokens.json": {
+          "bytes": 207,
+          "sha256": "bb33d55934aa82d29cc62f3d19cdbc60f315763f6ccee21bdfd8b3bde2f33d3b"
+        },
+        "config.json": {
+          "bytes": 790,
+          "sha256": "1313edf0d39dcf7ed35a072d341ec11b516c12acc4267cfb6d248c6bdcdddcb7"
+        },
+        "merges.txt": {
+          "bytes": 441810,
+          "sha256": "303127a244b0078878156c17229f36d11b7a3a3f8e47b7cfdbb304ff46be5030"
+        },
+        "special_tokens_map.json": {
+          "bytes": 801,
+          "sha256": "21ce694081bb9ae1bd4bc64549e72e0799ebb74705e6b650e3585d85b71ebdc1"
+        },
+        "tokenizer.json": {
+          "bytes": 3476578,
+          "sha256": "91168e938f05796aa6dcca7e485e4b30ab52785320c7a6391ecef86e6c84681e"
+        },
+        "tokenizer_config.json": {
+          "bytes": 9930,
+          "sha256": "f65a6a5a911424c85f157c40cfbdf06e025814c755480ba2e998d7fba1178664"
+        },
+        "vocab.json": {
+          "bytes": 776995,
+          "sha256": "80ab859339a2525fdfbda14bc39df02dffb824aefdaf86426217bbb146d17e01"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "ibm-granite/granite-3.3-8b-instruct",
+      "revision": "51dd4bc2ade4059a6bd87649d68aa11e4fb2529b"
+    },
+    "ibm_adapter": {
+      "files": {
+        "granite-3.3-8b-instruct-lora-pii-detector/README.md": {
+          "bytes": 3769,
+          "sha256": "66dfe4792e8eff6fcb8a4fbf2a31841314a59063d389f88a1c676f9f32ff70c0"
+        },
+        "granite-3.3-8b-instruct-lora-pii-detector/adapter_config.json": {
+          "bytes": 805,
+          "sha256": "1a143c42ac5d04d48d870a5d42db0422f38fdd6a0d1fd9565922ed793e20beb8"
+        },
+        "granite-3.3-8b-instruct-lora-pii-detector/adapter_model.safetensors": {
+          "bytes": 94404160,
+          "sha256": "93434fdda62784f44e2f6516ec9371883d56c4a3af8d411ab87d50a3042cc7a5"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "ibm-granite/granite-3.3-8b-security-lib",
+      "revision": "0a5e185f019bbda2942c5e5e53a5a5a446321466"
+    },
+    "ibm_base": {
+      "files": {
+        "added_tokens.json": {
+          "bytes": 207,
+          "sha256": "bb33d55934aa82d29cc62f3d19cdbc60f315763f6ccee21bdfd8b3bde2f33d3b"
+        },
+        "config.json": {
+          "bytes": 1004,
+          "sha256": "9f7140dccb66a65e74b6074167f028d28663853328f1f3b2388412290ea774cf"
+        },
+        "merges.txt": {
+          "bytes": 441810,
+          "sha256": "303127a244b0078878156c17229f36d11b7a3a3f8e47b7cfdbb304ff46be5030"
+        },
+        "model.safetensors": {
+          "bytes": 4596693227,
+          "sha256": "f85549d4fa19542939bdcd2a3f5c81f24575baafb3d71f6d50e39033d93a5247"
+        },
+        "model.safetensors.index.json": {
+          "bytes": 65280,
+          "sha256": "288ff2593510df4694aa8db8b0f22e4fe40d33448407c80b50c4937b9046ac29"
+        },
+        "special_tokens_map.json": {
+          "bytes": 801,
+          "sha256": "21ce694081bb9ae1bd4bc64549e72e0799ebb74705e6b650e3585d85b71ebdc1"
+        },
+        "tokenizer.json": {
+          "bytes": 3476578,
+          "sha256": "91168e938f05796aa6dcca7e485e4b30ab52785320c7a6391ecef86e6c84681e"
+        },
+        "tokenizer_config.json": {
+          "bytes": 9935,
+          "sha256": "042af89a5a0e0a183ebd104a875b1bf4435a091b19f2b62aaa58af1c5ea97600"
+        },
+        "vocab.json": {
+          "bytes": 776995,
+          "sha256": "80ab859339a2525fdfbda14bc39df02dffb824aefdaf86426217bbb146d17e01"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "mlx-community/granite-3.3-8b-instruct-4bit",
+      "revision": "0751a30ba2420ecd5c2f142707dd4fcfacc4486e"
+    },
+    "law_ocr": {
+      "files": {
+        "config.json": {
+          "bytes": 1884,
+          "sha256": "10d72599fc1b58425c7dc8e24c4a84cdc69b9defcdd032549d968fa527461991"
+        },
+        "merges.txt": {
+          "bytes": 555533,
+          "sha256": "71fe440e3f6f049797dc0b7d161d8226575419ace15cb1d03f19d53b100c8e48"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 125082875,
+          "sha256": "2305294d5f858866fd04e8edadc23c1479ae67c1028acf1b198b52f6c86967fc"
+        },
+        "special_tokens_map.json": {
+          "bytes": 144,
+          "sha256": "72dd7357a4df84178478721d281129b0a1866318d4d895fee86e98171bb1c2e7"
+        },
+        "tokenizer.json": {
+          "bytes": 3688783,
+          "sha256": "2e045c82c9ea8b5bc54162d92d5c72141492df88eff098f3e5436e499d1e29fb"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1264,
+          "sha256": "2250359dbb29689119b414e31ddfedb01446adc930aef19539578c8386b0f333"
+        },
+        "vocab.json": {
+          "bytes": 906984,
+          "sha256": "f0897d91af9accfefba115495cdaed9989d48934be7cf3112684c4c6e08cc8e5"
+        }
+      },
+      "license": "cc-by-4.0",
+      "repo": "lexedit/herbert-polish-legal-ner-ocr",
+      "revision": "a4b856cfa43595172d2137c815ef8a81d0152259"
+    },
+    "law_pl": {
+      "files": {
+        "config.json": {
+          "bytes": 1884,
+          "sha256": "10d72599fc1b58425c7dc8e24c4a84cdc69b9defcdd032549d968fa527461991"
+        },
+        "merges.txt": {
+          "bytes": 555533,
+          "sha256": "71fe440e3f6f049797dc0b7d161d8226575419ace15cb1d03f19d53b100c8e48"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 125082875,
+          "sha256": "5ed91aabec29e07d2d5c7f370a5463283d4d88acbf44dd1ceedd0bca67330b50"
+        },
+        "special_tokens_map.json": {
+          "bytes": 144,
+          "sha256": "72dd7357a4df84178478721d281129b0a1866318d4d895fee86e98171bb1c2e7"
+        },
+        "tokenizer.json": {
+          "bytes": 3688783,
+          "sha256": "2e045c82c9ea8b5bc54162d92d5c72141492df88eff098f3e5436e499d1e29fb"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1264,
+          "sha256": "2250359dbb29689119b414e31ddfedb01446adc930aef19539578c8386b0f333"
+        },
+        "vocab.json": {
+          "bytes": 906984,
+          "sha256": "f0897d91af9accfefba115495cdaed9989d48934be7cf3112684c4c6e08cc8e5"
+        }
+      },
+      "license": "cc-by-4.0",
+      "repo": "lexedit/herbert-polish-legal-ner",
+      "revision": "3b0f37e527cd65f863dde911ab908da6b3b2534a"
+    },
+    "legal": {
+      "files": {
+        "config.json": {
+          "bytes": 2045,
+          "sha256": "cbad9697bd42d03ebc93c9329977c1880c2bedc3cf529e1dc86dac3556a053db"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 178493421,
+          "sha256": "85e5eaac9d5468c1fe9854dc41ae9bd743b679f3d699819cf7c6876e63a35afa"
+        },
+        "special_tokens_map.json": {
+          "bytes": 695,
+          "sha256": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a"
+        },
+        "tokenizer.json": {
+          "bytes": 2919362,
+          "sha256": "bf1b59b7b11c95f194f51708d918eea378e09d05f84c0e1656dc5180e8117088"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1273,
+          "sha256": "470cff6e0353b08e2a6e9b4f61729ecdc47ccb3ced335fa5520e9ce334572d59"
+        },
+        "vocab.txt": {
+          "bytes": 995526,
+          "sha256": "fe0fda7c425b48c516fc8f160d594c8022a0808447475c1a7c6d6479763f310c"
+        }
+      },
+      "license": "cc-by-4.0",
+      "repo": "lexedit/mbert-multilingual-legal-ner-pseudonymization",
+      "revision": "88ab14cba37970b10db5e03207a1357009ff6c24"
+    },
+    "mat": {
+      "files": {
+        "config.json": {
+          "bytes": 2918,
+          "sha256": "767d0c230a41e422caffedb358221ec6eec3bd9796615bc9b3d3189438c87a43"
+        },
+        "merges.txt": {
+          "bytes": 555533,
+          "sha256": "71fe440e3f6f049797dc0b7d161d8226575419ace15cb1d03f19d53b100c8e48"
+        },
+        "model.safetensors": {
+          "bytes": 495589388,
+          "sha256": "190526e4b74921a664733ab2c568f525f785945d233806aecfe830ca9c14438a"
+        },
+        "special_tokens_map.json": {
+          "bytes": 144,
+          "sha256": "72dd7357a4df84178478721d281129b0a1866318d4d895fee86e98171bb1c2e7"
+        },
+        "tokenizer.json": {
+          "bytes": 3688881,
+          "sha256": "3a690c2d605076ad3901d946d4c0145fbfb19fef2f01370c7388430aa9f31edf"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1264,
+          "sha256": "2250359dbb29689119b414e31ddfedb01446adc930aef19539578c8386b0f333"
+        },
+        "vocab.json": {
+          "bytes": 906984,
+          "sha256": "f0897d91af9accfefba115495cdaed9989d48934be7cf3112684c4c6e08cc8e5"
+        }
+      },
+      "license": "mit",
+      "repo": "Matela7/AnonBert-ENR",
+      "revision": "084d0d96825eb1a207dc422d9ac39059cd8bcfa3"
+    },
+    "nask": {
+      "files": {
+        "config.json": {
+          "bytes": 985,
+          "sha256": "a11a12283b00979e481028222b24862dd9503722a0594bade0688accdd0e5d99"
+        },
+        "merges.txt": {
+          "bytes": 555533,
+          "sha256": "71fe440e3f6f049797dc0b7d161d8226575419ace15cb1d03f19d53b100c8e48"
+        },
+        "model.safetensors": {
+          "bytes": 1416214296,
+          "sha256": "35c69690c3236803828ac3b42022f92cb35d1126ee7f46e77bfcb0e673efc190"
+        },
+        "special_tokens_map.json": {
+          "bytes": 144,
+          "sha256": "72dd7357a4df84178478721d281129b0a1866318d4d895fee86e98171bb1c2e7"
+        },
+        "tokenizer.json": {
+          "bytes": 2296571,
+          "sha256": "55468543869f10ab20f5a94d012dc0e0b66b11f04c6fbda4b6c95cbcacc06701"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1233,
+          "sha256": "b1334f8ae3cc68cf74e95e49c8c96e797f4960b3baeadae3360eb68787e12821"
+        },
+        "vocab.json": {
+          "bytes": 906984,
+          "sha256": "f0897d91af9accfefba115495cdaed9989d48934be7cf3112684c4c6e08cc8e5"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "NASK-PIB/BANonymizer-PL",
+      "revision": "f903588ace7ad6dd5b49bced341be0ba8ba332b2"
+    },
+    "opf": {
+      "files": {
+        "config.json": {
+          "bytes": 3039,
+          "sha256": "b2b26a4a4a000639ad30b0c264adbefe365bdb567fbd7bb27303b8c438375bd1"
+        },
+        "onnx/model_quantized.onnx": {
+          "bytes": 162239,
+          "sha256": "a325fb5341567a73c94e91ec5e49060d38d9b16111f518ad34773039a0c9c098"
+        },
+        "onnx/model_quantized.onnx_data": {
+          "bytes": 1618042064,
+          "sha256": "50f4c8c7f3c27fbc1fe16d4f74f6f7c3b74ba8f18a262e8b6911854c64c33a6d"
+        },
+        "original/viterbi_calibration.json": {
+          "bytes": 372,
+          "sha256": "bbc8611ef08a55ed72d64856cbbbb9a91db8dfa881f0a92e2afbad6e4bbc775a"
+        },
+        "tokenizer.json": {
+          "bytes": 27868174,
+          "sha256": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3"
+        },
+        "tokenizer_config.json": {
+          "bytes": 234,
+          "sha256": "6c14af9ce1a284d3c3c5146b26efe4cd589c68e1dd4e9d94455606ec911ba774"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "openai/privacy-filter",
+      "revision": "7ffa9a043d54d1be65afb281eddf0ffbe629385b"
+    },
+    "opfpl": {
+      "files": {
+        "config.json": {
+          "bytes": 3162,
+          "sha256": "7dbe8db0806a2ccae2f12583a03c079fec533722fa4058d009234b0c130d1dfb"
+        },
+        "model.safetensors": {
+          "bytes": 2798989498,
+          "sha256": "420beebfb32639bbde4b2cd2cd0ae4d3fd6f0a7509c7a85ebd2eaeecea1956fa"
+        },
+        "tokenizer.json": {
+          "bytes": 27868272,
+          "sha256": "506fb922be21bad5033101b462b9c3d7641312fdfab40ead4521989c9ac19b84"
+        },
+        "tokenizer_config.json": {
+          "bytes": 296,
+          "sha256": "c6bed7c948fc6dc42ef69da5cba572d3b013478ace5bfda4b4a7739256c6193a"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "emiemimi/privacy-filter-multilingual-500",
+      "revision": "b458e6079360874b0921e9cfad8fede3d8f18e51"
+    },
+    "pc": {
+      "files": {
+        "config.json": {
+          "bytes": 902,
+          "sha256": "994b3f0309ec174ba5da984d3a4ddf8fa9944d9a0ca2a619557b2a225fdf5500"
+        },
+        "merges.txt": {
+          "bytes": 555533,
+          "sha256": "71fe440e3f6f049797dc0b7d161d8226575419ace15cb1d03f19d53b100c8e48"
+        },
+        "model_quantized.onnx": {
+          "bytes": 124649194,
+          "sha256": "b06c6c8338028b57bec6e8af810ba31414690fc92e087036b7ccb9fda87efb2e"
+        },
+        "special_tokens_map.json": {
+          "bytes": 872,
+          "sha256": "219935b0cca368ccc70687ac17bd7f4bb5fc29f919331dcfa5dc629942168d75"
+        },
+        "tokenizer.json": {
+          "bytes": 3688881,
+          "sha256": "3a690c2d605076ad3901d946d4c0145fbfb19fef2f01370c7388430aa9f31edf"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1433,
+          "sha256": "9d682c122e27dbba5e28de4e19bd2389ed44ac173070d96bf8fa84325e356d65"
+        },
+        "vocab.json": {
+          "bytes": 906984,
+          "sha256": "f0897d91af9accfefba115495cdaed9989d48934be7cf3112684c4c6e08cc8e5"
+        }
+      },
+      "license": "cc-by-4.0",
+      "repo": "ArkadiuszPawlak/pczarnik-herbert-ner-polish-pii",
+      "revision": "26cc98018d73ae0c815b8274612f42b6002191e7"
+    },
+    "piifp": {
+      "files": {
+        "config.json": {
+          "bytes": 5443,
+          "sha256": "950c1d217d54b872734acb560f24b007102f4857a0a6da1cc0c8f2c4a32960d7"
+        },
+        "onnx/model.onnx": {
+          "bytes": 2683295,
+          "sha256": "c9f9a74293ea43a508dbbe672fde48a9b741c013566e3f2557da5cf83435da01"
+        },
+        "onnx/model.onnx.data": {
+          "bytes": 1230363964,
+          "sha256": "f5a36004364ad4ecb2044617d257469fa12cb8a9a5c1607fd7e5a9b3a9dd04c2"
+        },
+        "tokenizer.json": {
+          "bytes": 34363455,
+          "sha256": "593b1b4cccf135beacad3364ff020343f7ec52ae147ead4deca9f69298275fce"
+        },
+        "tokenizer_config.json": {
+          "bytes": 738,
+          "sha256": "0a6bb3b9849bd164a90c43377993eb551c2aaf129270b3e69556809e09aee1fb"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "emgiezet/piitier",
+      "revision": "04e50590175ab88ca91fa5f648c367b3cf41d6cb"
+    },
+    "piitier": {
+      "files": {
+        "config.json": {
+          "bytes": 5443,
+          "sha256": "950c1d217d54b872734acb560f24b007102f4857a0a6da1cc0c8f2c4a32960d7"
+        },
+        "model_int8.onnx": {
+          "bytes": 310241821,
+          "sha256": "3af52e57cdd0b466fae6556cb5cbe0836f6a3f5aba56f6a4f3e9322d2719d471"
+        },
+        "tokenizer.json": {
+          "bytes": 34363455,
+          "sha256": "593b1b4cccf135beacad3364ff020343f7ec52ae147ead4deca9f69298275fce"
+        },
+        "tokenizer_config.json": {
+          "bytes": 738,
+          "sha256": "0a6bb3b9849bd164a90c43377993eb551c2aaf129270b3e69556809e09aee1fb"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "emgiezet/piitier",
+      "revision": "04e50590175ab88ca91fa5f648c367b3cf41d6cb"
+    },
+    "pl": {
+      "files": {
+        "config.json": {
+          "bytes": 253,
+          "sha256": "1bcabe0ef984935ccd04cb4f62d3709769a2c9355770fe631b3ea3f8978ab664"
+        },
+        "encoder_config/config.json": {
+          "bytes": 896,
+          "sha256": "4a5351c5cbae6fddd5049583b49011ba02e173324162b968e12f3b9e48b743f6"
+        },
+        "model.safetensors": {
+          "bytes": 1228421964,
+          "sha256": "0d29106317eeafd685b584f3c391a06e55dd9cb86f050073bc62eda46d369dd3"
+        },
+        "taxonomy.json": {
+          "bytes": 1466,
+          "sha256": "f87fdbf919cdedc4189e92cfa01718e402afcf12b696ad11c1ed86963250fabe"
+        },
+        "thresholds-balanced.json": {
+          "bytes": 683,
+          "sha256": "1af7e761be6fabf77ae65110c07d3d5211eb30237b878010e43c7d38b88016f2"
+        },
+        "thresholds-privacy.json": {
+          "bytes": 683,
+          "sha256": "8623bc922a96f51dd820521f5d1d9f664f10a71c7a5719dbca9be118665e030d"
+        },
+        "tokenizer.json": {
+          "bytes": 16020604,
+          "sha256": "f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5"
+        },
+        "tokenizer_config.json": {
+          "bytes": 711,
+          "sha256": "233beed1f1095cccfc7907cde31a8d90a0c6aa4fdfaf6493f8e55fd162e81ae6"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "barpec12/gliner2-privacy-filter-PII-polish",
+      "revision": "288d62f848aa36f5ca54ab297dcdde185135fa50"
+    },
+    "rad": {
+      "files": {
+        "config.json": {
+          "bytes": 1027,
+          "sha256": "c8ca45b80bcadd03ec6d5f9dd6e9622a3e769583c24b1f0ddff963e12701b9f4"
+        },
+        "model.safetensors": {
+          "bytes": 1767447700,
+          "sha256": "8585f90180b692a45a7159c7fb0775deb739a5d872a5dc460271067ef5f6254a"
+        },
+        "special_tokens_map.json": {
+          "bytes": 964,
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        "tokenizer.json": {
+          "bytes": 8598467,
+          "sha256": "428da5a7ab79598ffa502bc1b7bc5fa475a0a3c7f19d1cd766768ccebb625158"
+        },
+        "tokenizer_config.json": {
+          "bytes": 12715,
+          "sha256": "e78f182e33d64b90d6358d49421ae5a3875c3e0d0406f7213b8c9e0c115d49a3"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "radlab/pii-pl-v1.0",
+      "revision": "97ba763518491bb17dc10ab1870453d3abb4ef09"
+    },
+    "reference": {
+      "files": {
+        "config.json": {
+          "bytes": 3039,
+          "sha256": "b2b26a4a4a000639ad30b0c264adbefe365bdb567fbd7bb27303b8c438375bd1"
+        },
+        "original/config.json": {
+          "bytes": 707,
+          "sha256": "048a20604a3622de208d30df57cd5424bb583639b9ba20ddd7da593d3f89a248"
+        },
+        "original/dtypes.json": {
+          "bytes": 4108,
+          "sha256": "e936acb3d039b35ec55438af2fffd424a53c7685b895775c186b26c7df79fcc7"
+        },
+        "original/model.safetensors": {
+          "bytes": 2798984088,
+          "sha256": "9c262cbe68a0c8a50590a648ef8341a2b7d3be1fa11dfb79893fe0b03ce57b5c"
+        },
+        "original/viterbi_calibration.json": {
+          "bytes": 372,
+          "sha256": "bbc8611ef08a55ed72d64856cbbbb9a91db8dfa881f0a92e2afbad6e4bbc775a"
+        },
+        "tokenizer_config.json": {
+          "bytes": 234,
+          "sha256": "6c14af9ce1a284d3c3c5146b26efe4cd589c68e1dd4e9d94455606ec911ba774"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "openai/privacy-filter",
+      "revision": "7ffa9a043d54d1be65afb281eddf0ffbe629385b"
+    },
+    "tab": {
+      "files": {
+        "config.json": {
+          "bytes": 4240,
+          "sha256": "8de498bfe69617e522c5ad1c12288e4feb64c15e18ecc18b3667349b1199dd91"
+        },
+        "model.safetensors": {
+          "bytes": 2235715264,
+          "sha256": "206f8317e5df76b74d66853eea34ccae4313b06822f1c7135e390243b1770e33"
+        },
+        "special_tokens_map.json": {
+          "bytes": 964,
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        "tokenizer.json": {
+          "bytes": 17082734,
+          "sha256": "3a56def25aa40facc030ea8b0b87f3688e4b3c39eb8b45d5702b3a1300fe2a20"
+        },
+        "tokenizer_config.json": {
+          "bytes": 1182,
+          "sha256": "704ea4319eb620ec52a13b27479cb8cf9e4cc504a4d55b6ed3029813ff86524f"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "tabularisai/eu-pii-safeguard",
+      "revision": "de0c1400125ca0b834e3c901df06a8b1870e57ad"
+    },
+    "watt": {
+      "files": {
+        "config.json": {
+          "bytes": 2086,
+          "sha256": "290e964a6e41c87457a7b27ec8db209ddfc641bb24e3347f013ba1f6146ff6c3"
+        },
+        "model.safetensors": {
+          "bytes": 1109900868,
+          "sha256": "40e8406cc7d5be7d809d43948a46b5b5059734f044ba87f5a5a8009f041ef05d"
+        },
+        "tokenizer.json": {
+          "bytes": 17098341,
+          "sha256": "a628fa854e191f5c2324eb5c508168fd978c21585ea07acef768d33fa7403868"
+        },
+        "tokenizer_config.json": {
+          "bytes": 536,
+          "sha256": "96bd55f3be060e59d9befa143c7fa91710e75d8506935c67b0b8decf482d333b"
+        }
+      },
+      "license": "apache-2.0",
+      "repo": "watt-mind/pii-guard-ner-xlmr-base",
+      "revision": "33ef18fed56abd06e8caeb4ad0268633d5346ed5"
+    }
+  },
+  "opf_source": {
+    "sha256": "c79c613e3600bfee1357fb37528d439e703484f590552ffe9ef79a8050ccbe39",
+    "url": "https://codeload.github.com/openai/privacy-filter/tar.gz/f7f00ca7fb869683eb732c010299d901457f19c3"
+  }
+}

@@ -286,7 +286,8 @@ pub(crate) async fn readable_documents(
     .await?
 }
 
-fn check_documents(
+/// The same check for a caller that is off the async threads already.
+pub(crate) fn check_documents(
     org: &str,
     user: &str,
     project: Option<&str>,

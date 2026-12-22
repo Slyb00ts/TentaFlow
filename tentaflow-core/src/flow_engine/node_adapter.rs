@@ -120,10 +120,23 @@ impl DocumentInput {
     }
 }
 
+/// What was recognized in the audio a run starts with. An `stt` block given the
+/// same audio returns it instead of recognizing the audio again.
+#[derive(Debug)]
+pub(crate) struct Heard {
+    pub(crate) audio_sha256: String,
+    pub(crate) recognition: crate::flow_engine::dispatchers::Recognition,
+}
+
 /// What a run shares with the code that bounds it from outside (the SLA
 /// admission): the id of the audit row the executor created for it.
 #[derive(Debug, Default)]
 pub struct RunSettle {
+    pub(crate) searches: parking_lot::Mutex<std::collections::BTreeMap<String,Vec<crate::compliance::governance::passages::Passage>>>,
+    pub(crate) lineage: parking_lot::Mutex<crate::compliance::governance::jobs::Lineage>,
+    /// Set by the entry point before the run starts. `envelope.meta` could not
+    /// carry it: any block may write there.
+    pub(crate) heard: std::sync::OnceLock<Heard>,
     execution_id: std::sync::atomic::AtomicI64,
     private_documents: std::sync::atomic::AtomicBool,
     pub(crate) protected_prompt: bool,
@@ -197,6 +210,11 @@ impl RunSettle {
 /// `usage_sink`, zachowując współdzielone dispatchery i guard rekurencji.
 #[derive(Clone)]
 pub struct ExecutionContext {
+    pub(crate) passages: crate::compliance::governance::passages::Passages,
+    /// What the content on this branch was anonymized for; see
+    /// [`crate::flow_engine::node_adapters::data_protection::Release`].
+    pub(crate) releases: crate::flow_engine::node_adapters::data_protection::Releases,
+    pub(crate) evidence: Option<(crate::db::DbPool,String)>,
     pub request_id: String,
     pub execution_id: i64,
     /// Shared with whoever bounds the run from outside; see [`RunSettle`].
@@ -258,6 +276,11 @@ pub struct ExecutionContext {
     /// the reason `subflow_depth` is; clones of the context (every body below
     /// the block) inherit it, and nothing resets it.
     pub nested_agent: bool,
+    /// This run answers a question of a model, in which markers stand for data
+    /// (see [`Excerpts::sealed`]). Clones of the context inherit it.
+    ///
+    /// [`Excerpts::sealed`]: crate::compliance::governance::excerpts::Excerpts::sealed
+    pub(crate) asked_by_model: bool,
     /// See `CallProvenance::exact_model`; copied from the run's meta.
     pub exact_model: bool,
 
@@ -398,6 +421,16 @@ impl ExecutionContext {
         self.settle.has_private_documents()
     }
 
+    /// The register of what Core quotes for the person of this run.
+    pub(crate) fn excerpts(&self) -> crate::compliance::governance::excerpts::Excerpts {
+        let excerpts = self.settle.lineage.lock().excerpts.clone();
+        if self.asked_by_model {
+            excerpts.sealed()
+        } else {
+            excerpts
+        }
+    }
+
     pub(crate) fn protect_knowledge(&self, scope: &crate::services::knowledge::KnowledgeScope) {
         if scope.kind() == crate::services::knowledge::KnowledgeKind::AddonSource
             || !scope.readers().is_empty()
@@ -498,6 +531,58 @@ impl ExecutionContext {
         )
     }
 
+    /// Whose conversations this run may read and continue. Built from the
+    /// identity the entry point authorized, never from the session id or
+    /// `envelope.meta`, which the caller and the nodes can write.
+    pub(crate) fn conversation_owner(&self) -> crate::db::models::ConversationOwner {
+        crate::db::models::ConversationOwner::new(
+            self.org_id.as_deref(),
+            self.user_id.as_deref().or(self.actor_user_id.as_deref()),
+            self.actor_kind,
+            self.actor_id.as_deref(),
+        )
+    }
+
+    /// The question of the chat this run answers in the conversation `session`.
+    /// `None` for a run started on the way to that answer: it carries the question
+    /// too, but `session` is then a conversation of its own.
+    pub(crate) fn chat_turn(
+        &self,
+        session: &str,
+    ) -> Option<crate::flow_engine::chat_turn::ChatTurn> {
+        let turn = self.settle.lineage.lock().turn.clone()?;
+        turn.asked_in(&self.conversation_owner(), session)
+            .then_some(turn)
+    }
+
+    /// This run as the block that reads `inputs` sees it: with the passages and the
+    /// releases its own branch carries.
+    pub(super) fn on_branch(
+        &self,
+        inputs: &[crate::flow_engine::envelope::NodeInput],
+    ) -> std::borrow::Cow<'_, Self> {
+        // A block without inputs starts the run, so it reads what the run was given. The
+        // releases replace those of the context: a nested run inherits a context, but what
+        // its content was released for is known only from the content's own envelope.
+        let releases: crate::flow_engine::node_adapters::data_protection::Releases =
+            if inputs.is_empty() {
+                self.initial_envelope.releases.clone()
+            } else {
+                inputs.iter().flat_map(|i| i.envelope.releases.iter().cloned()).collect()
+            };
+        if releases == self.releases
+            && inputs.iter().all(|i| i.envelope.passages.is_subset(&self.passages))
+        {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut branch = self.clone();
+        branch.releases = releases;
+        for input in inputs {
+            branch.passages.extend(input.envelope.passages.iter().cloned());
+        }
+        std::borrow::Cow::Owned(branch)
+    }
+
     /// This run's provenance as one value, for the capability DTOs that carry it
     /// down into a nested runtime dispatch. Reads the struct fields, never
     /// `envelope.meta` - a node that rewrote meta must not be able to change
@@ -508,11 +593,18 @@ impl ExecutionContext {
         let mut provenance = CallProvenance::new(self.origin, self.actor()).nested_in_run();
         provenance.exact_model = self.exact_model;
         provenance.private_documents = self.settle.document_input(self.org_id.as_deref());
-        if self.origin == FlowOrigin::Process {
-            provenance.with_org(self.org_id.clone())
-        } else {
-            provenance
+        let mut lineage = self.settle.lineage.lock().clone();
+        lineage.excerpts = self.excerpts();
+        lineage.passages.extend(self.passages.iter().cloned());
+        lineage.run_id.get_or_insert_with(|| self.request_id.clone());
+        if lineage.session.is_none() {
+            lineage.session = self.session_id.clone();
         }
+        if lineage.run_id.as_deref() == Some(&self.request_id) {
+            lineage.step_id = super::dispatchers::progress::StepInvocation::current();
+        }
+        provenance.lineage = Some(lineage);
+        provenance.with_org(self.org_id.clone())
     }
 }
 
@@ -994,7 +1086,7 @@ pub mod test_support {
             _mime: &str,
             _task: &str,
             _provenance: CallProvenance,
-        ) -> std::result::Result<tentaflow_protocol::DocumentInferResult, String> {
+        ) -> Result<tentaflow_protocol::DocumentInferResult> {
             Ok(tentaflow_protocol::DocumentInferResult {
                 regions: Vec::new(),
             })
@@ -1005,7 +1097,7 @@ pub mod test_support {
             _image: &[u8],
             _mime: &str,
             _provenance: CallProvenance,
-        ) -> std::result::Result<String, String> {
+        ) -> Result<String> {
             Ok(String::new())
         }
     }
@@ -1063,29 +1155,26 @@ pub mod test_support {
             &self,
             _s: &str,
             _n: u32,
-            _ctx: Option<&ExecutionContext>,
+            _ctx: &ExecutionContext,
         ) -> Result<Vec<ChatMessage>> {
             panic!("stub ConversationHistoryStore: recent called");
         }
-        async fn count(&self, _s: &str) -> Result<u64> {
+        async fn count(&self, _s: &str, _ctx: &ExecutionContext) -> Result<u64> {
             panic!("stub ConversationHistoryStore: count called");
         }
         async fn conversation(
             &self,
             _s: &str,
             _n: u32,
-            _ctx: Option<&ExecutionContext>,
+            _ctx: &ExecutionContext,
         ) -> Result<Vec<crate::flow_engine::dispatchers::StoredMessage>> {
             panic!("stub ConversationHistoryStore: conversation called");
-        }
-        async fn append(&self, _s: &str, _m: ChatMessage) -> Result<()> {
-            panic!("stub ConversationHistoryStore: append called");
         }
         async fn append_batch(
             &self,
             _s: &str,
             _m: &[ChatMessage],
-            _ctx: Option<&ExecutionContext>,
+            _ctx: &ExecutionContext,
         ) -> Result<()> {
             panic!("stub ConversationHistoryStore: append_batch called");
         }
@@ -1137,6 +1226,9 @@ pub mod test_support {
 
     pub fn stub_ctx() -> ExecutionContext {
         ExecutionContext {
+            passages: Default::default(),
+            releases: Default::default(),
+            evidence: None,
             request_id: "test".into(),
             execution_id: 0,
             settle: Arc::default(),
@@ -1161,6 +1253,7 @@ pub mod test_support {
             subflow_depth: 0,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,
+            asked_by_model: false,
             exact_model: false,
             initial_envelope: Arc::new(FlowEnvelope::empty()),
             clock: Arc::new(SystemClock),

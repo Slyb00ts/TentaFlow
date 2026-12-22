@@ -200,7 +200,7 @@ async function executeDeploy(container, overlay) {
   }, 1000);
 
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const jwt = localStorage.getItem('tentaflow_jwt');
+  const jwt = ApiBinary.getJwt();
   const wsUrl = `${protocol}//${location.host}/ws/deploy`;
   const ws = jwt ? new WebSocket(wsUrl, [`bearer.${jwt}`]) : new WebSocket(wsUrl);
 

@@ -37,6 +37,7 @@ use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
 use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::data_protection::authorize_delivery;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::org::DEFAULT_ORG_ID;
 
@@ -65,15 +66,16 @@ fn call_context(ctx: &ExecutionContext, svc: &bus::BusService) -> BusCallContext
     BusCallContext {
         instance_id: bus::instance::BusInstanceId::parse(svc.instance_id())
             .expect("BusService::instance_id() is always a valid BusInstanceId"),
-        org_id: ctx
-            .org_id
-            .clone()
-            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string()),
+        org_id: call_org(ctx).to_string(),
         actor,
         actor_kind,
         correlation_id: ctx.correlation_id.clone(),
         origin: ctx.origin.as_str().to_string(),
     }
+}
+
+fn call_org(ctx: &ExecutionContext) -> &str {
+    ctx.org_id.as_deref().unwrap_or(DEFAULT_ORG_ID)
 }
 
 /// The run's own actor, with its own kind. A run without an actor id acts for
@@ -219,6 +221,9 @@ impl NodeAdapter for BusPublishNodeAdapter {
         let key = build_key(node, &scope)?;
         let headers = build_headers(node, &scope)?;
         let payload = build_payload(&input.envelope)?;
+        // Once this lets anonymized content through, the topic has the same approved
+        // profile, so the bus checks the whole record again before it stores it.
+        authorize_delivery(ctx, call_org(ctx), "bus", instance_id.as_str(), &topic).await?;
 
         let svc = bus::instance(&instance_id).ok_or_else(|| {
             anyhow!(

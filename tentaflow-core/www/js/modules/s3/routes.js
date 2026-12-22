@@ -3,7 +3,9 @@
 // `#/s3?instance=…&tab=keys&access=…` and
 // `#/s3?instance=…&bucket=…&section=…&prefix=…&key=…&version=…`.
 // Written with the router's own `replaceParams`/`pushParams`, read back by
-// `mount(params)`, so a reload or a pasted link opens the same view.
+// `mount(params)`, so a reload or a pasted link opens the same view. A link
+// of the data catalogue has `write` in place of `version`: it is the one name
+// of a version that never passes to another content.
 
 export const TABS = ['buckets', 'keys'];
 export const SECTIONS = ['files', 'access', 'protection', 'settings'];
@@ -21,15 +23,16 @@ export function parseRoute(params = {}) {
       instance, tab: 'buckets', bucket, section, key, access: null,
       prefix: files && !key ? text(params.prefix) || '' : '',
       version: key ? text(params.version) : null,
+      write: key ? text(params.write) : null,
     };
   }
   const access = text(params.access);
   const tab = access ? 'keys' : TABS.includes(params.tab) ? params.tab : TABS[0];
-  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, access };
+  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, write: null, access };
 }
 
 /** Router params of a view; defaults are left out so the address stays short. */
-export function routeParams({ instance, tab, bucket, section, prefix, key, version, access }) {
+export function routeParams({ instance, tab, bucket, section, prefix, key, version, write, access }) {
   const out = {};
   if (instance) out.instance = instance;
   if (bucket) {
@@ -37,7 +40,8 @@ export function routeParams({ instance, tab, bucket, section, prefix, key, versi
     if (section && section !== SECTIONS[0]) { out.section = section; return out; }
     if (key) {
       out.key = key;
-      if (version) out.version = version;
+      if (write) out.write = write;
+      else if (version) out.version = version;
     } else if (prefix) out.prefix = prefix;
     return out;
   }

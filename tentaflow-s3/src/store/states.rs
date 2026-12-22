@@ -29,13 +29,19 @@ pub struct VersionState {
     /// When the bucket's rules remove this previous version for good, as far
     /// as the rules alone say (a lock keeps it longer).
     pub removed_at_ms: Option<i64>,
+    /// The object it is a version of ([`super::inventory::HeldObject`]);
+    /// `None` for a delete marker.
+    pub object_id: Option<String>,
+    /// The write that made it, likewise.
+    pub write_id: Option<String>,
     /// On a delete marker: the newest version it hides.
     pub hidden: Option<Box<VersionState>>,
 }
 
 const COLS: &str =
     "version_id, seq, size, last_modified_ms, lock_mode, lock_until_ms, legal_hold, \
-                    written_by, noncurrent_since_ms, tags, is_delete_marker, is_latest";
+                    written_by, noncurrent_since_ms, tags, is_delete_marker, is_latest, \
+                    COALESCE(object_id, data_id), data_id";
 
 impl LifecycleConfig {
     /// When the rules remove a version that stopped being the current one at
@@ -74,6 +80,8 @@ fn state(
         last_modified_ms: r.get(3)?,
         lock_unreadable: lock.is_err(),
         written_by: r.get(7)?,
+        object_id: r.get(12)?,
+        write_id: r.get(13)?,
         ..Default::default()
     };
     (s.retention, s.legal_hold) = lock.unwrap_or_default();
@@ -94,6 +102,34 @@ fn state(
 }
 
 impl Engine {
+    /// Id of the version of `key` each of these writes made
+    /// ([`VersionState::write_id`]) and whether it is the latest one, in their
+    /// order; `None` once the bucket does not hold it.
+    pub async fn versions_written(
+        &self,
+        bucket: &str,
+        key: &str,
+        write_ids: Vec<String>,
+    ) -> Result<Vec<Option<(String, bool)>>> {
+        let h = self.bucket(bucket).await?;
+        let key = key.to_string();
+        h.db.read(move |c| {
+            let mut made = c.prepare_cached(
+                "SELECT version_id, is_latest FROM versions \
+                 WHERE data_id = ?1 AND key = ?2 AND is_delete_marker = 0",
+            )?;
+            let mut out = Vec::with_capacity(write_ids.len());
+            for id in &write_ids {
+                let version = made.query_row(params![id, key], |r| {
+                    Ok((r.get(0)?, r.get::<_, i64>(1)? != 0))
+                });
+                out.push(version.optional()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// The state of each `(key, version id)`, in their order; no version id
     /// asks for the latest version. `None` = there is no such version (any
     /// more).

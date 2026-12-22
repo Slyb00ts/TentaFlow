@@ -30,9 +30,11 @@ use tokio::sync::{broadcast, watch, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
+use crate::compliance::governance::excerpts::{Excerpts, CLOSED};
 use crate::db::models::{AgentRunStatusUpdate, DbAgentRun, NewAgentRun};
 use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatchers::{ProgressEvent, ProgressSink};
+use crate::flow_engine::dispatchers_impl::{failure_text, protection_reason};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, TokenUsage};
 use crate::flow_engine::node_adapter::{ExecutionContext, RunSettle};
 use crate::flow_engine::progress_broker::ProgressBroker;
@@ -59,6 +61,10 @@ const SESSION_DELIVERY_NOTE: &str = "The runs work in the background and their r
 are delivered to this conversation when they finish. Tell the user in one plain sentence what \
 you started, without naming tools or tags, and end your answer; call core.agent_wait only if \
 you cannot take your next step without a result.";
+
+/// How many finished runs keep the sources behind their results. A result taken
+/// later than that still arrives, with its personal data hidden.
+const MAX_HANDED_RESULTS: usize = 256;
 
 /// Default agent_wait budget when the model omits `timeout_secs`.
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
@@ -251,6 +257,9 @@ pub struct AgentRunManager {
     /// built (`init_global`, the test `manager()` helper). Empty = no
     /// auto-continuation (a manager not yet attached, e.g. mid-construction).
     weak_self: OnceLock<std::sync::Weak<AgentRunManager>>,
+    /// The sources behind the results of finished child runs, newest last. They
+    /// hold data in the clear, so they never leave the memory of the process.
+    handed: parking_lot::Mutex<std::collections::VecDeque<(String, Excerpts)>>,
 }
 
 /// Process-global manager. Mirrors `progress_broker::global_broker` - one
@@ -293,7 +302,37 @@ impl AgentRunManager {
             runs: Arc::new(DashMap::new()),
             child_finished_tx,
             weak_self: OnceLock::new(),
+            handed: Default::default(),
         }
+    }
+
+    fn hand_over(&self, run_id: &str, excerpts: Excerpts) {
+        let mut handed = self.handed.lock();
+        if handed.len() >= MAX_HANDED_RESULTS {
+            handed.pop_front();
+        }
+        handed.push_back((run_id.to_owned(), excerpts));
+    }
+
+    fn handed_over(&self, run_id: &str) -> Option<Excerpts> {
+        let handed = self.handed.lock();
+        let (_, excerpts) = handed.iter().find(|(id, _)| id == run_id)?;
+        Some(excerpts.clone())
+    }
+
+    /// Binds the sources behind the result of `run_id` to the run of `ctx`, which
+    /// is about to read that result. False when the person may not open them now.
+    pub(crate) async fn receive_sources(&self, run_id: &str, ctx: &ExecutionContext) -> bool {
+        let Some(handed) = self.handed_over(run_id) else {
+            return true;
+        };
+        if !handed.still_open().await {
+            return false;
+        }
+        if ctx.excerpts().receive(ctx, &handed) {
+            ctx.protect_documents();
+        }
+        true
     }
 
     /// Subscribes to the process-global child-completion stream. The subagent
@@ -479,6 +518,23 @@ impl AgentRunManager {
                 .map(|input| input.for_run())
                 .unwrap_or_default(),
         );
+        // The task may quote the message the caller works on, with the files attached to it, and
+        // it is a part of the answer to the same question. It may also retell what the caller has
+        // read.
+        if let Some(run) = inherited {
+            let (files, turn, excerpts) = {
+                let caller = run.lineage.lock();
+                (
+                    caller.files.clone(),
+                    caller.turn.clone(),
+                    caller.excerpts.handed(prompt),
+                )
+            };
+            let mut lineage = settle.lineage.lock();
+            lineage.files = files;
+            lineage.turn = turn;
+            lineage.excerpts = excerpts.unwrap_or_default();
+        }
         let private_task = settle.protected_prompt.then(|| task_fingerprint(prompt));
         // §2.5 - the row records the principal's provenance VERBATIM, so a later
         // continuation rebuilds it from the row instead of re-deriving one from
@@ -957,6 +1013,10 @@ impl AgentRunManager {
                 .and_then(|s| s.as_str())
                 .is_some_and(repository::agent_run_status_is_terminal);
             if settled {
+                if !entry["result"].is_null() && !self.receive_sources(id, ctx).await {
+                    entry["result"] = Value::Null;
+                    entry["error"] = Value::String(CLOSED.into());
+                }
                 if let Err(error) = repository::mark_mailbox_delivered_for_run(&self.db, id) {
                     tracing::warn!(run_id = %id, "agent_wait: cannot mark the result delivered: {error:#}");
                 }
@@ -1721,14 +1781,28 @@ async fn run_task(ctx: TaskContext) {
                 "final_response".to_string(),
                 Some(flow.text),
             ),
-            Err(_) if settle.has_private_documents() => (
+            // The code of a refusal quotes nothing, and tells why there is no answer.
+            Err(e) if settle.has_private_documents() && protection_reason(&e).is_none() => (
                 RunStatus::Failed,
                 "error:private document processing failed".to_string(),
                 None,
             ),
-            Err(e) => (RunStatus::Failed, format!("error:{e}"), None),
+            Err(e) => (
+                RunStatus::Failed,
+                format!("error:{}", failure_text(&e)),
+                None,
+            ),
         }
     };
+    if let (Some(_), Some(result), Some(manager)) = (
+        &parent_run_id,
+        &result_text,
+        manager.as_ref().and_then(std::sync::Weak::upgrade),
+    ) {
+        if let Some(excerpts) = settle.lineage.lock().excerpts.handed(result) {
+            manager.hand_over(&run_id, excerpts);
+        }
+    }
 
     let settled = repository::update_agent_run_status(
         &db,
@@ -2027,9 +2101,14 @@ if it is available in this turn."
     };
     let child_run_id = child_run_id.to_string();
     let target_session_id = target_session_id.map(|s| s.to_string());
+    let delegated = RunSettle::default();
+    if let Some(excerpts) = manager.handed_over(&child_run_id) {
+        delegated.lineage.lock().excerpts = excerpts;
+    }
     tokio::spawn(async move {
         match manager
-            .spawn(
+            .spawn_with_run_id(
+                &uuid::Uuid::new_v4().to_string(),
                 &parent_agent.id,
                 &continuation_prompt,
                 None,
@@ -2042,6 +2121,7 @@ if it is available in this turn."
                 // recovered here; this is exactly the behaviour that existed
                 // before `flow_override`, not a new gap opened by it.
                 None,
+                Some(&delegated),
             )
             .await
         {
@@ -2185,6 +2265,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             settle,
             bus_source: None,
             progress_scope_override: None,
+            run_recorded: None,
         };
 
         let outcome = dispatcher

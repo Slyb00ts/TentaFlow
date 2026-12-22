@@ -6,7 +6,8 @@
 //          one run (`events::read_run`).
 //
 // VISIBILITY is the load-bearing part of this file, so it is stated once here
-// and enforced in exactly two places below.
+// and enforced in exactly two places below: `resolve_scope` with the browse
+// filter for a page, `ensure_run_readable` for one run.
 //
 //   `events.read_all` -> every run of the caller's organisation (the browse is
 //                        pinned to it; only the platform super-admin, the
@@ -41,7 +42,9 @@ use tentaflow_protocol::{
 
 use super::handlers::user_id_to_uuid;
 use super::HandlerContext;
+use crate::events::browse::{NamedBlock, Search};
 use crate::events::{self, EventCursor, EventFilter, StoredEvent, MAX_READ_LIMIT};
+use crate::flow_engine::block_names::flow_block_names;
 use crate::flow_engine::dispatcher::FlowOrigin;
 
 /// Reading one's own runs.
@@ -119,19 +122,29 @@ fn browse_org_filter(
     Ok(Some(org.org_id.clone()))
 }
 
-/// `Scope::Node` reads one run only inside the caller's organisation, the same
-/// pin as the browse; the super-admin is exempt. A run of another organisation,
-/// a run without one and a run that does not exist answer identically.
-fn ensure_run_in_callers_org(
+/// The rule of the browse, applied to one run: `Scope::OwnRuns` reads only the
+/// caller's own, and every scope reads only inside the caller's organisation;
+/// the super-admin is exempt from the latter. A run naming no user (camera,
+/// scheduler, unbound service key) belongs to nobody, so it belongs to no caller
+/// either. Somebody else's run, a run of another organisation, a run without one
+/// and a run that does not exist answer identically: the difference between them
+/// is exactly the fact a caller may not learn.
+fn ensure_run_readable(
     ctx: &HandlerContext,
     scope: &Scope,
     pool: &crate::db::DbPool,
     run_id: &str,
     not_found: impl Fn() -> ProtocolError,
 ) -> Result<(), ProtocolError> {
-    if !matches!(scope, Scope::Node)
-        || super::SessionAuthKind::Admin.session_satisfies(&ctx.session)
-    {
+    if let Scope::OwnRuns(user_id) = scope {
+        let owner = events::run_actor_user_id(pool, run_id)
+            .map_err(|e| db_error("run_owner", e))?
+            .flatten();
+        if owner.as_ref() != Some(user_id) {
+            return Err(not_found());
+        }
+    }
+    if matches!(scope, Scope::Node) && super::SessionAuthKind::Admin.session_satisfies(&ctx.session) {
         return Ok(());
     }
     let org = ctx.org_context.as_ref().ok_or_else(|| {
@@ -144,6 +157,19 @@ fn ensure_run_in_callers_org(
         return Err(not_found());
     }
     Ok(())
+}
+
+/// Whether this browser would open the run for the caller, so that a screen
+/// elsewhere links to it only then. A run whose log has expired does not open.
+pub(super) fn run_opens(ctx: &HandlerContext, run_id: &str) -> bool {
+    let Ok(pool) = events::db::pool() else {
+        return false;
+    };
+    let hidden = || ProtocolError::not_found("run not found");
+    matches!(events::run_org_id(&pool, run_id), Ok(Some(_)))
+        && resolve_scope(ctx)
+            .and_then(|scope| ensure_run_readable(ctx, &scope, &pool, run_id, hidden))
+            .is_ok()
 }
 
 fn db_error(scope: &str, error: anyhow::Error) -> ProtocolError {
@@ -209,16 +235,9 @@ impl<'a> Names<'a> {
             // that queued it) is named after the project, never by its id.
             _ if id.starts_with("project:") => {
                 let project_id = &id["project:".len()..];
-                crate::project_studio::db::pool().ok().and_then(|pool| {
-                    let conn = pool.read().ok()?;
-                    conn.query_row(
-                        "SELECT name FROM projects WHERE project_id = ?1",
-                        rusqlite::params![project_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .ok()
-                    .filter(|name| !name.is_empty())
-                })
+                super::project_studio::require_read(self.ctx).ok()
+                    .and_then(|org| super::project_studio::require_project_access(self.ctx, org, project_id).ok())
+                    .map(|(record,_)|record.name).filter(|name| !name.is_empty())
             }
             // System components are named by what they are (`scheduler`, …).
             _ => uuid::Uuid::parse_str(id).is_err().then(|| id.to_string()),
@@ -235,18 +254,20 @@ impl<'a> Names<'a> {
         if let Some(hit) = self.sessions.get(id) {
             return hit.clone();
         }
-        let label = crate::project_studio::db::pool().ok().and_then(|pool| {
-            let conn = pool.read().ok()?;
-            conn.query_row(
-                "SELECT p.name, c.title FROM project_chats c \
-                 JOIN projects p ON p.project_id = c.project_id WHERE c.session_id = ?1",
-                rusqlite::params![id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-            )
-            .ok()
-            .map(|(project, title)| match title.filter(|t| !t.is_empty()) {
-                Some(title) => format!("{project} · {title}"),
-                None => project,
+        use tentaflow_protocol::project_studio::access::{ProjectArea, ProjectPermissionLevel};
+        // Event-read permission does not grant access to another person's private chat titles.
+        let label = super::project_studio::require_read(self.ctx).ok().and_then(|org| {
+            let (project_id,title) = {
+                let pool=crate::project_studio::db::pool().ok()?;
+                let conn=pool.read().ok()?;
+                conn.query_row("SELECT project_id, title FROM project_chats WHERE session_id=?1 AND user_id=?2",
+                    rusqlite::params![id, org.user_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))).ok()?
+            };
+            let (project,_) = super::project_studio::require_project(self.ctx,org,&project_id,ProjectArea::Chat,ProjectPermissionLevel::Read).ok()?;
+            Some(match title.filter(|t| !t.is_empty()) {
+                Some(title) => format!("{} · {title}",project.name),
+                None => project.name,
             })
         });
         self.sessions.insert(id.to_string(), label.clone());
@@ -271,7 +292,7 @@ impl<'a> Names<'a> {
 
     /// Whether a step's block belongs to the run's own flow, and the name the
     /// flow gives it. The run's flow is read once from the events store.
-    fn block(&mut self, run_id: &str, node_id: Option<&str>) -> (bool, Option<String>) {
+    fn block(&mut self, run_id: &str, node_id: Option<&str>, kind:&str) -> (bool, Option<String>) {
         let Some(node_id) = node_id else {
             return (false, None);
         };
@@ -279,17 +300,58 @@ impl<'a> Names<'a> {
             let blocks = events::db::pool()
                 .ok()
                 .and_then(|pool| events::run_flow_id(&pool, run_id).ok().flatten())
-                .map(|flow_id| {
-                    crate::flow_engine::block_names::flow_block_names(&self.ctx.state.db, &flow_id)
-                })
+                .map(|flow_id| flow_block_names(&self.ctx.state.db, &flow_id))
                 .unwrap_or_default();
             self.run_blocks.insert(run_id.to_string(), blocks);
         }
         match self.run_blocks.get(run_id).and_then(|blocks| blocks.get(node_id)) {
-            Some(block) => (true, block.label.clone()),
-            None => (false, None),
+            Some(block) if block.node_type == kind => (true, block.label.clone()),
+            _ => (false, None),
         }
     }
+}
+
+/// The flows and flow blocks whose name contains `text`, whatever its case.
+///
+/// These are the names `Names::flow` and `Names::block` put on a row, and they
+/// only select rows the browse filter already lets the caller read: a name no
+/// such row carries finds nothing, like a name that does not exist. A project or
+/// chat title is left out, because its reader is checked per row and not here.
+fn named_like(
+    db: &crate::db::DbPool,
+    text: &str,
+) -> anyhow::Result<(Vec<String>, Vec<NamedBlock>)> {
+    let needle = text.trim().to_lowercase();
+    let (mut flows, mut blocks) = (Vec::new(), Vec::new());
+    if needle.is_empty() {
+        return Ok((flows, blocks));
+    }
+    let stored: Vec<(String, String)> = {
+        let conn = db
+            .read()
+            .map_err(|e| anyhow::anyhow!("main db read: {e}"))?;
+        let mut stmt = conn.prepare("SELECT id, name FROM flows")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let named = |name: &str| name.to_lowercase().contains(&needle);
+    for (flow_id, name) in stored {
+        for (node_id, block) in flow_block_names(db, &flow_id) {
+            if block.label.as_deref().is_some_and(named) {
+                blocks.push(NamedBlock {
+                    flow_id: flow_id.clone(),
+                    node_id,
+                    step: block.node_type,
+                });
+            }
+        }
+        if named(&name) {
+            flows.push(flow_id);
+        }
+    }
+    Ok((flows, blocks))
 }
 
 /// One stored row on the wire. `payload_json` is re-serialised from the decoded
@@ -311,12 +373,10 @@ fn to_wire(event: StoredEvent, names: &mut Names) -> Result<EventRowWire, Protoc
     let session_label = names.session(event.origin.as_str(), event.session_id.as_deref());
     let flow_name = names.flow(&payload);
     let actor_user_name = names.actor("user", event.actor_user_id.as_deref());
-    let (flow_block, node_label) = match payload {
-        crate::events::EventPayload::StepStart { .. }
-        | crate::events::EventPayload::StepEnd { .. }
-        | crate::events::EventPayload::StepIo { .. }
-        | crate::events::EventPayload::Error { .. } => {
-            names.block(&event.run_id, event.node_id.as_deref())
+    // Node ids are local to a flow definition. A nested agent can also contain "t1".
+    let (flow_block, node_label) = match &payload {
+        crate::events::EventPayload::StepStart { step, parent_call_id:None } if step != "loop_region" => {
+            names.block(&event.run_id, event.node_id.as_deref(), step)
         }
         _ => (false, None),
     };
@@ -361,7 +421,12 @@ fn parse_origins(raw: &Option<Vec<String>>) -> Result<Option<Vec<FlowOrigin>>, P
         .map(Some)
 }
 
-fn browse(ctx: &HandlerContext, req: &EventsBrowseRequest) -> Result<MessageBody, ProtocolError> {
+enum EventView<'a>{
+    Rows,
+    Tree(events::browse::Branch<'a>),
+}
+
+fn browse(ctx: &HandlerContext, req: &EventsBrowseRequest, view:EventView<'_>) -> Result<MessageBody, ProtocolError> {
     let scope = resolve_scope(ctx)?;
     let origins = parse_origins(&req.origins)?;
     let pool = events::db::pool().map_err(|e| db_error("pool", e))?;
@@ -378,10 +443,10 @@ fn browse(ctx: &HandlerContext, req: &EventsBrowseRequest) -> Result<MessageBody
     // The pin is a `Scope::Node` rule; a plain `events.read` holder is already
     // narrowed to their own runs, NULL-org ones included.
     let requested_org = req.org_id.as_deref().filter(|s| !s.is_empty());
-    let org_id = match &scope {
-        Scope::Node => browse_org_filter(ctx, requested_org)?,
-        Scope::OwnRuns(_) => requested_org.map(str::to_string),
-    };
+    let org_id = browse_org_filter(ctx,requested_org)?;
+    let text = req.search.as_deref().unwrap_or_default();
+    let (flows, blocks) =
+        named_like(&ctx.state.db, text).map_err(|e| db_error("search_names", e))?;
     let filter = EventFilter {
         origins: origins.as_deref(),
         actor_id: req.actor_id.as_deref().filter(|s| !s.is_empty()),
@@ -390,7 +455,11 @@ fn browse(ctx: &HandlerContext, req: &EventsBrowseRequest) -> Result<MessageBody
         correlation_id: req.correlation_id.as_deref().filter(|s| !s.is_empty()),
         from_ms: req.from_ms,
         to_ms: req.to_ms,
-        search: req.search.as_deref().filter(|s| !s.is_empty()),
+        search: Some(Search {
+            text,
+            flows: &flows,
+            blocks: &blocks,
+        }),
         restrict_to_actor_user_id,
         cursor: cursor.as_ref(),
     };
@@ -400,6 +469,27 @@ fn browse(ctx: &HandlerContext, req: &EventsBrowseRequest) -> Result<MessageBody
     } else {
         req.limit as usize
     };
+    if let EventView::Tree(branch)=view {
+        if let events::browse::Branch::Conversation(run_id)|events::browse::Branch::Questions(run_id)=branch {
+            if run_id.is_empty() || run_id.len()>512{return Err(ProtocolError::bad_request("invalid parent run"));}
+            let hidden=||ProtocolError::not_found("run not found");
+            ensure_run_readable(ctx,&scope,&pool,run_id,hidden)?;
+        }
+        let (groups,next)=events::browse::tree(&pool,&filter,branch,limit).map_err(|e|db_error("event_tree",e))?;
+        let mut names=Names::new(ctx);
+        let groups=groups.into_iter().map(|g|Ok(tentaflow_protocol::EventGroup{
+            anchor:to_wire(g.anchor,&mut names)?,first_ms:g.first_ms,last_ms:g.last_ms,
+            questions:g.questions,steps:g.steps,failures:g.failures,cancelled:g.cancelled,finished:g.finished,hits:g.hits,position:g.position,total:g.total,
+            executions:g.executions.into_iter().map(|e|Ok(tentaflow_protocol::EventExecution{
+                anchor:to_wire(e.anchor,&mut names)?,first_ms:e.first_ms,last_ms:e.last_ms,
+                steps:e.steps,failed:e.failed,cancelled:e.cancelled,finished:e.finished,hits:e.hits,repeat:e.repeat,
+            })).collect::<Result<_,ProtocolError>>()?,
+        })).collect::<Result<Vec<_>,ProtocolError>>()?;
+        return Ok(MessageBody::EventsBody(EventsPayload::TreeResponse{
+            groups,next_cursor:next.map(|c|EventsCursor{at_ms:c.at_ms,run_id:c.run_id,seq:c.seq}),
+            scoped_to_self:restrict_to_actor_user_id.is_some(),
+        }));
+    }
     let page = events::browse(&pool, &filter, limit).map_err(|e| db_error("browse", e))?;
     let mut names = Names::new(ctx);
     let rows = page
@@ -431,21 +521,8 @@ fn run_timeline(
     let scope = resolve_scope(ctx)?;
     let pool = events::db::pool().map_err(|e| db_error("pool", e))?;
 
-    // Identical message for "no such run" and "not yours": the difference
-    // between them is exactly the fact a non-owner may not learn.
     let not_found = || ProtocolError::not_found(format!("run not found: {}", req.run_id));
-
-    if let Scope::OwnRuns(user_id) = &scope {
-        let owner = events::run_actor_user_id(&pool, &req.run_id)
-            .map_err(|e| db_error("run_owner", e))?
-            .ok_or_else(not_found)?;
-        // A run naming no user (camera, scheduler, unbound service key) belongs
-        // to nobody, so it belongs to no caller either - `events.read_all` only.
-        if owner.as_deref() != Some(user_id.as_str()) {
-            return Err(not_found());
-        }
-    }
-    ensure_run_in_callers_org(ctx, &scope, &pool, &req.run_id, not_found)?;
+    ensure_run_readable(ctx, &scope, &pool, &req.run_id, not_found)?;
 
     let limit = if req.limit == 0 {
         DEFAULT_PAGE
@@ -478,22 +555,14 @@ fn run_timeline(
 /// The unpacked content of one `step_io` row, under the same visibility rule as
 /// the timeline of its run.
 fn step_io(ctx: &HandlerContext, req: &EventsStepIoRequest) -> Result<MessageBody, ProtocolError> {
-    if req.run_id.is_empty() {
-        return Err(ProtocolError::bad_request("run_id is required"));
+    if req.run_id.is_empty() || req.seq < 1 {
+        return Err(ProtocolError::bad_request("run_id and a positive seq are required"));
     }
     let scope = resolve_scope(ctx)?;
     let pool = events::db::pool().map_err(|e| db_error("pool", e))?;
     let not_found = || ProtocolError::not_found(format!("step content not found: {}", req.run_id));
 
-    if let Scope::OwnRuns(user_id) = &scope {
-        let owner = events::run_actor_user_id(&pool, &req.run_id)
-            .map_err(|e| db_error("run_owner", e))?
-            .ok_or_else(not_found)?;
-        if owner.as_deref() != Some(user_id.as_str()) {
-            return Err(not_found());
-        }
-    }
-    ensure_run_in_callers_org(ctx, &scope, &pool, &req.run_id, not_found)?;
+    ensure_run_readable(ctx, &scope, &pool, &req.run_id, not_found)?;
 
     let row = events::read_run(&pool, &req.run_id, req.seq - 1, 1)
         .map_err(|e| db_error("read_run", e))?
@@ -502,6 +571,7 @@ fn step_io(ctx: &HandlerContext, req: &EventsStepIoRequest) -> Result<MessageBod
         .ok_or_else(not_found)?;
     let crate::events::EventPayload::StepIo {
         z,
+        metadata_only,
         input_bytes,
         output_bytes,
         truncated,
@@ -510,6 +580,11 @@ fn step_io(ctx: &HandlerContext, req: &EventsStepIoRequest) -> Result<MessageBod
     else {
         return Err(not_found());
     };
+    if metadata_only {
+        return Ok(MessageBody::EventsBody(EventsPayload::StepIoResponse(
+            EventsStepIoResponse { metadata_only, input_bytes, output_bytes, truncated, ..Default::default() },
+        )));
+    }
     let body = events::step_io::unpack(&z).map_err(|e| db_error("step_io_unpack", e))?;
     // The log keeps up to `MAX_SIDE_BYTES` per side; one frame cannot carry two
     // of them. The reply is a preview, cut with the same flag a stored cut sets.
@@ -517,6 +592,7 @@ fn step_io(ctx: &HandlerContext, req: &EventsStepIoRequest) -> Result<MessageBod
     let (output, output_omitted) = fit_to_frame(body.output);
     Ok(MessageBody::EventsBody(EventsPayload::StepIoResponse(
         EventsStepIoResponse {
+            metadata_only,
             input,
             output,
             input_bytes,
@@ -562,11 +638,21 @@ pub async fn events_browser_dispatch(
         _ => return Err(ProtocolError::bad_request("expected EventsBody")),
     };
     match payload {
-        EventsPayload::BrowseRequest(r) => browse(ctx, r),
+        EventsPayload::BrowseRequest(r) => browse(ctx, r, EventView::Rows),
+        EventsPayload::TreeRequest {filter,parent_run_id,conversation_run_id}=>{
+            use events::browse::Branch;
+            browse(ctx,filter,EventView::Tree(match (parent_run_id,conversation_run_id) {
+                (Some(run),None)=>Branch::Questions(run),
+                (None,Some(run))=>Branch::Conversation(run),
+                (None,None)=>Branch::Conversations,
+                (Some(_),Some(_))=>return Err(ProtocolError::bad_request("ambiguous event branch")),
+            }))
+        },
         EventsPayload::RunRequest(r) => run_timeline(ctx, r),
         EventsPayload::StepIoRequest(r) => step_io(ctx, r),
         EventsPayload::BrowseResponse(_)
         | EventsPayload::RunResponse(_)
+        | EventsPayload::TreeResponse{..}
         | EventsPayload::StepIoResponse(_) => Err(ProtocolError::bad_request(
             "response variant cannot be sent as a request",
         )),
@@ -597,6 +683,7 @@ macro_rules! register_events_variant {
 }
 
 register_events_variant!("EventsBrowseRequest", "tentaflow_ws_handler_events_browse");
+register_events_variant!("EventsTreeRequest", "tentaflow_ws_handler_events_tree");
 register_events_variant!("EventsRunRequest", "tentaflow_ws_handler_events_run");
 register_events_variant!("EventsStepIoRequest", "tentaflow_ws_handler_events_step_io");
 
@@ -630,6 +717,7 @@ mod tests {
             service_type: Some("llm".into()),
             modality: Some("text".into()),
             bus_source: None,
+            repeats: None,
         }
     }
 
@@ -730,6 +818,7 @@ mod tests {
                     session_id: Some(session.clone()),
                     ..EventsBrowseRequest::default()
                 },
+                EventView::Rows,
             )
             .expect("browse"),
         );
@@ -744,6 +833,7 @@ mod tests {
                     org_id: Some("org-other".into()),
                     ..EventsBrowseRequest::default()
                 },
+                EventView::Rows,
             )
             .expect("browse"),
         );
@@ -784,7 +874,7 @@ mod tests {
             actor_id: Some(anna.uuid.clone()),
             ..EventsBrowseRequest::default()
         };
-        let resp = expect_browse(browse(&marek_ctx, &named).expect("browse"));
+        let resp = expect_browse(browse(&marek_ctx, &named,EventView::Rows).expect("browse"));
         assert!(
             resp.rows.is_empty(),
             "naming another principal's actor_id must not reach her rows: {:?}",
@@ -799,7 +889,7 @@ mod tests {
             search: Some(anna_run.clone()),
             ..EventsBrowseRequest::default()
         };
-        let resp = expect_browse(browse(&marek_ctx, &searched).expect("browse"));
+        let resp = expect_browse(browse(&marek_ctx, &searched,EventView::Rows).expect("browse"));
         assert!(
             resp.rows.is_empty(),
             "searching for another principal's run id must not surface it"
@@ -817,7 +907,7 @@ mod tests {
             limit: 100,
             ..EventsBrowseRequest::default()
         };
-        let resp = expect_browse(browse(&marek_ctx, &everything).expect("browse"));
+        let resp = expect_browse(browse(&marek_ctx, &everything,EventView::Rows).expect("browse"));
         assert!(
             resp.rows.is_empty(),
             "no combination of request filters widens a session-derived scope"
@@ -831,8 +921,121 @@ mod tests {
             actor_id: Some(marek.uuid.clone()),
             ..EventsBrowseRequest::default()
         };
-        let resp = expect_browse(browse(&marek_ctx, &own).expect("browse"));
+        let resp = expect_browse(browse(&marek_ctx, &own,EventView::Rows).expect("browse"));
         let runs: Vec<&str> = resp.rows.iter().map(|r| r.run_id.as_str()).collect();
         assert_eq!(runs, vec![marek_run.as_str()]);
+    }
+
+    /// The log keeps the ids of a flow and its blocks, the page shows their
+    /// names: a search has to find a run under what its reader sees, on every
+    /// page and branch, and only among the runs that reader may see.
+    #[tokio::test]
+    async fn search_finds_runs_by_the_flow_and_block_names_they_are_shown_under() {
+        let (anna, marek) = (principal(), principal());
+        let ctx = ctx_with(&anna, &[PERM_READ]);
+        let flow = |name: &str, block: &str| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let node = serde_json::json!({ "id": "m1", "type": "llm", "label": block });
+            let graph = serde_json::json!({ "nodes": [node], "edges": [] });
+            let db = ctx.state.db.write().expect("main db");
+            db.execute(
+                "INSERT INTO flows (id, name, flow_json) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id, name, graph.to_string()],
+            )
+            .expect("flow");
+            id
+        };
+        let run = |who: &Principal, flow_id: &str, at_ms: i64, parent: Option<&str>| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let started = EventPayload::RequestStarted {
+                model: None,
+                flow_id: Some(flow_id.into()),
+                service_type: None,
+                modality: None,
+                bus_source: None,
+                repeats: None,
+            };
+            let step = EventPayload::StepStart {
+                step: "llm".into(),
+                parent_call_id: parent.map(Into::into),
+            };
+            let event = |payload| {
+                RunEvent::new(&id, at_ms, FlowOrigin::Chat, &FlowActor::user(&who.uuid), payload)
+                    .with_org("org-test")
+                    .with_session(&id)
+            };
+            append(&events_pool(), event(started)).expect("append");
+            append(&events_pool(), event(step).with_node("m1")).expect("append");
+            id
+        };
+        let returns = flow("Obsługa ZWROTÓW", "Świeża odpowiedź");
+        let other = flow("Faktury", "Klasyfikacja");
+        let first = run(&anna, &returns, 1, None);
+        // The same node id inside an agent is a block of another flow.
+        let nested = run(&anna, &returns, 2, Some("call"));
+        let last = run(&anna, &returns, 3, None);
+        let invoice = run(&anna, &other, 4, None);
+        run(&marek, &returns, 5, None);
+
+        let request = |search: &str| EventsBrowseRequest {
+            search: Some(search.into()),
+            limit: 2,
+            ..EventsBrowseRequest::default()
+        };
+        let conversations = |search: &str| {
+            let mut asked = request(search);
+            let mut found = Vec::new();
+            loop {
+                let branch = events::browse::Branch::Conversations;
+                let page = browse(&ctx, &asked, EventView::Tree(branch)).expect("tree");
+                let MessageBody::EventsBody(EventsPayload::TreeResponse {
+                    groups, next_cursor, ..
+                }) = page
+                else {
+                    panic!("unexpected response: {page:?}")
+                };
+                found.extend(groups.into_iter().map(|g| g.anchor.run_id));
+                asked.cursor = next_cursor;
+                if asked.cursor.is_none() {
+                    return found;
+                }
+            }
+        };
+        let of_flow = [last.clone(), nested, first.clone()];
+        assert_eq!(conversations("Obsługa ZWROTÓW"), of_flow);
+        assert_eq!(conversations("zwrotó"), of_flow);
+        assert_eq!(conversations("ŚWIEŻA"), [last, first.clone()]);
+        assert_eq!(conversations("klasyfikacja"), [invoice]);
+        for literal in ["Obsługa_ZWROTÓW", "Obsługa%", "%"] {
+            assert!(conversations(literal).is_empty(), "{literal}");
+        }
+
+        let branch = events::browse::Branch::Questions(&first);
+        let questions = browse(&ctx, &request("zwrotów"), EventView::Tree(branch)).expect("branch");
+        assert!(matches!(questions,
+            MessageBody::EventsBody(EventsPayload::TreeResponse { groups, .. }) if groups.len() == 1));
+        let rows = expect_browse(browse(&ctx, &request("zwrotów"), EventView::Rows).expect("rows"));
+        assert_eq!(rows.rows.len(), 2);
+        assert!(rows.rows.iter().all(|r| r.flow_name.as_deref() == Some("Obsługa ZWROTÓW")));
+    }
+
+    /// Other screens link to a run only for a caller this browser would show it
+    /// to, so the answer has to follow the same scope and leak nothing itself.
+    #[tokio::test]
+    async fn a_run_opens_only_for_a_caller_who_may_read_it() {
+        let anna = principal();
+        let marek = principal();
+        let run = format!("run-opens-{}", uuid::Uuid::new_v4());
+        let foreign = format!("run-foreign-{}", uuid::Uuid::new_v4());
+        seed_run(&run, "sess-opens", &anna.uuid, 100);
+        seed_run_in_org(&foreign, "sess-opens", "org-other");
+
+        assert!(run_opens(&ctx_with(&anna, &[PERM_READ]), &run));
+        assert!(!run_opens(&ctx_with(&anna, &[]), &run));
+        assert!(!run_opens(&ctx_with(&marek, &[PERM_READ]), &run));
+        let auditor = ctx_with(&marek, &[PERM_READ_ALL]);
+        assert!(run_opens(&auditor, &run));
+        assert!(!run_opens(&auditor, &foreign));
+        assert!(!run_opens(&auditor, "run-that-expired"));
     }
 }

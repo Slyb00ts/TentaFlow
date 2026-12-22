@@ -15,18 +15,22 @@ import { btn, errorBox, esc } from '/js/modules/s3/ui.js';
 
 const DRAW = { files: filesSection, access: accessSection, protection: protectionSection, settings: settingsSection };
 
+/** `{ rights, manage }`: what this person may do in a bucket now. */
+export async function readRights(ctx, name) {
+  const rights = byAction((await ctx.api.rights(name)).rights);
+  return { rights, manage: rights.settings?.allowed === true };
+}
+
 /**
  * `{ name, info, rights, manage, admin, store, projects }` of one bucket, as the server lets this person see it.
  * A section draws from it until `update` gives it a newer one.
  */
 export async function readBucket(ctx, name) {
-  const [store, rights, own] = await Promise.all([ctx.store(), ctx.api.rights(name), ctx.api.bucketList()]);
+  const [store, may, own] = await Promise.all([ctx.store(), readRights(ctx, name), ctx.api.bucketList()]);
   const mine = own.buckets.find((b) => b.name === name);
   const info = mine || (await ctx.api.shared()).buckets.find((b) => b.name === name) || { name, homeNode: '', versioning: 'off' };
-  const may = byAction(rights.rights);
-  const manage = may.settings?.allowed === true;
   const projects = info.projectId ? await ctx.projects() : [];
-  return { name, info, rights: may, manage, admin: store.admin, store, projects };
+  return { name, info, ...may, admin: store.admin, store, projects };
 }
 
 /** The frame around every section of a bucket. A reader has no tabs: a folder is then the page itself. */
@@ -73,7 +77,7 @@ export function bucketPage(ctx, view) {
         try {
           if (await renew()) await section.refresh?.();
         } catch (err) {
-          ctx.refused(err);
+          if (!ctx.lost(err)) ctx.refused(err);
         }
       },
     });
@@ -87,6 +91,7 @@ export function bucketPage(ctx, view) {
     if (bucket.manage === manage) section.update?.(bucket);
     else {
       section.stop?.();
+      if (manage) ctx.closeWindows();
       ctx.redraw();
       await open();
     }
@@ -94,6 +99,7 @@ export function bucketPage(ctx, view) {
   }
 
   async function failed(err) {
+    ctx.buckets.delete(view.bucket);
     const { admin } = await ctx.store().catch(() => ({ admin: false }));
     ctx.frame({ crumbs: [[T('tab.buckets'), { tab: 'buckets' }], [view.bucket]], title: esc(view.bucket) });
     // Rules that do not read let nobody in; the way out of that stands right here.
@@ -130,7 +136,17 @@ export function bucketPage(ctx, view) {
       }
     },
     async refresh() {
-      if (section?.refresh && bucket) await section.refresh();
+      if (!section) return;
+      try {
+        // Rights come and go while the page is open, and the page is drawn by them.
+        const known = ctx.buckets.has(view.bucket);
+        const same = known && JSON.stringify((await readRights(ctx, view.bucket)).rights) === JSON.stringify(bucket.rights);
+        if (!same && readings.open) await renew();
+      } catch (err) {
+        if (!ctx.lost(err)) ctx.refused(err);
+        return;
+      }
+      if (readings.open) await section.refresh?.();
     },
     unsaved: () => section?.unsaved?.() || false,
     stop() {

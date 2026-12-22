@@ -25,6 +25,7 @@ use tracing::{debug, error, info, warn};
 use crate::services::detection_bus::Detection;
 
 use super::cv_pipeline::{self, CvOp, CvPipeline, CvStageInput, CvStageOutput};
+use super::evidence::{Capture, Frame};
 use super::tracker;
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 use crate::flow_engine::dispatchers_impl::ModelRuntimeSlot;
@@ -726,6 +727,7 @@ struct PendingItem {
 /// wiadomość overlay per przeanalizowana klatka.
 struct FrameJob {
     camera_id: String,
+    domain: (String, String),
     /// Detection zones of this camera at the moment the frame was queued.
     /// EMPTY = whole frame live. Snapshotted per job so the hot path never
     /// touches the camera registry lock.
@@ -928,6 +930,7 @@ fn nv12_color(
     feature = "vision-cuda-preprocess"
 ))]
 async fn run_nv12_detect_forward(
+    capture: &Capture,
     frames: Vec<Nv12DetectInput>,
     color: crate::vision::gpu_preprocess::ColorCoeffs,
     threshold: Option<f32>,
@@ -935,6 +938,7 @@ async fn run_nv12_detect_forward(
     let detector = get_detector()
         .await
         .ok_or_else(|| "detektor RF-DETR niedostępny (load nie powiódł się)".to_string())?;
+    let access = capture.begin("vision.detect", "rfdetr-adr", &detector.version).map_err(|e| e.to_string())?;
     let batch = tokio::task::spawn_blocking(move || {
         use crate::vision::gpu_preprocess::Nv12Frame;
         let nv12: Vec<Nv12Frame> = frames
@@ -953,7 +957,10 @@ async fn run_nv12_detect_forward(
             .map_err(|e| format!("detect_batch_gpu: {e:#}"))
     })
     .await
-    .map_err(|e| format!("camera-cv nv12 detect executor: {e}"))??;
+    .map_err(|e| format!("camera-cv nv12 detect executor: {e}"))
+    .and_then(|result| result);
+    access.complete(batch.is_ok()).map_err(|e| e.to_string())?;
+    let batch = batch?;
     let per_frame = batch
         .into_iter()
         .map(|dets| {
@@ -982,12 +989,14 @@ async fn run_nv12_detect_forward(
     feature = "vision-cuda-preprocess"
 ))]
 async fn run_device_detect_forward(
+    capture: &Capture,
     handles: Vec<super::fakefile::DeviceDetectTensor>,
     threshold: Option<f32>,
 ) -> Result<CameraCvResult, String> {
     let detector = get_detector()
         .await
         .ok_or_else(|| "detektor RF-DETR niedostępny (load nie powiódł się)".to_string())?;
+    let access = capture.begin("vision.detect", "rfdetr-adr", &detector.version).map_err(|e| e.to_string())?;
     let batch = tokio::task::spawn_blocking(move || {
         let mut per_frame: Vec<Vec<CvDetection>> = Vec::with_capacity(handles.len());
         for h in &handles {
@@ -1011,7 +1020,10 @@ async fn run_device_detect_forward(
         Ok::<_, String>(CameraCvResult::Detections { per_frame })
     })
     .await
-    .map_err(|e| format!("camera-cv device detect executor: {e}"))??;
+    .map_err(|e| format!("camera-cv device detect executor: {e}"))
+    .and_then(|result| result);
+    access.complete(batch.is_ok()).map_err(|e| e.to_string())?;
+    let batch = batch?;
     Ok(batch)
 }
 
@@ -1026,11 +1038,16 @@ async fn run_device_detect_forward(
     feature = "vision-cuda-preprocess"
 ))]
 async fn run_nv12_vehicle_forward(
+    capture: &Capture,
     frames: Vec<Nv12DetectInput>,
     color: crate::vision::gpu_preprocess::ColorCoeffs,
 ) -> Vec<Vec<Detection>> {
     let n = frames.len();
     let Some(detector) = get_coco_detector().await else {
+        return vec![Vec::new(); n];
+    };
+    let Ok(access) = capture.begin("vision.vehicle", "yolox-tiny", &detector.version) else {
+        warn_throttled("vehicle", "vehicle detection denied by data policy");
         return vec![Vec::new(); n];
     };
     let out = tokio::task::spawn_blocking(move || {
@@ -1049,6 +1066,10 @@ async fn run_nv12_vehicle_forward(
         detector.detect_batch_gpu(&nv12, color)
     })
     .await;
+    if access.complete(matches!(&out, Ok(Ok(v)) if v.len() == n)).is_err() {
+        warn_throttled("vehicle", "vehicle detection audit failed");
+        return vec![Vec::new(); n];
+    }
     match out {
         Ok(Ok(v)) if v.len() == n => v,
         Ok(Ok(_)) => vec![Vec::new(); n],
@@ -1068,12 +1089,16 @@ async fn run_nv12_vehicle_forward(
 /// RF-DETR-normalized at 560 - so the launcher passes the full-res RGB `frame`
 /// here instead). Same degrade-to-empty guard as the NV12 path.
 #[cfg(feature = "vision-ort")]
-async fn run_rgb_vehicle_forward(frames: Vec<CvFrameLocal>) -> Vec<Vec<Detection>> {
+async fn run_rgb_vehicle_forward(capture: &Capture, frames: Vec<CvFrameLocal>) -> Vec<Vec<Detection>> {
     let n = frames.len();
     if n == 0 {
         return Vec::new();
     }
     let Some(detector) = get_coco_detector().await else {
+        return vec![Vec::new(); n];
+    };
+    let Ok(access) = capture.begin("vision.vehicle", "yolox-tiny", &detector.version) else {
+        warn_throttled("vehicle", "vehicle detection denied by data policy");
         return vec![Vec::new(); n];
     };
     let out = tokio::task::spawn_blocking(move || {
@@ -1088,6 +1113,10 @@ async fn run_rgb_vehicle_forward(frames: Vec<CvFrameLocal>) -> Vec<Vec<Detection
         )
     })
     .await;
+    if access.complete(matches!(&out, Ok(Ok(v)) if v.len() == n)).is_err() {
+        warn_throttled("vehicle", "vehicle detection audit failed");
+        return vec![Vec::new(); n];
+    }
     match out {
         Ok(Ok(v)) if v.len() == n => v,
         Ok(Ok(_)) => vec![Vec::new(); n],
@@ -1464,6 +1493,11 @@ async fn engine_loop() {
             if stages_for_job.is_empty() {
                 continue;
             }
+            let Some((owner, org, _)) = crate::db::global_pool()
+                .and_then(|db| crate::db::repository::camera_recording_identity(&db, &id).ok().flatten()) else {
+                warn_throttled("camera_identity", "camera has no active owner");
+                continue;
+            };
             let job_id = next_job_id;
             next_job_id += 1;
             let added = Instant::now();
@@ -1484,6 +1518,7 @@ async fn engine_loop() {
                 job_id,
                 FrameJob {
                     camera_id: id.clone(),
+                    domain: (owner, org),
                     zones: zones.clone(),
                     frame: crops,
                     frame_device: crops_device,
@@ -1595,17 +1630,14 @@ async fn engine_loop() {
         // nothing; it only guards a mixed transition (a camera falling back to
         // CPU while another is NV12).
         let mut indices = indices;
-        let target_key = indices
+        let target_job = indices
             .first()
             .and_then(|&i| pending.get(i))
-            .and_then(|it| jobs.get(&it.job_id))
-            .map(job_batch_key);
+            .and_then(|it| jobs.get(&it.job_id));
+        let target_key = target_job.map(job_batch_key);
         indices.retain(|&i| {
-            pending
-                .get(i)
-                .and_then(|it| jobs.get(&it.job_id))
-                .map(job_batch_key)
-                == target_key
+            let job = pending.get(i).and_then(|it| jobs.get(&it.job_id));
+            job.map(job_batch_key) == target_key && job.map(|j| &j.domain) == target_job.map(|j| &j.domain)
         });
         // A homogeneous batch is device (zero-copy), NV12 (download preprocess) or
         // RGB (executor). Device jobs carry the sentinel key so they never mix.
@@ -1630,6 +1662,19 @@ async fn engine_loop() {
             batch.push(pending.remove(i));
         }
         batch.reverse();
+        let frames: Vec<_> = batch.iter().filter_map(|item| jobs.get(&item.job_id)).map(|job| Frame {
+            camera: job.camera_id.clone(), captured_ms: job.captured_ms, pts_ns: job.pts_ns,
+            width: job.detect_w, height: job.detect_h, data: job.detect_frame.clone(),
+        }).collect();
+        let capture = Capture::load(frames).await;
+        let Ok(capture) = capture else {
+            warn_throttled("camera_evidence", "unidentified camera batch rejected");
+            for item in &batch {
+                stage_completed(&mut jobs, item, None, None, &cold);
+            }
+            drop(permit);
+            continue;
+        };
 
         // Zero-copy (Stage 4) device detect: the batch's frames each carry an
         // owned, already-preprocessed device tensor (no NV12 pixels). Skip
@@ -1675,7 +1720,7 @@ async fn engine_loop() {
             let handle = forwards.spawn(async move {
                 let _permit = permit;
                 let detect_start = Instant::now();
-                let outcome = run_device_detect_forward(handles, threshold).await;
+                let outcome = run_device_detect_forward(&capture, handles, threshold).await;
                 let detect_ms = (detect_start.elapsed().as_millis() as u32) / n;
                 ForwardOutput {
                     alias,
@@ -1752,8 +1797,8 @@ async fn engine_loop() {
                 // max(DETR, YOLOX), NOT the sum. The vehicle half degrades to empty
                 // internally, so it never blocks or fails detection.
                 let (outcome, vehicles) = tokio::join!(
-                    run_nv12_detect_forward(nv12, color, threshold),
-                    run_nv12_vehicle_forward(vehicle_nv12, color),
+                    run_nv12_detect_forward(&capture, nv12, color, threshold),
+                    run_nv12_vehicle_forward(&capture, vehicle_nv12, color),
                 );
                 let detect_ms = (detect_start.elapsed().as_millis() as u32) / n;
                 ForwardOutput {
@@ -1824,11 +1869,7 @@ async fn engine_loop() {
             // §2.5 - the camera pipeline, with no human in the loop. One batch
             // carries frames from SEVERAL cameras, so there is no single camera
             // id to name: the actor is the detect stage itself.
-            let mut ctx = RuntimeContext::new(
-                None,
-                FlowOrigin::Camera,
-                FlowActor::system_component("vision_detect"),
-            );
+            let mut ctx = capture.operation();
             let detect_start = Instant::now();
             #[cfg(feature = "vision-ort")]
             let (outcome, vehicles) = tokio::join!(
@@ -1838,7 +1879,7 @@ async fn engine_loop() {
                         .await
                         .map_err(|e| e.to_string())
                 },
-                run_rgb_vehicle_forward(vehicle_frames),
+                run_rgb_vehicle_forward(&capture, vehicle_frames),
             );
             #[cfg(not(feature = "vision-ort"))]
             let (outcome, vehicles) = (
@@ -2525,6 +2566,8 @@ async fn cold_consumer(mut rx: mpsc::Receiver<DetectionEvent>) {
             let enrich_start = Instant::now();
             run_cold_stages(
                 &camera_id,
+                captured_ms,
+                pts_ns,
                 &frame,
                 frame_device.as_ref(),
                 w,
@@ -2654,22 +2697,18 @@ async fn camera_flow_id(camera_id: &str) -> Option<String> {
     flow_id
 }
 
-/// §2.5 - the camera entry point's stamp, as one named function so it is
-/// testable and so there is a single place that decides what a camera run
-/// reports as.
-///
-/// System-triggered execution: there is no user in the loop, so no per-user ACL
-/// applies (the dispatcher treats `user_id = None` as allow). The real
-/// authorization gate is the camera→flow assignment write path, which is
-/// admin-only and validates flow access before persisting `analysis_flow_id`.
-/// The camera is named as a SYSTEM component: it says which camera acted
-/// without claiming a person did.
-fn camera_flow_request_meta(camera_id: &str) -> crate::flow_engine::dispatcher::FlowRequestMeta {
-    crate::flow_engine::dispatcher::FlowRequestMeta::new(
-        format!("cam-{camera_id}"),
-        FlowOrigin::Camera,
-        FlowActor::system_component(camera_id),
-    )
+fn camera_flow_request_meta(capture: Capture) -> crate::flow_engine::dispatcher::FlowRequestMeta {
+    let ctx = capture.context;
+    let mut meta = crate::flow_engine::dispatcher::FlowRequestMeta::new(
+        crate::compliance::governance::id(),
+        ctx.origin,
+        ctx.actor,
+    );
+    meta.org_id = ctx.org_id;
+    meta.addon_id = ctx.addon_id;
+    meta.session_id = ctx.lineage.session.clone();
+    *meta.settle.lineage.lock() = ctx.lineage;
+    meta
 }
 
 /// Runs a camera's assigned analysis Flow on one detection frame: stores the raw
@@ -2696,6 +2735,12 @@ async fn run_camera_flow(
     // detekcja + etapy cold (FAZA 2) + flow.
     let enrich_start = Instant::now();
 
+    let Ok(capture) = Capture::load(vec![Frame {
+        camera: camera_id.clone(), captured_ms, pts_ns, width: w, height: h, data: frame.clone(),
+    }]).await else {
+        warn_throttled("camera_flow", "unidentified camera frame rejected");
+        return;
+    };
     let dets_json = match serde_json::to_value(&detections) {
         Ok(v) => v,
         Err(e) => {
@@ -2725,7 +2770,7 @@ async fn run_camera_flow(
     );
     env.meta.insert("detections".into(), dets_json);
 
-    let mut meta = camera_flow_request_meta(&camera_id);
+    let mut meta = camera_flow_request_meta(capture);
     meta.deadline = Some(Instant::now() + CAMERA_FLOW_DEADLINE);
     match disp.dispatch_by_flow_id(flow_id.clone(), env, meta).await {
         Ok(outcome) => {
@@ -3432,6 +3477,21 @@ struct ColdStagePlan {
     items: Vec<(usize, Arc<[u8]>, u32, u32, String)>,
 }
 
+async fn inspect_crops<T>(
+    capture: &Capture,
+    model: &str,
+    kind: &'static str,
+    expected: usize,
+    run: impl std::future::Future<Output = Option<Vec<T>>>,
+) -> Option<Vec<T>> {
+    let version = crate::vision::runners::model_version(model).await?;
+    let access = capture.begin(kind, model, &version).ok()?;
+    let result = run.await.filter(|rows| rows.len() == expected);
+    access.complete(result.is_some()).ok()?;
+    result
+}
+
+
 /// Runs ONE cold stage's batched forward over its pre-cut crops and returns a
 /// `CachedEnrich` per crop (order == `items`). Touches no shared detection state,
 /// so several stages' forwards overlap via `join_all`; the caller applies the
@@ -3440,6 +3500,7 @@ struct ColdStagePlan {
 /// schodzi na per-crop fallback, wiec porazka batcha nigdy cicho nie gubi
 /// wzbogacenia.
 async fn cold_stage_forward(
+    capture: &Capture,
     executor: &Arc<ModelRuntimeExecutor>,
     model: &str,
     op: CvOp,
@@ -3449,7 +3510,7 @@ async fn cold_stage_forward(
     crops: &[(Arc<[u8]>, u32, u32)],
 ) -> Vec<CachedEnrich> {
     match (op, engine) {
-        (CvOp::Classify, Some("nalepka-stan")) => match classify_batch_local(crops).await {
+        (CvOp::Classify, Some("nalepka-stan")) => match inspect_crops(capture, "nalepka-stan", "vision.classify", crops.len(), classify_batch_local(crops)).await {
             Some(labels) if labels.len() == crops.len() => labels
                 .into_iter()
                 .map(|stan| CachedEnrich {
@@ -3460,12 +3521,12 @@ async fn cold_stage_forward(
                     at: Instant::now(),
                 })
                 .collect(),
-            _ => cold_stage_per_crop(executor, model, op, ocr_mode.clone(), items).await,
+            _ => cold_stage_per_crop(capture, executor, model, op, ocr_mode.clone(), items).await,
         },
         (CvOp::Ocr, Some("plate-ocr"))
             if matches!(ocr_mode, CvOcrMode::Plate | CvOcrMode::Generic) =>
         {
-            match read_batch_local(crops).await {
+            match inspect_crops(capture, "plate-ocr", "vision.ocr", crops.len(), read_batch_local(crops)).await {
                 Some(reads) if reads.len() == crops.len() => reads
                     .into_iter()
                     .map(|(tekst, conf)| CachedEnrich {
@@ -3476,7 +3537,7 @@ async fn cold_stage_forward(
                         at: Instant::now(),
                     })
                     .collect(),
-                _ => cold_stage_per_crop(executor, model, op, ocr_mode.clone(), items).await,
+                _ => cold_stage_per_crop(capture, executor, model, op, ocr_mode.clone(), items).await,
             }
         }
         // ADR placards: submit every crop to the cross-camera ADR batcher - the
@@ -3490,7 +3551,7 @@ async fn cold_stage_forward(
             not(any(target_os = "macos", target_os = "ios"))
         ))]
         (CvOp::Ocr, Some("plate-ocr")) if matches!(ocr_mode, CvOcrMode::Adr) => {
-            match adr_batch_local(crops).await {
+            match inspect_crops(capture, "adr-ocr", "vision.ocr", crops.len(), adr_batch_local(crops)).await {
                 Some(reads) if reads.len() == crops.len() => {
                     let mut outputs: Vec<CachedEnrich> = reads
                         .into_iter()
@@ -3511,7 +3572,11 @@ async fn cold_stage_forward(
                     if !missed.is_empty() {
                         let missed_items: Vec<_> =
                             missed.iter().map(|&i| items[i].clone()).collect();
+                        let mut subset = capture.operation();
+                        subset.lineage.inputs = missed.iter()
+                            .map(|&i| capture.context.lineage.inputs[i].clone()).collect();
                         let fallback = cold_stage_per_crop(
+                            &Capture::subset(capture, subset),
                             executor,
                             model,
                             op,
@@ -3525,10 +3590,10 @@ async fn cold_stage_forward(
                     }
                     outputs
                 }
-                _ => cold_stage_per_crop(executor, model, op, ocr_mode.clone(), items).await,
+                _ => cold_stage_per_crop(capture, executor, model, op, ocr_mode.clone(), items).await,
             }
         }
-        _ => cold_stage_per_crop(executor, model, op, ocr_mode.clone(), items).await,
+        _ => cold_stage_per_crop(capture, executor, model, op, ocr_mode.clone(), items).await,
     }
 }
 
@@ -3544,6 +3609,8 @@ async fn cold_stage_forward(
 /// znak/tablice z pojazdem (`stamp_vehicle_ids`).
 async fn run_cold_stages(
     camera_id: &str,
+    captured_ms: u64,
+    pts_ns: Option<u64>,
     frame: &[u8],
     frame_device: Option<&super::fakefile::DeviceCropsFrame>,
     w: u32,
@@ -3685,7 +3752,15 @@ async fn run_cold_stages(
             .map(|(_, crop, cw, ch, _)| (crop.clone(), *cw, *ch))
             .collect();
         async move {
+            let frames = crops.iter().map(|(data, width, height)| Frame {
+                camera: camera_id.to_owned(), captured_ms, pts_ns, width: *width, height: *height, data: data.clone(),
+            }).collect();
+            let Ok(capture) = Capture::load(frames).await else {
+                warn_throttled("camera_crops", "camera crop input not registered");
+                return Vec::new();
+            };
             cold_stage_forward(
+                &capture,
                 &executor,
                 &plan.model,
                 plan.op,
@@ -3829,13 +3904,16 @@ fn cold_full_rgb(
 /// (`join_all`) - pule sesji sa concurrency-safe, wiec latencja etapu to max(crop)
 /// zamiast sum(crops). Zwraca `CachedEnrich` per crop w kolejnosci `items`.
 async fn cold_stage_per_crop(
+    capture: &Capture,
     executor: &Arc<ModelRuntimeExecutor>,
     alias: &str,
     op: CvOp,
     ocr_mode: CvOcrMode,
     items: &[(usize, Arc<[u8]>, u32, u32, String)],
 ) -> Vec<CachedEnrich> {
-    let jobs = items.iter().map(|(_, crop, cw, ch, klasa)| {
+    let jobs = items.iter().zip(&capture.context.lineage.inputs).map(|((_, crop, cw, ch, klasa), input)| {
+        let mut ctx = capture.operation();
+        ctx.lineage.inputs = vec![input.clone()];
         let executor = executor.clone();
         let model = alias.to_string();
         let crop = crop.clone();
@@ -3845,14 +3923,14 @@ async fn cold_stage_per_crop(
         async move {
             let (stan, tekst) = match op {
                 CvOp::Classify => (
-                    classify_crop(&executor, &model, crop, cw, ch, &klasa)
+                    classify_crop(ctx, &executor, &model, crop, cw, ch, &klasa)
                         .await
                         .unwrap_or_default(),
                     None,
                 ),
                 CvOp::Ocr => (
                     Vec::new(),
-                    ocr_crop(&executor, &model, crop, cw, ch, ocr_mode, &klasa).await,
+                    ocr_crop(ctx, &executor, &model, crop, cw, ch, ocr_mode, &klasa).await,
                 ),
                 CvOp::Detect | CvOp::Embed => (Vec::new(), None),
             };
@@ -4033,6 +4111,7 @@ async fn read_batch_local(crops: &[(Arc<[u8]>, u32, u32)]) -> Option<Vec<(Option
 /// `None` = etap bez wyniku (blad executora / nieoczekiwany wariant) - nigdy
 /// blad na zewnatrz.
 async fn classify_crop(
+    mut ctx: RuntimeContext,
     executor: &Arc<ModelRuntimeExecutor>,
     alias: &str,
     crop: Arc<[u8]>,
@@ -4051,11 +4130,6 @@ async fn classify_crop(
         },
     };
     // §2.5 - camera cold path; the crop helper knows its stage, not the camera.
-    let mut ctx = RuntimeContext::new(
-        None,
-        FlowOrigin::Camera,
-        FlowActor::system_component("vision_classify"),
-    );
     match executor.execute_camera_cv(request, &mut ctx).await {
         Ok(CameraCvResult::Labels { stan }) => Some(stan),
         Ok(_) => {
@@ -4076,6 +4150,7 @@ async fn classify_crop(
 /// etapu). Sukces z `tekst = None` znaczy "nic nie rozpoznano" - to wynik,
 /// nie blad. `None` przy bledzie executora - nigdy blad na zewnatrz.
 async fn ocr_crop(
+    mut ctx: RuntimeContext,
     executor: &Arc<ModelRuntimeExecutor>,
     alias: &str,
     crop: Arc<[u8]>,
@@ -4096,11 +4171,6 @@ async fn ocr_crop(
         },
     };
     // §2.5 - camera cold path; the crop helper knows its stage, not the camera.
-    let mut ctx = RuntimeContext::new(
-        None,
-        FlowOrigin::Camera,
-        FlowActor::system_component("vision_ocr"),
-    );
     match executor.execute_camera_cv(request, &mut ctx).await {
         Ok(CameraCvResult::Text { tekst }) => tekst,
         Ok(_) => {
@@ -4141,6 +4211,7 @@ mod tests {
     fn make_job(cam: &str, captured: u64, pipeline: &Arc<CvPipeline>, stage: &str) -> FrameJob {
         FrameJob {
             camera_id: cam.to_string(),
+            domain: ("camera-addon".to_string(), "test-org".to_string()),
             zones: Arc::new(Vec::new()),
             frame: Arc::from(vec![0u8; 12]),
             frame_device: None,

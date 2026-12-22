@@ -10,12 +10,7 @@
 // ever loaded from this module - a missing backend is a typed error telling
 // the user to deploy an STT engine.
 //
-// Dispatch:
-//   * `transcribe_for_service(service_id, request)` - backend registered for
-//     that service id, or `SttServiceUnavailable`.
-//   * `transcribe(request)` - no service selection; picks the embedded
-//     backend when it is registered and loaded, otherwise the lowest
-//     registered HTTP backend, otherwise `SttServiceUnavailable`.
+// The executor uses the selected service to authorize the same backend that receives the bytes.
 // =============================================================================
 
 use std::collections::BTreeMap;
@@ -36,6 +31,7 @@ use tracing::debug;
 /// the shared `SttManager` singleton (loaded by the embedded deploy of that
 /// row); `Http` = python-bundle / docker wrapper reached through
 /// `BackendClient` (multipart `/v1/audio/transcriptions`).
+#[derive(Clone)]
 pub enum SttBackend {
     Embedded,
     Http(Arc<BackendClient>),
@@ -48,13 +44,6 @@ pub struct SttRuntime {
     /// service_id → backend, filled by supervisor reconcile. Ordered so the
     /// model-less `transcribe` path picks a deterministic HTTP backend.
     backends: RwLock<BTreeMap<i64, SttBackend>>,
-}
-
-/// Resolved backend for one request; `Embedded` carries no state because the
-/// engine is read from the singleton under its own lock.
-enum Selected {
-    Embedded,
-    Http(Arc<BackendClient>),
 }
 
 impl SttRuntime {
@@ -96,50 +85,22 @@ impl SttRuntime {
         CoreError::SttServiceUnavailable.into()
     }
 
-    /// Backend for a model-less request: embedded when its row exists and the
-    /// model is resident, else the first HTTP service.
-    async fn select_default(&self) -> Result<Selected> {
-        let backends = self.backends.read().await;
-        let has_embedded = backends.values().any(|b| matches!(b, SttBackend::Embedded));
-        if has_embedded && self.embedded_loaded().await {
-            return Ok(Selected::Embedded);
+    /// An implicit embedded selection must identify a single loaded service.
+    pub(crate) async fn select(&self,service:Option<i64>)->Result<(i64,SttBackend)> {
+        let backends=self.backends.read().await;
+        if let Some(id)=service{
+            return backends.get(&id).cloned().map(|b|(id,b)).ok_or_else(Self::no_service_error);
         }
-        backends
-            .values()
-            .find_map(|b| match b {
-                SttBackend::Http(client) => Some(Selected::Http(client.clone())),
-                SttBackend::Embedded => None,
-            })
-            .ok_or_else(Self::no_service_error)
-    }
-
-    async fn select_for_service(&self, service_id: i64) -> Result<Selected> {
-        let backends = self.backends.read().await;
-        match backends.get(&service_id) {
-            Some(SttBackend::Http(client)) => Ok(Selected::Http(client.clone())),
-            Some(SttBackend::Embedded) => Ok(Selected::Embedded),
-            None => Err(Self::no_service_error()),
+        let mut embedded=backends.iter().filter(|(_,b)|matches!(b,SttBackend::Embedded));
+        if let Some((&id,_))=embedded.next(){
+            if embedded.next().is_none() && self.embedded_loaded().await {
+                return Ok((id,SttBackend::Embedded));
+            }
         }
-    }
-
-    /// Transcribes an audio file without service selection. An empty
-    /// `request.file` is rejected here as well as in `routing/stt.rs` so the
-    /// error surfaces as early as possible.
-    pub async fn transcribe(&self, request: TranscriptionRequest) -> Result<TranscriptionResponse> {
-        Self::reject_empty(&request)?;
-        let selected = self.select_default().await?;
-        self.run(selected, request).await
-    }
-
-    /// Transcribes through the backend registered for `service_id`.
-    pub async fn transcribe_for_service(
-        &self,
-        service_id: i64,
-        request: TranscriptionRequest,
-    ) -> Result<TranscriptionResponse> {
-        Self::reject_empty(&request)?;
-        let selected = self.select_for_service(service_id).await?;
-        self.run(selected, request).await
+        backends.iter().find_map(|(&id,backend)|match backend{
+            SttBackend::Http(_)=>Some((id,backend.clone())),
+            SttBackend::Embedded=>None,
+        }).ok_or_else(Self::no_service_error)
     }
 
     fn reject_empty(request: &TranscriptionRequest) -> Result<()> {
@@ -155,20 +116,21 @@ impl SttRuntime {
         Ok(())
     }
 
-    async fn run(
+    pub(crate) async fn run(
         &self,
-        selected: Selected,
+        selected: SttBackend,
         request: TranscriptionRequest,
     ) -> Result<TranscriptionResponse> {
+        Self::reject_empty(&request)?;
         match selected {
-            Selected::Http(client) => client.audio_transcription(request).await.map_err(|e| {
+            SttBackend::Http(client) => client.audio_transcription(request).await.map_err(|e| {
                 CoreError::InternalError {
                     message: format!("audio_transcription HTTP backend: {}", e),
                     source: None,
                 }
                 .into()
             }),
-            Selected::Embedded => self.transcribe_embedded(request).await,
+            SttBackend::Embedded => self.transcribe_embedded(request).await,
         }
     }
 
@@ -404,7 +366,7 @@ mod tests {
     async fn transcribe_rejects_empty_file_before_dispatch() {
         let (runtime, _) = private_runtime();
         let err = runtime
-            .transcribe(empty_request())
+            .run(SttBackend::Embedded,empty_request())
             .await
             .expect_err("empty file must reject");
         assert!(matches!(downcast(err), CoreError::InvalidRequest { .. }));

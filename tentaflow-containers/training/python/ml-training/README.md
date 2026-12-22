@@ -4,9 +4,23 @@ Serwer treningowy LLM oparty o Hugging Face (`transformers` + `peft` + `trl`).
 Realne fine-tuning: SFT, LoRA, QLoRA oraz DPO. Model bazowy i dane podajesz per
 job przez REST API - nic nie jest wybierane przy deployu.
 
-`server.py` w tym katalogu to **pojedyncze źródło** logiki serwera; obraz Docker
-(`training/docker/ml-training/Dockerfile`) kopiuje dokładnie ten plik, żeby nie
-duplikować implementacji.
+`server.py` w tym katalogu i w `training/docker/ml-training/` to ten sam plik.
+Obraz Docker nie sięga poza swój katalog, więc ma własną kopię. Po zmianie jednej
+skopiuj ją do drugiego katalogu: test w `ml_studio/train_llm.rs` porównuje obie.
+
+## Wersja modelu
+
+Usługa trenuje i scala wyłącznie modele z Hugging Face, w podanym commicie.
+
+- `base_revision` (przy `/train` i `/export`) oraz `teacher_revision` (przy
+  `objective: "kd"`) to pełny commit: 40 znaków, małe litery. Gałąź, tag i ścieżka
+  na dysku są odrzucane.
+- Przed załadowaniem usługa porównuje każdy plik modelu z identyfikatorem, który
+  ma w tym commicie. Niezgodny lub niedostępny plik kończy zadanie błędem.
+- Odrzucane jest repozytorium z samym adapterem, bo wskazuje inny model bazowy
+  bez wersji, a przy `ALLOW_REMOTE_CODE=1` także model z kodem z innego repozytorium.
+- Eksport przyjmuje tylko adapter, który ma zapisany ten sam model i commit.
+  Adaptery z wcześniejszych wersji usługi nie mają tego zapisu.
 
 ## Wymagania
 
@@ -26,16 +40,26 @@ PORT=8300 ./run.sh       # inny port
 
 ## API
 
-- `GET /health` → `{status, cuda, gpus}`.
-- `POST /train` → start treningu w tle, zwraca `{job_id, status:"running"}`.
-- `GET /status/{job_id}` → `{status, step, total_steps, train_loss, eval_loss, error}`.
+- `GET /health` → `{status, engine, contract, cuda, gpus}`. `contract` to numer
+  umowy z TentaFlow, obecnie 2. Przy innym TentaFlow nie wysyła danych.
+- `POST /train` → start treningu w tle, zwraca `{job_id, status, request_sha256}`.
+  `request_sha256` to skrót otrzymanego żądania.
+- `GET /status/{job_id}` → `{status, step, total_steps, train_loss, eval_loss, error,
+  artifact_path, request_sha256, base_revision, teacher_revision}`. Oba commity
+  pojawiają się dopiero po sprawdzeniu plików modelu.
+- `POST /cancel/{job_id}` → zatrzymuje trening.
 - `GET /models/{job_id}/path` → ścieżka artefaktu po sukcesie.
+- `POST /export` → scala adapter z modelem bazowym, stan podaje
+  `GET /export_status/{export_id}`.
+
+Jedna usługa prowadzi jeden trening naraz. Kolejny dostaje odpowiedź 429.
 
 ### Przykład - LoRA SFT
 
 ```bash
 curl -X POST http://localhost:8200/train -H 'content-type: application/json' -d '{
   "base_model": "Qwen/Qwen3.5-0.8B",
+  "base_revision": "<commit, 40 znaków>",
   "method": "lora",
   "objective": "sft",
   "train_data": [
@@ -56,6 +80,7 @@ Rekordy muszą zawierać `prompt`, `chosen`, `rejected`:
 ```json
 {
   "base_model": "Qwen/Qwen3.5-0.8B",
+  "base_revision": "<commit, 40 znaków>",
   "method": "qlora",
   "objective": "dpo",
   "train_data": [

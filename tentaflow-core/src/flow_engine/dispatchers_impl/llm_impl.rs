@@ -105,9 +105,6 @@ impl LlmDispatcherImpl {
             gateway_node_id(&self.node_id),
             crate::compliance::ai_gateway::token_quota_enabled(),
         );
-        if req.provenance.private_documents.is_some() {
-            gateway = gateway.with_private_documents();
-        }
         if is_process {
             gateway = gateway.with_strict_quota_reads();
         }
@@ -118,6 +115,7 @@ impl LlmDispatcherImpl {
         });
         let context = AiGatewayContext {
             parent_run: None,
+            caller: None,
             // The process's own organization, not the first one the user joined.
             org_id: req.provenance.org_id.clone(),
             addon_id: None,
@@ -130,6 +128,9 @@ impl LlmDispatcherImpl {
             flow_meta: std::collections::BTreeMap::new(),
             flow_citations: None,
             flow_steps: None,
+            run_recorded: None,
+            attachments: Default::default(),
+            turn: None,
         };
         let mut per_call = api_req.clone();
         per_call.user = None;
@@ -230,6 +231,9 @@ impl LlmDispatcher for LlmDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
+        rctx.task_kind = provenance.task_kind;
         rctx.private_documents = provenance.private_documents;
         // Cancel + deadline są egzekwowane na poziomie wrappera bo
         // ModelRuntimeExecutor::execute_chat nie eksponuje tych pól.
@@ -381,6 +385,9 @@ impl LlmDispatcher for LlmDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
+        rctx.task_kind = provenance.task_kind;
         rctx.private_documents = provenance.private_documents;
         // Pre-handoff: budowa streamu też podlega cancel/deadline. Gdy
         // resolver/strategy się zacina lub backend nie zdąży otworzyć
@@ -425,7 +432,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
                 tools_unavailable: std::mem::take(&mut tools_unavailable),
                 ..chat_chunk_to_llm_chunk(chunk)
             }),
-            Err(e) => Err(anyhow!("LlmDispatcher stream chunk: {e}")),
+            Err(e) => Err(super::dispatcher_failure("LlmDispatcher stream chunk", e)),
         });
         let bounded = StreamBoundary::new(Box::pin(mapped), deadline, cancel_for_stream);
         Ok(Box::pin(AuditFinishStream::new(
@@ -441,7 +448,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
 fn drop_refused_tools(request: &mut ChatCompletionRequest, error: Option<&anyhow::Error>) -> bool {
     let refused = matches!(
         error.and_then(|error| error.downcast_ref::<CoreError>()),
-        Some(CoreError::ToolsUnsupported { .. })
+        Some(CoreError::ToolsUnsupported)
     );
     let optional = match &request.tool_choice {
         None => true,
@@ -546,7 +553,6 @@ where
 struct AuditFinishStream<S> {
     inner: Pin<Box<S>>,
     event: Option<crate::compliance::ai_gateway::AiEventHandle>,
-    text: String,
     usage: Option<TokenUsage>,
     finished: bool,
 }
@@ -559,7 +565,6 @@ impl<S> AuditFinishStream<S> {
         Self {
             inner,
             event,
-            text: String::new(),
             usage: None,
             finished: false,
         }
@@ -584,7 +589,7 @@ impl<S> AuditFinishStream<S> {
         });
         // tool_calls stay empty here: per-call tool execution is audited
         // separately; this finish exists for response text + token accounting.
-        if let Err(e) = event.finish_stream_success(&self.text, usage.as_ref(), &[]) {
+        if let Err(e) = event.finish_stream_success(usage.as_ref(), &[]) {
             tracing::warn!("gateway-aware LLM stream audit finish failed: {e}");
         }
     }
@@ -599,14 +604,14 @@ where
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         match self.inner.as_mut().poll_next(cx) {
             Poll::Ready(Some(Ok(chunk))) => {
-                self.text.push_str(&chunk.text_delta);
                 if let Some(u) = chunk.usage {
                     self.usage = Some(u);
                 }
                 Poll::Ready(Some(Ok(chunk)))
             }
             Poll::Ready(Some(Err(e))) => {
-                let msg = e.to_string();
+                // The whole chain: a typed refusal keeps its code below the step's name.
+                let msg = format!("{e:#}");
                 self.finish(Some(&msg));
                 Poll::Ready(Some(Err(e)))
             }
@@ -947,6 +952,8 @@ mod tests {
         let db = audit_db();
         seed_user(&db);
         let org = org_with_quota_spent(&db);
+        crate::services::org::repo::add_membership(&db, &org, "u-proc", "role-org-viewer", "test")
+            .expect("member");
         let dispatcher = dispatcher_with_db(db.clone());
 
         let mut ordinary = process_request(&org);
@@ -983,7 +990,8 @@ mod tests {
     }
 
     /// An audit start that fails for a reason other than the quota only stops a
-    /// process step; an ordinary call still reaches the backend.
+    /// process step; an ordinary call goes on to the runtime, whose own evidence
+    /// is mandatory (see the next test).
     #[tokio::test]
     async fn a_failed_audit_start_stops_only_a_process_call() {
         let db = audit_db();
@@ -999,9 +1007,8 @@ mod tests {
         )
         .expect("organization")
         .org_id;
-        // Without a process organization the gateway reads the user's memberships;
-        // with that table gone the audit start fails for a reason unrelated to
-        // the quota. (A failed audit WRITE never reaches the caller: it runs on
+        // The gateway reads the user's memberships; with that table gone the
+        // audit start fails for a reason unrelated to the quota. (A failed audit WRITE never reaches the caller: it runs on
         // the async worker.)
         db.write()
             .unwrap()
@@ -1013,7 +1020,7 @@ mod tests {
         process.provenance = process.provenance.with_org(None);
         let process_error = dispatcher.execute_chat(process).await.unwrap_err();
         assert!(
-            format!("{process_error:#}").contains("odczyt organizacji"),
+            format!("{process_error:#}").contains("no such table: org_memberships"),
             "{process_error:#}"
         );
 
@@ -1027,5 +1034,70 @@ mod tests {
             .err()
             .expect("no runtime");
         assert!(format!("{error:#}").contains("not wired"), "{error:#}");
+    }
+
+    /// The audit row of an ordinary call may be missing, its evidence may not:
+    /// with a model ready to answer, neither a person whose organization cannot
+    /// be read nor a call whose attempt cannot be recorded gets to connect to it.
+    #[tokio::test]
+    async fn no_model_is_reached_without_an_organization_or_a_recorded_attempt() {
+        const MODEL: &str = "unreached-chat";
+        let backend = std::net::TcpListener::bind("127.0.0.1:0").expect("model listener");
+        backend.set_nonblocking(true).expect("nonblocking accept");
+        let endpoint = format!("http://{}", backend.local_addr().expect("model address"));
+        let state = crate::dispatch::state::AppState::for_test();
+        crate::project_studio::ingest::access_test_support::advertise_model(
+            &state, "llm", MODEL, &endpoint,
+        );
+        seed_user(&state.db);
+        let dispatcher = dispatcher_with_db(state.db.clone());
+        *dispatcher.runtime.write() = state.router.executor();
+
+        let mut person = process_request(crate::services::org::DEFAULT_ORG_ID);
+        person.model = MODEL.into();
+        person.provenance.origin = FlowOrigin::Chat;
+        let mut internal = person.clone();
+        internal.provenance = CallProvenance::system();
+        internal.user_id = None;
+        for (call, fault) in [
+            (
+                internal,
+                "CREATE TRIGGER refuse_attempts BEFORE INSERT ON ml_job_attempts \
+                 BEGIN SELECT RAISE(ABORT, 'no evidence'); END;",
+            ),
+            (
+                person,
+                "DROP TRIGGER refuse_attempts; DROP TABLE org_memberships;",
+            ),
+        ] {
+            state
+                .db
+                .write()
+                .unwrap()
+                .execute_batch(fault)
+                .expect("break the evidence");
+            let blocking = dispatcher.execute_chat(call.clone()).await.unwrap_err();
+            let streaming = dispatcher
+                .stream_chat(call)
+                .await
+                .err()
+                .expect("stream refused");
+            for error in [blocking, streaming] {
+                assert_eq!(
+                    super::super::protection_reason(&error),
+                    Some("evidence_unavailable"),
+                    "{fault}: {error:#}"
+                );
+            }
+        }
+        let refused = backend.accept().expect_err("a model was reached");
+        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+        let attempts: i64 = state
+            .db
+            .read()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM ml_job_attempts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(attempts, 0);
     }
 }

@@ -14,6 +14,7 @@
 //              opens its own menu at `anchor`. Light DOM.
 //
 //              Node shape: { id, label, children?, hasChildren?, disabled?,
+//                metadata? (a non-interactive DOM element after the label),
 //                icon? (a DOM element, rendered BEFORE the label), actions?
 //                (a DOM element after the badge), draggable?, droppable?,
 //                count? (a muted number at the row's right edge, replaced by the
@@ -291,7 +292,11 @@ class TfTree extends HTMLElement {
     const menu = node.menu === true && !disabled;
     const draggable = node.draggable === true;
     const prev = this._rowState.get(li);
-    if (prev?.depth !== depth) li.setAttribute('data-depth', String(depth));
+    // On the node, so a skin can draw its connector past everything below the row.
+    if (prev?.depth !== depth) {
+      li.setAttribute('data-depth', String(depth));
+      li.style.setProperty('--tf-tree-depth', String(depth));
+    }
     if (!prev || prev.disabled !== disabled) {
       li.classList.toggle('tf-tree__node--disabled', disabled);
       if (disabled) li.setAttribute('aria-disabled', 'true');
@@ -307,11 +312,10 @@ class TfTree extends HTMLElement {
     if (!prev || prev.disabled !== disabled
       || prev.draggable !== draggable || prev.menu !== menu || prev.actions !== node.actions
       || prev.badge?.tone !== badge?.tone || !!prev.badge !== !!badge) {
-      const next = this._buildRow(node, depth, disabled, expanded, hasChildren, badge, count);
+      const next = this._buildRow(node, disabled, expanded, hasChildren, badge, count);
       if (row) row.replaceWith(next);
       else li.appendChild(next);
     } else {
-      if (prev.depth !== depth) row.style.setProperty('--tf-tree-depth', String(depth));
       if (prev.icon !== icon) {
         if (prev.icon?.isEqualNode?.(icon)) icon = prev.icon;
         else {
@@ -324,6 +328,11 @@ class TfTree extends HTMLElement {
       } else if (hasChildren && prev.expanded !== expanded) {
         row.firstElementChild.classList.toggle('tf-tree__caret--open', expanded);
       }
+      if (prev.metadata !== node.metadata && !prev.metadata?.isEqualNode?.(node.metadata ?? null)) {
+        const previous = row.querySelector(':scope > .tf-tree__metadata');
+        if (previous) previous.remove();
+        if (node.metadata) this._attachMetadata(row, node.metadata);
+      }
       if (prev.label !== label) {
         setText(row.querySelector('.tf-tree__label'), label);
         if (menu) row.querySelector('.tf-tree__more').setAttribute('aria-label',
@@ -333,7 +342,7 @@ class TfTree extends HTMLElement {
       if (prev.count !== count) this._setCount(row, count);
     }
     const state = Object.assign(prev ?? {}, { id: node.id, depth, disabled, expanded, hasChildren,
-      draggable, droppable: node.droppable === true, menu, actions: node.actions, badge, icon, label, count });
+      draggable, droppable: node.droppable === true, menu, actions: node.actions, metadata: node.metadata, badge, icon, label, count });
     if (!prev) this._rowState.set(li, state);
     return state;
   }
@@ -367,10 +376,16 @@ class TfTree extends HTMLElement {
     return caret;
   }
 
-  _buildRow(node, depth, disabled, expanded, hasChildren, badge, count) {
+  _attachMetadata(row, content) {
+    const meta = document.createElement('span');
+    meta.className = 'tf-tree__metadata';
+    meta.appendChild(content);
+    row.querySelector('.tf-tree__label').after(meta);
+  }
+
+  _buildRow(node, disabled, expanded, hasChildren, badge, count) {
     const row = document.createElement('div');
     row.classList.add('tf-tree__row');
-    row.style.setProperty('--tf-tree-depth', String(depth));
     row.setAttribute('tabindex', '-1');
     if (!disabled && node.draggable === true) row.setAttribute('draggable', 'true');
 
@@ -384,6 +399,7 @@ class TfTree extends HTMLElement {
     label.classList.add('tf-tree__label');
     label.textContent = node.label != null ? String(node.label) : node.id;
     row.appendChild(label);
+    if (node.metadata) this._attachMetadata(row, node.metadata);
 
     // The badge follows the label so a file name reads first and its status
     // marker sits at the row's right edge.

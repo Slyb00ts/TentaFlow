@@ -9,6 +9,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::page_detect::{regions_payload, resolve_image};
@@ -90,7 +91,7 @@ impl NodeAdapter for GraphicElementsNodeAdapter {
             .documents
             .infer(&model, &image, &mime, TASK, ctx.provenance())
             .await
-            .map_err(|e| anyhow!("{NODE_TYPE}: detektor zawiódł: {e}"))?;
+            .map_err(|e| dispatcher_failure(&format!("{NODE_TYPE}: detektor zawiódł"), e))?;
 
         let mut out: FlowEnvelope = (**envelope).clone();
         out.payload = FlowValue::Json(regions_payload(&result.regions)?);

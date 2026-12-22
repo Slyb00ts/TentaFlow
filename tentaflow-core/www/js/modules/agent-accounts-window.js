@@ -28,13 +28,19 @@ import {
   describeError,
   errorText,
   grantedByLabel,
+  groupName,
   nodeCredentialLabel,
   nodeTitle,
+  problemHtml,
+  providerIdentity,
   reportWriteOutcome,
-  shortId,
+  sessionAgent,
+  sessionWorkspace,
   sinceLabel,
   statusChipHtml,
+  technicalHtml,
   usedOnLabel,
+  userName,
 } from '/js/modules/agent-accounts.js';
 import { openLoginWizard } from '/js/modules/agent-accounts-login.js';
 
@@ -76,7 +82,7 @@ export function openCreateAccountWindow({ engines = [], scope = 'global', onCrea
         autocomplete="off" hint="${escapeAttr(T('field_api_key_hint'))}"></tf-input>
     </div>
     <p class="aa-note" data-login-note hidden>${escapeHtml(T('create_login_note'))}</p>
-    <p class="aa-error" role="alert" data-error hidden></p>`;
+    <div class="aa-error" role="alert" data-error hidden></div>`;
   const footer = document.createElement('div');
   footer.innerHTML = `
     <tf-button variant="ghost" data-action="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
@@ -156,9 +162,7 @@ export function openCreateAccountWindow({ engines = [], scope = 'global', onCrea
       host.close();
       onCreated?.(accountId ?? null);
     } catch (err) {
-      const refusal = describeError(err);
-      error.textContent = refusal.message;
-      error.title = refusal.detail;
+      error.innerHTML = problemHtml(describeError(err));
       error.hidden = false;
     } finally {
       button.removeAttribute('disabled');
@@ -206,8 +210,8 @@ export function localNodeIdOf(runtimeNodes) {
  *               and records WHICH node that was in `home_lost_node_id`, which is
  *               the field this state reads. The node was pruned for expired
  *               TRUST, not because the machine stopped, so those sessions may
- *               still be running on it - the cell therefore says "no data", names
- *               the node, and says what restores a home. Unpairing is NOT that
+ *               still be running on it - the cell therefore says "no data" and
+ *               what restores a home. Unpairing is NOT that
  *               cause: the admin revoke (`mesh/admin_ops.rs`) and the
  *               TrustRevoked handling (`mesh/pipeline.rs`) call `sec.unpair` and
  *               never `delete_sync_node`, so a home survives them. The one
@@ -239,12 +243,12 @@ export function sessionScopePresentation({
   const lostHomeId = String(account?.homeLostNodeId ?? '');
   if (!homeNodeId && lostHomeId) {
     // The node is gone from the registry, so Core has no display name to send for
-    // it and this is the only form of it a sentence can carry.
+    // it and the sentence does without one.
     return {
       scope: 'lost',
       title: T('sessions_title_scope', { count: sessionCount }),
       empty: T('sessions_no_data'),
-      note: T('sessions_home_lost', { node: shortId(lostHomeId) }),
+      note: T('sessions_home_lost'),
     };
   }
   if (!homeNodeId || homedHere) {
@@ -255,11 +259,7 @@ export function sessionScopePresentation({
       note: '',
     };
   }
-  // A node with no name yet resolves to its own id, and a sentence carrying 64
-  // hex characters names nothing - the short id is the readable form of the
-  // very same node, not a different one.
-  const homeName = String(account?.homeNodeName ?? '').trim();
-  const node = !homeName || homeName === homeNodeId ? shortId(homeNodeId) : homeName;
+  const node = account.homeNodeName || T('node_unnamed_inline');
   const title = T('sessions_title_scope', { count: sessionCount });
   if (!localNodeId) {
     return {
@@ -428,7 +428,8 @@ export async function openAccountWindow(accountId, {
     pane.innerHTML = `
       <dl class="aa-kv">
         <dt>${escapeHtml(T('kv_provider_account'))}</dt>
-        <dd>${escapeHtml(accountSubtitle(account) || '-')}</dd>
+        <dd>${escapeHtml(accountSubtitle(account)
+          || T(account.providerSubject ? 'provider_identity_unnamed' : 'value_none'))}</dd>
         <dt>${escapeHtml(T('kv_credential'))}</dt>
         <dd>${escapeHtml(credentialKindLabel(account.credentialKind))} · ${escapeHtml(revision > 0
           ? T('kv_credential_stored')
@@ -442,6 +443,9 @@ export async function openAccountWindow(accountId, {
         <dt>${escapeHtml(T('col_used_on'))}</dt>
         <dd title="${escapeAttr(T('used_on_tooltip'))}">${escapeHtml(usedOnLabel(account))}</dd>
       </dl>
+      ${account.providerSubject && !providerIdentity(account)
+        ? technicalHtml(T('provider_account_id', { id: account.providerSubject }))
+        : ''}
 
       <section class="aa-section">
         <h4 class="aa-sub-h">${escapeHtml(T('settings_title'))}</h4>
@@ -472,7 +476,7 @@ export async function openAccountWindow(accountId, {
             <tf-button variant="secondary" data-act="key-save">${escapeHtml(T('action_key_save'))}</tf-button>
             <tf-button variant="ghost" data-act="key-clear" ${revision > 0 ? '' : 'disabled'}>${escapeHtml(T('action_key_clear'))}</tf-button>
           </div>` : ''}
-        <p class="aa-error" role="alert" data-error hidden></p>
+        <div class="aa-error" role="alert" data-error hidden></div>
       </section>
 
       <section class="aa-section">
@@ -507,9 +511,9 @@ export async function openAccountWindow(accountId, {
     }
     const sessionsTable = pane.querySelector('[data-table="sessions"]');
     sessionsTable.rows = state.sessions.map((session) => ({
-      user: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(session.userDisplayName ?? '')}</div>`,
-      agent: session.agentName ?? T('value_none'),
-      workspace: session.workspaceName ?? T('value_none'),
+      user: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(session.userDisplayName || userName(null))}</div>`,
+      agent: sessionAgent(session),
+      workspace: sessionWorkspace(session),
       node: nodeTitle(session),
       since: sinceLabel(session.startedAt),
       _sessionId: session.sessionId,
@@ -554,29 +558,22 @@ export async function openAccountWindow(accountId, {
       const isLocal = Boolean(localNodeId) && nodeId === localNodeId;
       return {
         node: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(nodeTitle(node))}</div>`
-          // A node that reported no name is told apart from another by its id.
-          + (nodeTitle(node) === T('node_unnamed')
-            ? `<div class="tf-table__cell-sub tf-table__cell-sub--mono">${escapeHtml(shortId(nodeId))}</div>`
-            : '')
           + (isLocal ? `<div class="tf-table__cell-sub">${escapeHtml(T('node_local'))}</div>` : ''),
         credential: `<tf-chip size="sm" status="${credential.tone}" dot label="${escapeAttr(credential.label)}"></tf-chip>`
-          + (node.lastError ? `<div class="tf-table__cell-sub">${escapeHtml(node.lastError)}</div>` : ''),
+          + technicalHtml(node.lastError),
         sessions: String(sessionsByNode.get(node.nodeId ?? '') ?? 0),
       };
     });
 
     const error = pane.querySelector('[data-error]');
     // A refusal has to be both readable where the operator is looking and
-    // impossible to miss after the pane scrolled - the server's own message,
-    // never a generic one, because it is what says WHY the write was refused.
+    // impossible to miss after the pane scrolled; the toast carries the message
+    // alone, the error block also the node's own sentence.
     const fail = (err) => {
-      const { message, detail } = describeError(err);
-      error.textContent = message;
-      // The node's own sentence stays reachable next to its translation; the
-      // toast can only carry one line, the error line can carry both.
-      error.title = detail;
+      const refusal = describeError(err);
+      error.innerHTML = problemHtml(refusal);
       error.hidden = false;
-      toast(message, 'error');
+      toast(refusal.message, 'error');
     };
     // `event.currentTarget` is null as soon as the handler yields, so every
     // button is captured BEFORE the first await; re-enabling is skipped for a
@@ -722,7 +719,7 @@ export async function openAccountWindow(accountId, {
           <option value="org">${escapeHtml(T('access_mode_org'))}</option>
         </tf-segmented>
         <span class="tf-toolbar-spacer"></span>
-        <tf-combobox data-field="subject" clearable
+        <tf-combobox data-field="subject" choice clear-on-select clearable
           placeholder="${escapeAttr(T('access_add_placeholder'))}"></tf-combobox>
         <tf-button variant="primary" data-act="save-access" disabled>${escapeHtml(T('access_save'))}</tf-button>
       </div>
@@ -734,7 +731,7 @@ export async function openAccountWindow(accountId, {
       </tf-table>
       <div class="aa-foot" data-access-foot></div>
       <p class="aa-note">${escapeHtml(T('access_note'))}</p>
-      <p class="aa-error" role="alert" data-error hidden></p>`;
+      <div class="aa-error" role="alert" data-error hidden></div>`;
 
     const mode = pane.querySelector('[data-field="mode"]');
     const picker = pane.querySelector('[data-field="subject"]');
@@ -742,7 +739,6 @@ export async function openAccountWindow(accountId, {
     const table = pane.querySelector('[data-table="grants"]');
     const error = pane.querySelector('[data-error]');
 
-    const userName = (user) => String(user.displayName ?? user.username ?? user.email ?? user.id ?? '');
     const userSub = (id) => {
       const user = state.users.find((u) => String(u.id) === String(id));
       return user?.email ? String(user.email) : '';
@@ -763,7 +759,7 @@ export async function openAccountWindow(accountId, {
           .filter((group) => !taken.has(`group:${group.id}`))
           .map((group) => ({
             value: `group:${group.id}`,
-            label: String(group.name ?? group.id),
+            label: groupName(group),
             description: T('access_members', { count: Number(group.memberCount ?? 0) }),
             group: T('access_group_groups'),
           })),
@@ -789,8 +785,7 @@ export async function openAccountWindow(accountId, {
           const known = type === 'user'
             ? state.users.find((u) => String(u.id) === String(id))
             : state.groups.find((g) => String(g.id) === String(id));
-          const title = grant.displayName
-            || (type === 'user' ? (known ? userName(known) : id) : String(known?.name ?? id));
+          const title = grant.displayName || (type === 'user' ? userName(known) : groupName(known));
           const sub = type === 'user'
             ? userSub(id)
             : T('access_members', { count: Number(members ?? known?.memberCount ?? 0) });
@@ -846,7 +841,6 @@ export async function openAccountWindow(accountId, {
       if (!type || !id) return;
       state.subjects = [...state.subjects, { subjectType: type, subjectId: id, displayName: event.detail?.label ?? '' }];
       state.accessDirty = true;
-      picker.setAttribute('value', '');
       paintPicker();
       paintRows();
       paintSave();
@@ -868,11 +862,10 @@ export async function openAccountWindow(accountId, {
         notifyChanged();
         await reload();
       } catch (err) {
-        const { message, detail } = describeError(err);
-        error.textContent = message;
-        error.title = detail;
+        const refusal = describeError(err);
+        error.innerHTML = problemHtml(refusal);
         error.hidden = false;
-        toast(message, 'error');
+        toast(refusal.message, 'error');
       } finally {
         paintSave();
       }
@@ -898,7 +891,7 @@ export async function openAccountWindow(accountId, {
       <div class="aa-foot">${escapeHtml(T('agents_foot', { count: state.agents.length }))}</div>
       <p class="aa-note">${escapeHtml(T('agents_note'))}</p>`;
     pane.querySelector('[data-table="agents"]').rows = state.agents.map((agent) => ({
-      agent: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(agent.agentName ?? '')}</div>`,
+      agent: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(agent.agentName || T('agent_unavailable'))}</div>`,
       mode: T(agent.bindMode === 'user' ? 'bind_mode_user' : 'bind_mode_global'),
     }));
   }

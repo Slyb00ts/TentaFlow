@@ -28,6 +28,19 @@ pub enum ChatFlowSelector {
     FlowId(String),
 }
 
+/// A failure inside a flow's stream as its reader gets it. A refusal of data
+/// protection keeps its type, because the edge answers it by its code.
+fn flow_stream_error(error: &anyhow::Error) -> anyhow::Error {
+    match crate::flow_engine::dispatchers_impl::protection_reason(error) {
+        Some(reason) => crate::error::CoreError::DataProtection { reason },
+        None => crate::error::CoreError::InternalError {
+            message: format!("flow stream error: {error}"),
+            source: None,
+        },
+    }
+    .into()
+}
+
 /// Bridge `StreamingExecution.stream` (CBOR `EnvelopeDelta::Llm`) na strumień
 /// `ChatCompletionChunk` zgodny z OpenAI SSE. Outcome receiver z executor'a
 /// jest spawnowany do background task'a (per plan: routing nie czeka na
@@ -105,11 +118,7 @@ fn envelope_stream_to_chunk_stream(
                 Ok(EnvelopeDelta::Audio(_)) => None,
                 Err(e) => {
                     errored_in_map.store(true, std::sync::atomic::Ordering::Relaxed);
-                    Some(Err(crate::error::CoreError::InternalError {
-                        message: format!("flow stream error: {e}"),
-                        source: None,
-                    }
-                    .into()))
+                    Some(Err(flow_stream_error(&e)))
                 }
             })
         });
@@ -166,14 +175,7 @@ fn envelope_stream_to_chunk_stream(
                         // deltas are dropped, the text stream continues.
                         Some(Ok(EnvelopeDelta::Audio(_))) => continue,
                         Some(Err(e)) => {
-                            break Some((
-                                Err(crate::error::CoreError::InternalError {
-                                    message: format!("flow stream error: {e}"),
-                                    source: None,
-                                }
-                                .into()),
-                                SplitState::Done,
-                            ));
+                            break Some((Err(flow_stream_error(&e)), SplitState::Done));
                         }
                         None => {
                             let outcome = outcome.await;
@@ -225,7 +227,6 @@ enum SplitState {
 struct ComplianceAuditStream {
     inner: Pin<Box<dyn Stream<Item = Result<ChatCompletionChunk>> + Send>>,
     event: Option<AiEventHandle>,
-    response_text: String,
     usage: Option<crate::api::openai::types::Usage>,
     tool_calls: Vec<ToolCall>,
     finished: bool,
@@ -246,7 +247,6 @@ impl ComplianceAuditStream {
         Self {
             inner,
             event: Some(event),
-            response_text: String::new(),
             usage: None,
             tool_calls: Vec::new(),
             finished: false,
@@ -261,7 +261,6 @@ impl ComplianceAuditStream {
         self.finished = true;
         if let Some(event) = self.event.take() {
             if let Err(error) = event.finish_stream_success(
-                &self.response_text,
                 self.usage.as_ref(),
                 &self.tool_calls,
             ) {
@@ -291,9 +290,6 @@ impl Stream for ComplianceAuditStream {
             match self.inner.as_mut().poll_next(cx) {
                 Poll::Ready(Some(Ok(chunk))) => {
                     for choice in &chunk.choices {
-                        if let Some(content) = choice.delta.content.as_deref() {
-                            self.response_text.push_str(content);
-                        }
                         if let Some(tool_calls) = choice.delta.tool_calls.as_ref() {
                             for delta in tool_calls {
                                 absorb_tool_call_delta(&mut self.tool_calls, delta);
@@ -745,7 +741,7 @@ impl Router {
             false
         };
 
-        let mut compliance_event = if let Some(db) = self.db.as_ref() {
+        let compliance_event = if let Some(db) = self.db.as_ref() {
             let gateway = AiGateway::new(
                 db.clone(),
                 self.local_node_id(),
@@ -832,7 +828,24 @@ impl Router {
                 origin,
                 actor.clone(),
             );
-            exec_ctx.nested_in_run = crate::routing::made_inside_a_run(compliance_context.as_ref());
+            exec_ctx.join_run(
+                compliance_context
+                    .as_ref()
+                    .and_then(|ctx| ctx.parent_run.as_ref()),
+                compliance_context
+                    .as_ref()
+                    .and_then(|ctx| ctx.caller.as_ref()),
+            );
+            if exec_ctx.org_id.is_none() {
+                exec_ctx.org_id = compliance_context.as_ref().and_then(|c| c.org_id.clone());
+            }
+            if let Some(context) = &compliance_context {
+                exec_ctx.lineage.files.extend(&context.attachments);
+                exec_ctx.lineage.turn = context.turn.as_ref().map(|(turn, _)| turn.clone());
+            }
+            if let Some(record) = &direct_run {
+                record.bind_attempt(&mut exec_ctx.lineage);
+            }
             match executor.stream_chat(direct_req, &mut exec_ctx).await {
                 Ok(stream) => {
                     let stream = match direct_run {
@@ -904,6 +917,13 @@ impl Router {
                     }
                 }
             }
+            if let Some((turn, reader)) =
+                compliance_context.as_ref().and_then(|ctx| ctx.turn.as_ref())
+            {
+                turn.bind(&mut meta_stream);
+                // A stopped answer ends its run at once, not with the next token.
+                meta_stream.cancel_token = reader.child_token();
+            }
             // A true entry point: a nested flow reaches the engine through the
             // runtime executor, which records nothing.
             if crate::routing::records_call(origin, compliance_context.as_ref()) {
@@ -934,8 +954,7 @@ impl Router {
                 crate::routing::made_inside_a_run(compliance_context.as_ref());
             // §3.4: seed the turn's correlation key with the session event's
             // request_id so per-call `llm` events in the flow link to this row.
-            if let Some(handle) = compliance_event.as_mut() {
-                handle.bind_run(&meta_stream.settle);
+            if let Some(handle) = compliance_event.as_ref() {
                 initial_stream.meta.insert(
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),
@@ -960,7 +979,12 @@ impl Router {
                 }
                 ChatFlowSelector::FlowId(flow_id) => {
                     dispatcher
-                        .dispatch_by_flow_id_streaming(flow_id.clone(), initial_stream, meta_stream)
+                        .dispatch_by_flow_id_streaming(
+                            flow_id.clone(),
+                            None,
+                            initial_stream,
+                            meta_stream,
+                        )
                         .await
                 }
             };
@@ -1224,18 +1248,23 @@ mod compliance_stream_tests {
         }
     }
 
+    /// The user gets every word and the call is booked with its real tokens,
+    /// while the database keeps the fact of the call without its content.
     #[tokio::test]
-    async fn compliance_stream_zapisuje_scalona_odpowiedz() {
+    async fn a_streamed_answer_reaches_the_user_whole_and_the_database_only_redacted() {
+        const MODEL: &str = "redacted-stream-chat";
+        const PROMPT: &str = "pytanie-7f3a91";
+        const ANSWER: [&str; 2] = ["pierwsza-5d0e42 ", "druga-c81b77"];
         let db = db();
         let gateway = AiGateway::new(db.clone(), "node-test", true);
         let request = ChatCompletionRequest {
             reasoning_effort: None,
             modalities: None,
             audio: None,
-            model: "bielik".to_string(),
+            model: MODEL.to_string(),
             messages: vec![Message {
                 role: "user".to_string(),
-                content: Some(MessageContent::Text("Daj odpowiedź".to_string())),
+                content: Some(MessageContent::Text(PROMPT.to_string())),
                 ..Default::default()
             }],
             temperature: None,
@@ -1265,26 +1294,59 @@ mod compliance_stream_tests {
             total_tokens: 10,
         };
         let inner = futures::stream::iter(vec![
-            Ok(chunk("pierwsza ", None)),
-            Ok(chunk("druga", Some(usage))),
+            Ok(chunk(ANSWER[0], None)),
+            Ok(chunk(ANSWER[1], Some(usage))),
         ]);
         let mut stream = ComplianceAuditStream::new(Box::pin(inner), handle, true);
-        while stream
-            .next()
-            .await
-            .transpose()
-            .expect("stream chunk")
-            .is_some()
-        {}
+        let mut delivered = String::new();
+        let mut reported = None;
+        while let Some(chunk) = stream.next().await.transpose().expect("stream chunk") {
+            for choice in &chunk.choices {
+                delivered.push_str(choice.delta.content.as_deref().unwrap_or_default());
+            }
+            reported = chunk.usage.or(reported);
+        }
+        assert_eq!(delivered, ANSWER.concat());
+        assert_eq!(reported.expect("usage for the user").total_tokens, 10);
+        let booked: Vec<_> = crate::services::runtime::token_usage_cache::global()
+            .pending_deltas_snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.model_id == MODEL)
+            .map(|(_, used)| {
+                (
+                    used.prompt_tokens,
+                    used.completion_tokens,
+                    used.request_count,
+                )
+            })
+            .collect();
+        assert_eq!(booked, [(4, 6, 1)]);
 
         let conn = db.read().expect("db lock");
-        let response_payload: String = conn
-            .query_row(
-                "SELECT content_text FROM compliance_ai_payloads WHERE event_id = ?1 AND payload_kind = 'response'",
-                params![&event_id],
-                |row| row.get(0),
+        let payloads = conn
+            .prepare(
+                "SELECT payload_kind, content_text, content_redacted, token_count
+                 FROM compliance_ai_payloads WHERE event_id = ?1 ORDER BY payload_kind",
             )
-            .expect("response payload");
+            .unwrap()
+            .query_map(params![&event_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, String, bool, Option<i64>)>>>()
+            .expect("payloads");
+        assert_eq!(
+            payloads,
+            [
+                ("prompt".to_string(), "[protected]".to_string(), true, None),
+                (
+                    "response".to_string(),
+                    "[protected]".to_string(),
+                    true,
+                    Some(6)
+                ),
+            ]
+        );
         let status: String = conn
             .query_row(
                 "SELECT status FROM compliance_ai_events WHERE event_id = ?1",
@@ -1293,8 +1355,40 @@ mod compliance_stream_tests {
             )
             .expect("event status");
 
-        assert_eq!(response_payload, "pierwsza druga");
         assert_eq!(status, "success");
+        assert_stored_nowhere(&conn, &[PROMPT, ANSWER[0].trim_end(), ANSWER[1]]);
+    }
+
+    /// Reads every row of the database, so content kept in any table fails the test. A virtual
+    /// table is read through the ordinary tables that hold its data.
+    fn assert_stored_nowhere(conn: &Connection, texts: &[&str]) {
+        let tables = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .unwrap();
+        assert!(tables.iter().any(|table| table == "compliance_ai_payloads"));
+        for table in tables {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let columns = stmt.column_count();
+            let mut rows = stmt.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                for column in 0..columns {
+                    let value = row.get_ref(column).unwrap();
+                    let (rusqlite::types::ValueRef::Text(bytes)
+                    | rusqlite::types::ValueRef::Blob(bytes)) = value
+                    else {
+                        continue;
+                    };
+                    let stored = String::from_utf8_lossy(bytes);
+                    for text in texts {
+                        assert!(!stored.contains(text), "{table} keeps {text:?}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1368,6 +1462,30 @@ mod flow_citations_tests {
             assert_eq!(
                 sink.take(),
                 Some(given.clone()),
+                "include_usage={include_usage}"
+            );
+        }
+    }
+
+    /// The status is out by the time an answer is refused, so the client learns the cause only
+    /// from the error in the stream: its code, never what a step or a backend said.
+    #[tokio::test]
+    async fn a_refused_answer_ends_the_stream_with_the_code_of_the_refusal() {
+        use crate::api::openai::server::stream_error_message;
+        use crate::services::runtime::executor::ExecutorError;
+        for include_usage in [false, true] {
+            let mut run = execution(None);
+            let refusal = ExecutorError::Protection("malformed_marker").into_anyhow();
+            run.stream = futures::stream::iter(vec![Err(refusal.context("step 'llm'"))]).boxed();
+            let mut items: Vec<_> =
+                envelope_stream_to_chunk_stream(run, "m".into(), include_usage, None)
+                    .collect()
+                    .await;
+            assert_eq!(items.len(), 1, "include_usage={include_usage}");
+            let error = items.pop().unwrap().unwrap_err();
+            assert_eq!(
+                stream_error_message(&error),
+                "data_protection.malformed_marker",
                 "include_usage={include_usage}"
             );
         }

@@ -485,6 +485,7 @@ input, textarea, select {
    tablet and desktop; the mobile drawer keeps its full width and ignores it. */
 .sidebar .logo .sidebar-toggle { margin-left: auto; }
 .sidebar tf-tooltip.nav-tip { display: block; }
+.sidebar tf-tooltip.nav-tip[hidden] { display: none; }
 /* Every entry carries its name as a tooltip, needed only while the labels are hidden. */
 .app:not(.sidebar-collapsed) .nav-tip .tf-tooltip-bubble { display: none; }
 
@@ -4099,15 +4100,6 @@ textarea {
 .t-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
 .t-meta .name { font-weight: 700; color: var(--text); }
 .t-meta .time { color: var(--text-3); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
-.t-meta .conf { color: var(--text-3); font-size: 10px; }
-.t-meta .badge-enrolled {
-  font-size: 10px; padding: 2px 7px; border-radius: 6px;
-  background: rgba(34,197,94,0.15); color: var(--success); border: 1px solid rgba(34,197,94,0.3);
-}
-.t-meta .badge-temp {
-  font-size: 10px; padding: 2px 7px; border-radius: 6px;
-  background: var(--bg-3); color: var(--text-3); border: 1px solid var(--border);
-}
 .t-text { color: var(--text-2); font-size: 14px; line-height: 1.65; }
 .t-row.ai .t-text {
   background: rgba(167,139,250,0.06); border: 1px dashed rgba(167,139,250,0.3);
@@ -4205,8 +4197,14 @@ textarea {
 .deploy-progress { display: flex; flex-direction: column; gap: 12px; padding: 4px; }
 .deploy-progress-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .deploy-progress-engine { font-size: 15px; font-weight: 700; color: var(--text); }
-.deploy-progress-meta { font-size: 11px; color: var(--text-3); display: flex; gap: 6px; align-items: center; margin-top: 3px; }
-.deploy-progress-meta code { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--accent-2); }
+.deploy-progress-meta { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.deploy-progress-facts {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px;
+  margin: 0; font-size: 11px; color: var(--text-3);
+}
+.deploy-progress-facts dd {
+  margin: 0; font-family: 'JetBrains Mono', monospace; color: var(--text-2); overflow-wrap: anywhere;
+}
 .deploy-progress-phase {
   display: flex; justify-content: space-between; align-items: center;
   font-size: 12px; color: var(--text-2); font-weight: 600;
@@ -4608,6 +4606,89 @@ tf-screen {
   margin-bottom: 16px;
 }
 .users-toolbar tf-searchbox { flex: 1; max-width: 360px; }
+
+/* One account's header: where the name would be squeezed, the buttons take a row of their own and fill it. */
+.users-head { container: users-head / inline-size; }
+.users-head :is(.d-name, .d-sub) { overflow-wrap: anywhere; }
+@container users-head (max-width: 620px) {
+  .users-head .tf-detail-header { flex-wrap: wrap; gap: 14px 18px; }
+  .users-head .d-meta { flex: 1 1 calc(100% - 78px); }
+  .users-head .d-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .users-head .d-actions > tf-button { flex: 1 1 auto; }
+  .users-head .d-actions .tf-btn { width: 100%; min-height: 40px; justify-content: center; }
+}
+
+/* Data access of one member: a row per register, its rights in shared columns.
+   The width of the card decides the layout, as the sidebar takes a part of the window. */
+#ud-access { container: member-access / inline-size; }
+.ma-who {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  margin-bottom: 14px;
+  font-size: 13px; color: var(--text-2);
+}
+.ma-who strong { color: var(--text); font-weight: 650; overflow-wrap: anywhere; }
+#ud-access tf-alert { display: block; margin-bottom: 14px; }
+.ma-section + .ma-section { margin-top: 18px; }
+.ma-section > header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; }
+.ma-section h4 { margin: 0; font-size: 13px; font-weight: 650; color: var(--text); }
+.ma-section > header p { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.ma-area {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.ma-area + .ma-area { border-top: 0; }
+.ma-section > header + .ma-area { border-radius: var(--radius) var(--radius) 0 0; }
+.ma-area:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.ma-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px;
+  border-radius: 9px;
+  background: var(--bg-3);
+  color: var(--accent-2);
+}
+.ma-icon svg {
+  width: 17px; height: 17px;
+  stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.ma-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.ma-hint { margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.ma-rights { display: grid; grid-template-columns: repeat(4, 116px); align-items: center; gap: 4px 8px; }
+.ma-rights :is(.ma-write, .ma-review) { grid-column: 2; }
+.ma-rights .ma-correct { grid-column: 3; }
+.ma-rights .ma-export { grid-column: 4; }
+.ma-rights .tf-checkbox-label { min-height: 32px; }
+/* A right that cannot be changed is still there to be read. */
+.ma-rights .tf-checkbox-label.disabled { opacity: 0.65; }
+.ma-foot-note { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.ma-footer { display: flex; align-items: center; gap: 12px 16px; margin-top: 16px; }
+.ma-state { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.ma-actions { display: flex; gap: 10px; }
+@container member-access (max-width: 760px) {
+  .ma-area { grid-template-columns: 34px minmax(0, 1fr); align-items: start; }
+  .ma-rights { grid-column: 2; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container member-access (max-width: 640px) {
+  .ma-footer { flex-direction: column; align-items: stretch; }
+  .ma-state { flex: none; }
+  .ma-actions { flex-wrap: wrap; }
+  .ma-actions > tf-button { flex: 1 1 auto; }
+  .ma-actions .tf-btn { width: 100%; min-height: 40px; justify-content: center; }
+}
+/* Four rights with their names need the whole row here. */
+@container member-access (max-width: 560px) {
+  .ma-rights { grid-column: 1 / -1; }
+}
+@container member-access (max-width: 440px) {
+  .ma-area { padding: 12px; }
+  .ma-rights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ma-rights :is(.ma-write, .ma-review, .ma-correct, .ma-export) { grid-column: auto; }
+  .ma-rights .tf-checkbox-label { min-height: 44px; }
+}
 
 /* =============================================================================
    Confirm dialog (lib/confirm-dialog.js) - modal potwierdzenia na tf-window.

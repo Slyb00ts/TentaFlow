@@ -47,8 +47,9 @@ function shell({ topics, listed = [{ name: TOPIC, partitions: 1 }], view = null,
   const fails = new Set();
   // A promise the answers of another node wait for.
   const others = { answer: null };
+  const node = { environment: 'test' };
   const state = {
-    instanceId: 'i1', topicsLoaded: true, replicaTurns: 0, topics, topicsError: null, view, tab,
+    instanceId: 'i1', topicsLoaded: true, replicaTurns: 0, topics, topicsError: null, nodeEnvironment: node.environment, view, tab,
     shell: {
       nodes: null, replicaTopics: null, replicasUnread: false, replicaTurn: 0, replicaLags: null, replication: null,
       reachableSince: new Map(), leaderAnswers: new Map(), failovers: [], failoversIncomplete: false,
@@ -62,7 +63,7 @@ function shell({ topics, listed = [{ name: TOPIC, partitions: 1 }], view = null,
     return request.topic === TOPIC ? { partitions: [partition] } : { nodes, partitions: [], replication: { state: 'up' }, failovers: [] };
   };
   const deps = {
-    state, busCall, userTopics, loadErrorKind, markSilent, rememberNodes, laggingReplicas, askLeaders, overlayLeaderRows, collectFailovers,
+    state, busCall, nodeEnvironment: async () => node.environment, userTopics, loadErrorKind, markSilent, rememberNodes, laggingReplicas, askLeaders, overlayLeaderRows, collectFailovers,
     requireInstanceId: (id) => id,
     buildReplicaListRequest: (instanceId, topic) => ({ instanceId, topic }),
     paintShell: () => {},
@@ -79,7 +80,7 @@ function shell({ topics, listed = [{ name: TOPIC, partitions: 1 }], view = null,
     const { replication, replicaTopics, replicasUnread } = state.shell;
     return busStatus({ health: busHealth(state.shell.nodes || nodes, state.shell.replicaLags), replication, replicaTopics, replicasUnread }).key;
   };
-  return { state, fails, others, seen, refresh, header };
+  return { state, fails, others, node, seen, refresh, header };
 }
 
 /** What an empty list of things that need attention says on each page that has one. */
@@ -138,6 +139,28 @@ test('a topic list that could not be read is not a list without topics', async (
   assert.equal(page.header(), 'ok');
   assert.equal(page.state.topicsError, null);
   assert.deepEqual(page.state.topics.map((t) => t.name), [TOPIC]);
+});
+
+test('a node moved to another environment draws the topic list again, also when the list could not be read at first', async () => {
+  const page = shell({ topics: [{ name: TOPIC, partitions: 1 }], tab: 'topics' });
+  await page.refresh();
+  assert.equal(page.seen.panels, 0, 'nothing changed');
+
+  page.node.environment = 'prod';
+  page.fails.add('busTopicListRequest');
+  await page.refresh();
+  assert.equal(page.seen.panels, 0);
+
+  page.fails.clear();
+  await page.refresh();
+  assert.equal(page.state.nodeEnvironment, 'prod');
+  assert.equal(page.seen.panels, 1);
+
+  // An environment that could not be read is no change.
+  page.node.environment = '';
+  await page.refresh();
+  assert.equal(page.state.nodeEnvironment, 'prod');
+  assert.equal(page.seen.panels, 1);
 });
 
 test('an instance without topics is in order once that was read', async () => {

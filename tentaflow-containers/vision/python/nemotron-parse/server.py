@@ -12,6 +12,7 @@
 
 import base64
 import io
+import logging
 import os
 import re
 import threading
@@ -35,6 +36,14 @@ TASK_PROMPT = "</s><s><predict_bbox><predict_classes><output_markdown><predict_n
 
 # Prefiks data-URL: "data:image/png;base64,<...>".
 _DATA_URL_RE = re.compile(r"^data:[^;,]*(;base64)?,(?P<payload>.*)$", re.DOTALL)
+
+# One object of the answer: where it starts, its text, where it ends and what it is. The same shape
+# as in postprocessing.py, which passes over everything that does not have it without a word.
+_OBJECT_RE = re.compile(
+    r"<x_[\d.]+><y_[\d.]+>.*?<x_[\d.]+><y_[\d.]+><class_[^>]+>", re.DOTALL
+)
+
+_log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Nemotron-Parse")
 
@@ -149,7 +158,40 @@ def _obraz_z_zadania(req: ChatCompletionRequest) -> Image.Image:
     return _decode_image(_decode_data_url(url))
 
 
-def _run_parse(image: Image.Image) -> str:
+class _LoopWatch(RepetitionStopProcessor):
+    """Remembers that a loop was broken. The model is then made to close the object it was writing
+    and goes on with the next one, so the answer itself does not show that the text after the
+    repeated part is missing."""
+
+    looped = False
+
+    def __call__(self, input_ids, scores):
+        scores = super().__call__(input_ids, scores)
+        self.looped = self.looped or any(self._in_cooldown.values())
+        return scores
+
+
+def _why_not_whole(answer: list[int], text: str, looped: bool) -> str | None:
+    """What keeps this answer from being the whole page, or None when the model read it to its end."""
+    limit = _state["gen"].max_new_tokens
+    end = _state["gen"].eos_token_id
+    if end is None:
+        end = _state["tokenizer"].eos_token_id
+    # The published generation config carries `forced_eos_token_id`: at the token limit the end
+    # token is written for the model, so a cut page ends with it too. Only the length tells.
+    if limit is None or len(answer) >= limit:
+        return "the token limit was reached"
+    if answer[-1] not in (end if isinstance(end, list) else [end]):
+        return "there is no end token"
+    if looped:
+        return "a repetition was cut short"
+    if _OBJECT_RE.sub("", text).strip():
+        return "a part of the answer is not a closed object"
+    return None
+
+
+def _run_parse(image: Image.Image) -> tuple[str, str]:
+    """The page as Markdown and how the model ended it."""
     if _state["model"] is None:
         raise HTTPException(status_code=503, detail="Model jeszcze sie laduje, sprobuj za chwile.")
     model = _state["model"]
@@ -162,7 +204,7 @@ def _run_parse(image: Image.Image) -> str:
     table_processor = TableInsertionLogitsProcessor(
         tokenizer=tokenizer, table_prefix="\\begin{tabular}"
     )
-    repetition_processor = RepetitionStopProcessor(
+    repetition_processor = _LoopWatch(
         tokenizer=tokenizer, max_repetitions=10, ngram_sizes=[3, 4, 5, 6], window_size=500
     )
     with torch.inference_mode():
@@ -174,13 +216,18 @@ def _run_parse(image: Image.Image) -> str:
     table_processor.reset()
     repetition_processor.reset()
 
-    generated_text = processor.batch_decode(outputs, skip_special_tokens=True)[0]
+    answer = outputs[0, inputs["input_ids"].shape[-1] :].tolist()
+    generated_text = tokenizer.decode(answer, skip_special_tokens=True)
+    not_whole = _why_not_whole(answer, generated_text, repetition_processor.looped)
+    if not_whole:
+        _log.warning("page not read whole after %d tokens: %s", len(answer), not_whole)
     classes, bboxes, texts = extract_classes_bboxes(generated_text)
     texts = [
         postprocess_text(t, cls=c, table_format="HTML", text_format="markdown", blank_text_in_figures=False)
         for t, c in zip(texts, classes)
     ]
-    return "\n\n".join(t for t in texts if t)
+    # Core refuses a page that did not end with "stop", whatever cut it.
+    return "\n\n".join(t for t in texts if t), "length" if not_whole else "stop"
 
 
 @app.get("/health")
@@ -191,7 +238,7 @@ def health() -> dict:
 @app.post("/v1/chat/completions")
 def chat_completions(req: ChatCompletionRequest) -> dict:
     image = _obraz_z_zadania(req)
-    markdown = _run_parse(image)
+    markdown, finish_reason = _run_parse(image)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",
@@ -201,7 +248,7 @@ def chat_completions(req: ChatCompletionRequest) -> dict:
             {
                 "index": 0,
                 "message": {"role": "assistant", "content": markdown},
-                "finish_reason": "stop",
+                "finish_reason": finish_reason,
             }
         ],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},

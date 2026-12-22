@@ -12,10 +12,10 @@ use anyhow::{anyhow, Result};
 
 use crate::db::{repository, DbPool};
 use crate::flow_engine::cache::CompiledFlow;
-use crate::flow_engine::envelope::{
-    AudioStreamChunk, EnvelopeDelta, FlowEnvelope, FlowExecutionOutcome, FlowValue, LlmStreamChunk,
+use crate::flow_engine::envelope::FlowEnvelope;
+use crate::flow_engine::executor::{
+    execute_blocking, execute_streaming, outcome_as_stream, StreamingExecution,
 };
-use crate::flow_engine::executor::{execute_blocking, execute_streaming, StreamingExecution};
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, UsageSink};
 
 /// Hard cap on sub-flow nesting depth (§3.5 block 8). A flow may nest sub-flows
@@ -141,13 +141,16 @@ impl SubflowRunner {
     /// `false` (they get a real audit row linked to the parent); `loop`/`map`
     /// pass `true`.
     ///
+    /// The body starts from content of the calling block, so it takes over what that
+    /// content was anonymized for, whatever envelope the block built for it.
+    ///
     /// The cycle/depth guards live in the calling adapter (it owns the node-error
     /// message and the self-reference check); this method assumes they passed and
     /// records the child flow into the visited set for the next level down.
     pub async fn run(
         &self,
         flow_id: &str,
-        initial_envelope: FlowEnvelope,
+        mut initial_envelope: FlowEnvelope,
         parent_ctx: &ExecutionContext,
         extra_depth: u8,
         light: bool,
@@ -161,16 +164,19 @@ impl SubflowRunner {
             .await?;
 
         let child_sink = Arc::clone(&child_ctx.usage_sink);
-        let outcome: FlowExecutionOutcome = execute_blocking(
+        initial_envelope.releases.extend(parent_ctx.releases.iter().cloned());
+        let outcome = execute_blocking(
             self.db.clone(),
             Arc::new(compiled),
             initial_envelope,
             child_ctx,
             registry,
         )
-        .await?;
+        .await;
 
+        // A run data protection stopped spent its tokens all the same.
         roll_up_child_usage(parent_ctx, &child_sink, flow_id);
+        let outcome = outcome?;
 
         if let Some(err) = outcome.error {
             return Err(anyhow!("subflow_runner: flow '{flow_id}' failed: {err}"));
@@ -197,7 +203,7 @@ impl SubflowRunner {
     pub async fn run_streaming(
         &self,
         flow_id: &str,
-        initial_envelope: FlowEnvelope,
+        mut initial_envelope: FlowEnvelope,
         parent_ctx: &ExecutionContext,
         extra_depth: u8,
         light: bool,
@@ -209,6 +215,7 @@ impl SubflowRunner {
         } = self
             .prepare(flow_id, parent_ctx, extra_depth, light)
             .await?;
+        initial_envelope.releases.extend(parent_ctx.releases.iter().cloned());
 
         if compiled.is_streaming {
             return execute_streaming(
@@ -232,12 +239,13 @@ impl SubflowRunner {
             child_ctx,
             registry,
         )
-        .await?;
+        .await;
         roll_up_child_usage(parent_ctx, &child_sink, flow_id);
+        let outcome = outcome?;
         if let Some(err) = &outcome.error {
             return Err(anyhow!("subflow_runner: flow '{flow_id}' failed: {err}"));
         }
-        Ok(wrap_outcome_as_stream(outcome, blobs))
+        Ok(outcome_as_stream(outcome, blobs))
     }
 
     /// Shared setup for `run` / `run_streaming`: upgrades the registry Weak,
@@ -335,78 +343,6 @@ pub(crate) struct Prepared {
     pub(crate) registry: Arc<AdapterRegistry>,
     pub(crate) compiled: CompiledFlow,
     pub(crate) child_ctx: ExecutionContext,
-}
-
-/// Wraps a blocking child `FlowExecutionOutcome` as a single-delta stream so a
-/// streaming-forwarding parent (subflow / agent / a loop whose final iteration
-/// body is not itself streaming) still emits a `StreamingExecution`. Mirrors
-/// the dispatcher's `wrap_blocking_as_stream`: an audio payload is fetched from
-/// the blob store and emitted as one `EnvelopeDelta::Audio`, everything else as
-/// one terminal `EnvelopeDelta::Llm` carrying the whole text.
-fn wrap_outcome_as_stream(
-    outcome: FlowExecutionOutcome,
-    blobs: Arc<dyn crate::flow_engine::blob_store::BlobStore>,
-) -> StreamingExecution {
-    use futures::stream::StreamExt;
-    let payload = outcome.final_envelope.payload.clone();
-    let usage = outcome.usage.clone();
-    let perf = outcome.perf;
-    let finish = outcome.finish_reason.clone();
-    let err = outcome.error.clone();
-    let stream = futures::stream::once(async move {
-        match payload {
-            FlowValue::Audio {
-                blob_ref,
-                mime,
-                sample_rate,
-            } => {
-                let bytes = blobs
-                    .get(&blob_ref)
-                    .await
-                    .map_err(|e| anyhow!("subflow_runner: audio blob fetch: {e}"))?;
-                Ok(EnvelopeDelta::Audio(AudioStreamChunk {
-                    choice_index: 0,
-                    bytes_delta: bytes,
-                    mime,
-                    sample_rate,
-                    finish_reason: Some(finish),
-                    text: None,
-                }))
-            }
-            other => {
-                let text_delta = match &other {
-                    FlowValue::Text(t) => t.clone(),
-                    FlowValue::Empty => String::new(),
-                    v => serde_json::to_string(&crate::flow_engine::converter::payload_to_json(v))
-                        .unwrap_or_default(),
-                };
-                Ok(EnvelopeDelta::Llm(LlmStreamChunk {
-                    flush_speech: false,
-                    choice_index: 0,
-                    text_delta,
-                    reasoning_delta: None,
-                    tool_calls: Vec::new(),
-                    usage: Some(usage),
-                    perf,
-                    finish_reason: Some(finish),
-                    model: None,
-                    error: err,
-                    tools_unavailable: false,
-                }))
-            }
-        }
-    })
-    .boxed();
-    // No producer ran here - the final envelope is the closest equivalent, it
-    // carries the meta every node wrote on the way.
-    let producer_input = Arc::new(outcome.final_envelope.clone());
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = tx.send(outcome);
-    StreamingExecution {
-        stream,
-        outcome: rx,
-        producer_input,
-    }
 }
 
 #[cfg(test)]

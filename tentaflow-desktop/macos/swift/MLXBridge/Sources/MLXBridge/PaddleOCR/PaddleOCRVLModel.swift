@@ -25,8 +25,8 @@ public class PaddleOCRVLModel: Module {
         super.init()
     }
 
-    public func getImageFeatures(_ pixelValues: MLXArray, gridH: Int, gridW: Int) -> MLXArray {
-        let visionFeatures = visionModel.getImageFeatures(pixelValues, gridH: gridH, gridW: gridW)  // [1, N, D]
+    public func getImageFeatures(_ pixelValues: MLXArray, gridH: Int, gridW: Int) throws -> MLXArray {
+        let visionFeatures = try visionModel.getImageFeatures(pixelValues, gridH: gridH, gridW: gridW)  // [1, N, D]
         let merged = projector(visionFeatures.squeezed(axis: 0), gridH: gridH, gridW: gridW)         // [tokens, textHidden]
         return merged.expandedDimensions(axis: 0)                                                    // [1, tokens, textHidden]
     }
@@ -34,11 +34,11 @@ public class PaddleOCRVLModel: Module {
     public func mergeInputIdsWithImageFeatures(
         inputIds: MLXArray,
         imageFeatures: MLXArray
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         let inputsEmbeds = languageModel.getEmbedding(inputIds)
         let imageTokenMask = inputIds .== config.visionTokenId
 
-        return mergeEmbeddings(
+        return try mergeEmbeddings(
             inputsEmbeds: inputsEmbeds,
             imageFeatures: imageFeatures,
             mask: imageTokenMask
@@ -49,7 +49,7 @@ public class PaddleOCRVLModel: Module {
         inputsEmbeds: MLXArray,
         imageFeatures: MLXArray,
         mask: MLXArray
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         let seqLen = inputsEmbeds.dim(1)
         let numImageTokens = imageFeatures.dim(1)
 
@@ -76,9 +76,9 @@ public class PaddleOCRVLModel: Module {
 
         let expandedMask = mask.expandedDimensions(axis: -1)
 
-        eval(expandedMask)
-        eval(alignedImageFeatures)
-        eval(inputsEmbeds)
+        try checkedEval(expandedMask)
+        try checkedEval(alignedImageFeatures)
+        try checkedEval(inputsEmbeds)
 
         return MLX.which(expandedMask, alignedImageFeatures, inputsEmbeds)
     }
@@ -88,14 +88,15 @@ public class PaddleOCRVLModel: Module {
         pixelValues: MLXArray?,
         gridH: Int? = nil,
         gridW: Int? = nil,
+        places: TokenPlaces? = nil,
         cache: [KVCache]?
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         var inputsEmbeds: MLXArray
 
         if let pixelValues = pixelValues, let gh = gridH, let gw = gridW {
-            let imageFeatures = getImageFeatures(pixelValues, gridH: gh, gridW: gw)
-            eval(imageFeatures)
-            inputsEmbeds = mergeInputIdsWithImageFeatures(
+            let imageFeatures = try getImageFeatures(pixelValues, gridH: gh, gridW: gw)
+            try checkedEval(imageFeatures)
+            inputsEmbeds = try mergeInputIdsWithImageFeatures(
                 inputIds: inputIds,
                 imageFeatures: imageFeatures
             )
@@ -103,16 +104,19 @@ public class PaddleOCRVLModel: Module {
             inputsEmbeds = languageModel.getEmbedding(inputIds)
         }
 
-        let hiddenStates = languageModel.forward(inputsEmbeds, cache: cache)
-        return lmHead(hiddenStates)
+        let hiddenStates = try languageModel.forward(inputsEmbeds, places: places, cache: cache)
+        // Only what follows the prompt is asked for, and the scores of a whole page of patches
+        // over the vocabulary would take most of a gigabyte.
+        return lmHead(hiddenStates[0..., (hiddenStates.dim(1) - 1)..., 0...])
     }
 
     public func forwardGeneration(
         inputIds: MLXArray,
+        places: TokenPlaces? = nil,
         cache: [KVCache]?
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         let embeds = languageModel.getEmbedding(inputIds)
-        let hiddenStates = languageModel.forward(embeds, cache: cache)
+        let hiddenStates = try languageModel.forward(embeds, places: places, cache: cache)
         return lmHead(hiddenStates)
     }
 
@@ -124,6 +128,10 @@ public class PaddleOCRVLModel: Module {
 extension PaddleOCRVLModel {
     public static func load(from directory: URL) throws -> PaddleOCRVLModel {
         let config = try PaddleOCRVLConfig.load(from: directory)
+        let sections = config.textConfig.ropeScaling.mropeSection
+        guard sections.count == 3, sections.reduce(0, +) * 2 == config.textConfig.headDim else {
+            throw PaddleOCRVLError.configurationError("mrope_section does not cover head_dim")
+        }
         let model = PaddleOCRVLModel(config: config)
         try loadWeights(for: model, from: directory)
         return model
@@ -149,7 +157,11 @@ extension PaddleOCRVLModel {
 
         let sanitizedWeights = sanitizeWeights(allWeights)
         let parameters = ModuleParameters.unflattened(sanitizedWeights)
-        try model.update(parameters: parameters, verify: .noUnusedKeys)
+        // A checkpoint that lacks a part would leave it random, and the pages read with it wrong.
+        try model.update(parameters: parameters, verify: .all)
+        // MLX reads a file when its arrays are first used. The caller measures the version of the
+        // files around this call, so everything has to be in memory when it returns.
+        eval(model.parameters())
     }
 
     /// Mapowanie kluczy obecnego checkpointu PaddlePaddle/PaddleOCR-VL na nasze

@@ -80,7 +80,7 @@ async fn run_training(
 
     let dataset = repository::get_dataset(owner_user_id, dataset_id)?
         .ok_or_else(|| anyhow::anyhow!("dataset not found"))?;
-    let raw = repository::get_dataset_raw(owner_user_id, dataset_id)?;
+    let raw = crate::compliance::governance::training::checked_bytes(owner_user_id,dataset_id,run_id)?;
 
     // Dwa źródła datasetu COCO (identycznie jak recognition):
     //  - "coco_path": raw to ŚCIEŻKA do katalogu COCO na dysku (duże zbiory),
@@ -291,41 +291,7 @@ pub fn is_classifier_mesh_job(run_id: &str) -> bool {
 pub async fn mesh_train_start_classifier(run_id: &str, spec_json: &str) -> anyhow::Result<()> {
     let spec: serde_json::Value =
         serde_json::from_str(spec_json).map_err(|e| anyhow::anyhow!("spec_json invalid: {}", e))?;
-    let dataset_dir_raw = spec
-        .get("dataset_dir")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("spec bez dataset_dir"))?;
-    // "mesh:<hash>" → dataset przyniesiony przez mesh, w cache content-addr.
-    let resolved;
-    let dataset_dir: &str = if let Some(hash) = dataset_dir_raw.strip_prefix("mesh:") {
-        let c = crate::ml_studio::train_recognition::mesh_dataset_cache(hash);
-        if !c.is_dir() {
-            anyhow::bail!(
-                "dataset mesh nie zmaterializowany na tym nodzie (hash {})",
-                hash
-            );
-        }
-        resolved = c.to_string_lossy().to_string();
-        &resolved
-    } else {
-        dataset_dir_raw
-    };
-    if !std::path::Path::new(dataset_dir).is_dir() {
-        anyhow::bail!("dataset niedostępny na tym nodzie ({})", dataset_dir);
-    }
-    if let Some(expected) = spec.get("dataset_hash").and_then(|v| v.as_str()) {
-        let actual = crate::ml_studio::train_recognition::coco_content_hash(std::path::Path::new(
-            dataset_dir,
-        ))?;
-        if actual != expected {
-            anyhow::bail!(
-                "dataset na tym nodzie to NIE ten sam zasób (hash mismatch: oczekiwano {}, jest {})",
-                &expected[..expected.len().min(12)],
-                &actual[..actual.len().min(12)]
-            );
-        }
-    }
-
+    let dataset_dir = crate::ml_studio::train_recognition::verified_directory(&spec).await?;
     let attribute = spec.get("attribute").and_then(|v| v.as_str()).unwrap_or("");
     let source_class = spec
         .get("source_class")

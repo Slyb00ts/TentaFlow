@@ -7,6 +7,7 @@
 //       `ExecutionContext` per call. To fundament PARTII 2 (page_detect/table/ocr).
 // =============================================================================
 
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
 use super::ModelRuntimeSlot;
@@ -36,9 +37,9 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
         mime: &str,
         task: &str,
         provenance: CallProvenance,
-    ) -> Result<DocumentInferResult, String> {
+    ) -> Result<DocumentInferResult> {
         if image.is_empty() {
-            return Err("DocumentsDispatcher: empty image".to_string());
+            return Err(anyhow!("DocumentsDispatcher: empty image"));
         }
 
         let request = DocumentInferRequest {
@@ -54,17 +55,19 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
         // already stamped.
         let mut rctx = RuntimeContext::new(None, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
         rctx.private_documents = provenance.private_documents;
         let runtime = self
             .runtime
             .read()
             .as_ref()
             .cloned()
-            .ok_or_else(|| "DocumentsDispatcher: ModelRuntimeExecutor not wired".to_string())?;
+            .ok_or_else(|| anyhow!("DocumentsDispatcher: ModelRuntimeExecutor not wired"))?;
         let response = runtime
             .execute_document_infer(request, &mut rctx)
             .await
-            .map_err(|e| format!("DocumentsDispatcher: {e}"))?;
+            .map_err(|e| super::dispatcher_failure("DocumentsDispatcher", e.into_anyhow()))?;
 
         Ok(DocumentInferResult {
             regions: response.regions,
@@ -77,9 +80,9 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
         image: &[u8],
         mime: &str,
         provenance: CallProvenance,
-    ) -> Result<String, String> {
+    ) -> Result<String> {
         if image.is_empty() {
-            return Err("DocumentsDispatcher: empty image".to_string());
+            return Err(anyhow!("DocumentsDispatcher: empty image"));
         }
 
         let request = DocumentParseRequest {
@@ -94,17 +97,19 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
         // already stamped.
         let mut rctx = RuntimeContext::new(None, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
         rctx.private_documents = provenance.private_documents;
         let runtime = self
             .runtime
             .read()
             .as_ref()
             .cloned()
-            .ok_or_else(|| "DocumentsDispatcher: ModelRuntimeExecutor not wired".to_string())?;
+            .ok_or_else(|| anyhow!("DocumentsDispatcher: ModelRuntimeExecutor not wired"))?;
         let response = runtime
             .execute_documents(request, &mut rctx)
             .await
-            .map_err(|e| format!("DocumentsDispatcher: {e}"))?;
+            .map_err(|e| super::dispatcher_failure("DocumentsDispatcher", e.into_anyhow()))?;
 
         Ok(response.markdown)
     }

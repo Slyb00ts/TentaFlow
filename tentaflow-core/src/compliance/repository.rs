@@ -156,12 +156,14 @@ pub fn ensure_org_defaults(conn: &Connection, org_id: &str) -> Result<()> {
         params![category_audit, org_id],
     )?;
 
+    // Drafts: an entry in force has a responsible person and its data, and only
+    // the organization knows them.
     conn.execute(
         "INSERT OR IGNORE INTO compliance_processing_activities \
             (activity_id, org_id, slug, name_translations, purpose_translations, controller_role, system_scope, status) \
          VALUES (?1, ?2, 'identity_and_access', json_object('pl','Tożsamość i dostęp','en','Identity and access'), \
                  json_object('pl','Uwierzytelnianie użytkowników, role, grupy, uprawnienia i synchronizacja polityk.','en','User authentication, roles, groups, permissions and policy synchronization.'), \
-                 'controller', 'core', 'active')",
+                 'controller', 'core', 'draft')",
         params![activity_auth, org_id],
     )?;
     conn.execute(
@@ -169,7 +171,7 @@ pub fn ensure_org_defaults(conn: &Connection, org_id: &str) -> Result<()> {
             (activity_id, org_id, slug, name_translations, purpose_translations, controller_role, system_scope, status) \
          VALUES (?1, ?2, 'ai_inference', json_object('pl','Przetwarzanie AI','en','AI processing'), \
                  json_object('pl','Obsługa zapytań AI, tool calling, RAG oraz audyt promptów i odpowiedzi.','en','AI requests, tool calling, RAG and prompt/response audit.'), \
-                 'controller', 'core', 'active')",
+                 'controller', 'core', 'draft')",
         params![activity_ai, org_id],
     )?;
     conn.execute(
@@ -177,7 +179,7 @@ pub fn ensure_org_defaults(conn: &Connection, org_id: &str) -> Result<()> {
             (activity_id, org_id, slug, name_translations, purpose_translations, controller_role, system_scope, status) \
          VALUES (?1, ?2, 'crm_contacts', json_object('pl','Zarządzanie kontaktami CRM','en','CRM contact management'), \
                  json_object('pl','Przechowywanie i synchronizacja kontaktów, firm i relacji biznesowych.','en','Storage and synchronization of contacts, companies and business relationships.'), \
-                 'controller', 'addon', 'active')",
+                 'controller', 'addon', 'draft')",
         params![activity_crm, org_id],
     )?;
     conn.execute(
@@ -185,7 +187,7 @@ pub fn ensure_org_defaults(conn: &Connection, org_id: &str) -> Result<()> {
             (activity_id, org_id, slug, name_translations, purpose_translations, controller_role, system_scope, status) \
          VALUES (?1, ?2, 'audit_and_security', json_object('pl','Audyt i bezpieczeństwo','en','Audit and security'), \
                  json_object('pl','Rejestrowanie zdarzeń bezpieczeństwa, zgodności i integralności systemu.','en','Recording security, compliance and system integrity events.'), \
-                 'controller', 'core', 'active')",
+                 'controller', 'core', 'draft')",
         params![activity_audit, org_id],
     )?;
 

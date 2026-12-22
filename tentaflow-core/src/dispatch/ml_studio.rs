@@ -32,8 +32,11 @@ use crate::ml_studio::models::{
 use crate::ml_studio::profile::{self, TableProfile};
 use crate::ml_studio::project_archive;
 use crate::ml_studio::repository;
-use crate::ml_studio::train_autogluon;
+use crate::ml_studio::train_autogluon::Receiver;
+use crate::ml_studio::train_llm;
 use crate::ml_studio::train_tabular::{self, Task};
+use crate::ml_studio::trainer::{self, Failure};
+use crate::compliance::governance::training::{still_cleared,Training,checked_bytes};
 use crate::services::rbac::OrgContext;
 use crate::services_repo;
 
@@ -48,7 +51,7 @@ const PERM_READ: &str = "mlstudio.read";
 const PERM_WRITE: &str = "mlstudio.write";
 
 /// Reason codes of a refusal, which the console says in the language of the
-/// user (`ml_studio.refusal.*`).
+/// user (`ml_studio.problem.*`).
 const VIEWER_ONLY_LOOKS: &str = "viewer_only_looks";
 const OWNER_ONLY: &str = "owner_only";
 const ADMIN_ONLY: &str = "admin_only";
@@ -131,18 +134,15 @@ fn to_summary(summary: ProjectSummary) -> MlStudioProjectSummary {
 
 /// Mapuje rekord członka na typ protokołu, rozwiązując `display_name` z mapy
 /// nazw z katalogu CORE. Gdy nazwa nie jest znana (CORE niedostępne lub brak
-/// wiersza), używa surowego `user_id` jako fallback, żeby chip nigdy nie był pusty.
+/// wiersza), pole zostaje puste, a UI pokazuje neutralny opis zamiast identyfikatora.
 fn to_member(
     member: ProjectMember,
     names: &std::collections::HashMap<String, String>,
 ) -> MlStudioProjectMember {
-    let display_name = names
-        .get(&member.user_id)
-        .cloned()
-        .unwrap_or_else(|| member.user_id.clone());
     MlStudioProjectMember {
+        display_name: names.get(&member.user_id).cloned().unwrap_or_default(),
+        invited_by_name: names.get(&member.invited_by).cloned(),
         user_id: member.user_id,
-        display_name,
         role: member.role,
         status: member.status,
         invited_by: member.invited_by,
@@ -301,7 +301,7 @@ fn require_project_owner(user_id: &str, project_id: &str) -> Result<(), Protocol
 /// editor. A viewer only looks: whatever changes the project, starts a
 /// computation or takes a model out of it (export, deployment, publication)
 /// goes through this gate. Read paths stay open to every member.
-fn require_project_editor(user_id: &str, project_id: &str) -> Result<(), ProtocolError> {
+pub(crate) fn require_project_editor(user_id: &str, project_id: &str) -> Result<(), ProtocolError> {
     match repository::member_role(project_id, user_id).map_err(db_err)? {
         Some(role) if role == ProjectRole::Owner.slug() || role == ProjectRole::Editor.slug() => {
             Ok(())
@@ -318,6 +318,14 @@ fn require_project_editor(user_id: &str, project_id: &str) -> Result<(), Protoco
 /// What a non-member is told: a project's existence is not leaked.
 fn project_not_found() -> ProtocolError {
     ProtocolError::new(ProtocolErrorCode::NotFound, "project not found")
+}
+
+fn require_project_org(org: &OrgContext, project_id: &str) -> Result<(),ProtocolError> {
+    let project = repository::get_project(&org.user_id, project_id).map_err(db_err)?;
+    if !project.is_some_and(|p| p.project.org_id == org.org_id) {
+        return Err(project_not_found());
+    }
+    Ok(())
 }
 
 /// Asserts the caller is an active member of `project_id` (any role). Read-only
@@ -355,7 +363,10 @@ pub fn ml_studio_project_members_list(
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "project not found"))?;
     let rows = repository::list_members(&payload.project_id).map_err(db_err)?;
-    let user_ids: Vec<String> = rows.iter().map(|m| m.user_id.clone()).collect();
+    let user_ids: Vec<String> = rows
+        .iter()
+        .flat_map(|m| [m.user_id.clone(), m.invited_by.clone()])
+        .collect();
     let names = repository::resolve_display_names(&user_ids);
     let members = rows.into_iter().map(|m| to_member(m, &names)).collect();
     Ok(MessageBody::MlStudioBody(
@@ -379,6 +390,28 @@ fn require_invitee_power_user(invitee_user_id: &str) -> Result<(), ProtocolError
         .because(INVITE_POWER_USER, NO_PARAMS)),
         None => Err(ProtocolError::bad_request("nie ma takiego użytkownika")),
     }
+}
+
+#[handler(variant = "MlStudioInviteCandidatesRequest", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub fn ml_studio_invite_candidates(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let MessageBody::MlStudioBody(MlStudioPayload::InviteCandidatesRequest { project_id }) = req
+    else {
+        return Err(ProtocolError::bad_request(
+            "expected MlStudioInviteCandidatesRequest",
+        ));
+    };
+    let org = require_write(ctx)?;
+    require_project_owner(&org.user_id, project_id)?;
+    require_project_org(org, project_id)?;
+    let users = repository::invite_candidates(&org.org_id, project_id).map_err(db_err)?;
+    Ok(MessageBody::MlStudioBody(
+        MlStudioPayload::InviteCandidatesResponse { users },
+    ))
 }
 
 #[handler(variant = "MlStudioProjectInviteRequest", since = (1, 0))]
@@ -408,7 +441,8 @@ pub fn ml_studio_project_invite(
     .map_err(action_err)?;
     crate::project_studio::ml_link::relinquish_membership(&payload.project_id, &payload.invitee_user_id)
         .map_err(db_err)?;
-    let names = repository::resolve_display_names(std::slice::from_ref(&member.user_id));
+    let names =
+        repository::resolve_display_names(&[member.user_id.clone(), member.invited_by.clone()]);
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectInviteResponse(MlStudioProjectInviteResponse {
             member: to_member(member, &names),
@@ -471,7 +505,8 @@ pub fn ml_studio_project_member_role_set(
     .map_err(action_err)?;
     crate::project_studio::ml_link::relinquish_membership(&payload.project_id, &payload.user_id)
         .map_err(db_err)?;
-    let names = repository::resolve_display_names(std::slice::from_ref(&member.user_id));
+    let names =
+        repository::resolve_display_names(&[member.user_id.clone(), member.invited_by.clone()]);
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectMemberRoleSetResponse(MlStudioProjectMemberRoleSetResponse {
             member: to_member(member, &names),
@@ -489,6 +524,7 @@ fn to_dataset_summary(d: &Dataset) -> tentaflow_protocol::DatasetSummary {
         column_count: d.column_count,
         created_at: d.created_at.clone(),
         profile_json: d.profile_json.clone(),
+        content_digest: String::new(),
     }
 }
 
@@ -1509,7 +1545,10 @@ pub fn ml_studio_datasets_list(
             }
         })?
         .iter()
-        .map(to_dataset_summary)
+        .map(|(dataset, digest)| tentaflow_protocol::DatasetSummary {
+            content_digest: digest.clone().unwrap_or_default(),
+            ..to_dataset_summary(dataset)
+        })
         .collect();
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::DatasetsListResponse(tentaflow_protocol::MlStudioDatasetsListResponse {
@@ -1699,6 +1738,25 @@ pub fn ml_studio_dataset_rows_save(
     ))
 }
 
+fn autogluon_service(
+    ctx: &HandlerContext,
+) -> Result<services_repo::services::ServiceRow, ProtocolError> {
+    let conn = ctx
+        .state
+        .db
+        .read()
+        .map_err(|_| ProtocolError::internal("db read"))?;
+    services_repo::services::list_by_category(&conn, "training", Some("autogluon-training"))
+        .map_err(db_err)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ProtocolError::bad_request(
+                "Silnik AutoGluon niedostępny - uruchom serwis „AutoGluon (Tabular AutoML)” w Serwisach",
+            )
+        })
+}
+
 #[handler(variant = "MlStudioTabularTrainRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -1745,47 +1803,51 @@ pub fn ml_studio_tabular_train(
     // Każda ścieżka produkuje wspólny `TrainOutcome`, więc zapis i odpowiedź są
     // współdzielone poniżej.
     let engine = payload.engine.as_deref().unwrap_or("").to_lowercase();
-    let (outcome, engine_used) = match engine.as_str() {
-        "" | "rust" => {
+    let family=match engine.as_str(){
+        ""|"rust"=>"rust",
+        "autogluon"=>"autogluon",
+        _=>return Err(ProtocolError::bad_request("nieznany silnik"))
+    };
+    // The service names its version before the task is recorded under it. It gets no data yet.
+    let receiver = (family == "autogluon")
+        .then(|| autogluon_service(ctx))
+        .transpose()?
+        .map(|service| Receiver::connect(&service));
+    let reported = match &receiver {
+        Some(Ok(receiver)) => Some(receiver.version()),
+        _ => None,
+    };
+    let training=Training::begin(ctx,&payload.project_id,&dataset,&raw,family,task.slug(),None,None,reported)?;
+    let (outcome, engine_used) = match receiver {
+        None => {
             let (headers, rows) = profile::parse_table(&raw, &filename)
                 .map_err(|e| ProtocolError::bad_request(format!("parsing failed: {}", e)))?;
-            let outcome =
-                train_tabular::train_tabular(&headers, &rows, &payload.target_column, task)
-                    .map_err(|e| ProtocolError::bad_request(format!("training failed: {}", e)))?;
-            (outcome, "rust")
-        }
-        "autogluon" => {
-            let endpoint = {
-                let conn = ctx
-                    .state
-                    .db
-                    .read()
-                    .map_err(|_| ProtocolError::internal("db read"))?;
-                let svcs = services_repo::services::list_by_category(
-                    &conn,
-                    "training",
-                    Some("autogluon-training"),
-                )
-                .map_err(db_err)?;
-                let svc = svcs.into_iter().next().ok_or_else(|| {
-                    ProtocolError::bad_request(
-                        "Silnik AutoGluon niedostępny - uruchom serwis „AutoGluon (Tabular AutoML)” w Serwisach",
-                    )
-                })?;
-                svc.endpoint_url
-                    .ok_or_else(|| ProtocolError::bad_request("serwis AutoGluon bez endpointu"))?
-            };
-            let outcome = train_autogluon::train_via_service(
-                &endpoint,
-                &raw,
-                &filename,
+            let outcome = train_tabular::train_tabular(
+                &training,
+                &headers,
+                &rows,
                 &payload.target_column,
                 task,
             )
             .map_err(|e| ProtocolError::bad_request(format!("training failed: {}", e)))?;
-            (outcome, "autogluon")
+            (outcome, "rust")
         }
-        _ => return Err(ProtocolError::bad_request("nieznany silnik")),
+        Some(receiver) => {
+            let problem =
+                |e: anyhow::Error| ProtocolError::bad_request(format!("training failed: {}", e));
+            let outcome = receiver.and_then(|receiver| {
+                receiver.train(&training, &raw, &filename, &payload.target_column, task)
+            });
+            match outcome {
+                Ok(outcome) => (outcome, "autogluon"),
+                Err(Failure::Refused(rule)) => return Err(training.refuse(rule).into()),
+                Err(Failure::Failed(e)) => return Err(problem(e)),
+                Err(Failure::Lost(e)) => {
+                    training.lose()?;
+                    return Err(problem(e));
+                }
+            }
+        }
     };
 
     let best = outcome
@@ -1805,6 +1867,8 @@ pub fn ml_studio_tabular_train(
     .to_string();
     let metrics_json = serde_json::json!({
         "model_name": best.model_name,
+        // The run id is the task of the training; this names the winner's operation in it.
+        "operation_id": best.operation_id,
         "accuracy": best.accuracy,
         "f1_macro": best.f1_macro,
         "rmse": best.rmse,
@@ -1820,7 +1884,10 @@ pub fn ml_studio_tabular_train(
         .map(|(step, loss)| (step as i64, "train_loss".to_string(), *loss))
         .collect();
 
+    // The last model learned after the last consent.
+    still_cleared(&ctx.state.db, &training.id)?;
     let (run_id, best_model_id) = repository::record_training_result(
+        training.id.clone(),
         &payload.project_id,
         &best.model_name,
         &best.framework,
@@ -1831,6 +1898,7 @@ pub fn ml_studio_tabular_train(
     )
     .map_err(db_err)?;
 
+    training.complete()?;
     let leaderboard = outcome
         .leaderboard
         .iter()
@@ -1859,8 +1927,46 @@ pub fn ml_studio_tabular_train(
     ))
 }
 
-fn to_grant(g: ResourceGrant) -> tentaflow_protocol::MlStudioResourceGrant {
+fn to_grants(
+    ctx: &HandlerContext,
+    grants: Vec<ResourceGrant>,
+) -> Vec<tentaflow_protocol::MlStudioResourceGrant> {
+    let mut people: Vec<String> = grants
+        .iter()
+        .flat_map(|g| {
+            let subject = (g.subject_kind == "user").then(|| g.subject_id.clone());
+            subject.into_iter().chain([g.granted_by.clone()])
+        })
+        .collect();
+    people.sort();
+    people.dedup();
+    let people = repository::resolve_display_names(&people);
+    grants
+        .into_iter()
+        .map(|g| {
+            let subject_name = match g.subject_kind.as_str() {
+                "user" => people.get(&g.subject_id).cloned(),
+                "group" => {
+                    crate::db::repository::get_group_name_by_id(&ctx.state.db, &g.subject_id)
+                        .ok()
+                        .flatten()
+                }
+                _ => g.project_name.clone(),
+            };
+            let granted_by_name = people.get(&g.granted_by).cloned();
+            to_grant(g, subject_name, granted_by_name)
+        })
+        .collect()
+}
+
+fn to_grant(
+    g: ResourceGrant,
+    subject_name: Option<String>,
+    granted_by_name: Option<String>,
+) -> tentaflow_protocol::MlStudioResourceGrant {
     tentaflow_protocol::MlStudioResourceGrant {
+        subject_name,
+        granted_by_name,
         grant_id: g.grant_id,
         subject_kind: g.subject_kind,
         subject_id: g.subject_id,
@@ -1899,11 +2005,10 @@ pub fn ml_studio_resource_grant_create(
         &org.user_id,
     )
     .map_err(|e| ProtocolError::bad_request(format!("create grant failed: {}", e)))?;
+    let grant = to_grants(ctx, vec![grant]).remove(0);
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ResourceGrantCreateResponse(
-            tentaflow_protocol::MlStudioResourceGrantCreateResponse {
-                grant: to_grant(grant),
-            },
+            tentaflow_protocol::MlStudioResourceGrantCreateResponse { grant },
         ),
     ))
 }
@@ -1913,9 +2018,9 @@ pub fn ml_studio_resource_grant_create(
 #[observed]
 pub fn ml_studio_resource_grants_list(
     req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    require_write(_ctx)?;
+    require_write(ctx)?;
     match req {
         MessageBody::MlStudioBody(MlStudioPayload::ResourceGrantsListRequest(_)) => {}
         _ => {
@@ -1924,11 +2029,7 @@ pub fn ml_studio_resource_grants_list(
             ))
         }
     }
-    let grants = repository::list_grants()
-        .map_err(db_err)?
-        .into_iter()
-        .map(to_grant)
-        .collect();
+    let grants = to_grants(ctx, repository::list_grants().map_err(db_err)?);
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ResourceGrantsListResponse(
             tentaflow_protocol::MlStudioResourceGrantsListResponse { grants },
@@ -1990,11 +2091,10 @@ pub fn ml_studio_project_resources(
             "project not found",
         ));
     }
-    let grants = repository::list_grants_for_project(&payload.project_id)
-        .map_err(db_err)?
-        .into_iter()
-        .map(to_grant)
-        .collect();
+    let grants = to_grants(
+        ctx,
+        repository::list_grants_for_project(&payload.project_id).map_err(db_err)?,
+    );
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectResourcesResponse(
             tentaflow_protocol::MlStudioProjectResourcesResponse { grants },
@@ -2010,6 +2110,8 @@ fn to_training_run(r: TrainingRunSummary) -> tentaflow_protocol::MlStudioTrainin
         config_json: r.config_json,
         started_at: r.started_at,
         finished_at: r.finished_at,
+        model_name: r.model_name,
+        dataset_name: r.dataset_name,
     }
 }
 
@@ -2250,11 +2352,10 @@ pub fn ml_studio_project_grants_list(
     };
     let org = require_read(ctx)?;
     require_project_member(&org.user_id, &payload.project_id)?;
-    let grants = repository::list_grants_for_project(&payload.project_id)
-        .map_err(db_err)?
-        .into_iter()
-        .map(to_grant)
-        .collect();
+    let grants = to_grants(
+        ctx,
+        repository::list_grants_for_project(&payload.project_id).map_err(db_err)?,
+    );
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectGrantsListResponse(
             tentaflow_protocol::MlStudioProjectGrantsListResponse { grants },
@@ -2312,8 +2413,26 @@ pub async fn ml_studio_ft_train_start(
         .filter(|s| !s.is_empty() && *s != local_node)
         .map(str::to_string);
 
+    // Multi-rig (dist.nnodes>1): ten węzeł współliczy jako rank 1, a prowadzi `target_node`.
+    let multi_rig =
+        target_node.is_some() && payload.dist.as_ref().is_some_and(|dist| dist.nnodes > 1);
+
+    let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
+    require_project_member(&org.user_id, &dataset.project_id)?;
+
+    // This node's own service says who it is before anything is recorded or handed over.
+    let connected = if target_node.is_none() || multi_rig {
+        let row = trainer::find(&ctx.state.db, train_llm::ENGINE)
+            .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+        Some(train_llm::connect(row).await)
+    } else {
+        None
+    };
+
     // Konfiguracja runu zapisana w `training_runs.config_json` - niesie pełny
-    // opis treningu (do wglądu w UI i do `total_steps` w statusie).
+    // opis treningu (do wglądu w UI).
     let hp = &payload.hyperparams;
     let config_json = serde_json::json!({
         "base_model": payload.base_model,
@@ -2324,6 +2443,7 @@ pub async fn ml_studio_ft_train_start(
         "merge_adapter": payload.merge_adapter,
         "node_id": target_node.clone().unwrap_or_else(|| local_node.clone()),
         "num_gpus": payload.num_gpus,
+        "multi_rig": multi_rig,
         "hyperparams": {
             "learning_rate": hp.learning_rate,
             "batch_size": hp.batch_size,
@@ -2337,28 +2457,46 @@ pub async fn ml_studio_ft_train_start(
     })
     .to_string();
 
-    // LLM fine-tune is not an ML 66 lineage-instrumented track (Z9 scope:
-    // recognition/classifier/OCR/tabular/autogluon) - the dataset the run used
-    // is recorded in `config_json` above, but not as a lineage link.
-    let run_id =
-        repository::create_training_run(&payload.project_id, &config_json, None).map_err(db_err)?;
-
+    let training=Training::launch(ctx,&payload.project_id,&payload.dataset_id,&config_json,"llm",
+        &payload.base_model,if payload.objective=="kd"{payload.teacher_model.as_deref()}else{None},target_node.as_deref()).await?;
+    let training = if multi_rig { training.join()? } else { training };
+    let run_id=training.id.clone();
+    let service = match connected.transpose() {
+        Ok(service) => service,
+        Err(Failure::Refused(rule)) => return Err(training.refuse(rule).into()),
+        Err(failure) => {
+            let reason = format!("{:#}", failure.into_error());
+            repository::set_training_run_error(&run_id, &reason).map_err(db_err)?;
+            return Err(ProtocolError::bad_request(reason));
+        }
+    };
+    let mut spec = train_llm::Spec {
+        origin: training
+            .origin
+            .clone()
+            .ok_or_else(|| ProtocolError::internal("training origin missing"))?,
+        dataset_kind: dataset.kind,
+        method: payload.method.clone(),
+        objective: payload.objective.clone(),
+        hyperparams: train_llm::hyperparams(hp),
+        merge_adapter: payload.merge_adapter,
+        num_gpus: payload.num_gpus,
+        dist: None,
+        output_dir: format!("ml_studio/{}/{}", payload.project_id, run_id),
+    };
     match target_node {
         None => {
-            // Trening LOKALNY - task w tle (jak dotąd), z multi-GPU wg num_gpus.
-            crate::ml_studio::train_llm::spawn_ft_training(
+            // Trening LOKALNY - task w tle, z multi-GPU wg num_gpus.
+            train_llm::spawn_ft_training(
+                ctx.state.db.clone(),
                 run_id.clone(),
                 payload.project_id.clone(),
                 org.user_id.clone(),
                 payload.dataset_id.clone(),
-                payload.base_model.clone(),
-                payload.method.clone(),
-                payload.objective.clone(),
-                payload.teacher_model.clone(),
-                payload.hyperparams.clone(),
-                payload.merge_adapter,
-                payload.num_gpus,
+                service.ok_or_else(|| ProtocolError::internal("training service missing"))?,
+                spec,
             );
+            training.scheduled();
             Ok(MessageBody::MlStudioBody(
                 MlStudioPayload::FtTrainStartResponse(
                     tentaflow_protocol::MlStudioFtTrainStartResponse {
@@ -2371,22 +2509,14 @@ pub async fn ml_studio_ft_train_start(
         Some(target) => {
             // Trening ZDALNY (mesh): dataset → blob hash → spec → transfer → MlTrainStart.
             let raw =
-                repository::get_dataset_raw(&org.user_id, &payload.dataset_id).map_err(db_err)?;
+                checked_bytes(&org.user_id,&payload.dataset_id,&run_id)?;
             if raw.is_empty() {
                 let _ = repository::update_training_run_status(&run_id, "failed");
                 return Err(ProtocolError::bad_request("dataset pusty"));
             }
-            let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
-                .map_err(db_err)?
-                .ok_or_else(|| {
-                    ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found")
-                })?;
-    require_project_member(&org.user_id, &dataset.project_id)?;
-            let dataset_hash = crate::ml_studio::train_recognition::blob_content_hash(&raw);
             // Multi-rig (dist.nnodes>1): A = orkiestrator + worker rank-1, B = master
             // rank-0. master_addr = LAN-IP B z rejestru mesh (mDNS) - „mamy IP, bo po
             // nich się łączymy". Pojedynczy węzeł (dist None/nnodes<=1) → B trenuje sam.
-            let multi_rig = payload.dist.as_ref().map(|d| d.nnodes > 1).unwrap_or(false);
             let nnodes = payload.dist.as_ref().map(|d| d.nnodes).unwrap_or(1);
             let master_port = payload
                 .dist
@@ -2421,31 +2551,7 @@ pub async fn ml_studio_ft_train_start(
             } else {
                 (None, None)
             };
-            let spec_json = serde_json::json!({
-                "kind": "llm",
-                "dataset": format!("mesh:{}", dataset_hash),
-                "dataset_hash": dataset_hash,
-                "dataset_kind": dataset.kind,
-                "base_model": payload.base_model,
-                "method": payload.method,
-                "objective": payload.objective,
-                "teacher_model": payload.teacher_model,
-                "merge_adapter": payload.merge_adapter,
-                "num_gpus": payload.num_gpus,
-                "dist": dist_json,
-                "output_dir": format!("ml_studio/{}/{}", payload.project_id, run_id),
-                "hyperparams": {
-                    "lr": hp.learning_rate,
-                    "batch_size": hp.batch_size,
-                    "grad_accum": hp.grad_accum_steps,
-                    "epochs": hp.epochs,
-                    "lora_r": hp.lora_r,
-                    "lora_alpha": hp.lora_alpha,
-                    "lora_dropout": hp.lora_dropout,
-                    "max_seq_len": hp.max_seq_len,
-                },
-            })
-            .to_string();
+            spec.dist = dist_json;
 
             let iroh = ctx.state.quic_mesh.clone().ok_or_else(|| {
                 ProtocolError::internal("mesh transport not available on this node")
@@ -2473,30 +2579,36 @@ pub async fn ml_studio_ft_train_start(
                     },
                 )?;
             let _ = repository::update_training_run_status(&run_id, "syncing");
-            crate::ml_studio::train_recognition::spawn_mesh_push_and_train(
-                iroh,
-                target,
-                run_id.clone(),
-                zip_bytes,
-                dataset_hash,
-                spec_json,
-            );
             // Multi-rig: A dołącza jako worker rank-1 (lokalne GPU) do rendezvous
             // hostowanego przez B (rank-0). Model zapisuje rank-0 (na B); tu tylko
             // współliczymy gradienty. Dataset A czyta lokalnie (B dostał przez mesh).
-            if let Some(a_dist) = a_dist_opt {
-                crate::ml_studio::train_llm::spawn_ft_local_worker(
+            // Its share comes first: whoever follows the run counts on finding it.
+            if let (Some(dist), Some(service)) = (a_dist_opt, service) {
+                train_llm::spawn_ft_local_worker(
+                    ctx.state.db.clone(),
                     run_id.clone(),
                     org.user_id.clone(),
                     payload.dataset_id.clone(),
-                    payload.base_model.clone(),
-                    payload.method.clone(),
-                    payload.objective.clone(),
-                    payload.teacher_model.clone(),
-                    payload.hyperparams.clone(),
-                    a_dist,
+                    service,
+                    train_llm::Spec {
+                        merge_adapter: false,
+                        num_gpus: None,
+                        dist: Some(dist),
+                        output_dir: format!("ml_studio/worker/{run_id}"),
+                        ..spec.clone()
+                    },
                 );
             }
+            train_llm::spawn_ft_remote(
+                ctx.state.db.clone(),
+                (iroh, target),
+                run_id.clone(),
+                payload.project_id.clone(),
+                zip_bytes,
+                spec,
+                multi_rig,
+            );
+            training.scheduled();
             Ok(MessageBody::MlStudioBody(
                 MlStudioPayload::FtTrainStartResponse(
                     tentaflow_protocol::MlStudioFtTrainStartResponse {
@@ -2533,9 +2645,17 @@ pub async fn ml_studio_distill_generate(
         return Err(ProtocolError::bad_request("teacher_model jest wymagany"));
     }
 
+    require_project_org(org, &payload.project_id)?;
+    if payload.question_source == "import" {
+        let source = repository::get_dataset(&org.user_id, payload.source_dataset_id.as_deref().unwrap_or(""))
+            .map_err(db_err)?.ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound,"dataset not found"))?;
+        require_project_org(org, &source.project_id)?;
+        require_project_member(&org.user_id, &source.project_id)?;
+    }
     let dataset_id = crate::ml_studio::distill::spawn_distill_generation(
         ctx.state.router.clone(),
-        org.user_id.clone(),
+        ctx.state.local_node_id.to_string(),
+        crate::auth::acl::UserContext::new(&org.user_id, "user").with_org(&org.org_id),
         payload.clone(),
     )
     .map_err(|e| ProtocolError::internal(e.to_string()))?;
@@ -2595,13 +2715,10 @@ pub async fn ml_studio_distill_generate_status(
 }
 
 #[handler(variant = "MlStudioFtTrainStatusRequest", since = (1, 0))]
-/// Guarded by `require_project_member` on the run's project. Not read-only: the
-/// poll is also the reconcile point of the training run, so it mirrors the
-/// TRAINER's state into the row (mesh sync phase, a remote node that stopped
-/// answering, metrics of a remote run). Every written value is derived from the
-/// trainer, never from the request - the payload only names a run - so a viewer
-/// polling it cannot steer the outcome, and running the reconcile only on the
-/// run owner's poll would freeze the status of every other member's view.
+/// Guarded by `require_project_member` on the run's project. It asks no trainer:
+/// a run is followed by a task of its own, however many viewers it has. The poll
+/// only writes what this node already knows (the phase of a dataset transfer, a
+/// run of this node orphaned by a restart), never anything from the request.
 #[policy(UserSession)]
 #[observed]
 pub async fn ml_studio_ft_train_status(
@@ -2677,53 +2794,17 @@ pub async fn ml_studio_ft_train_status(
         }
     }
 
-    // Run ZDALNY (node_id != local i running): odpytaj B przez mesh + zapisz metryki.
+    // The task that follows a run writes its progress and its end, also for a run on another node
+    // (`train_llm::conclude`). Only a run of this node that lost that task with a restart is closed here.
     let local_node = ctx.state.local_node_id.to_string();
     let run_node = serde_json::from_str::<serde_json::Value>(&run.config_json)
         .ok()
         .and_then(|c| c.get("node_id")?.as_str().map(String::from));
-    if let Some(node) = run_node.filter(|n| *n != local_node) {
-        if run.status == "running" {
-            if let Some(iroh) = ctx.state.quic_mesh.clone() {
-                let cmd = tentaflow_protocol::mesh::MeshCommandType::MlTrainStatus {
-                    run_id: payload.run_id.clone(),
-                };
-                let mut ok = false;
-                if let Ok(resp) = iroh.send_command_and_wait(&node, cmd, 30).await {
-                    if resp.ok {
-                        if let tentaflow_protocol::mesh::MeshCommandResponsePayload::MlTrainStatusResult {
-                            status_json,
-                        } = resp.payload
-                        {
-                            sync_remote_ft_status(&payload.run_id, &run, &status_json);
-                            if let Ok(Some(updated)) = repository::get_training_run(&payload.run_id) {
-                                run = updated;
-                            }
-                            ok = true;
-                        }
-                    }
-                }
-                // Węzeł nieosiągalny / zgubił job → po progu domknij run jako failed.
-                if !ok
-                    && crate::ml_studio::train_recognition::note_remote_poll(&payload.run_id, false)
-                {
-                    let _ = repository::set_training_run_error(
-                        &payload.run_id,
-                        "node treningowy nieosiągalny - trening przerwany",
-                    );
-                    let _ = repository::update_training_run_status(&payload.run_id, "failed");
-                    if let Ok(Some(updated)) = repository::get_training_run(&payload.run_id) {
-                        run = updated;
-                    }
-                } else if ok {
-                    crate::ml_studio::train_recognition::note_remote_poll(&payload.run_id, true);
-                }
-            }
-        }
-    }
+    reconcile_orphan_local_run(&mut run, run_node.as_deref(), &local_node);
 
-    let curve = repository::loss_curve_for_run(&payload.run_id).map_err(db_err)?;
-    let loss_curve: Vec<tentaflow_protocol::MlStudioLossPoint> = curve
+    let progress = repository::training_progress(&payload.run_id).map_err(db_err)?;
+    let loss_curve: Vec<tentaflow_protocol::MlStudioLossPoint> = progress
+        .curve
         .iter()
         .map(
             |(step, train, eval)| tentaflow_protocol::MlStudioLossPoint {
@@ -2734,9 +2815,6 @@ pub async fn ml_studio_ft_train_status(
         )
         .collect();
 
-    // step = ostatni (największy) krok z krzywej; total_steps z config gdy znamy.
-    let step = curve.iter().map(|(s, _, _)| *s).max().unwrap_or(0).max(0) as u64;
-    let total_steps = total_steps_from_config(&run.config_json);
     let last = loss_curve.last();
     let train_loss = last.and_then(|p| p.train_loss);
     let eval_loss = last.and_then(|p| p.eval_loss);
@@ -2750,8 +2828,9 @@ pub async fn ml_studio_ft_train_status(
         MlStudioPayload::FtTrainStatusResponse(tentaflow_protocol::MlStudioFtTrainStatusResponse {
             run_id: payload.run_id.clone(),
             status: run.status,
-            step,
-            total_steps,
+            step: progress.step.max(0) as u64,
+            // Zero says that the trainer has not told it yet.
+            total_steps: progress.total_steps.unwrap_or(0).max(0) as u64,
             train_loss,
             eval_loss,
             error: run_error,
@@ -2792,82 +2871,6 @@ fn pick_lan_ipv4(addresses: &[std::net::IpAddr]) -> Option<String> {
     v4.into_iter()
         .min_by_key(|v| score(v))
         .map(|v| v.to_string())
-}
-
-/// Zapisuje metryki/stan zdalnego treningu LLM (z węzła B) do bazy A. Po sukcesie
-/// rejestruje model; przy błędzie zapisuje komunikat w config_json.$.error.
-fn sync_remote_ft_status(run_id: &str, run: &repository::TrainingRunRow, status_json: &str) {
-    let st: serde_json::Value = match serde_json::from_str(status_json) {
-        Ok(v) => v,
-        Err(_) => return,
-    };
-    let status = st
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("running");
-    let step = st.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
-    let train_loss = st.get("train_loss").and_then(|v| v.as_f64());
-    let eval_loss = st.get("eval_loss").and_then(|v| v.as_f64());
-    if let Some(l) = train_loss {
-        let _ = repository::record_training_metric(run_id, step, "train_loss", l);
-    }
-    if let Some(l) = eval_loss {
-        let _ = repository::record_training_metric(run_id, step, "eval_loss", l);
-    }
-    match status {
-        "succeeded" => {
-            let cfg: serde_json::Value =
-                serde_json::from_str(&run.config_json).unwrap_or(serde_json::json!({}));
-            let base_model = cfg.get("base_model").and_then(|v| v.as_str()).unwrap_or("");
-            let method = cfg.get("method").and_then(|v| v.as_str()).unwrap_or("lora");
-            let node = cfg.get("node_id").and_then(|v| v.as_str()).unwrap_or("");
-            let artifact = st
-                .get("artifact_path")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let metrics_json = serde_json::json!({
-                "train_loss": train_loss,
-                "eval_loss": eval_loss,
-                "step": step,
-                "artifact_path": artifact,
-                "node_id": node,
-            })
-            .to_string();
-            let model_name = format!("{}-{}", base_model, method);
-            // LLM fine-tune is not an ML 66 lineage-instrumented track (Z9
-            // scope: recognition/classifier/OCR/tabular/autogluon).
-            if let Ok(model_id) = repository::insert_model(
-                &run.project_id,
-                &model_name,
-                "huggingface",
-                base_model,
-                &metrics_json,
-                None,
-                None,
-            ) {
-                let _ = repository::set_training_run_model(run_id, &model_id);
-            }
-            let _ = repository::update_training_run_status(run_id, "succeeded");
-        }
-        "failed" => {
-            if let Some(err) = st
-                .get("error")
-                .and_then(|v| v.as_str())
-                .filter(|e| !e.is_empty())
-            {
-                let _ = repository::set_training_run_error(run_id, err);
-            }
-            let _ = repository::update_training_run_status(run_id, "failed");
-        }
-        _ => {}
-    }
-}
-
-/// Wylicza `total_steps` z `config_json` runu: epochs × ceil(rows/(batch×accum)).
-/// Liczba wierszy nie jest w configu, więc bez niej zwracamy 0 (UI traktuje 0
-/// jako „nieznane") - krok bieżący i krzywa wystarczają do paska postępu.
-fn total_steps_from_config(_config_json: &str) -> u64 {
-    0
 }
 
 #[handler(variant = "MlStudioRecogTrainStartRequest", since = (1, 0))]
@@ -2927,13 +2930,9 @@ pub async fn ml_studio_recog_train_start(
     })
     .to_string();
 
-    let run_id = repository::create_training_run(
-        &payload.project_id,
-        &config_json,
-        Some(&payload.dataset_id),
-    )
-    .map_err(db_err)?;
-
+    let training=Training::launch(ctx,&payload.project_id,&payload.dataset_id,&config_json,"recognition",
+        &payload.variant,None,target_node.as_deref()).await?;
+    let run_id=training.id.clone();
     let target_was_remote = target_node.is_some();
     match target_node {
         None => {
@@ -2963,7 +2962,7 @@ pub async fn ml_studio_recog_train_start(
                 ));
             }
             let raw =
-                repository::get_dataset_raw(&org.user_id, &payload.dataset_id).map_err(db_err)?;
+                checked_bytes(&org.user_id,&payload.dataset_id,&run_id)?;
             let dataset_dir = String::from_utf8_lossy(&raw).trim().to_string();
             // Content-hash datasetu (detekcja wspólnego zasobu na B). Liczony z
             // adnotacji COCO u A; B porówna ze swoim - zgodność = ten sam zasób.
@@ -3039,6 +3038,7 @@ pub async fn ml_studio_recog_train_start(
         }
     }
 
+    training.scheduled();
     let start_status = if target_was_remote {
         "syncing"
     } else {
@@ -3338,13 +3338,9 @@ pub async fn ml_studio_classifier_train_start(
     })
     .to_string();
 
-    let run_id = repository::create_training_run(
-        &payload.project_id,
-        &config_json,
-        Some(&payload.dataset_id),
-    )
-    .map_err(db_err)?;
-
+    let training=Training::launch(ctx,&payload.project_id,&payload.dataset_id,&config_json,"classifier",
+        &payload.variant,None,target_node.as_deref()).await?;
+    let run_id=training.id.clone();
     let target_was_remote = target_node.is_some();
     match target_node {
         None => {
@@ -3377,7 +3373,7 @@ pub async fn ml_studio_classifier_train_start(
                 ));
             }
             let raw =
-                repository::get_dataset_raw(&org.user_id, &payload.dataset_id).map_err(db_err)?;
+                checked_bytes(&org.user_id,&payload.dataset_id,&run_id)?;
             let dataset_dir = String::from_utf8_lossy(&raw).trim().to_string();
             let dataset_hash = crate::ml_studio::train_recognition::coco_content_hash(
                 std::path::Path::new(&dataset_dir),
@@ -3431,6 +3427,7 @@ pub async fn ml_studio_classifier_train_start(
         }
     }
 
+    training.scheduled();
     let start_status = if target_was_remote {
         "syncing"
     } else {
@@ -3451,31 +3448,41 @@ pub async fn ml_studio_classifier_train_start(
 /// pokazywałoby wieczne „trening trwa" i nie dałoby się nawet anulować (job
 /// serwisu jest nieznany). Warunek jest jednoznaczny, bez heurystyk czasowych:
 /// run lokalny, w stanie `running`, bez markera nadzoru w TYM procesie i bez
-/// transferu datasetu przez mesh w toku. Zwraca `true`, gdy run został domknięty.
+/// transferu datasetu przez mesh w toku.
 fn reconcile_orphan_local_run(
     run: &mut repository::TrainingRunRow,
     run_node: Option<&str>,
     local_node: &str,
-) -> bool {
+) {
     if run.status != "running" {
-        return false;
+        return;
     }
     if run_node.is_some_and(|n| n != local_node) {
-        return false;
+        return;
     }
     if crate::ml_studio::live_view::is_local_run_live(&run.run_id) {
-        return false;
+        return;
     }
     if crate::ml_studio::train_recognition::recog_sync_progress(&run.run_id).is_some() {
-        return false;
+        return;
+    }
+    // Whoever follows a run writes its end before dropping the marker. A run that ended since `run`
+    // was read says so now, and must not be turned from finished into failed.
+    let Ok(Some(now)) = repository::get_training_run(&run.run_id) else {
+        return;
+    };
+    *run = now;
+    if run.status != "running" {
+        return;
     }
     let _ = repository::set_training_run_error(
         &run.run_id,
         "trening przerwany przez restart TentaFlow - uruchom go ponownie",
     );
     let _ = repository::update_training_run_status(&run.run_id, "failed");
-    run.status = "failed".to_string();
-    true
+    if let Ok(Some(closed)) = repository::get_training_run(&run.run_id) {
+        *run = closed;
+    }
 }
 
 /// Nazwa atrybutu / klasy / wartości bezpieczna do przekazania serwisowi
@@ -3574,13 +3581,9 @@ pub async fn ml_studio_ocr_train_start(
     })
     .to_string();
 
-    let run_id = repository::create_training_run(
-        &payload.project_id,
-        &config_json,
-        Some(&payload.dataset_id),
-    )
-    .map_err(db_err)?;
-
+    let training=Training::launch(ctx,&payload.project_id,&payload.dataset_id,&config_json,"ocr",
+        "ocr",None,target_node.as_deref()).await?;
+    let run_id=training.id.clone();
     let target_was_remote = target_node.is_some();
     match target_node {
         None => {
@@ -3610,7 +3613,7 @@ pub async fn ml_studio_ocr_train_start(
                 ));
             }
             let raw =
-                repository::get_dataset_raw(&org.user_id, &payload.dataset_id).map_err(db_err)?;
+                checked_bytes(&org.user_id,&payload.dataset_id,&run_id)?;
             let dataset_dir = String::from_utf8_lossy(&raw).trim().to_string();
             let dataset_hash = crate::ml_studio::train_recognition::coco_content_hash(
                 std::path::Path::new(&dataset_dir),
@@ -3656,6 +3659,7 @@ pub async fn ml_studio_ocr_train_start(
         }
     }
 
+    training.scheduled();
     let start_status = if target_was_remote {
         "syncing"
     } else {
@@ -3696,18 +3700,21 @@ pub async fn ml_studio_train_cancel(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "run not found"))?;
     require_project_editor(&org.user_id, &run.project_id)?;
 
-    // Run już domknięty - nie ma czego anulować (i nie jest to błąd wołającego).
-    if !matches!(run.status.as_str(), "running" | "syncing") {
+    // Both before the answer: the flag stops the loops of this process, and the row keeps the model
+    // of a fine-tuning from being registered, also after a restart.
+    crate::ml_studio::live_view::request_cancel(&payload.run_id);
+    if !repository::request_cancel(&payload.run_id).map_err(db_err)? {
+        // Run już domknięty - nie ma czego anulować (i nie jest to błąd wołającego).
+        crate::ml_studio::live_view::clear_cancel(&payload.run_id);
+        let ended = repository::get_training_run(&payload.run_id).map_err(db_err)?;
         return Ok(MessageBody::MlStudioBody(
             MlStudioPayload::TrainCancelResponse(tentaflow_protocol::MlStudioTrainCancelResponse {
                 run_id: payload.run_id.clone(),
-                status: run.status,
+                status: ended.map_or(run.status, |ended| ended.status),
                 cancelled: false,
             }),
         ));
     }
-
-    crate::ml_studio::live_view::request_cancel(&payload.run_id);
 
     let local_node = ctx.state.local_node_id.to_string();
     let run_node = serde_json::from_str::<serde_json::Value>(&run.config_json)
@@ -4176,7 +4183,9 @@ pub fn ml_studio_recog_autolabel_dataset(
     // The threshold/mode validation + per-dataset single-job guard live in
     // `spawn_autolabel`, which also returns a clear error when the vision feature
     // is not compiled in.
+    require_project_org(org,&dataset.project_id)?;
     match crate::ml_studio::autolabel_recog_dataset::spawn_autolabel(
+        crate::ml_studio::infer::images::ImageJob::new(ctx,org,&dataset.project_id),
         payload.dataset_id.clone(),
         dataset.project_id.clone(),
         org.user_id.clone(),
@@ -4320,7 +4329,7 @@ fn sync_remote_recog_status(
                 &run.project_id,
                 &model_name,
                 "rfdetr",
-                &format!("RF-DETR {} @{}", variant, node),
+                &format!("RF-DETR {}", variant),
                 &metrics_json,
                 run.dataset_id.as_deref(),
                 Some(run_id),
@@ -4373,6 +4382,7 @@ pub async fn ml_studio_recog_detect(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
     require_project_editor(&org.user_id, &model.project_id)?;
 
+    require_project_org(org,&model.project_id)?;
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
     let checkpoint = metrics
@@ -4399,79 +4409,17 @@ pub async fn ml_studio_recog_detect(
         return Err(ProtocolError::bad_request("model bez class_names"));
     }
 
-    // Węzeł, na którym żyje checkpoint (zapisany przy treningu). Pusty/local →
-    // detekcja lokalna. Inny → komenda mesh MlDetect do tego węzła (checkpoint
-    // tam, my tu nie mamy pliku). Cała komunikacja A↔B przez mesh - A nigdy nie
-    // woła zdalnego serwisu bezpośrednio.
-    let local_node = ctx.state.local_node_id.to_string();
-    let model_node = metrics
-        .get("node_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != local_node)
-        .map(str::to_string);
-
-    let (detections_json, width, height, error) =
-        match model_node {
-            Some(node) => {
-                let iroh = ctx.state.quic_mesh.clone().ok_or_else(|| {
-                    ProtocolError::internal("mesh transport not available on this node")
-                })?;
-                // Fail-closed: brak mesh_security = nie weryfikujemy zaufania → odmowa.
-                let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
-                    ProtocolError::internal(
-                        "mesh security niedostępny - nie można zweryfikować zaufania peera",
-                    )
-                })?;
-                if !security.is_trusted(&node) {
-                    return Err(ProtocolError::bad_request(format!(
-                        "peer {} is not trusted",
-                        node
-                    )));
-                }
-                let class_names_json =
-                    serde_json::to_string(&class_names).unwrap_or_else(|_| "[]".into());
-                let cmd = tentaflow_protocol::mesh::MeshCommandType::MlDetect {
-                    checkpoint_path: checkpoint,
-                    class_names_json,
-                    variant,
-                    threshold: payload.threshold,
-                    image_b64: payload.image_b64.clone(),
-                };
-                match iroh.send_command_and_wait(&node, cmd, 120).await {
-                Ok(resp) => {
-                    if let tentaflow_protocol::mesh::MeshCommandResponsePayload::MlDetectResult {
-                        detections_json,
-                        width,
-                        height,
-                        error,
-                    } = resp.payload
-                    {
-                        (detections_json, width, height, error)
-                    } else if !resp.ok {
-                        ("[]".to_string(), 0, 0, resp.error.or(Some("remote detect failed".into())))
-                    } else {
-                        ("[]".to_string(), 0, 0, Some("unexpected mesh detect response".into()))
-                    }
-                }
-                Err(e) => ("[]".to_string(), 0, 0, Some(format!("mesh detect: {}", e))),
-            }
-            }
-            None => {
-                let outcome = crate::ml_studio::train_recognition::run_detect(
-                    checkpoint,
-                    class_names,
-                    variant,
-                    payload.threshold,
-                    payload.image_b64.clone(),
-                )
-                .await;
-                match outcome {
-                    Ok((dj, w, h)) => (dj, w, h, None),
-                    Err(e) => ("[]".to_string(), 0, 0, Some(e.to_string())),
-                }
-            }
-        };
+    if metrics.get("node_id").and_then(|v|v.as_str()).map(str::trim).is_some_and(|node| !node.is_empty() && node != ctx.state.local_node_id.as_ref()) {
+        return Err(ProtocolError::bad_request("Sprawdź obraz na węźle z modelem. Ochrona danych wyklucza przekazanie surowego zdjęcia do innego węzła."));
+    }
+    let job=crate::ml_studio::infer::images::ImageJob::new(ctx,org,&model.project_id);
+    let outcome=crate::ml_studio::train_recognition::run_detect(
+        job,payload.model_id.clone(),checkpoint,class_names,variant,payload.threshold,payload.image_b64.clone(),
+    ).await;
+    let (detections_json,width,height,error)=match outcome{
+        Ok((dj,w,h))=>(dj,w,h,None),
+        Err(e)=>("[]".to_string(),0,0,Some(e.to_string())),
+    };
 
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::RecogDetectResponse(tentaflow_protocol::MlStudioRecogDetectResponse {
@@ -4525,6 +4473,15 @@ pub fn ml_studio_ft_export_start(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ProtocolError::bad_request("model nie ma artefaktu do eksportu"))?
         .to_string();
+    // The adapter is merged with the exact weights it was trained on, so without the commit
+    // there is nothing to merge it with.
+    let base_revision = metrics
+        .get("base_revision")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            ProtocolError::bad_request("the model has no recorded version of its base model")
+        })?
+        .to_string();
 
     // Węzeł, na którym żyje adapter (zapisany przy treningu). Pusty/local →
     // eksport lokalny; inny → eksport przez mesh na właścicielu adaptera.
@@ -4565,6 +4522,7 @@ pub fn ml_studio_ft_export_start(
                 node,
                 payload.model_id.clone(),
                 model.base_model.clone(),
+                base_revision,
                 adapter_path,
                 payload.outtype.clone(),
                 running_metrics,
@@ -4577,6 +4535,7 @@ pub fn ml_studio_ft_export_start(
             crate::ml_studio::export_llm::spawn_ft_export(
                 payload.model_id.clone(),
                 model.base_model.clone(),
+                base_revision,
                 adapter_path,
                 payload.outtype.clone(),
                 running_metrics,
@@ -5155,10 +5114,7 @@ async fn run_remote_deploy(
     }
 }
 
-/// Zapytanie do wdrożonego modelu FT (test/„użyj"). Model lokalny → inferencja
-/// wprost przez Router. Model z mesh (`node_id` w metrykach) → komenda `MlChat`
-/// do węzła-właściciela, który odpala inferencję na swoim silniku i zwraca tekst.
-/// Cała komunikacja A↔B idzie przez mesh - A nigdy nie woła zdalnego serwisu wprost.
+/// The deployed node is a hard constraint on the protected runtime dispatch.
 #[handler(variant = "MlStudioFtChatRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -5179,6 +5135,7 @@ pub async fn ml_studio_ft_chat(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "model not found"))?;
     require_project_editor(&org.user_id, &model.project_id)?;
 
+    require_project_org(org, &model.project_id)?;
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
 
@@ -5204,63 +5161,20 @@ pub async fn ml_studio_ft_chat(
         .filter(|s| !s.is_empty() && *s != local_node)
         .map(str::to_string);
 
-    let (answer, error) =
-        match model_node {
-            Some(node) => {
-                let iroh = ctx.state.quic_mesh.clone().ok_or_else(|| {
-                    ProtocolError::internal("mesh transport not available on this node")
-                })?;
-                // Fail-closed: brak mesh_security = brak weryfikacji zaufania → odmowa.
-                let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
-                    ProtocolError::internal(
-                        "mesh security niedostępny - nie można zweryfikować zaufania peera",
-                    )
-                })?;
-                if !security.is_trusted(&node) {
-                    return Err(ProtocolError::bad_request(format!(
-                        "peer {} is not trusted",
-                        node
-                    )));
-                }
-                let cmd = tentaflow_protocol::mesh::MeshCommandType::MlChat {
-                    model_name: model_name.clone(),
-                    message: payload.message.clone(),
-                    max_tokens,
-                };
-                match iroh.send_command_and_wait(&node, cmd, 120).await {
-                Ok(resp) => {
-                    if let tentaflow_protocol::mesh::MeshCommandResponsePayload::MlChatResult {
-                        answer,
-                        error,
-                    } = resp.payload
-                    {
-                        (answer, error)
-                    } else if !resp.ok {
-                        (String::new(), resp.error.or(Some("remote chat failed".into())))
-                    } else {
-                        (String::new(), Some("unexpected mesh chat response".into()))
-                    }
-                }
-                Err(e) => (String::new(), Some(format!("mesh chat: {}", e))),
-            }
-            }
-            None => match crate::ml_studio::infer::run_local_chat(
-                &ctx.state.router,
-                &model_name,
-                &payload.message,
-                max_tokens,
-                Some(
-                    &crate::auth::acl::UserContext::new(org.user_id.as_str(), "user")
-                        .with_org(org.org_id.as_str()),
-                ),
-            )
-            .await
-            {
-                Ok(answer) => (answer, None),
-                Err(e) => (String::new(), Some(e.to_string())),
-            },
-        };
-
+    let actor = crate::auth::acl::UserContext::new(&org.user_id, "user").with_org(&org.org_id);
+    let task = crate::ml_studio::infer::Inference {
+        actor: &actor,
+        node: Some(model_node.as_deref().unwrap_or(&local_node)),
+        operation: "mlstudio.evaluate",
+        session: &payload.model_id,
+        input: None,
+    };
+    let (answer,error) = match crate::ml_studio::infer::run_chat(
+        &ctx.state.router, &model_name, &payload.message, max_tokens, task,
+    ).await {
+        Ok(answer) => (answer, None),
+        Err(e) => (String::new(),Some(e.to_string())),
+    };
     Ok(MessageBody::MlStudioBody(MlStudioPayload::FtChatResponse(
         tentaflow_protocol::MlStudioFtChatResponse { answer, error },
     )))
@@ -5288,7 +5202,7 @@ struct OnnxSidecar {
 /// that points outside the root fails the containment check after resolution,
 /// so `metrics_json`-supplied and training-service-returned paths cannot make
 /// publish read arbitrary files.
-fn contained_artifact_file(candidate: &std::path::Path) -> Result<std::path::PathBuf, String> {
+pub(crate) fn contained_artifact_file(candidate: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let root = crate::paths::ml_artifacts_dir()
         .canonicalize()
         .map_err(|e| format!("katalog artefaktów ML niedostępny: {e}"))?;
@@ -6608,7 +6522,7 @@ pub async fn ml_studio_recordings_list(
                 .await
                 .map_err(|e| {
                     ProtocolError::internal(format!(
-                        "nie udało się pobrać listy nagrań z noda {node}: {e:#}"
+                        "nie udało się pobrać listy nagrań z wybranego węzła: {e:#}"
                     ))
                 })?
                 .into_iter()
@@ -6625,6 +6539,7 @@ pub async fn ml_studio_recordings_list(
                     plate_text: r.plate_text,
                     adr_text: r.adr_text,
                     thumb_url: None,
+                    camera_name: r.camera_name,
                 })
                 .collect();
             return Ok(MessageBody::MlStudioBody(
@@ -6662,6 +6577,7 @@ pub async fn ml_studio_recordings_list(
         let rows =
             crate::db::repository::list_recordings(&pool, Some(&org.org_id), &filters, limit)
                 .map_err(db_err)?;
+        let names = crate::db::repository::camera_display_names(&pool).map_err(db_err)?;
         let items = rows
             .into_iter()
             .map(|r| {
@@ -6679,6 +6595,7 @@ pub async fn ml_studio_recordings_list(
                             .map(|url| format!("/frames/{}?{}", thumb_ref, url.query_string()))
                     });
                 tentaflow_protocol::MlStudioRecordingItem {
+                    camera_name: names.get(&r.camera_id).cloned(),
                     recording_ref: r.recording_ref,
                     kind: r.kind,
                     camera_id: r.camera_id,
@@ -6764,7 +6681,9 @@ pub fn ml_studio_recog_import_recordings(
             .filter(|s| !s.is_empty())
             .map(str::to_string),
     };
-    let job_id = import_recordings::spawn_import_recordings(spec)
+    require_project_org(org,&dataset.project_id)?;
+    let job = crate::ml_studio::infer::images::ImageJob::new(ctx,org,&dataset.project_id);
+    let job_id = import_recordings::spawn_import_recordings(spec,job)
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
 
     Ok(MessageBody::MlStudioBody(
@@ -6953,8 +6872,11 @@ pub fn ml_studio_speech(
     if let Some(project) = command.project() {
         require_project_editor(&org.user_id, project)?;
     }
-    let result = crate::ml_studio::speech::execute(command, &org.user_id, &org.org_id)
-        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    let result = crate::ml_studio::speech::execute(ctx, org, command).map_err(|error| {
+        error
+            .downcast::<crate::compliance::governance::Error>()
+            .map_or_else(|error| ProtocolError::bad_request(error.to_string()), Into::into)
+    })?;
     Ok(MessageBody::MlStudioBody(MlStudioPayload::SpeechResponse {
         result_json: result.to_string(),
     }))

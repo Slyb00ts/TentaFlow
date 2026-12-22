@@ -110,7 +110,7 @@ impl Router {
             false
         };
 
-        let mut compliance_event = if let Some(db) = self.db.as_ref() {
+        let compliance_event = if let Some(db) = self.db.as_ref() {
             let gateway = AiGateway::new(
                 db.clone(),
                 self.local_node_id(),
@@ -169,7 +169,23 @@ impl Router {
                 origin,
                 actor.clone(),
             );
-            exec_ctx.nested_in_run = crate::routing::made_inside_a_run(compliance_context.as_ref());
+            exec_ctx.join_run(
+                compliance_context
+                    .as_ref()
+                    .and_then(|ctx| ctx.parent_run.as_ref()),
+                compliance_context
+                    .as_ref()
+                    .and_then(|ctx| ctx.caller.as_ref()),
+            );
+            if exec_ctx.org_id.is_none() {
+                exec_ctx.org_id = compliance_context.as_ref().and_then(|c| c.org_id.clone());
+            }
+            if let Some(context) = &compliance_context {
+                exec_ctx.lineage.files.extend(&context.attachments);
+            }
+            if let Some(record) = &direct_run {
+                record.bind_attempt(&mut exec_ctx.lineage);
+            }
             match executor.execute_chat(request.clone(), &mut exec_ctx).await {
                 Ok(response) => {
                     if let Some(run) = direct_run {
@@ -254,8 +270,7 @@ impl Router {
             // request_id so every per-call `llm` event in the flow links back to
             // this one row. Without a session event (no DB) there is nothing to
             // correlate, so the key is simply absent.
-            if let Some(handle) = compliance_event.as_mut() {
-                handle.bind_run(&meta.settle);
+            if let Some(handle) = compliance_event.as_ref() {
                 initial.meta.insert(
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),
@@ -689,6 +704,7 @@ pub(crate) fn executor_error_to_core(
         ExecutorError::Resolve(_) => CoreError::ModelNotFound {
             model_name: model.to_string(),
         },
+        ExecutorError::Protection(reason) => CoreError::DataProtection { reason },
         ExecutorError::Sla(e) => crate::routing::dispatch_error_to_core(e, model),
         ExecutorError::Busy {
             backend,
@@ -697,11 +713,14 @@ pub(crate) fn executor_error_to_core(
             backend,
             retry_after_ms,
         },
-        ExecutorError::ToolsUnsupported(message) => CoreError::ToolsUnsupported { message },
+        ExecutorError::ToolsUnsupported => CoreError::ToolsUnsupported,
         ExecutorError::FlowFailed { model, error } => flow_error_to_core(&error, &model),
+        ExecutorError::AllCandidatesFailed { .. } => CoreError::AllBackendsUnavailable {
+            model_name: model.to_owned(),
+        },
         other => CoreError::InternalError {
-            message: format!("direct backend dispatch failed: {other}"),
-            source: None,
+            message: "Backend dispatch failed".to_owned(),
+            source: Some(other.into()),
         },
     }
 }

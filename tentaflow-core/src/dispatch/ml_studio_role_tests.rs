@@ -274,9 +274,18 @@ async fn an_editor_and_the_owner_are_not_stopped_by_the_role() {
     for user in [&project.editor, &project.owner] {
         for (name, request) in project.work() {
             if let Err(e) = project.ask(user, request).await {
+                // The model itself may still be unusable here; the role may not be the reason.
+                let by_role = e.reason.as_ref().is_some_and(|r| {
+                    [
+                        VIEWER_ONLY_LOOKS,
+                        OWNER_ONLY,
+                        ADMIN_ONLY,
+                        NO_WORK_PERMISSION,
+                    ]
+                    .contains(&r.code.as_str())
+                });
                 assert!(
-                    e.code != ProtocolErrorCode::PolicyDenied
-                        && e.code != ProtocolErrorCode::AppUnavailable,
+                    !by_role && e.code != ProtocolErrorCode::AppUnavailable,
                     "{name}: {e:?}"
                 );
             }

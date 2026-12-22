@@ -5,26 +5,31 @@
 // Per-camera depth-mapping loop. For a camera with depth mapping enabled (and a
 // robot bound), it pulls the latest decoded RGB frame from the SAME stream
 // TentaVision uses (Branch A frame mailbox, no extra capture), runs it through a
-// metric depth model exposed as a local `depth` service (POST /v1/depth), back-
-// projects the metric depth map into a 3-D point cloud via pinhole intrinsics
-// derived from the camera's horizontal FOV, transforms the cloud into the robot's
-// SCENE frame using its latest pose, and folds it into the shared SLAM map
-// (`SlamSceneManager::on_lidar_frame`) - exactly the path a real LiDAR uses, so a
+// metric depth model (in this process on a GPU build, otherwise a local `depth`
+// service, POST /v1/depth), back-projects the metric depth map into a 3-D point
+// cloud via pinhole intrinsics derived from the camera's horizontal FOV, transforms
+// the cloud into the robot's SCENE frame using its pose at the capture time, and folds
+// it into the shared SLAM map (`SlamSceneManager::on_lidar_frame`) - exactly the path a real LiDAR uses, so a
 // phone's photos build the same map as a robot's LiDAR.
 //
-// The loop is paced far slower than detection (depth inference is heavy) and is a
-// strict best-effort: a missing pose, no running depth service, a non-metric
-// model, or a transient HTTP error simply skips that tick - the camera session
+// Every frame that reaches a model is first recorded as the use of that camera by its
+// owner, with the model version, and goes only to a target that may receive raw
+// pictures. When either is impossible the frame is not sent.
+//
+// The loop is a strict best-effort: a missing pose, no running depth service, a
+// refused or failed call only leaves its cameras out for a while - the camera session
 // and dashboard are never affected.
 
 #![cfg(feature = "camera")]
 
-#[cfg(not(feature = "inference-vision-gpu"))]
+use std::collections::HashMap;
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
 use std::io::Cursor;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-#[cfg(not(feature = "inference-vision-gpu"))]
+use anyhow::{anyhow, Result};
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
 use base64::{engine::general_purpose::STANDARD, Engine};
 use dashmap::DashMap;
 use tokio::task::JoinHandle;
@@ -35,7 +40,10 @@ use tentaflow_sdk_spec::{
 };
 use tentaflow_slam::Pose;
 
-use crate::db::repository::DepthMappingConfig;
+use super::evidence::{Capture, Frame};
+use crate::addon::host_functions::camera::{latest_rgb_frame_global, RgbFrame};
+use crate::db::repository::{self, DepthMappingConfig};
+use crate::db::DbPool;
 use crate::services::slam_scene::SlamSceneManager;
 
 /// Voxel grid resolution (m) the depth cloud dedups into - matches the Go2 LiDAR
@@ -52,6 +60,20 @@ const MAX_DEPTH_M: f32 = 3.0;
 /// is decimated to keep the per-frame cloud near a LiDAR's point budget; the
 /// voxel grid dedups the rest anyway.
 const PIXEL_STRIDE: usize = 3;
+
+/// The operation as it stands in data policies and records, shared with `/v1/depth`.
+const OPERATION: &str = "vision.depth";
+
+/// How long a camera waits after a refused or failed call. A refusal lasts until somebody
+/// changes the policy, the model or the service, and every try leaves a replicated record.
+const RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// The GPU launch is amortized over all frames of an owner. A service gets one frame per call,
+/// so a failure stays with its own camera.
+#[cfg(feature = "inference-vision-gpu")]
+const FRAMES_PER_CALL: usize = usize::MAX;
+#[cfg(not(feature = "inference-vision-gpu"))]
+const FRAMES_PER_CALL: usize = 1;
 
 /// Set of cameras with depth mapping ON - the work-list the SINGLE central worker
 /// iterates each tick. One shared model + ONE GPU launch is amortized across ALL of
@@ -145,17 +167,70 @@ pub fn drain() {
 struct Job {
     cfg: DepthMappingConfig,
     pose: Pose,
-    rgb: std::sync::Arc<[u8]>,
-    w: u32,
-    h: u32,
+    /// The addon and the organization the camera belongs to.
+    owner: (String, String),
+    frame: RgbFrame,
+}
+
+impl Job {
+    fn selection(&self) -> Frame {
+        Frame {
+            camera: self.cfg.camera_id.clone(),
+            captured_ms: self.frame.captured_ms,
+            pts_ns: self.frame.pts_ns,
+            width: self.frame.width,
+            height: self.frame.height,
+            data: self.frame.rgb.clone(),
+        }
+    }
+}
+
+/// Splits the frames into calls. One call has one actor and one organization, so frames of
+/// two owners never share it.
+fn batches(jobs: Vec<Job>, limit: usize) -> Vec<Vec<Job>> {
+    let mut batches: Vec<Vec<Job>> = Vec::new();
+    for job in jobs {
+        match batches
+            .iter_mut()
+            .find(|batch| batch.len() < limit && batch[0].owner == job.owner)
+        {
+            Some(batch) => batch.push(job),
+            None => batches.push(vec![job]),
+        }
+    }
+    batches
+}
+
+/// Cameras that wait after a refused or failed call, each with the time of its next try.
+#[derive(Default)]
+struct Held(HashMap<String, Instant>);
+
+impl Held {
+    fn holds(&self, camera: &str) -> bool {
+        self.0
+            .get(camera)
+            .is_some_and(|until| Instant::now() < *until)
+    }
+
+    /// Warns once per camera, until one of its calls succeeds.
+    fn hold<'a>(&mut self, cameras: impl IntoIterator<Item = &'a str>, reason: &anyhow::Error) {
+        let until = Instant::now() + RETRY_AFTER;
+        for camera in cameras {
+            if self.0.insert(camera.to_string(), until).is_none() {
+                warn!("[depth_mapping] no depth for {camera}: {reason:#}");
+            } else {
+                debug!("[depth_mapping] still no depth for {camera}: {reason:#}");
+            }
+        }
+    }
 }
 
 /// Central batched depth worker. Each tick it gathers the FRESHEST frame + pose from
-/// EVERY active depth-mapped camera, runs ONE batched forward (GPU: a single
-/// `[N,3,518,518]` launch amortized across all sources; HTTP: per-camera serial),
-/// and folds each resulting cloud into its robot's scene. Model-paced with
-/// frame-skip (always the latest frame, intermediates dropped). Exits when no camera
-/// is active - `ensure_depth_mapping` restarts it.
+/// EVERY active depth-mapped camera, runs one batched forward per camera owner (GPU: a
+/// single `[N,3,518,518]` launch amortized across the owner's sources; HTTP: per-camera
+/// serial), and folds each resulting cloud into its robot's scene. Model-paced with
+/// frame-skip (always the latest frame, intermediates dropped). Stays alive when no
+/// camera is active.
 async fn central_worker() {
     // Native depth is in-process + fast (~30 ms/batch) - let the MODEL pace the loop,
     // not an artificial fps cap; a tight tick + `Skip` keeps each pass on the freshest
@@ -166,60 +241,78 @@ async fn central_worker() {
     let interval = Duration::from_millis(500);
     let mut tick = tokio::time::interval(interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
     let mut seq: u32 = 0;
+    // Capture time of the last frame given to the model: the tick is faster than a camera, and
+    // the same frame again adds nothing to the map but another record.
+    let mut seen: HashMap<String, u64> = HashMap::new();
+    let mut held = Held::default();
 
     loop {
         tick.tick().await;
 
+        // A camera switched off and on again starts afresh, without waiting out a refusal.
+        seen.retain(|camera, _| active().contains_key(camera));
+        held.0.retain(|camera, _| active().contains_key(camera));
         let cams: Vec<String> = active().iter().map(|e| e.key().clone()).collect();
         if cams.is_empty() {
             continue; // idle - stay alive so a re-enabled camera needs no restart race
         }
+        let Some(db) = crate::db::global_pool() else {
+            continue;
+        };
 
         // Gather one job per camera that has a live config + pose + frame. Config is
         // re-read each tick so live edits (FOV/pitch/scale calibration, robot binding,
         // disable) take effect with no restart.
-        let t_gather = std::time::Instant::now();
+        let t_gather = Instant::now();
         let mut jobs: Vec<Job> = Vec::with_capacity(cams.len());
         for cam in &cams {
-            let Some(cfg) = crate::db::global_pool()
-                .and_then(|p| crate::db::repository::camera_depth_mapping_config(&p, cam).ok())
-                .flatten()
-            else {
-                active().remove(cam); // mapping turned off / camera gone
+            if held.holds(cam) {
                 continue;
+            }
+            let cfg = match repository::camera_depth_mapping_config(&db, cam) {
+                Ok(Some(cfg)) => cfg,
+                Ok(None) => {
+                    active().remove(cam); // mapping turned off / camera gone
+                    continue;
+                }
+                Err(e) => {
+                    held.hold([cam.as_str()], &e);
+                    continue;
+                }
+            };
+            let owner = match repository::camera_recording_identity(&db, cam) {
+                Ok(Some((addon, org, _))) => (addon, org),
+                Ok(None) => continue, // removed since the config was read
+                Err(e) => {
+                    held.hold([cam.as_str()], &e);
+                    continue;
+                }
             };
             // Grab the freshest frame WITH its capture timestamp, then place it with the
             // pose from THAT time - not "latest". The camera (WebRTC decode) lags the
             // light pose telemetry, so using the latest pose smears the cloud by the
             // camera latency × angular velocity whenever the robot turns.
-            // Depth needs the full-res crops frame; the detect frame (last) is
-            // ignored - it is the small 560 detector input.
-            let Some(crate::addon::host_functions::camera::RgbFrame {
-                rgb,
-                width: w,
-                height: h,
-                captured_ms,
-                ..
-            }) = crate::addon::host_functions::camera::latest_rgb_frame_global(cam, 0).await
-            else {
-                continue; // no frame yet
+            let newer_than = seen.get(cam).copied().unwrap_or(0);
+            let Some(frame) = latest_rgb_frame_global(cam, newer_than).await else {
+                continue; // no new frame yet
             };
+            // One broken frame would fail the whole batch of its owner.
+            if frame.rgb.len() != frame.width as usize * frame.height as usize * 3 {
+                held.hold([cam.as_str()], &anyhow!("the camera frame is incomplete"));
+                continue;
+            }
             let Some(pose) = SlamSceneManager::global()
-                .scene_pose_at(&cfg.pose_robot_id, (captured_ms as i64) * 1000)
+                .scene_pose_at(&cfg.pose_robot_id, (frame.captured_ms as i64) * 1000)
             else {
                 continue; // robot not localized yet
             };
+            seen.insert(cam.clone(), frame.captured_ms);
             jobs.push(Job {
                 cfg,
                 pose,
-                rgb,
-                w,
-                h,
+                owner,
+                frame,
             });
         }
         if jobs.is_empty() {
@@ -227,52 +320,68 @@ async fn central_worker() {
         }
         let t_pull_ms = t_gather.elapsed().as_secs_f64() * 1000.0;
 
-        // ONE batched inference across all gathered cameras.
-        let t_infer = std::time::Instant::now();
-        let depths = acquire_depth_batch(&jobs, &client).await;
-        let t_infer_ms = t_infer.elapsed().as_secs_f64() * 1000.0;
-
-        // Per-camera back-project + fold into each robot's scene.
-        let t_rest = std::time::Instant::now();
+        let frames = jobs.len();
+        let mut t_infer_ms = 0.0;
+        let mut t_rest_ms = 0.0;
         let mut total_pts = 0usize;
-        for (job, depth) in jobs.iter().zip(depths) {
-            let Some(depth) = depth else { continue };
-            if !depth.is_metric {
-                // A non-metric model can't build a metre-scaled map - drop this camera
-                // from the work-list instead of burning a batch slot on it every tick.
-                warn!(
-                    "[depth_mapping] non-metric depth for {} - disabling its mapping (deploy a *-Metric-* model)",
-                    job.cfg.camera_id
-                );
-                active().remove(&job.cfg.camera_id);
-                continue;
-            }
-            maybe_dump_calibration(&depth, job);
-            let points = backproject_to_scene(
-                &depth,
-                job.cfg.fov_deg,
-                job.cfg.fov_v_deg,
-                job.cfg.pitch_deg,
-                job.cfg.scale,
-                job.cfg.offset_m,
-                &job.pose,
-            );
-            if points.is_empty() {
-                continue;
-            }
-            seq = seq.wrapping_add(1);
-            let frame = encode_lidar_frame(&points, MAP_RESOLUTION_M, seq, depth_timestamp_us());
-            SlamSceneManager::global().on_lidar_frame(&job.cfg.robot_id, &frame);
-            total_pts += points.len() / 3;
-        }
-        let t_rest_ms = t_rest.elapsed().as_secs_f64() * 1000.0;
+        for batch in batches(jobs, FRAMES_PER_CALL) {
+            let t_infer = Instant::now();
+            #[cfg(feature = "inference-vision-gpu")]
+            let depths = infer_in_process(db.clone(), &batch).await;
+            #[cfg(not(feature = "inference-vision-gpu"))]
+            let depths = ask_service(db.clone(), &batch[0])
+                .await
+                .map(|depth| vec![depth]);
+            t_infer_ms += t_infer.elapsed().as_secs_f64() * 1000.0;
+            let depths = match depths {
+                Ok(depths) => depths,
+                Err(e) => {
+                    held.hold(batch.iter().map(|job| job.cfg.camera_id.as_str()), &e);
+                    continue;
+                }
+            };
 
-        // Batch-level host latency breakdown. The browser logs net + decode + render
+            // Per-camera back-project + fold into each robot's scene.
+            let t_rest = Instant::now();
+            for (job, depth) in batch.iter().zip(depths) {
+                held.0.remove(&job.cfg.camera_id);
+                if !depth.is_metric {
+                    // A non-metric model can't build a metre-scaled map - drop this camera
+                    // from the work-list instead of burning a batch slot on it every tick.
+                    warn!(
+                        "[depth_mapping] non-metric depth for {} - disabling its mapping (deploy a *-Metric-* model)",
+                        job.cfg.camera_id
+                    );
+                    active().remove(&job.cfg.camera_id);
+                    continue;
+                }
+                maybe_dump_calibration(&depth, job);
+                let points = backproject_to_scene(
+                    &depth,
+                    job.cfg.fov_deg,
+                    job.cfg.fov_v_deg,
+                    job.cfg.pitch_deg,
+                    job.cfg.scale,
+                    job.cfg.offset_m,
+                    &job.pose,
+                );
+                if points.is_empty() {
+                    continue;
+                }
+                seq = seq.wrapping_add(1);
+                let frame =
+                    encode_lidar_frame(&points, MAP_RESOLUTION_M, seq, depth_timestamp_us());
+                SlamSceneManager::global().on_lidar_frame(&job.cfg.robot_id, &frame);
+                total_pts += points.len() / 3;
+            }
+            t_rest_ms += t_rest.elapsed().as_secs_f64() * 1000.0;
+        }
+
+        // Tick-level host latency breakdown. The browser logs net + decode + render
         // separately (`[lidar latency]`).
         info!(
-            "[depth_pipeline] batch={n} pull={pull:.1} infer={infer:.1} \
+            "[depth_pipeline] batch={frames} pull={pull:.1} infer={infer:.1} \
              backproject+fold={rest:.1} host_total={tot:.1}ms pts={pts}",
-            n = jobs.len(),
             pull = t_pull_ms,
             infer = t_infer_ms,
             rest = t_rest_ms,
@@ -291,100 +400,119 @@ struct DepthMap {
     depth: Vec<f32>,
 }
 
-/// Metric depth for a BATCH of camera frames, in input order. GPU build: one
-/// `[N,3,518,518]` Burn forward (zero IPC) on a blocking thread - the whole point of
-/// batching is one GPU launch for all sources. A per-frame failure is `None` at that
-/// slot (the batch as a whole succeeds or all-`None`).
+/// Metric depth for a batch of camera frames of ONE owner, in input order: one
+/// `[N,3,518,518]` Burn forward (zero IPC). The batch as a whole succeeds or fails.
 #[cfg(feature = "inference-vision-gpu")]
-async fn acquire_depth_batch(jobs: &[Job], _client: &reqwest::Client) -> Vec<Option<DepthMap>> {
-    let inputs: Vec<(std::sync::Arc<[u8]>, u32, u32)> =
-        jobs.iter().map(|j| (j.rgb.clone(), j.w, j.h)).collect();
-    let n = inputs.len();
+async fn infer_in_process(db: DbPool, jobs: &[Job]) -> Result<Vec<DepthMap>> {
+    use crate::vision::{burn_backend, depth_anything};
+
+    let version = depth_anything::version().await?;
+    let frames: Vec<Frame> = jobs.iter().map(Job::selection).collect();
+    // Off the inference thread, which every vision model of the process shares.
+    let access = tokio::task::spawn_blocking(move || {
+        Capture::in_db(db, &frames)?.begin(OPERATION, depth_anything::MODEL, &version)
+    })
+    .await??;
+    let inputs: Vec<(std::sync::Arc<[u8]>, u32, u32)> = jobs
+        .iter()
+        .map(|job| (job.frame.rgb.clone(), job.frame.width, job.frame.height))
+        .collect();
     // Runs on a large-stack thread - the burn-generated forward overruns the default
     // blocking-thread stack in debug builds. See `burn_backend::run_blocking`.
-    let result = crate::vision::burn_backend::run_blocking(move || {
+    let result = burn_backend::run_blocking(move || {
         let refs: Vec<(&[u8], u32, u32)> = inputs
             .iter()
-            .map(|(r, w, h)| (r.as_ref(), *w, *h))
+            .map(|(rgb, w, h)| (rgb.as_ref(), *w, *h))
             .collect();
-        crate::vision::depth_anything::infer_global_batch(&refs)
+        depth_anything::infer_global_batch(&refs)
     })
-    .await;
-    match result {
-        Ok(Ok(maps)) => maps
-            .into_iter()
-            .map(|(depth, width, height)| {
-                Some(DepthMap {
-                    width,
-                    height,
-                    is_metric: true,
-                    depth,
-                })
-            })
-            .collect(),
-        Ok(Err(e)) => {
-            debug!("[depth_mapping] batch depth inference failed: {e}");
-            (0..n).map(|_| None).collect()
-        }
-        Err(e) => {
-            debug!("[depth_mapping] depth-infer thread dropped: {e}");
-            (0..n).map(|_| None).collect()
-        }
-    }
+    .await
+    .unwrap_or_else(|_| Err(anyhow!("the depth inference did not finish")));
+    access.complete(result.is_ok())?;
+    Ok(result?
+        .into_iter()
+        .map(|(depth, width, height)| DepthMap {
+            width,
+            height,
+            is_metric: true,
+            depth,
+        })
+        .collect())
 }
 
-/// HTTP build (no GPU vision stack): the local `depth` service is per-request, so the
-/// "batch" is just each camera in turn.
-#[cfg(not(feature = "inference-vision-gpu"))]
-async fn acquire_depth_batch(jobs: &[Job], client: &reqwest::Client) -> Vec<Option<DepthMap>> {
-    let mut out = Vec::with_capacity(jobs.len());
-    for j in jobs {
-        let endpoint = match resolve_depth_endpoint() {
-            Some(e) => e,
-            None => {
-                out.push(None);
-                continue;
-            }
-        };
-        let depth = match encode_jpeg(&j.rgb, j.w, j.h) {
-            Some(jpeg) => request_depth(client, &endpoint, &jpeg).await.ok(),
-            None => None,
-        };
-        out.push(depth);
-    }
-    out
+/// Metric depth of one frame from the local `depth` service, for a build without the GPU
+/// vision stack.
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
+async fn ask_service(db: DbPool, job: &Job) -> Result<DepthMap> {
+    let frame = job.selection();
+    let (access, endpoint, jpeg) = tokio::task::spawn_blocking(move || {
+        let (service, endpoint, model) = depth_service(&db)?;
+        let jpeg = encode_jpeg(&frame.data, frame.width, frame.height)
+            .ok_or_else(|| anyhow!("the camera frame cannot be encoded"))?;
+        let access =
+            Capture::in_db(db, &[frame])?.begin_service(OPERATION, (service, &endpoint), &model)?;
+        anyhow::Ok((access, endpoint, jpeg))
+    })
+    .await??;
+    let result = match depth_client() {
+        Ok(client) => request_depth(client, &endpoint, &jpeg)
+            .await
+            .map_err(anyhow::Error::msg),
+        Err(e) => Err(e),
+    };
+    access.complete(result.is_ok())?;
+    result
 }
 
-/// Resolve a running local `depth` service endpoint (Running first, then Degraded),
-/// mirroring `web_research::resolve_local_service_endpoint`. `None` when none is up.
-#[cfg(not(feature = "inference-vision-gpu"))]
-fn resolve_depth_endpoint() -> Option<String> {
-    let pool = crate::db::global_pool()?;
-    let conn = pool.read().ok()?;
-    let services = crate::services_repo::services::list_all(&conn).ok()?;
-    use crate::services_repo::services::ServiceStatus;
-    services
-        .iter()
-        .find(|s| {
+/// The picture goes to the address that was checked and nowhere else: a proxy or a redirect
+/// would carry it on.
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
+fn depth_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    Ok(CLIENT.get_or_init(|| client))
+}
+
+/// The `depth` service to ask, as its id, address and model. One that this node runs goes
+/// before an external one, which may not receive raw pictures, and a running one before a
+/// degraded one.
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
+fn depth_service(db: &DbPool) -> Result<(i64, String, String)> {
+    use crate::services_repo::models;
+    use crate::services_repo::services::{self, DeployMethod, ServiceStatus};
+    let conn = db.read().map_err(|_| anyhow!("database unavailable"))?;
+    let (service, endpoint) = services::list_all(&conn)?
+        .into_iter()
+        .filter(|s| {
             s.engine_id == "depth"
                 && !s.paused
-                && s.status == ServiceStatus::Running
-                && s.endpoint_url.is_some()
+                && matches!(s.status, ServiceStatus::Running | ServiceStatus::Degraded)
         })
-        .or_else(|| {
-            services.iter().find(|s| {
-                s.engine_id == "depth"
-                    && !s.paused
-                    && s.status == ServiceStatus::Degraded
-                    && s.endpoint_url.is_some()
-            })
+        .filter_map(|s| s.endpoint_url.clone().map(|endpoint| (s, endpoint)))
+        .min_by_key(|(s, _)| {
+            (
+                s.deploy_method == DeployMethod::External,
+                s.status != ServiceStatus::Running,
+            )
         })
-        .and_then(|s| s.endpoint_url.clone())
+        .ok_or_else(|| anyhow!("no depth service is running"))?;
+    let model = models::list_for_service(&conn, service.id)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("the depth service has no model"))?;
+    Ok((service.id, endpoint, model.model_name))
 }
 
 /// Encode an RGB24 buffer as JPEG (small payload, lossless detail is irrelevant
 /// for depth). `None` on a size mismatch or encoder error.
-#[cfg(not(feature = "inference-vision-gpu"))]
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
 fn encode_jpeg(rgb: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || rgb.len() != (w as usize) * (h as usize) * 3 {
         return None;
@@ -398,7 +526,7 @@ fn encode_jpeg(rgb: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
 }
 
 /// POST a JPEG to the depth service `/v1/depth` and parse the f32 depth map.
-#[cfg(not(feature = "inference-vision-gpu"))]
+#[cfg(any(test, not(feature = "inference-vision-gpu")))]
 async fn request_depth(
     client: &reqwest::Client,
     endpoint: &str,
@@ -620,6 +748,190 @@ fn depth_timestamp_us() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::org::DEFAULT_ORG_ID;
+    use crate::services::transport::Transport;
+    use crate::services_repo::models::{self, NewModel};
+    use crate::services_repo::services::{self, DeployMethod, NewService, ServiceStatus};
+    use rusqlite::params;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn job(camera: &str, owner: &str) -> Job {
+        Job {
+            cfg: DepthMappingConfig {
+                camera_id: camera.into(),
+                robot_id: "robot".into(),
+                pose_robot_id: "robot".into(),
+                fov_deg: 90.0,
+                fov_v_deg: 0.0,
+                fps: 5,
+                pitch_deg: 0.0,
+                scale: 1.0,
+                offset_m: [0.0; 3],
+            },
+            pose: Pose::identity(),
+            owner: (owner.into(), DEFAULT_ORG_ID.into()),
+            frame: RgbFrame {
+                rgb: vec![7; 8 * 8 * 3].into(),
+                width: 8,
+                height: 8,
+                captured_ms: 1_700_000_000_000,
+                pts_ns: Some(40_000_000),
+            },
+        }
+    }
+
+    #[test]
+    fn a_call_never_holds_frames_of_two_owners() {
+        let jobs = || vec![job("a", "one"), job("b", "two"), job("c", "one")];
+        let cameras = |limit| -> Vec<Vec<String>> {
+            batches(jobs(), limit)
+                .iter()
+                .map(|batch| batch.iter().map(|job| job.cfg.camera_id.clone()).collect())
+                .collect()
+        };
+        assert_eq!(cameras(usize::MAX), [vec!["a", "c"], vec!["b"]]);
+        assert_eq!(cameras(1), [["a"], ["b"], ["c"]]);
+    }
+
+    /// Camera frames used to reach the service with no record and with no check of where it runs
+    /// or what it loaded.
+    #[tokio::test]
+    async fn a_frame_reaches_the_service_only_as_a_recorded_call_to_a_known_local_model() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/depth"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "width": 2, "height": 1, "is_metric": true,
+                    "depth_base64": STANDARD.encode([1.5_f32, 2.5].map(f32::to_le_bytes).concat()),
+                }],
+            })))
+            .mount(&server)
+            .await;
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let mut service = NewService::minimal(
+            "depth",
+            DeployMethod::NativePythonBundle,
+            Transport::HttpDirect,
+        );
+        service.status = ServiceStatus::Running;
+        service.endpoint_url = Some(server.uri());
+        let service = services::insert(&conn, &service).unwrap();
+        models::insert(
+            &conn,
+            &NewModel {
+                service_id: service,
+                model_name: "depth-model".into(),
+                display_name: None,
+                capabilities: "[]".into(),
+                context_length: None,
+                quantization: None,
+                is_default: true,
+            },
+        )
+        .unwrap();
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        repository::set_setting(&db, repository::LOCAL_NODE_ID_SETTING, "node-one").unwrap();
+        repository::insert_camera(
+            &db,
+            "hall",
+            "robot-addon",
+            "Hala",
+            "fake_file",
+            "file:///hall.mp4",
+            5,
+            5,
+            None,
+            None,
+            "C",
+            "default",
+            None,
+            None,
+            None,
+            Some(DEFAULT_ORG_ID),
+        )
+        .unwrap();
+        let requests = || async { server.received_requests().await.unwrap().len() };
+        let attempts = || -> Vec<(String, String, String, String)> {
+            let conn = db.read().unwrap();
+            let mut statement = conn
+                .prepare(
+                    "SELECT a.status, a.model_id, a.model_version, j.actor_id
+                     FROM ml_job_attempts a JOIN ml_jobs j USING (org_id, task_id)
+                     WHERE a.org_id = ?1 AND j.operation = 'vision.depth' ORDER BY a.rowid",
+                )
+                .unwrap();
+            let rows = statement
+                .query_map(params![DEFAULT_ORG_ID], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let attempt = |status: &str, version: &str| {
+            (
+                status.to_string(),
+                "depth-model".to_string(),
+                version.to_string(),
+                "robot-addon".to_string(),
+            )
+        };
+        let job = job("hall", "robot-addon");
+
+        // Nobody has said which version the service loaded.
+        assert!(ask_service(db.clone(), &job).await.is_err());
+        assert_eq!(requests().await, 0);
+        assert_eq!(attempts(), [attempt("rejected", "unresolved")]);
+
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO compliance_model_versions
+                   (org_id, service_id, model_id, model_version, source, actor_id, updated_at)
+                 VALUES (?1, ?2, 'depth-model', 'v1', 'provider', 'admin', '2026-01-01')",
+                params![DEFAULT_ORG_ID, service.to_string()],
+            )
+            .unwrap();
+        let depth = ask_service(db.clone(), &job).await.unwrap();
+        assert_eq!(depth.depth, [1.5, 2.5]);
+        assert_eq!(requests().await, 1);
+        assert_eq!(attempts()[1], attempt("completed", "v1"));
+        let (selection, camera): (String, String) = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT i.selection, d.native_id FROM ml_job_inputs i
+                 JOIN ml_job_attempts a USING (org_id, task_id, attempt_id)
+                 JOIN data_assets d ON d.org_id = i.org_id AND d.asset_id = i.asset_id
+                 WHERE a.status = 'completed'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(camera, "hall");
+        let selection: serde_json::Value = serde_json::from_str(&selection).unwrap();
+        assert_eq!(selection["captured_ms"], job.frame.captured_ms);
+        assert_eq!(
+            selection["sha256"],
+            crate::compliance::governance::digest(&job.frame.rgb)
+        );
+
+        // An external service may not get a raw picture, whatever its address looks like.
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE services SET deploy_method = 'external' WHERE id = ?1",
+                params![service],
+            )
+            .unwrap();
+        assert!(ask_service(db.clone(), &job).await.is_err());
+        assert_eq!(requests().await, 1);
+        assert_eq!(attempts()[2], attempt("rejected", "v1"));
+    }
 
     #[test]
     fn lidar_frame_roundtrips_header() {

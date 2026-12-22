@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import csv
 import gc
+import hashlib
 import json
 import multiprocessing
 import os
+import tempfile
 import threading
 import time
 import traceback
@@ -157,6 +159,7 @@ class ExportRequest(BaseModel):
 
 class DetectRequest(BaseModel):
     checkpoint_path: str
+    checkpoint_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     class_names: list[str] = Field(min_length=1)
     variant: str = "base"
     threshold: float = 0.5
@@ -165,20 +168,32 @@ class DetectRequest(BaseModel):
     image_path: Optional[str] = None
 
 
-# Cache załadowanych modeli detekcji per (checkpoint, variant) - RFDETRBase ładuje
-# wagi z dysku przy każdej konstrukcji, więc trzymamy je między /detect.
-_DETECT_MODELS: dict[str, Any] = {}
+# The cache key and audit entry describe the bytes actually passed to RF-DETR.
+_DETECT_MODELS: dict[tuple[str, str], Any] = {}
 _DETECT_LOCK = threading.Lock()
 
 
-def _detect_model(checkpoint_path: str, variant: str):  # noqa: ANN001
-    key = f"{variant}:{checkpoint_path}"
+def _detect_model(checkpoint_path: str, variant: str, expected: str) -> Any:
+    path = os.path.realpath(checkpoint_path)
+    if os.path.commonpath((ARTIFACTS_ROOT, path)) != ARTIFACTS_ROOT or not os.path.isfile(path):
+        raise ValueError("invalid checkpoint")
+    key = (variant, expected)
     with _DETECT_LOCK:
         model = _DETECT_MODELS.get(key)
-        if model is None:
+        if model is not None:
+            return model
+        with tempfile.TemporaryDirectory(dir=ARTIFACTS_ROOT) as staging:
+            snapshot = os.path.join(staging, os.path.basename(path))
+            digest = hashlib.sha256()
+            with open(path, "rb") as source, open(snapshot, "xb") as target:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    target.write(chunk)
+            if digest.hexdigest() != expected:
+                raise ValueError("checkpoint changed")
             cls = _resolve_variant(variant)
-            model = cls(pretrain_weights=checkpoint_path)
-            _DETECT_MODELS[key] = model
+            model = cls(pretrain_weights=snapshot)
+        _DETECT_MODELS[key] = model
         return model
 
 
@@ -552,7 +567,7 @@ def detect(req: DetectRequest) -> dict[str, Any]:
         raise HTTPException(400, "podaj image_b64 albo image_path")
 
     try:
-        model = _detect_model(req.checkpoint_path, req.variant)
+        model = _detect_model(req.checkpoint_path, req.variant, req.checkpoint_sha256)
         det = model.predict(image, threshold=req.threshold)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, f"detect failed: {type(exc).__name__}: {exc}") from exc
@@ -570,4 +585,9 @@ def detect(req: DetectRequest) -> dict[str, Any]:
                 "bbox_xyxy": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
             }
         )
-    return {"detections": detections, "width": image.width, "height": image.height}
+    return {
+        "detections": detections,
+        "width": image.width,
+        "height": image.height,
+        "checkpoint_sha256": req.checkpoint_sha256,
+    }

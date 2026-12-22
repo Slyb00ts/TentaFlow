@@ -27,9 +27,11 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::flow_engine::dispatchers::ProgressEvent;
+use crate::flow_engine::dispatchers_impl::{failure_text, protection_reason, step_failure};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::data_protection::Releases;
 use crate::flow_engine::node_adapters::variable_merge::{merge_ordered, MergeSource};
 use crate::flow_engine::subflow_runner::{SubflowRunner, SubflowRunnerSlot, MAX_SUBFLOW_DEPTH};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
@@ -51,7 +53,8 @@ const DEFAULT_ITEMS: &str = "payload";
 enum ErrorPolicy {
     /// First failure aborts the map and propagates as a node error.
     FailFast,
-    /// Failures are collected as `{"error": "..."}` entries in the result.
+    /// Failures are collected as `{"error": "..."}` entries in the result. A data
+    /// protection refusal is not: it ends the map, as it ends every run.
     Collect,
 }
 
@@ -176,9 +179,12 @@ struct ElementOutcome {
     /// variable two elements both write resolves deterministically (error by
     /// default) rather than by whichever task finished first.
     variables: BTreeMap<String, FlowValue>,
-    /// `Some` only under fail_fast when the element failed - propagated as the
-    /// node error after the JoinSet drains.
-    error: Option<String>,
+    /// What the element's result was anonymized for; the assembled array holds
+    /// every result, so it carries them all.
+    releases: Releases,
+    /// The failure that ends the map: any under fail_fast, only a data protection
+    /// refusal under collect.
+    error: Option<anyhow::Error>,
 }
 
 /// Runs one element body and projects its result. Owns everything it needs so
@@ -210,21 +216,24 @@ async fn run_element(
                 index,
                 payload,
                 variables: final_env.variables,
+                releases: final_env.releases,
                 error: None,
             }
         }
         Err(e) => match policy {
-            ErrorPolicy::Collect => ElementOutcome {
+            ErrorPolicy::Collect if protection_reason(&e).is_none() => ElementOutcome {
                 index,
-                payload: serde_json::json!({ "error": e.to_string() }),
+                payload: serde_json::json!({ "error": failure_text(&e) }),
                 variables: BTreeMap::new(),
+                releases: Releases::new(),
                 error: None,
             },
-            ErrorPolicy::FailFast => ElementOutcome {
+            _ => ElementOutcome {
                 index,
                 payload: Value::Null,
                 variables: BTreeMap::new(),
-                error: Some(e.to_string()),
+                releases: Releases::new(),
+                error: Some(e),
             },
         },
     }
@@ -331,7 +340,8 @@ impl NodeAdapter for MapNodeAdapter {
         // the merge is deterministic regardless of which task finishes first.
         let mut element_vars: Vec<Option<BTreeMap<String, FlowValue>>> =
             (0..total as usize).map(|_| None).collect();
-        let mut fail_fast_error: Option<String> = None;
+        let mut releases = Releases::new();
+        let mut failure: Option<anyhow::Error> = None;
 
         while let Some(joined) = join_set.join_next().await {
             // Cancel / deadline aborts the rest in flight (effective deadline -
@@ -344,8 +354,12 @@ impl NodeAdapter for MapNodeAdapter {
                 join_set.abort_all();
                 return Err(anyhow!("map '{}': cancelled mid-flight", node.id));
             }
-            let outcome =
-                joined.map_err(|e| anyhow!("map '{}': element task join: {e}", node.id))?;
+            let outcome = match joined {
+                Ok(outcome) => outcome,
+                // Aborted below, after another element failed.
+                Err(e) if failure.is_some() && e.is_cancelled() => continue,
+                Err(e) => return Err(anyhow!("map '{}': element task join: {e}", node.id)),
+            };
             let status = if outcome.error.is_some() {
                 "error"
             } else {
@@ -361,23 +375,32 @@ impl NodeAdapter for MapNodeAdapter {
                 },
             );
             if let Some(err) = outcome.error {
-                // fail_fast: keep the first failure, abort the rest.
-                if fail_fast_error.is_none() {
-                    fail_fast_error = Some(err);
+                // Abort the rest and keep the first failure, unless an element that had
+                // already ended was refused by data protection: that comes first.
+                let refused = |e: &anyhow::Error| protection_reason(e).is_some();
+                if failure
+                    .as_ref()
+                    .is_none_or(|known| refused(&err) && !refused(known))
+                {
+                    failure = Some(err);
                 }
                 join_set.abort_all();
-                break;
+                continue;
             }
             element_vars[outcome.index] = Some(outcome.variables);
+            releases.extend(outcome.releases);
             results[outcome.index] = Some(outcome.payload);
         }
 
-        if let Some(err) = fail_fast_error {
-            return Err(anyhow!("map '{}': element failed: {err}", node.id));
+        if let Some(err) = failure {
+            return Err(step_failure(
+                &format!("map '{}': element failed", node.id),
+                err,
+            ));
         }
 
-        // Every slot is filled under collect (failures became error objects) and
-        // under fail_fast that returned early; here all succeeded.
+        // Every slot is filled: a collected failure is an error object and any other
+        // one has returned above.
         let assembled: Vec<Value> = results
             .into_iter()
             .map(|r| r.unwrap_or(Value::Null))
@@ -409,6 +432,7 @@ impl NodeAdapter for MapNodeAdapter {
         let mut out = base;
         out.payload = FlowValue::Json(Value::Array(assembled));
         out.variables = merged;
+        out.releases = releases;
         Ok(out)
     }
 }
@@ -427,11 +451,9 @@ fn json_type_name(v: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
-    
-    
+    use crate::flow_engine::dispatcher::build_registry_for_test;
+    use crate::flow_engine::node_adapter::test_support::stub_ctx;
     use serde_json::json;
-    
 
     fn node(config: serde_json::Value) -> FlowNode {
         FlowNode {
@@ -447,8 +469,7 @@ mod tests {
     #[test]
     fn fan_out_width_is_clamped_to_the_hard_cap() {
         let mut env = FlowEnvelope::empty();
-        env.meta
-            .insert("map_max_concurrency".into(), json!(9_999));
+        env.meta.insert("map_max_concurrency".into(), json!(9_999));
 
         assert_eq!(
             MapNodeAdapter::concurrency(&node(json!({})), &env),
@@ -456,4 +477,96 @@ mod tests {
         );
     }
 
+    /// The body of the map: an element named after a failure ends with it.
+    struct Element;
+
+    #[async_trait]
+    impl NodeAdapter for Element {
+        fn node_type(&self) -> &str {
+            "map_test_element"
+        }
+        fn input_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("in", FlowDataType::Any)]
+        }
+        fn output_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("text", FlowDataType::Text)]
+        }
+        async fn execute(
+            &self,
+            _node: &FlowNode,
+            inputs: &[NodeInput],
+            _ctx: &ExecutionContext,
+        ) -> Result<FlowEnvelope> {
+            let mut out = (*inputs[0].envelope).clone();
+            let item = out.meta["item"].as_str().unwrap_or_default().to_owned();
+            match item.as_str() {
+                "refused" => Err(crate::error::CoreError::DataProtection {
+                    reason: "malformed_marker",
+                }
+                .into()),
+                "broken" => Err(anyhow!("backend down")),
+                _ => {
+                    out.payload = FlowValue::Text(item);
+                    Ok(out)
+                }
+            }
+        }
+    }
+
+    /// A refused element used to stand among the results as one more collected error, and the
+    /// run went on without it.
+    #[tokio::test]
+    async fn collect_keeps_an_ordinary_failure_and_ends_at_a_refusal() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let body = json!({"nodes": [
+            {"id": "t", "type": "trigger", "config": {}},
+            {"id": "e", "type": "map_test_element", "config": {}},
+            {"id": "o", "type": "output", "config": {}}
+        ], "edges": [
+            {"from": "t", "from_port": "text", "to": "e", "to_port": "in"},
+            {"from": "e", "from_port": "text", "to": "o", "to_port": "text"}
+        ]});
+        conn.execute(
+            "INSERT INTO flows (id, name, flow_json, status, is_default) \
+             VALUES ('map-body', 'map-body', ?1, 'active', 0)",
+            [body.to_string()],
+        )
+        .unwrap();
+        let pool = Arc::new(crate::db::Db::from_connection(conn));
+        let mut registry = build_registry_for_test();
+        registry.register(Arc::new(Element));
+        let registry = Arc::new(registry);
+        let runner = SubflowRunner::new(pool, Arc::downgrade(&registry));
+        let map = MapNodeAdapter::new(Arc::new(parking_lot::RwLock::new(Some(Arc::new(runner)))));
+        let collect = node(json!({"body_flow_id": "map-body", "error_policy": "collect"}));
+        let run = |items: Value| {
+            let mut envelope = FlowEnvelope::empty();
+            envelope.payload = FlowValue::Json(items);
+            let inputs = [NodeInput {
+                from_node_id: "t".into(),
+                from_port: "text".into(),
+                envelope: Arc::new(envelope),
+            }];
+            let (map, collect) = (&map, &collect);
+            async move { map.execute(collect, &inputs, &stub_ctx()).await }
+        };
+
+        let FlowValue::Json(results) = run(json!(["fine", "broken"])).await.unwrap().payload else {
+            panic!("the map gives a list");
+        };
+        assert_eq!(results[0], "fine");
+        assert!(results[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("backend down"));
+
+        for items in [
+            json!(["refused", "broken", "fine"]),
+            json!(["fine", "broken", "refused"]),
+        ] {
+            let refusal = run(items).await.unwrap_err();
+            assert_eq!(protection_reason(&refusal), Some("malformed_marker"));
+        }
+    }
 }

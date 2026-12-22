@@ -696,6 +696,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
   <div class="section-label">Combobox - tf-combobox</div>
   <div class="box w400">
     <tf-combobox placeholder="Search contacts..." id="demo-combobox"></tf-combobox>
+    <tf-combobox choice clearable label="Responsible (choice: open again to change it)" placeholder="Search contacts..." value="Marek Kowalczyk" id="demo-combobox-choice" style="margin-top:14px"></tf-combobox>
   </div>
 </div>
 
@@ -954,8 +955,7 @@ registerPaletteProvider('demo', {
 document.getElementById('open-palette')?.addEventListener('click', () => TfCommandPalette.open());
 
 // Combobox
-const cb = document.getElementById('demo-combobox');
-if (cb) cb.options = [
+for (const cb of document.querySelectorAll('#demo-combobox, #demo-combobox-choice')) cb.options = [
   { value: 'ak', label: 'Anna Kowalska', description: 'Sales · East' },
   { value: 'mk', label: 'Marek Kowalczyk', description: 'Director · West' },
   { value: 'pj', label: 'Piotr Jarocki', description: 'Admin · DevOps' },

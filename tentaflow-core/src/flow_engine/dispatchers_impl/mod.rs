@@ -72,18 +72,49 @@ pub(crate) fn is_quota_refusal(error: &anyhow::Error) -> bool {
     )
 }
 
-/// Wraps a dispatcher failure with the adapter's prefix. A quota refusal or a
-/// busy backend keeps its type (so `DispatchError::from` can still downcast it and the edge answers
-/// 429); every other failure becomes plain text, as before.
+/// Typed policy refusals must survive every adapter to reach the HTTP edge.
 pub(crate) fn dispatcher_failure(prefix: &str, error: anyhow::Error) -> anyhow::Error {
-    if is_quota_refusal(&error) {
+    if is_quota_refusal(&error) || protection_reason(&error).is_some() {
         error.context(prefix.to_string())
     } else {
         anyhow::anyhow!("{prefix}: {error}")
     }
 }
 
+/// The code of a data protection refusal inside `error`, under whatever the
+/// steps it passed through added.
+pub(crate) fn protection_reason(error: &anyhow::Error) -> Option<&'static str> {
+    match error.downcast_ref::<crate::error::CoreError>() {
+        Some(crate::error::CoreError::DataProtection { reason }) => Some(*reason),
+        _ => None,
+    }
+}
+
+/// What a failed step tells its reader: a data protection refusal by its stable
+/// code, which quotes nothing and which every screen can put in words, any other
+/// failure by its own message.
+pub(crate) fn failure_text(error: &anyhow::Error) -> String {
+    match protection_reason(error) {
+        Some(reason) => crate::error::CoreError::DataProtection { reason }.to_string(),
+        None => error.to_string(),
+    }
+}
+
+/// Names the step a failure came from. A data protection refusal keeps its type
+/// through every nested run, because the run above decides by it that nothing may
+/// go on; any other failure keeps its full text.
+pub(crate) fn step_failure(step: &str, error: anyhow::Error) -> anyhow::Error {
+    if protection_reason(&error).is_some() {
+        error.context(step.to_string())
+    } else {
+        anyhow::anyhow!("{step}: {error:#}")
+    }
+}
+
 pub use audit_impl::AuditSinkImpl;
+pub(crate) use conversation_impl::settle_known_owners;
+#[cfg(test)]
+pub(crate) use conversation_impl::settle_owners;
 pub use conversation_impl::ConversationHistoryImpl;
 pub use documents_impl::DocumentsDispatcherImpl;
 pub use embeddings_impl::EmbeddingsDispatcherImpl;

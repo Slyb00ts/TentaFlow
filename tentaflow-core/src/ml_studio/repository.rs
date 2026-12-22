@@ -3,6 +3,8 @@
 use anyhow::{bail, Result};
 use rusqlite::{params, OptionalExtension};
 
+use crate::db::DbPool;
+
 use super::models::{
     Dataset, MemberStatus, ModelSummary, Project, ProjectMember, ProjectRole, ProjectSummary,
     ProjectType, ResourceGrant, TrainingRunSummary, GRANT_RESOURCE_KINDS, GRANT_SUBJECT_KINDS,
@@ -160,7 +162,7 @@ pub fn list_members(project_id: &str) -> Result<Vec<ProjectMember>> {
 /// `user_accounts` w bazie CORE (osobny pool) - to inne pliki SQLite, więc nie da
 /// się zrobić JOIN-a między bazami w jednym zapytaniu. Zwraca mapę id→nazwa tylko
 /// dla znalezionych wierszy; gdy CORE jest niedostępne lub id nie istnieje,
-/// pomija je (frontend ma własny fallback do UUID). Nie panikuje przy błędzie.
+/// pomija je, a UI pokazuje wtedy neutralny opis. Nie panikuje przy błędzie.
 pub fn resolve_display_names(user_ids: &[String]) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     let Some(core) = crate::db::global_pool() else {
@@ -172,12 +174,11 @@ pub fn resolve_display_names(user_ids: &[String]) -> std::collections::HashMap<S
     for id in user_ids {
         let name: Option<String> = conn
             .query_row(
-                "SELECT COALESCE(NULLIF(display_name, ''), NULLIF(username, ''), id) \
+                "SELECT COALESCE(NULLIF(display_name, ''), NULLIF(username, '')) \
                  FROM user_accounts WHERE id = ?1",
                 params![id],
                 |row| row.get(0),
             )
-            .optional()
             .ok()
             .flatten();
         if let Some(name) = name {
@@ -185,6 +186,38 @@ pub fn resolve_display_names(user_ids: &[String]) -> std::collections::HashMap<S
         }
     }
     out
+}
+
+/// Accounts that can be invited to a project: active Power Users and
+/// administrators of the organization who are not in the project yet.
+pub fn invite_candidates(
+    org_id: &str,
+    project_id: &str,
+) -> Result<Vec<tentaflow_protocol::project_studio::UserRefWire>> {
+    let members: std::collections::HashSet<String> = list_members(project_id)?
+        .into_iter()
+        .map(|member| member.user_id)
+        .collect();
+    let core =
+        crate::db::global_pool().ok_or_else(|| anyhow::anyhow!("user directory unavailable"))?;
+    let conn = core.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
+    let mut stmt = conn.prepare(
+        "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username), COALESCE(u.email, '') \
+         FROM user_accounts u \
+         JOIN org_memberships m ON m.user_id = u.id \
+         WHERE m.org_id = ?1 AND u.is_active = 1 AND (u.is_admin = 1 OR u.role = 'power_user') \
+         ORDER BY 2 COLLATE NOCASE",
+    )?;
+    let rows = stmt.query_map(params![org_id], |row| {
+        Ok(tentaflow_protocol::project_studio::UserRefWire {
+            user_id: row.get(0)?,
+            display_name: row.get(1)?,
+            email: row.get(2)?,
+        })
+    })?;
+    let mut people = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+    people.retain(|person| !members.contains(&person.user_id));
+    Ok(people)
 }
 
 /// Invites a user to a project with a grantable role (`editor`/`viewer`). Only
@@ -383,13 +416,14 @@ pub fn create_dataset(
             raw_data
         ],
     )?;
-    conn.query_row(
+    let result=conn.query_row(
         "SELECT dataset_id, project_id, name, kind, row_count, column_count, profile_json, created_at \
          FROM datasets WHERE dataset_id = ?1",
         params![dataset_id],
         read_dataset,
-    )
-    .map_err(Into::into)
+    )?;
+    crate::compliance::governance::discovery::changed();
+    Ok(result)
 }
 
 /// Nadpisuje dane datasetu (raw_data + row_count) po zakonczeniu generacji
@@ -409,6 +443,7 @@ pub fn update_dataset_data(
          WHERE dataset_id = ?3",
         params![row_count as i64, raw_data, dataset_id],
     )?;
+    crate::compliance::governance::discovery::changed();
     Ok(())
 }
 
@@ -427,16 +462,20 @@ pub fn set_dataset_distill_status(dataset_id: &str, status: &str) -> Result<()> 
     Ok(())
 }
 
-/// Lists datasets of a project, newest first. Authorization by membership.
-pub fn list_datasets(user_id: &str, project_id: &str) -> Result<Vec<Dataset>> {
+/// Lists datasets of a project, newest first, each with the digest of its content
+/// when one is known. Authorization by membership.
+pub fn list_datasets(user_id: &str, project_id: &str) -> Result<Vec<(Dataset, Option<String>)>> {
     require_member(project_id, user_id)?;
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
     let mut stmt = conn.prepare(
-        "SELECT dataset_id, project_id, name, kind, row_count, column_count, profile_json, created_at \
+        "SELECT dataset_id, project_id, name, kind, row_count, column_count, profile_json, created_at, \
+                content_digest \
          FROM datasets WHERE project_id = ?1 ORDER BY created_at DESC, name",
     )?;
-    let rows = stmt.query_map(params![project_id], read_dataset)?;
+    let rows = stmt.query_map(params![project_id], |row| {
+        Ok((read_dataset(row)?, row.get(8)?))
+    })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
         .map_err(Into::into)
 }
@@ -498,6 +537,7 @@ pub fn get_dataset_raw(user_id: &str, dataset_id: &str) -> Result<Vec<u8>> {
 /// `(step, key, value)` rows persisted to `metrics_history` (e.g. per-iteration
 /// training loss) so the leaderboard view can chart convergence.
 pub fn record_training_result(
+    run_id: String,
     project_id: &str,
     model_name: &str,
     framework: &str,
@@ -506,7 +546,6 @@ pub fn record_training_result(
     metric_history: &[(i64, String, f64)],
     dataset_id: &str,
 ) -> Result<(String, String)> {
-    let run_id = uuid::Uuid::new_v4().to_string();
     let model_id = uuid::Uuid::new_v4().to_string();
     let pool = super::db::pool()?;
     let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
@@ -544,22 +583,13 @@ pub fn record_training_result(
     Ok((run_id, model_id))
 }
 
-/// Tworzy wiersz `training_runs` w stanie `running` dla asynchronicznego
-/// fine-tuningu LLM. W odróżnieniu od `record_training_result` (który zapisuje
-/// gotowy wynik jednym transactem) ten run jest „żywy" - task w tle aktualizuje
-/// jego status i metryki przez kolejne wywołania. Zwraca wygenerowany `run_id`.
-///
-/// `dataset_id` to powiązanie rodowodu (ML 66). Zapisujemy je już przy STARCIE,
-/// nie dopiero po sukcesie, żeby run, który padnie przed wytrenowaniem modelu,
-/// wciąż niósł tę informację (widok rodowodu pokazuje wtedy „trening nieudany",
-/// nie „brak datasetu"). `None` dla toru, który nie zbiera jeszcze rodowodu
-/// (fine-tuning LLM).
-pub fn create_training_run(
+/// Create a run using the identity already reserved in model evidence.
+pub(crate) fn create_training_run(
+    run_id:&str,
     project_id: &str,
     config_json: &str,
-    dataset_id: Option<&str>,
-) -> Result<String> {
-    let run_id = uuid::Uuid::new_v4().to_string();
+    dataset_id: &str,
+) -> Result<()> {
     let pool = super::db::pool()?;
     let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
     conn.execute(
@@ -567,17 +597,18 @@ pub fn create_training_run(
          VALUES (?1, ?2, 'running', ?3, datetime('now'), ?4)",
         params![run_id, project_id, config_json, dataset_id],
     )?;
-    Ok(run_id)
+    Ok(())
 }
 
-/// Aktualizuje status runu. Gdy status nie jest już `running` (terminalny:
-/// `succeeded`/`failed`), ustawia także `finished_at`, bo run się zakończył.
+/// Syncing and running are nonterminal, including during a remote transfer. They never reopen a run
+/// that has ended: whoever writes them may have read the run before its end.
 pub fn update_training_run_status(run_id: &str, status: &str) -> Result<()> {
     let pool = super::db::pool()?;
     let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
-    if status == "running" {
+    if matches!(status,"running"|"syncing") {
         conn.execute(
-            "UPDATE training_runs SET status = ?2 WHERE run_id = ?1",
+            "UPDATE training_runs SET status = ?2
+             WHERE run_id = ?1 AND status IN ('pending','running','syncing')",
             params![run_id, status],
         )?;
     } else {
@@ -587,7 +618,84 @@ pub fn update_training_run_status(run_id: &str, status: &str) -> Result<()> {
             params![run_id, status],
         )?;
     }
+    drop(conn);
+    if let Some(db)=crate::db::global_pool(){
+        crate::compliance::governance::training::finish(&db,run_id,status)?;
+    }
     Ok(())
+}
+
+/// Asks an open run to stop, in the row itself: from here on no model is registered for it, also
+/// after a restart. False when the run had already ended.
+pub(crate) fn request_cancel(run_id: &str) -> Result<bool> {
+    let pool = super::db::pool()?;
+    let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
+    let open = conn.execute(
+        "UPDATE training_runs SET config_json=json_set(config_json,'$.cancel_requested',json('true'))
+         WHERE run_id=?1 AND status IN ('running','syncing')",
+        params![run_id],
+    )?;
+    Ok(open == 1)
+}
+
+/// Registers the model of an open run and closes the run with it, both or neither. An interrupted or
+/// repeated call therefore leaves no second model, and a run that has already ended gets none. False,
+/// with nothing written, when the run was asked to stop.
+pub(crate) fn complete_training_run(
+    db: &DbPool,
+    run_id: &str,
+    project_id: &str,
+    name: &str,
+    framework: &str,
+    base_model: &str,
+    metrics_json: &str,
+) -> Result<bool> {
+    let model_id = uuid::Uuid::new_v4().to_string();
+    {
+        let pool = super::db::pool()?;
+        let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
+        let tx = conn.unchecked_transaction()?;
+        let cancelled: bool = tx
+            .query_row(
+                "SELECT json_extract(config_json,'$.cancel_requested') IS 1 FROM training_runs
+                 WHERE run_id=?1 AND status IN ('running','syncing')",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("the training run had already ended"))?;
+        if cancelled {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE training_runs SET status='succeeded',model_id=?2,finished_at=datetime('now')
+             WHERE run_id=?1",
+            params![run_id, model_id],
+        )?;
+        tx.execute(
+            "INSERT INTO models (model_id,project_id,name,framework,base_model,metrics_json,status)
+             VALUES (?1,?2,?3,?4,?5,?6,'trained')",
+            params![model_id, project_id, name, framework, base_model, metrics_json],
+        )?;
+        tx.commit()?;
+    }
+    // The model is there, so an error here must not end the run a second time as a failed one. The
+    // next start takes the outcome from the row (`jobs::recover`).
+    if let Err(error) = crate::compliance::governance::training::finish(db, run_id, "succeeded") {
+        tracing::error!(run_id, %error, "failed to account for a finished training");
+    }
+    Ok(true)
+}
+
+/// Every run no one has closed yet, of all projects.
+pub(crate) fn open_training_runs() -> Result<Vec<TrainingRunRow>> {
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
+    let mut statement = conn.prepare(&format!(
+        "{TRAINING_RUN} WHERE status IN ('running','syncing')"
+    ))?;
+    let runs = statement.query_map([], training_run)?;
+    Ok(runs.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Zapisuje komunikat błędu treningu w `config_json` runu (klucz `$.error`),
@@ -780,43 +888,53 @@ pub fn list_active_runs_for_user(user_id: &str) -> Result<Vec<ActiveRunRow>> {
     Ok(visible)
 }
 
+const TRAINING_RUN: &str = "SELECT run_id, project_id, model_id, status, config_json, started_at, \
+     finished_at, dataset_id FROM training_runs";
+
+fn training_run(row: &rusqlite::Row) -> rusqlite::Result<TrainingRunRow> {
+    Ok(TrainingRunRow {
+        run_id: row.get(0)?,
+        project_id: row.get(1)?,
+        model_id: row.get(2)?,
+        status: row.get(3)?,
+        config_json: row.get(4)?,
+        started_at: row.get(5)?,
+        finished_at: row.get(6)?,
+        dataset_id: row.get(7)?,
+    })
+}
+
 /// Pobiera pojedynczy run razem z `project_id` (potrzebnym do autoryzacji).
 pub fn get_training_run(run_id: &str) -> Result<Option<TrainingRunRow>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
     let row = conn
         .query_row(
-            "SELECT run_id, project_id, model_id, status, config_json, started_at, finished_at, \
-                    dataset_id \
-             FROM training_runs WHERE run_id = ?1",
+            &format!("{TRAINING_RUN} WHERE run_id = ?1"),
             params![run_id],
-            |row| {
-                Ok(TrainingRunRow {
-                    run_id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    model_id: row.get(2)?,
-                    status: row.get(3)?,
-                    config_json: row.get(4)?,
-                    started_at: row.get(5)?,
-                    finished_at: row.get(6)?,
-                    dataset_id: row.get(7)?,
-                })
-            },
+            training_run,
         )
         .optional()?;
     Ok(row)
 }
 
-/// Buduje krzywą straty runu z `metrics_history`: pivotuje wiersze
-/// `metric_key in ('train_loss','eval_loss')` per `step`, zwracając listę
-/// `(step, train_loss, eval_loss)` posortowaną rosnąco po kroku. Brakująca
-/// metryka dla danego kroku zostaje `None`.
-pub fn loss_curve_for_run(run_id: &str) -> Result<Vec<(i64, Option<f64>, Option<f64>)>> {
+/// How far a run is, as its trainer said.
+#[derive(Default)]
+pub struct RunProgress {
+    pub step: i64,
+    /// `None` until the trainer has said how many steps there are.
+    pub total_steps: Option<i64>,
+    /// `(step, train_loss, eval_loss)` by step. A loss not told for a step is `None`.
+    pub curve: Vec<(i64, Option<f64>, Option<f64>)>,
+}
+
+/// Reads the progress of a run from its `metrics_history`.
+pub fn training_progress(run_id: &str) -> Result<RunProgress> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
     let mut stmt = conn.prepare(
         "SELECT step, metric_key, metric_value FROM metrics_history \
-         WHERE run_id = ?1 AND metric_key IN ('train_loss', 'eval_loss') \
+         WHERE run_id = ?1 AND metric_key IN ('train_loss', 'eval_loss', 'total_steps') \
          ORDER BY step ASC, id ASC",
     )?;
     let rows = stmt.query_map(params![run_id], |row| {
@@ -827,9 +945,15 @@ pub fn loss_curve_for_run(run_id: &str) -> Result<Vec<(i64, Option<f64>, Option<
     })?;
     // Pivot: agregujemy per step zachowując kolejność pierwszego wystąpienia
     // (kroki rosną monotonicznie, więc wystarczy lista + indeks ostatniego kroku).
-    let mut curve: Vec<(i64, Option<f64>, Option<f64>)> = Vec::new();
+    let mut progress = RunProgress::default();
     for r in rows {
         let (step, key, value) = r?;
+        progress.step = step;
+        if key == "total_steps" {
+            progress.total_steps = Some(value as i64);
+            continue;
+        }
+        let curve = &mut progress.curve;
         let entry = match curve.last_mut() {
             Some(last) if last.0 == step => last,
             _ => {
@@ -843,11 +967,11 @@ pub fn loss_curve_for_run(run_id: &str) -> Result<Vec<(i64, Option<f64>, Option<
             _ => {}
         }
     }
-    Ok(curve)
+    Ok(progress)
 }
 
 /// Krzywa treningu detekcji: pivot metryk per epoka (step=epoka) na
-/// (epoch, train_loss, map50). Analogiczne do `loss_curve_for_run`, ale dla
+/// (epoch, train_loss, map50). Analogiczne do `training_progress`, ale dla
 /// metryk recognition (`train_loss` + `map50`).
 pub fn recog_curve_for_run(run_id: &str) -> Result<Vec<(i64, Option<f64>, Option<f64>)>> {
     let pool = super::db::pool()?;
@@ -1033,8 +1157,7 @@ pub fn create_grant(
         ],
     )?;
     conn.query_row(
-        "SELECT grant_id, subject_kind, subject_id, node_id, resource_kind, resource_ref, quota, granted_by, created_at \
-         FROM resource_grants WHERE grant_id = ?1",
+        &format!("{GRANT_SELECT} WHERE g.grant_id = ?1"),
         params![grant_id],
         read_grant,
     )
@@ -1048,9 +1171,13 @@ pub fn list_training_runs(project_id: &str) -> Result<Vec<TrainingRunSummary>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
     let mut stmt = conn.prepare(
-        "SELECT run_id, model_id, status, config_json, started_at, finished_at \
-         FROM training_runs WHERE project_id = ?1 \
-         ORDER BY COALESCE(finished_at, started_at) DESC, run_id",
+        "SELECT r.run_id, r.model_id, r.status, r.config_json, r.started_at, r.finished_at, \
+                NULLIF(m.name, ''), NULLIF(d.name, '') \
+         FROM training_runs r \
+         LEFT JOIN models m ON m.model_id = r.model_id AND m.project_id = r.project_id \
+         LEFT JOIN datasets d ON d.dataset_id = r.dataset_id AND d.project_id = r.project_id \
+         WHERE r.project_id = ?1 \
+         ORDER BY COALESCE(r.finished_at, r.started_at) DESC, r.run_id",
     )?;
     let rows = stmt.query_map(params![project_id], read_training_run)?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -1080,6 +1207,8 @@ fn read_training_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrainingRunSum
         config_json: row.get(3)?,
         started_at: row.get(4)?,
         finished_at: row.get(5)?,
+        model_name: row.get(6)?,
+        dataset_name: row.get(7)?,
     })
 }
 
@@ -1095,15 +1224,19 @@ fn read_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelSummary> {
     })
 }
 
+const GRANT_SELECT: &str = "SELECT g.grant_id, g.subject_kind, g.subject_id, g.node_id, \
+     g.resource_kind, g.resource_ref, g.quota, g.granted_by, g.created_at, p.name \
+     FROM resource_grants g \
+     LEFT JOIN projects p ON g.subject_kind = 'project' AND p.project_id = g.subject_id";
+
 /// Lists every resource grant, newest first. Admin-wide view - no subject
 /// scoping. Caller gates visibility (admin-only).
 pub fn list_grants() -> Result<Vec<ResourceGrant>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT grant_id, subject_kind, subject_id, node_id, resource_kind, resource_ref, quota, granted_by, created_at \
-         FROM resource_grants ORDER BY created_at DESC, grant_id",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "{GRANT_SELECT} ORDER BY g.created_at DESC, g.grant_id"
+    ))?;
     let rows = stmt.query_map([], read_grant)?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
         .map_err(Into::into)
@@ -1113,11 +1246,10 @@ pub fn list_grants() -> Result<Vec<ResourceGrant>> {
 pub fn list_grants_for_subject(kind: &str, id: &str) -> Result<Vec<ResourceGrant>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT grant_id, subject_kind, subject_id, node_id, resource_kind, resource_ref, quota, granted_by, created_at \
-         FROM resource_grants WHERE subject_kind = ?1 AND subject_id = ?2 \
-         ORDER BY created_at DESC, grant_id",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "{GRANT_SELECT} WHERE g.subject_kind = ?1 AND g.subject_id = ?2 \
+         ORDER BY g.created_at DESC, g.grant_id"
+    ))?;
     let rows = stmt.query_map(params![kind, id], read_grant)?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
         .map_err(Into::into)
@@ -1150,6 +1282,7 @@ fn read_grant(row: &rusqlite::Row<'_>) -> rusqlite::Result<ResourceGrant> {
         quota: row.get(6)?,
         granted_by: row.get(7)?,
         created_at: row.get(8)?,
+        project_name: row.get(9)?,
     })
 }
 
@@ -1180,7 +1313,7 @@ fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectSummary> {
     })
 }
 
-fn read_dataset(row: &rusqlite::Row<'_>) -> rusqlite::Result<Dataset> {
+pub(crate) fn read_dataset(row: &rusqlite::Row<'_>) -> rusqlite::Result<Dataset> {
     Ok(Dataset {
         dataset_id: row.get(0)?,
         project_id: row.get(1)?,

@@ -35,13 +35,14 @@ use crate::net::iroh::{
 
 /// Typ callbacka do obslugi forward requestow (compat z QuicMeshManager).
 pub type ForwardHandler = Arc<
-    dyn Fn(Vec<u8>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<u8>> + Send>>
+    dyn Fn(String, Vec<u8>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<u8>> + Send>>
         + Send
         + Sync,
 >;
 
 pub type ForwardStreamHandler = Arc<
     dyn Fn(
+            String,
             Vec<u8>,
             mpsc::UnboundedSender<Vec<u8>>,
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
@@ -3690,7 +3691,7 @@ impl IrohMeshManagerRef {
                 let Some(handler) = handler else {
                     return Ok(());
                 };
-                let response = handler(payload).await;
+                let response = handler(remote_hex, payload).await;
                 send.write_all(&response)
                     .await
                     .map_err(|e| IrohStreamError::Io(format!("{e}")))?;
@@ -3703,7 +3704,7 @@ impl IrohMeshManagerRef {
                     return Ok(());
                 };
                 let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-                let task = tokio::spawn(handler(payload, tx));
+                let task = tokio::spawn(handler(remote_hex, payload, tx));
                 while let Some(frame) = rx.recv().await {
                     if frame.len() > MAX_MSG_BYTES {
                         return Err(IrohStreamError::FrameTooLarge(frame.len()));

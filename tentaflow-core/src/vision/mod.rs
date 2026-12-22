@@ -97,9 +97,9 @@ pub mod runners;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_ocr;
 
-// PaddleOCR-VL (MLX) - parser dokumentow (tekst + struktura tabel + wzory) przez
-// libMLXBridge.dylib. Zawsze na macOS/iOS (target_os, bez feature flag), jak
-// apple_ocr. Rejestruje sie jako DocumentParser przy deployu `paddle-ocr-mlx`.
+// PaddleOCR-VL (MLX) through libMLXBridge.dylib: reads a page of a document
+// (text, tables, formulas). Always built on macOS/iOS, like apple_ocr. The
+// deploy of `paddle-ocr-mlx` registers it as the document parser below.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod paddle_ocr_mlx;
 
@@ -116,6 +116,7 @@ pub mod onnx_ocr;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub mod adr_ocr;
 
+#[cfg(feature = "camera")]
 pub mod hands;
 pub mod hsemotion;
 pub mod movenet;
@@ -192,6 +193,8 @@ pub trait PoseEstimator: Send + Sync {
 ///
 /// `crop_rgb` - tightly-packed RGB24 (`cw*ch*3`). `None` = nic nie odczytano.
 pub trait OcrRunner: Send + Sync {
+    fn model_identity(&self) -> Result<(&'static str, String, &'static str)>;
+
     /// Zwraca ODRĘBNE linie tekstu posortowane góra→dół (tak jak wewnętrzny
     /// pipeline det→rec je sortuje). Baza dla `read` (konkatenacja) oraz dla
     /// odczytu ADR (`adr::snap_adr_from_lines`, który potrzebuje dolnego wiersza
@@ -253,37 +256,60 @@ pub fn ensure_camera_ocr_runner() {
     }
 }
 
-/// In-process parser dokumentow: obraz strony (PNG/JPEG) -> markdown ze
-/// strukturą (tabele HTML, wzory LaTeX). Ten sam kontrakt co serwisowy
-/// `parse_document` (executor `dispatch_documents_blocking`), tylko liczony
-/// lokalnie. Ustawiany przez deploy embedded `paddle-ocr-mlx` na Apple, dzięki
-/// czemu `documents.infer`/`vision_parse` działają identycznie jak przez
-/// serwis HTTP - bez feature flag, zawsze dostępne na macOS/iOS.
-pub trait DocumentParser: Send + Sync {
-    /// Zwraca markdown strony. `mime` opisuje format wejścia (image/png itp.).
-    fn parse(&self, image_bytes: &[u8], mime: &str) -> Result<String>;
+/// The engine that reads pages of documents inside this process.
+pub(crate) const DOCUMENT_PARSER_ENGINE: &str = "paddle-ocr-mlx";
+
+/// What the document parser made of one page.
+pub struct ParsedPage {
+    pub markdown: String,
+    /// `stop` or `length`, as a chat model says it. `None`: the engine did not say how the page
+    /// ended, so nobody knows whether it is whole.
+    pub finish_reason: Option<&'static str>,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
 }
 
-static DOCUMENT_PARSER: OnceLock<RwLock<Option<Arc<dyn DocumentParser>>>> = OnceLock::new();
-
-fn document_parser_slot() -> &'static RwLock<Option<Arc<dyn DocumentParser>>> {
-    DOCUMENT_PARSER.get_or_init(|| RwLock::new(None))
+/// Reads pages of documents in this process. Set by the deploy of `DOCUMENT_PARSER_ENGINE`.
+pub(crate) trait DocumentParser: Send + Sync {
+    /// The model in memory, by the name its service has in the catalog.
+    fn model_name(&self) -> &str;
+    fn version(&self) -> &crate::inference::artifact::Version;
+    /// `image` is an encoded page (PNG, JPEG). Blocks until the page is read.
+    fn parse(&self, image: &[u8], max_tokens: u32) -> Result<ParsedPage>;
 }
 
-/// Ustawia globalny in-process parser dokumentów (deploy `paddle-ocr-mlx`).
-pub fn set_document_parser(parser: Arc<dyn DocumentParser>) {
-    *document_parser_slot().write() = Some(parser);
+static DOCUMENT_PARSER: RwLock<Option<Arc<dyn DocumentParser>>> = RwLock::new(None);
+
+/// The engine holds one model and reads one page at a time, so pages, and the load that replaces
+/// the model, take turns.
+static DOCUMENT_PARSER_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The parser that holds this very model. `None` while it loads, after it was stopped, and when
+/// another deployment of the engine took its place.
+pub(crate) fn document_parser(model_name: &str) -> Option<Arc<dyn DocumentParser>> {
+    let parser = DOCUMENT_PARSER.read().clone()?;
+    (parser.model_name() == model_name).then_some(parser)
 }
 
-/// Zwraca clone Arc-a do aktywnego parsera dokumentów, jeżeli ustawiony.
-/// Executor woła to dla embedded backendu PRZED zwróceniem błędu HTTP-only.
-pub fn get_document_parser() -> Option<Arc<dyn DocumentParser>> {
-    document_parser_slot().read().clone()
-}
-
-/// Usuwa globalny parser dokumentów (stop service / rollback paddle-ocr-mlx).
-pub fn clear_document_parser() {
-    *document_parser_slot().write() = None;
+/// Reads one page with a parser that `document_parser` gave. A page whose caller left while it
+/// waited for its turn is never started.
+pub(crate) async fn parse_page(
+    parser: Arc<dyn DocumentParser>,
+    image: Vec<u8>,
+    max_tokens: u32,
+) -> Result<ParsedPage> {
+    let turn = DOCUMENT_PARSER_TURN.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        // The evidence already names the version of `parser`, so no other one may read the page.
+        let current = document_parser(parser.model_name());
+        anyhow::ensure!(
+            current.is_some_and(|current| Arc::ptr_eq(&current, &parser)),
+            "the document parser was stopped or replaced"
+        );
+        parser.parse(&image, max_tokens)
+    })
+    .await?
 }
 
 /// Identyfikator silnika vision - odpowiada `engine.id` z manifestu TOML.
@@ -330,22 +356,17 @@ impl VisionEngineKind {
     }
 }
 
-/// Tagged Arc - registry trzyma jednorodny typ a inference dispatcher
-/// matchuje per-kind przy zapytaniu.
-pub enum LoadedEngine {
+#[derive(Clone)]
+enum Engine {
     FaceDetector(Arc<dyn FaceDetector>),
     Emotion(Arc<dyn EmotionClassifier>),
     Pose(Arc<dyn PoseEstimator>),
 }
 
-impl Clone for LoadedEngine {
-    fn clone(&self) -> Self {
-        match self {
-            LoadedEngine::FaceDetector(e) => LoadedEngine::FaceDetector(Arc::clone(e)),
-            LoadedEngine::Emotion(e) => LoadedEngine::Emotion(Arc::clone(e)),
-            LoadedEngine::Pose(e) => LoadedEngine::Pose(Arc::clone(e)),
-        }
-    }
+#[derive(Clone)]
+pub struct LoadedEngine {
+    engine: Engine,
+    version: crate::inference::artifact::Version,
 }
 
 /// Globalny registry zaladowanych silnikow - `OnceLock` lazy init, `RwLock`
@@ -368,59 +389,18 @@ pub fn unregister_engine(service_name: &str) -> bool {
     registry().write().remove(service_name).is_some()
 }
 
-/// Zwraca clone Arc-a do FaceDetectora pod `service_name`. Inne traity
-/// (`Emotion`, `Pose`) maja wlasne gettery - Rust nie pozwala na
-/// `dyn Trait` downcast, wiec rozdzielamy. None gdy klucz nie istnieje
-/// albo jego LoadedEngine jest innego typu.
-pub fn get_face_detector(service_name: &str) -> Option<Arc<dyn FaceDetector>> {
-    let guard = registry().read();
-    match guard.get(service_name)? {
-        LoadedEngine::FaceDetector(d) => Some(Arc::clone(d)),
-        _ => None,
-    }
-}
-
-pub fn get_emotion(service_name: &str) -> Option<Arc<dyn EmotionClassifier>> {
-    let guard = registry().read();
-    match guard.get(service_name)? {
-        LoadedEngine::Emotion(e) => Some(Arc::clone(e)),
-        _ => None,
-    }
-}
-
-pub fn get_pose_estimator(service_name: &str) -> Option<Arc<dyn PoseEstimator>> {
-    let guard = registry().read();
-    match guard.get(service_name)? {
-        LoadedEngine::Pose(e) => Some(Arc::clone(e)),
-        _ => None,
-    }
-}
-
 /// Otwiera ONNX z `vision_models::*_path()` i zwraca `LoadedEngine` zdatny
 /// do wpisania do registry. Wolany przez deploy handler runtime=embedded.
 pub fn load_engine(kind: VisionEngineKind, model_path: &Path) -> Result<LoadedEngine> {
-    match kind {
-        VisionEngineKind::Scrfd => {
-            let e = scrfd::load(model_path)?;
-            Ok(LoadedEngine::FaceDetector(Arc::new(e)))
-        }
-        VisionEngineKind::Yolov8Face => {
-            let e = yolov8_face::load(model_path)?;
-            Ok(LoadedEngine::FaceDetector(Arc::new(e)))
-        }
-        VisionEngineKind::Hsemotion => {
-            let e = hsemotion::load(model_path)?;
-            Ok(LoadedEngine::Emotion(Arc::new(e)))
-        }
-        VisionEngineKind::Yolov8nPose => {
-            let e = yolo_pose::load(model_path)?;
-            Ok(LoadedEngine::Pose(Arc::new(e)))
-        }
-        VisionEngineKind::MovenetLightning => {
-            let e = movenet::load(model_path)?;
-            Ok(LoadedEngine::Pose(Arc::new(e)))
-        }
-    }
+    let version = crate::inference::artifact::Version::measure(model_path)?;
+    let engine = match kind {
+        VisionEngineKind::Scrfd => Engine::FaceDetector(Arc::new(scrfd::load(model_path)?)),
+        VisionEngineKind::Yolov8Face => Engine::FaceDetector(Arc::new(yolov8_face::load(model_path)?)),
+        VisionEngineKind::Hsemotion => Engine::Emotion(Arc::new(hsemotion::load(model_path)?)),
+        VisionEngineKind::Yolov8nPose => Engine::Pose(Arc::new(yolo_pose::load(model_path)?)),
+        VisionEngineKind::MovenetLightning => Engine::Pose(Arc::new(movenet::load(model_path)?)),
+    };
+    Ok(LoadedEngine { engine, version })
 }
 
 /// Mapuje engine_id do sciezki ONNX'a wyekstrahowanego z embedded blob'a.
@@ -447,7 +427,15 @@ pub enum InferOutput {
 /// Inference dispatch - bierze service_name z registry i wola odpowiedni
 /// trait na obrazku RGB. Bezstanowe; wszystkie silniki sa Send+Sync wiec
 /// caller moze to wywolywac z dowolnego watka tokio bez extra synchronizacji.
-pub fn infer(service_name: &str, image_rgb: &[u8], width: u32, height: u32) -> Result<InferOutput> {
+pub(crate) fn infer(
+    db: &crate::db::DbPool,
+    node: &str,
+    ctx: &crate::services::runtime::context::ExecutionContext,
+    service_name: &str,
+    image_rgb: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<InferOutput> {
     if !registry().read().contains_key(service_name) {
         if let Some(kind) = VisionEngineKind::from_service_or_model_id(service_name) {
             let model_path = model_path_for(kind)
@@ -457,15 +445,22 @@ pub fn infer(service_name: &str, image_rgb: &[u8], width: u32, height: u32) -> R
         }
     }
 
-    let guard = registry().read();
-    let engine = guard
-        .get(service_name)
-        .ok_or_else(|| anyhow!("vision: brak załadowanego silnika '{}'", service_name))?;
-    match engine {
-        LoadedEngine::FaceDetector(d) => {
-            Ok(InferOutput::Faces(d.detect(image_rgb, width, height)?))
-        }
-        LoadedEngine::Emotion(e) => Ok(InferOutput::Emotion(e.classify(image_rgb, width, height)?)),
-        LoadedEngine::Pose(e) => Ok(InferOutput::Poses(e.estimate(image_rgb, width, height)?)),
-    }
+    let engine = registry().read().get(service_name).cloned()
+        .ok_or_else(|| anyhow!("Vision model is unavailable"))?;
+    let kind = match &engine.engine {
+        Engine::FaceDetector(_) => "vision.face",
+        Engine::Emotion(_) => "vision.emotion",
+        Engine::Pose(_) => "vision.pose",
+    };
+    let access = crate::services::runtime::protection::native_media(
+        db, node, ctx, kind, service_name, &engine.version,
+        Some(crate::compliance::governance::material::Part::frame(image_rgb, width, height)),
+    )?;
+    let result = match engine.engine {
+        Engine::FaceDetector(d) => d.detect(image_rgb, width, height).map(InferOutput::Faces),
+        Engine::Emotion(e) => e.classify(image_rgb, width, height).map(InferOutput::Emotion),
+        Engine::Pose(e) => e.estimate(image_rgb, width, height).map(InferOutput::Poses),
+    };
+    access.complete(result.is_ok())?;
+    result
 }

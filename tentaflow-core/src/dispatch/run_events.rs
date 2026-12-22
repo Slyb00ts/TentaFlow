@@ -49,17 +49,17 @@ fn to_wire(scope: &str, event: ProgressEvent) -> AgentRunEvent {
         ..Default::default()
     };
     match event {
-        ProgressEvent::NodeStarted { node_id, node_type } => {
+        ProgressEvent::NodeStarted { node_id, node_type, .. } => {
             e.kind = "node_started".into();
             e.node_id = node_id;
             e.node_type = node_type;
         }
-        ProgressEvent::NodeFinished { node_id, status } => {
+        ProgressEvent::NodeFinished { node_id, status, .. } => {
             e.kind = "node_finished".into();
             e.node_id = node_id;
             e.status = status;
         }
-        ProgressEvent::FirstToken { node_id } => {
+        ProgressEvent::FirstToken { node_id, .. } => {
             e.kind = "first_token".into();
             e.node_id = node_id;
         }
@@ -77,14 +77,15 @@ fn to_wire(scope: &str, event: ProgressEvent) -> AgentRunEvent {
             e.kind = "node_model".into();
             e.node_id = node_id;
         }
-        ProgressEvent::IterationStarted { node_id, n, max } => {
+        ProgressEvent::IterationStarted { node_id, n, max, .. } => {
             e.kind = "iteration_started".into();
             e.node_id = node_id;
             e.n = n;
             e.max = max;
         }
-        ProgressEvent::IterationFinished { node_id, n } => {
+        ProgressEvent::IterationFinished { node_id, n, status, .. } => {
             e.kind = "iteration_finished".into();
+            e.status = status;
             e.node_id = node_id;
             e.n = n;
         }
@@ -100,12 +101,13 @@ fn to_wire(scope: &str, event: ProgressEvent) -> AgentRunEvent {
             e.total = total;
             e.status = status;
         }
-        ProgressEvent::ToolCallStarted { call_id, name } => {
+        ProgressEvent::ToolCallStarted { call_id, name, .. } => {
             e.kind = "tool_call_started".into();
             e.call_id = call_id;
             e.name = name;
         }
         ProgressEvent::ToolCallFinished {
+            invocation_id: _,
             call_id,
             name,
             status,
@@ -284,7 +286,8 @@ fn run_events_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
     // Subscribe before checking the mailbox so a completion cannot fall in the gap.
     let pending = match (&request.scope, actor_id(&ctx)) {
         (AgentRunEventScope::Session { session_id }, Ok(user)) => {
-            crate::db::repository::session_has_pending_result(&ctx.state.db, session_id, &user)
+            let org = ctx.org_context.as_ref().map(|org| org.org_id.as_str());
+            crate::db::repository::session_has_pending_result(&ctx.state.db, session_id, org, &user)
                 .unwrap_or_else(|error| {
                     tracing::warn!("Cannot check unread agent results: {error:#}");
                     false

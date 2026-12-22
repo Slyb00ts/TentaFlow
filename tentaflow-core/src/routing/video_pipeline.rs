@@ -129,16 +129,9 @@ pub fn maybe_spawn_inference(
     }
 
     tokio::spawn(async move {
-        let result = run_inference(&pool, &participant_id, &jpeg).await;
+        let result = run_inference(&pool, &meeting_key, &participant_id, &jpeg).await;
         match result {
             Ok(Some(attrs)) => {
-                tracing::debug!(
-                    "ParticipantAttributes emit: participant_id={} name={:?} emotion={:?} conf={:?}",
-                    participant_id,
-                    name,
-                    attrs.emotion,
-                    attrs.emotion_confidence,
-                );
                 let live_event = MeetingLiveEvent {
                     meeting_key,
                     timestamp_ms,
@@ -198,6 +191,7 @@ fn resolve_vision_alias(pool: &DbPool, alias: &'static str) -> anyhow::Result<Op
 /// Zwraca `Ok(None)` tylko gdy face alias pusty (cały pipeline skip).
 async fn run_inference(
     pool: &DbPool,
+    meeting: &str,
     participant_id: &str,
     jpeg: &[u8],
 ) -> anyhow::Result<Option<InferAttrs>> {
@@ -212,8 +206,12 @@ async fn run_inference(
     // psując latency innych async tasks (chat streaming, mesh heartbeat).
     let jpeg_owned = jpeg.to_vec();
     let participant_id_owned = participant_id.to_string();
+    let pool = pool.clone();
+    let meeting = meeting.to_owned();
     let result = tokio::task::spawn_blocking(move || {
         run_inference_blocking(
+            &pool,
+            &meeting,
             &participant_id_owned,
             &jpeg_owned,
             &face_service,
@@ -230,6 +228,8 @@ async fn run_inference(
 /// cała ścieżka: image::load_from_memory → SCRFD → crop → HSEmotion musi
 /// siedzieć w spawn_blocking po stronie wywołującego.
 fn run_inference_blocking(
+    pool: &DbPool,
+    meeting: &str,
     participant_id: &str,
     jpeg: &[u8],
     face_service: &str,
@@ -247,13 +247,12 @@ fn run_inference_blocking(
         .to_rgb8();
     let (w, h) = (img.width(), img.height());
 
-    // Face detection.
-    let detector = crate::vision::get_face_detector(face_service)
-        .ok_or_else(|| anyhow::anyhow!(
-            "video_pipeline: silnik face '{}' nie zarejestrowany - alias wskazuje na nieistniejący serwis",
-            face_service
-        ))?;
-    let faces = detector.detect(img.as_raw(), w, h)?;
+    use crate::vision::InferOutput;
+    let node = crate::sync::runtime::local_node_id().ok_or_else(|| anyhow::anyhow!("unknown node"))?;
+    let mut context = crate::meeting::Identity::of(pool, meeting)?.context(meeting);
+    let InferOutput::Faces(faces) = crate::vision::infer(pool, &node, &context, face_service, img.as_raw(), w, h)? else {
+        anyhow::bail!("unexpected detection model")
+    };
 
     // Wybierz twarz z najwyższym score - typowo jedna twarz per kafelek
     // Teams (jeden uczestnik), ale przy wąskim kadrze może wpaść druga.
@@ -304,9 +303,11 @@ fn run_inference_blocking(
 
     // Emotion: HSEmotion zwraca probabilities w kolejności EMOTION_LABELS.
     let (emotion_label, emotion_conf) = match emotion_service {
-        Some(svc) => match crate::vision::get_emotion(svc) {
-            Some(engine) => match engine.classify(&crop, crop_w, crop_h) {
-                Ok(res) => {
+        Some(svc) => {
+            context.lineage.parent_operation = Some(context.operation_id);
+            context.operation_id = crate::compliance::governance::id();
+            match crate::vision::infer(pool, &node, &context, svc, &crop, crop_w, crop_h) {
+                Ok(InferOutput::Emotion(res)) => {
                     let fresh = probs_to_array(&res.probabilities);
                     let mut guard = states().lock();
                     let st = guard
@@ -320,12 +321,12 @@ fn run_inference_blocking(
                     let (idx, conf) = argmax(&smoothed);
                     (Some(EMOTION_LABELS[idx].to_string()), Some(conf))
                 }
-                Err(e) => {
-                    warn!("video_pipeline: HSEmotion classify: {}", e);
+                Ok(_) => anyhow::bail!("unexpected classification model"),
+                Err(_) => {
+                    warn!("video classifier unavailable");
                     (None, None)
                 }
-            },
-            None => (None, None),
+            }
         },
         None => (None, None),
     };

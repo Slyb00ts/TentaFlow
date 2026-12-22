@@ -11,6 +11,7 @@ use super::{
     StreamEndGuard, StreamHandlerMeta, Subscription, CS_REVALIDATE_EVERY,
 };
 use crate::addon::knowledge::project::{self, Access};
+use crate::db::models::ConversationOwner;
 use crate::dispatch::project_studio::{require_project, require_read};
 use crate::project_studio::{citations::Evidence, repository};
 
@@ -19,6 +20,7 @@ use crate::project_studio::{citations::Evidence, repository};
 /// user's row and a revoked answer are indistinguishable on the wire.
 fn answers(
     db: &rusqlite::Connection,
+    owner: &ConversationOwner,
     sessions: &[&str],
     ids: &[i64],
 ) -> anyhow::Result<HashMap<String, Evidence>> {
@@ -26,12 +28,15 @@ fn answers(
         "SELECT m.id, m.payload_kind, m.payload_ref FROM json_each(?1) i \
          JOIN conversation_messages m ON m.id=i.value \
          WHERE m.session_id IN (SELECT value FROM json_each(?2)) \
+         AND m.org_id=?3 AND m.owner=?4 \
          AND m.role='assistant' AND m.document_access IS NULL",
     )?;
     let rows = statement.query_map(
         [
-            serde_json::to_string(ids)?,
-            serde_json::to_string(sessions)?,
+            serde_json::to_string(ids)?.as_str(),
+            &serde_json::to_string(sessions)?,
+            owner.org_id(),
+            owner.principal(),
         ],
         |row| Ok((row.get::<_, i64>(0)?.to_string(), Evidence::from_row(row)?)),
     )?;
@@ -84,7 +89,8 @@ fn subscribe(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscription>) {
                 };
                 let sessions: Vec<_> = chats.iter().map(|chat| chat.session_id.as_str()).collect();
                 let Ok(db) = ctx.state.db.read() else { return };
-                let Ok(evidence) = answers(&db, &sessions, &ids) else {
+                let owner = ConversationOwner::user(&org.org_id, &org.user_id);
+                let Ok(evidence) = answers(&db, &owner, &sessions, &ids) else {
                     return;
                 };
                 evidence
@@ -177,19 +183,23 @@ mod tests {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE conversation_messages (
-                id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, payload_kind TEXT, payload_ref TEXT, document_access TEXT
+                id INTEGER PRIMARY KEY, org_id TEXT, owner TEXT, session_id TEXT, role TEXT, payload_kind TEXT, payload_ref TEXT, document_access TEXT
             );
             INSERT INTO conversation_messages VALUES
-              (1, 'own', 'assistant', 'project_chat', '[[\"addon:a/notes\",\"doc\"]]', NULL),
-              (2, 'other', 'assistant', 'project_chat', '[]', NULL),
-              (3, 'own', 'user', 'project_chat', '[]', NULL),
-              (4, 'own', 'assistant', NULL, NULL, 'protected'),
-              (5, 'own', 'assistant', NULL, NULL, NULL);"
+              (1, 'org', 'user:me', 'own', 'assistant', 'project_chat', '[[\"addon:a/notes\",\"doc\"]]', NULL),
+              (2, 'org', 'user:me', 'other', 'assistant', 'project_chat', '[]', NULL),
+              (3, 'org', 'user:me', 'own', 'user', 'project_chat', '[]', NULL),
+              (4, 'org', 'user:me', 'own', 'assistant', NULL, NULL, 'protected'),
+              (5, 'org', 'user:me', 'own', 'assistant', NULL, NULL, NULL),
+              (7, 'org', 'user:them', 'own', 'assistant', 'project_chat', '[]', NULL),
+              (8, 'elsewhere', 'user:me', 'own', 'assistant', 'project_chat', '[]', NULL),
+              (9, NULL, NULL, 'own', 'assistant', 'project_chat', '[]', NULL);"
         ).unwrap();
-        let rows = answers(&db, &["own"], &[1, 2, 3, 4, 6]).unwrap();
+        let me = ConversationOwner::user("org", "me");
+        let rows = answers(&db, &me, &["own"], &[1, 2, 3, 4, 6, 7, 8, 9]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows["1"].sources().collect::<Vec<_>>(), [("a", "notes")]);
         assert!(!rows["1"].allows(&Default::default()));
-        assert!(answers(&db, &[], &[1, 2, 3, 4, 5]).unwrap().is_empty());
+        assert!(answers(&db, &me, &[], &[1, 2, 3, 4, 5]).unwrap().is_empty());
     }
 }

@@ -225,6 +225,18 @@ async fn the_rights_told_are_the_rights_the_s3_api_gives() {
         }
     }
 
+    // The data catalogue names the bucket only to who may read one of the files it asks about,
+    // and tells which of them those are.
+    let bucket_id = l.row(B).bucket_id;
+    let known = |user: &str, keys: &[&str]| known_files(&l.ctx(user), &bucket_id, keys).unwrap();
+    let files = ["a/f", "eksport/f"];
+    let named = |readable: [bool; 2]| Some((B.to_string(), readable.to_vec()));
+    assert_eq!(known(&reader, &files), named([true, true]));
+    assert_eq!(known(&by_policy, &files), named([false, true]));
+    assert_eq!(known(&by_policy, &files[..1]), None);
+    assert_eq!(known(&nobody, &files), None);
+    assert_eq!(known_files(&l.ctx(&reader), "gone", &files).unwrap(), None);
+
     // The reasons carry what the sentence needs.
     let in_group = l.rights(&in_group, ("me", "")).unwrap();
     assert_eq!(in_group["read"].reason.params["via"], "group");
@@ -710,8 +722,14 @@ async fn an_absent_node_is_named_in_the_answer() {
         }
     };
     assert_eq!(ask(), (vec![], true));
+    let known = || known_files(&l.ctx(&reader), "id-1", &["a/f"]).unwrap();
+    assert_eq!(known(), None);
     l.acl("theirs", ("user", &reader), "read", "allow");
     assert_eq!(ask(), (vec!["node-x".to_string()], false));
+    // Which of its files they may read is known there, not here.
+    assert_eq!(known(), Some(("theirs".to_string(), vec![false])));
+    let (_, _, open) = l.openable(&l.ctx(&reader), "id-1", "a/f", &["w".to_string()]);
+    assert!(open.is_empty(), "no answer from there is no permission");
     let rights = l.ask(
         &reader,
         S3Payload::BucketRightsRequest {

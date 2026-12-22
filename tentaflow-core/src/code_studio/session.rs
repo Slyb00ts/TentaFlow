@@ -420,6 +420,20 @@ fn held_integration_worktrees(pool: &DbPool, session_id: &str) -> Result<Vec<Str
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// The conversation a session keeps in the main history store. Its runs are
+/// sessions of their own, so each of them is told to continue this one.
+pub(crate) fn conversation_key(session_id: &str) -> String {
+    format!("code-session:{session_id}")
+}
+
+/// Every session of one workspace with the person it belongs to.
+pub(crate) fn session_owners(pool: &DbPool) -> Result<Vec<(String, String)>> {
+    let conn = pool.read().map_err(|e| anyhow!("workspace db read: {e}"))?;
+    let mut stmt = conn.prepare("SELECT id, user_id FROM sessions WHERE user_id <> ''")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// Ids of every session of one workspace, oldest first. The startup
 /// reconciliation needs them ALL - including closed ones - because §13.3
 /// arbitrates the cached status column against the event tail, and a column

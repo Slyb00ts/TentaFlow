@@ -454,6 +454,54 @@ async fn the_second_of_two_saves_is_told() {
     assert_eq!(l.access(&admin), now);
 }
 
+/// The pages that show the files are told at once that somebody's right to them
+/// changed: by the list, by a rule of a folder, or by a group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_of_access_is_told_at_once() {
+    let l = Live::start("told-access");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let (ewa, jan) = (l.user("ewa", &["s3.read"]), l.user("jan", &["s3.read"]));
+    let group = repository::create_group(&l.state.db, "radiologia", "").unwrap();
+    // A right may name only a group with a member of the organization in it.
+    repository::add_user_to_group(&l.state.db, &group, &jan).unwrap();
+    l.bucket(B, &owner, false).await;
+    let admin = l.admin.clone();
+    let mut files = repo::s3_access_changes();
+    let mut told = |what: &str| {
+        assert!(files.has_changed().unwrap(), "{what}");
+        files.mark_unchanged();
+    };
+
+    let mut access = l.access(&admin);
+    access.grants.push(S3AclGrant {
+        subject_type: "group".into(),
+        subject_id: group.clone(),
+        action: "read".into(),
+        effect: "allow".into(),
+    });
+    let mut access = l.save_access(&admin, &access).unwrap();
+    told("the list");
+    access.policy = Some(format!(
+        r#"{{"Version":"2012-10-17","Statement":[{{"Effect":"Deny","Principal":"*",
+            "Action":"s3:GetObject","Resource":"arn:aws:s3:::{B}/zamkniete/*"}}]}}"#
+    ));
+    l.save_access(&admin, &access).unwrap();
+    told("a rule of a folder");
+    l.run()
+        .engine
+        .put_bucket_policy(B, None, Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    told("a policy changed by a program");
+    let joins = tentaflow_protocol::IamPayload::ReqSetUserGroups {
+        user_id: ewa,
+        group_ids: vec![group],
+    };
+    let joins = tentaflow_protocol::MessageBody::IamBody(joins);
+    crate::dispatch::handlers::iam_dispatch(&joins, &l.ctx(&admin)).unwrap();
+    told("a group");
+}
+
 /// Everybody whom the bucket's access names is named once, by the list, the
 /// policy or both, and goes on being the same person after a change of login;
 /// people of another organization are not found out this way.

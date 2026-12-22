@@ -10,6 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { showDataAccess } from './users-data-access.js';
 
 let me = null;
 let users = [];
@@ -21,6 +22,12 @@ let searchQuery = '';
 let view = 'list';
 let detailEntityId = null;
 let detailTab = 'profile';
+
+// What the chosen role or account status means, shown under its field.
+const HINTS = {
+  'u-role': { user: 'users.role_user_desc', power_user: 'users.role_power_desc', admin: 'users.role_admin_desc' },
+  'u-status': { active: 'users.status_active_desc', disabled: 'users.status_disabled_desc' },
+};
 
 const UsersScreen = {
   get title() { return I18n.t('users.title'); },
@@ -208,6 +215,22 @@ function effectiveRole(u) {
   return u && u.isAdmin ? 'admin' : (u && u.role) || 'user';
 }
 
+function rolePill(u) {
+  const [label, tone] = {
+    admin: ['users.role_admin', 'role-admin'],
+    power_user: ['users.role_power', 'role-power'],
+  }[effectiveRole(u)] || ['users.role_user', 'role-user'];
+  return `<span class="role-pill ${tone}">${escapeHtml(I18n.t(label))}</span>`;
+}
+
+function sourceLabel(u) {
+  return u.ssoProvider ? `SSO · ${u.ssoProvider}` : I18n.t('users.source_local');
+}
+
+function sourcePill(u) {
+  return `<span class="status-pill ${u.ssoProvider ? 'sso' : 'local'}">${escapeHtml(sourceLabel(u))}</span>`;
+}
+
 function formatRelative(value) {
   if (!value) return '-';
   // Accept both epoch seconds and ISO/SQL date strings - the backend sends a
@@ -229,15 +252,9 @@ function formatRelative(value) {
 }
 
 function renderUserRow(u) {
-  const _role = effectiveRole(u);
-  const roleLabel = { admin: I18n.t('users.role_admin'), power_user: I18n.t('users.role_power'), user: I18n.t('users.role_user') }[_role] || 'User';
-  const roleClass = _role === 'admin' ? 'role-admin' : _role === 'power_user' ? 'role-power' : 'role-user';
   const statusPill = u.isActive
     ? `<span class="status-pill ok">${escapeHtml(I18n.t('users.status_active'))}</span>`
     : `<span class="status-pill off">${escapeHtml(I18n.t('users.status_inactive'))}</span>`;
-  const sourcePill = u.ssoProvider
-    ? `<span class="status-pill sso">SSO · ${escapeHtml(u.ssoProvider)}</span>`
-    : `<span class="status-pill local">Local</span>`;
   const groupTagsHtml = (u.groupIds || [])
     .map((gid) => groups.find((g) => g.id === gid))
     .filter(Boolean)
@@ -254,9 +271,9 @@ function renderUserRow(u) {
           </div>
         </div>
       </td>
-      <td><span class="role-pill ${roleClass}">${escapeHtml(roleLabel)}</span></td>
+      <td>${rolePill(u)}</td>
       <td><div class="group-tag-list">${groupTagsHtml || `<span style="color:var(--text-3); font-size:11px;">-</span>`}</div></td>
-      <td>${sourcePill}</td>
+      <td>${sourcePill(u)}</td>
       <td style="color:var(--text-3); font-size:11px;">${escapeHtml(formatRelative(u.lastLoginAt))}</td>
       <td class="actions-col">
         <div class="row-actions">
@@ -297,7 +314,6 @@ function renderGroupRow(g) {
           <div class="tf-account-avatar">${gIcon}</div>
           <div>
             <div class="tf-account-name">${escapeHtml(g.name)}</div>
-            <div class="tf-account-sub">group_${escapeHtml(String(g.id))}</div>
           </div>
         </div>
       </td>
@@ -373,17 +389,13 @@ function renderUserDetailScreen(root, u) {
     .map((gid) => groups.find((g) => g.id === gid))
     .filter(Boolean);
   const displayName = u.displayName || u.username;
-  const subLine = `${u.email || u.username} · user_${u.id}`;
+  const subLine = u.email || u.username;
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 
-  // Badges w naglowku: status + zrodlo (Local/SSO) + liczba grup.
-  const statusChip = u.isActive
-    ? `<tf-chip variant="success">${escapeHtml(I18n.t('users.status_active'))}</tf-chip>`
-    : `<tf-chip variant="muted">${escapeHtml(I18n.t('users.status_inactive'))}</tf-chip>`;
-  const sourceChip = u.ssoProvider
-    ? `<tf-chip variant="info">SSO · ${escapeHtml(u.ssoProvider)}</tf-chip>`
-    : `<tf-chip variant="neutral">Local</tf-chip>`;
-  const groupsChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.count_groups', { n: userGroups.length }))}</tf-chip>`;
+  const chip = (status, label) => `<tf-chip status="${status}" label="${escapeAttr(label)}"></tf-chip>`;
+  const badges = chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
+    + chip(u.ssoProvider ? 'info' : 'neutral', sourceLabel(u))
+    + chip('neutral', userGroups.length ? I18n.t('users.count_groups', { n: userGroups.length }) : I18n.t('users.no_groups'));
 
   root.innerHTML = `
     <tf-screen>
@@ -392,27 +404,38 @@ function renderUserDetailScreen(root, u) {
         <span class="sep">${chev}</span>
         <span class="crumb current">${escapeHtml(displayName)}</span>
       </div>
-      <div slot="header" class="tf-detail-header">
-        <div class="big-ico">${escapeHtml(initials(u))}</div>
-        <div class="d-meta">
-          <div class="d-name">${escapeHtml(displayName)}</div>
-          <div class="d-sub">${escapeHtml(subLine)}</div>
-          <div class="d-badges">${statusChip}${sourceChip}${groupsChip}</div>
-        </div>
-        <div class="d-actions">
-          <tf-button variant="ghost" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
-          <tf-button variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
+      <div slot="header" class="users-head">
+        <div class="tf-detail-header">
+          <div class="big-ico">${escapeHtml(initials(u))}</div>
+          <div class="d-meta">
+            <div class="d-name">${escapeHtml(displayName)}</div>
+            <div class="d-sub">${escapeHtml(subLine)}</div>
+            <div class="d-badges">${badges}</div>
+          </div>
+          <div class="d-actions">
+            <tf-button variant="outline" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
+            <tf-button variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
+          </div>
         </div>
       </div>
       <tf-tabs slot="tabs" variant="underline" value="${detailTab}" id="ud-tabs">
         <tf-tab id="profile" icon="user">${escapeHtml(I18n.t('users.tab_profile'))}</tf-tab>
-        <tf-tab id="groups" icon="users" count="${userGroups.length}">${escapeHtml(I18n.t('users.tab_memberships'))}</tf-tab>
+        <tf-tab id="groups" icon="users" count="${userGroups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
         <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.tab_perms'))}</tf-tab>
+        <tf-tab id="access" icon="database">${escapeHtml(I18n.t('member_access.tab'))}</tf-tab>
       </tf-tabs>
       <div id="ud-main">${renderUserDetailPanel(u)}</div>
     </tf-screen>
   `;
-  wireUserDetail(root, u);
+  // On the screen drawn for this user, not on the root that outlives it: the
+  // listener of an account opened earlier would save the visible form to it too.
+  wireUserDetail(root.querySelector('tf-screen'), u);
+}
+
+function describedSelect(id, label, value, options) {
+  const items = options.map(([key, name]) => `<option value="${key}">${escapeHtml(I18n.t(name))}</option>`).join('');
+  return `<tf-select id="${id}" label="${escapeAttr(I18n.t(label))}" aria-label="${escapeAttr(I18n.t(label))}"
+    hint="${escapeAttr(I18n.t(HINTS[id][value]))}" value="${escapeAttr(value)}">${items}</tf-select>`;
 }
 
 function renderUserDetailPanel(u) {
@@ -432,19 +455,12 @@ function renderUserDetailPanel(u) {
       <div class="tf-section-card">
         <h3>${escapeHtml(I18n.t('users.field_role'))} &middot; ${escapeHtml(I18n.t('users.field_status'))}</h3>
         <div class="users-form-row">
-          <div class="field">
-            <tf-select id="u-role" label="${escapeAttr(I18n.t('users.field_role'))}" value="${escapeAttr(u.role || 'user')}">
-              <option value="user">${escapeHtml(I18n.t('users.role_user_desc'))}</option>
-              <option value="power_user">${escapeHtml(I18n.t('users.role_power_desc'))}</option>
-              <option value="admin">${escapeHtml(I18n.t('users.role_admin_desc'))}</option>
-            </tf-select>
-          </div>
-          <div class="field">
-            <tf-select id="u-status" label="${escapeAttr(I18n.t('users.field_status'))}" value="${u.isActive ? 'active' : 'disabled'}">
-              <option value="active">${escapeHtml(I18n.t('users.status_active_desc'))}</option>
-              <option value="disabled">${escapeHtml(I18n.t('users.status_disabled_desc'))}</option>
-            </tf-select>
-          </div>
+          <div class="field">${describedSelect('u-role', 'users.field_role', u.role || 'user', [
+    ['user', 'users.role_user'], ['power_user', 'users.role_power'], ['admin', 'users.role_admin'],
+  ])}</div>
+          <div class="field">${describedSelect('u-status', 'users.field_status', u.isActive ? 'active' : 'disabled', [
+    ['active', 'users.status_active'], ['disabled', 'users.status_inactive'],
+  ])}</div>
         </div>
         <div class="section-footer">
           <tf-button variant="ghost" data-action="back">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
@@ -458,10 +474,19 @@ function renderUserDetailPanel(u) {
     return `
       <div class="tf-section-card">
         <h3>${escapeHtml(I18n.t('users.field_groups'))}</h3>
+        <p class="section-sub">${escapeHtml(I18n.t('users.groups_note'))}</p>
         <div id="u-groups-picker">${renderGroupPicker(selectedGroupIds)}</div>
         <div class="section-footer">
           <tf-button variant="primary" data-action="save-groups">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
         </div>
+      </div>
+    `;
+  }
+  if (detailTab === 'access') {
+    return `
+      <div class="tf-section-card">
+        <h3>${escapeHtml(I18n.t('member_access.title'))}</h3>
+        <div id="ud-access"></div>
       </div>
     `;
   }
@@ -476,6 +501,10 @@ function renderUserDetailPanel(u) {
 
 function wireUserDetail(host, u) {
   const selectedGroupIds = new Set(u.groupIds || []);
+  const loadTab = () => {
+    if (detailTab === 'perms') loadSubjectPermissions('user', u.id, host.querySelector('#ud-perms-body'));
+    if (detailTab === 'access') showDataAccess(host.querySelector('#ud-access'), u, me.orgId);
+  };
 
   const tabsEl = host.querySelector('#ud-tabs');
   tabsEl?.addEventListener('change', (e) => {
@@ -484,14 +513,14 @@ function wireUserDetail(host, u) {
     if (main) main.innerHTML = renderUserDetailPanel(u);
     const pickerHost = host.querySelector('#u-groups-picker');
     if (pickerHost) wireGroupPicker(pickerHost, selectedGroupIds);
-    if (detailTab === 'perms') {
-      loadSubjectPermissions('user', u.id, host.querySelector('#ud-perms-body'));
-    }
+    loadTab();
   });
-  // Initial mount may already be on the perms tab (preserved across refresh).
-  if (detailTab === 'perms') {
-    loadSubjectPermissions('user', u.id, host.querySelector('#ud-perms-body'));
-  }
+  // The tab chosen before a refresh is drawn again.
+  loadTab();
+  host.addEventListener('change', (e) => {
+    const hint = HINTS[e.target.id]?.[e.detail?.value];
+    if (hint) e.target.setAttribute('hint', I18n.t(hint));
+  });
 
   host.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
@@ -553,7 +582,7 @@ function wireUserDetail(host, u) {
 
 function renderGroupDetailScreen(root, g) {
   const membersCount = g.memberCount || 0;
-  const subLine = `group_${g.id}${g.description ? ' · ' + g.description : ''}`;
+  const subLine = g.description || '';
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
   const groupIco = '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
   const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { n: membersCount }))}</tf-chip>`;
@@ -584,7 +613,7 @@ function renderGroupDetailScreen(root, g) {
       <div id="gd-main">${renderGroupDetailPanel(g)}</div>
     </tf-screen>
   `;
-  wireGroupDetail(root, g);
+  wireGroupDetail(root.querySelector('tf-screen'), g);
 }
 
 function renderGroupDetailPanel(g) {
@@ -592,9 +621,8 @@ function renderGroupDetailPanel(g) {
     return `
       <div class="tf-section-card">
         <h3>${escapeHtml(I18n.t('users.tab_info'))}</h3>
-        <div class="users-form-row">
+        <div class="users-form-row full">
           <div class="field"><tf-input id="g-name" label="${escapeAttr(I18n.t('users.field_group_name'))}" value="${escapeAttr(g.name || '')}"></tf-input></div>
-          <div class="field"><tf-input id="g-id" label="ID" value="${escapeAttr(String(g.id))}" disabled></tf-input></div>
         </div>
         <div class="users-form-row full">
           <div class="field"><tf-input id="g-descr" label="${escapeAttr(I18n.t('users.field_group_desc'))}" value="${escapeAttr(g.description || '')}"></tf-input></div>
@@ -690,7 +718,7 @@ function openCreateUserModal() {
   const selectedGroupIds = new Set();
   body.innerHTML = `
     <div class="users-form-row">
-      <div class="field"><tf-input id="u-username" label="${escapeAttr(I18n.t('users.field_username'))}" placeholder="np. adam.kowalski" required></tf-input></div>
+      <div class="field"><tf-input id="u-username" label="${escapeAttr(I18n.t('users.field_username'))}" placeholder="adam.kowalski" required></tf-input></div>
       <div class="field"><tf-input id="u-display" label="${escapeAttr(I18n.t('users.field_display'))}" placeholder="Adam Kowalski"></tf-input></div>
     </div>
     <div class="users-form-row full">
@@ -909,12 +937,6 @@ async function loadGroupMembers(groupId, host) {
 }
 
 function renderMemberRow(u) {
-  const _role = effectiveRole(u);
-  const roleLabel = { admin: I18n.t('users.role_admin'), power_user: I18n.t('users.role_power'), user: I18n.t('users.role_user') }[_role] || 'User';
-  const roleClass = _role === 'admin' ? 'role-admin' : _role === 'power_user' ? 'role-power' : 'role-user';
-  const sourcePill = u.ssoProvider
-    ? `<span class="status-pill sso">SSO · ${escapeHtml(u.ssoProvider)}</span>`
-    : `<span class="status-pill local">Local</span>`;
   return `
     <tr>
       <td>
@@ -926,8 +948,8 @@ function renderMemberRow(u) {
           </div>
         </div>
       </td>
-      <td><span class="role-pill ${roleClass}">${escapeHtml(roleLabel)}</span></td>
-      <td>${sourcePill}</td>
+      <td>${rolePill(u)}</td>
+      <td>${sourcePill(u)}</td>
     </tr>
   `;
 }

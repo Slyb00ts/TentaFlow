@@ -31,7 +31,7 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   `LocalInferenceHandler` picks the engine by `request.model` - never "the active one": with a
   single shared engine a second deploy replaced the first model while its name stayed routable,
   and requests for it were answered by the newcomer. Stop/eviction release one model by name
-  (`embedded_llm_model_name` derives it from the service row). The MLX Swift bridge is one object
+  (`embedded_model_name` derives it from the service row). The MLX Swift bridge is one object
   holding every loaded LLM keyed by model DIRECTORY, so `unload`/`generate`/`modelInfo` carry the
   path; that C signature lives in five places that must agree: `mlx_swift_bridge.rs`, both
   `mlx_swift_init.rs`, `MLXBridge.swift`, and iOS `MLXSwiftEngine.swift` + the bridging header.

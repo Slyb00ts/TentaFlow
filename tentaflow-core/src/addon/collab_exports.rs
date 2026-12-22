@@ -272,6 +272,7 @@ impl AddonExports for ManagerExports {
     fn transcribe(
         &self,
         addon_id: &str,
+        org_id: &str,
         user_id: &str,
         audio: Vec<u8>,
         mime: &str,
@@ -310,15 +311,20 @@ impl AddonExports for ManagerExports {
         };
         // The same origin and actor as `stt_transcribe_v1` from a panel: the
         // cost is the addon's.
-        let provenance = AddonCallProvenance::addon();
+        let provenance = AddonCallProvenance::addon().on_behalf_of(Some(user_id));
         let rt = tokio::runtime::Handle::try_current()
             .map_err(|_| anyhow::anyhow!("no async runtime"))?;
-        let response = rt.block_on(router.route_audio_transcription_for_user(
+        let response = rt.block_on(router.route_audio_transcription_in_context(
             request,
             None,
             provenance.origin,
             provenance.actor_for(addon_id),
             true,
+            Some(crate::compliance::ai_gateway::AiGatewayContext {
+                caller: Some(provenance.caller(addon_id)),
+                org_id: Some(org_id.to_owned()),
+                ..Default::default()
+            }),
         ))?;
         Ok(response.response.text)
     }

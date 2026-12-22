@@ -6,10 +6,15 @@
 //   type-aware tab placeholders for the later slices.
 // =============================================================================
 
+import { followCopy, trainingCopy } from './governance/training.js';
+import { assess, assessmentChip, assessmentLink, entryOf, followAssessments, seesAssessments } from './data-assessment.js';
 import { reviewSpeech, trainSpeech } from '/js/modules/ml-speech.js';
-import { ApiBinary as Protocol } from '/js/protocol/api-binary-shim.js';
+import { CLF_VARIANTS, FT_BASE_MODELS, RECOG_VARIANTS } from '/js/modules/ml-studio-engines.js';
+import { datasetName, mlProblem } from '/js/modules/ml-studio-problems.js';
+import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
-import { byId, escapeHtml, escapeAttr, toast, bytesToHex, uuidFromBytes } from '/js/utils.js';
+import { personName } from '/js/lib/user-names.js';
+import { byId, escapeHtml, escapeAttr, toast, uuidFromBytes } from '/js/utils.js';
 import { Router } from '/js/router.js';
 import { I18n } from '/js/i18n.js';
 import '/js/components/tf-button.js';
@@ -19,6 +24,7 @@ import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-radio.js';
 import '/js/components/tf-modal.js';
+import '/js/components/tf-person-picker.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-file-input.js';
@@ -40,22 +46,11 @@ import '/js/components/tf-key-value.js';
 const tr = (key, vars) => I18n.t(`ml_studio.${key}`, vars);
 const trh = (key, vars) => escapeHtml(tr(key, vars));
 
-// The server names why it refused (`reason.code`); this screen says it in the
-// language of the user. Its `message` is English and meant for the logs.
-const REFUSALS = ['viewer_only_looks', 'owner_only', 'admin_only', 'no_work_permission', 'invite_power_user'];
-
-function inPlainWords(err) {
-  const code = err?.reason?.code;
-  if (REFUSALS.includes(code)) err.message = tr(`refusal.${code}`);
-  else if (typeof err?.message === 'string') err.message = err.message.replace(/^protocol error [A-Za-z]+:\s*/, '');
-  throw err;
+/// The datasets of a project, each under the name to show.
+async function listDatasets(projectId) {
+  const { datasets } = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId });
+  return (Array.isArray(datasets) ? datasets : []).map((d) => ({ ...d, name: datasetName(d.name) }));
 }
-
-const ApiBinary = {
-  one: (...args) => Protocol.one(...args).catch(inPlainWords),
-  list: (...args) => Protocol.list(...args).catch(inPlainWords),
-  action: (...args) => Protocol.action(...args).catch(inPlainWords),
-};
 
 let projects = [];
 let projectTypes = [];
@@ -376,7 +371,7 @@ async function loadAll() {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('list.load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       const retry = document.createElement('tf-button');
       retry.setAttribute('variant', 'primary');
       retry.textContent = tr('retry');
@@ -384,7 +379,7 @@ async function loadAll() {
       empty.appendChild(retry);
       list.appendChild(empty);
     }
-    toast(`ML Studio: ${err.message}`, 'error');
+    toast(`ML Studio: ${mlProblem(err)}`, 'error');
   }
 }
 
@@ -903,7 +898,7 @@ async function showCreateWizard() {
     } catch (err) {
       createBtn?.removeAttribute('loading');
       createBtn?.removeAttribute('disabled');
-      toast(tr('wizard.create_failed', { error: err.message }), 'error');
+      toast(tr('wizard.create_failed', { error: mlProblem(err) }), 'error');
     }
   }
 
@@ -943,14 +938,14 @@ async function showDetail(projectId, focus = {}) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
     empty.setAttribute('title', tr('detail.load_failed'));
-    empty.setAttribute('message', err.message || tr('protocol_error'));
+    empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
     back.textContent = tr('detail.back_to_list');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
-    toast(`ML Studio: ${err.message}`, 'error');
+    toast(`ML Studio: ${mlProblem(err)}`, 'error');
   }
 }
 
@@ -1012,7 +1007,7 @@ function renderDetail(host, p, focus = {}) {
       ${headerActions}
     </tf-detail-header>
 
-    <tf-tabs id="ml-studio-tabs" value="ml-tab-0">
+    <tf-tabs id="ml-studio-tabs" scroll-arrows value="ml-tab-0">
       ${tabs.map((t, i) => `<tf-tab id="ml-tab-${i}" label="${escapeAttr(tabLabel(t))}"></tf-tab>`).join('')}
     </tf-tabs>
 
@@ -1232,9 +1227,7 @@ function modelMetricTiles(model) {
 // callers degrade to "-" instead of throwing.
 async function fetchRecogStats(pid) {
   try {
-    const dsResp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-    const datasets = (Array.isArray(dsResp.datasets) ? dsResp.datasets : [])
-      .filter((d) => (d.kind ?? '') === 'coco_path');
+    const datasets = (await listDatasets(pid)).filter((d) => (d.kind ?? '') === 'coco_path');
     if (!datasets.length) return { images: 0, classes: 0, annotated: 0 };
     const datasetId = datasets[0].datasetId;
     const imgResp = await ApiBinary.one('mlStudioRecogImagesListRequest', { datasetId });
@@ -1302,7 +1295,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   // Mini-lista członków: awatar z inicjałów, nazwa = displayName (fallback userId), rola jako tf-chip.
   const memberChips = members.map((m) => {
     const uid = String(m.userId ?? '');
-    const name = m.displayName ?? uid;
+    const name = personName(m.displayName, uid);
     const role = String(m.role ?? '').toLowerCase();
     const isSelf = (selfId && uid === selfId) || role === 'owner' && !selfId;
     const tone = role === 'owner' ? 'accent' : 'info';
@@ -1310,7 +1303,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       <div class="ml-studio-member-chip">
         <div class="m-av">${escapeHtml(initialsFromId(name))}</div>
         <div>
-          <div class="m-nm">${escapeHtml(name || '-')}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</div>
+          <div class="m-nm">${escapeHtml(name)}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</div>
           <div class="m-rl">${escapeHtml(formatRelative(m.createdAt))}</div>
         </div>
         <tf-chip status="${tone}" icon="${escapeAttr(ROLE_ICON[role] || 'eye')}" label="${escapeAttr(roleLabel(role))}"></tf-chip>
@@ -1408,7 +1401,10 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
 
   // Zasoby przydzielone - istniejący endpoint member-dostępny.
   try {
-    const resp = await ApiBinary.one('mlStudioProjectResourcesRequest', { projectId: pid });
+    const [resp] = await Promise.all([
+      ApiBinary.one('mlStudioProjectResourcesRequest', { projectId: pid }),
+      loadResourceNodes(),
+    ]);
     const grants = Array.isArray(resp.grants) ? resp.grants : [];
     const host = byId('ml-studio-ov-resources');
     if (host) {
@@ -1436,12 +1432,9 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
           <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
         `;
         table.rows = grants.map((g) => {
-          const resourceRef = String(g.resourceRef ?? '');
-          const resourceKind = String(g.resourceKind ?? '');
-          const nid = String(g.nodeId ?? '');
           return {
-            resource: resourceRef || resourceKind || '-',
-            node: g.hostname || (nid ? nid.slice(0, 12) : '-'),
+            resource: grantResourceLabel(g),
+            node: grantNodeLabel(g),
             quota: g.quota ? String(g.quota) : '-',
             status: `<tf-badge tone="success" value="${trh('ov.granted')}"></tf-badge>`,
           };
@@ -1476,17 +1469,16 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
-          <tf-column key="job" label="Job" renderer="html"></tf-column>
+          <tf-column key="job" label="${trh('tab.training')}" renderer="html"></tf-column>
           <tf-column key="progress" label="${trh('col_progress')}" renderer="html"></tf-column>
           <tf-column key="result" label="${trh('col_result')}" renderer="html"></tf-column>
           <tf-column key="time" label="${trh('col_time')}"></tf-column>
         `;
         table.rows = runs.slice(0, 5).map((r) => {
-          const runId = String(r.runId ?? '');
           const b = runBadge(r.status);
           const meta = runProgressMeta(r);
           return {
-            job: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '-')}</span>`,
+            job: `<div class="tf-table__cell-title">${escapeHtml(runName(r))}</div><div class="tf-table__cell-sub">${escapeHtml(trainKindLabel(runKind(r)))}</div>`,
             progress: `<div class="ml-studio-progress-cell"><div class="ml-studio-progress${meta.done ? ' done' : ''}"><span style="width:${meta.pct}%"></span></div><span class="pct">${meta.pct}%</span></div>`,
             result: meta.metric != null
               ? `<tf-chip status="ok" icon="check" label="${escapeAttr(meta.metric)}"></tf-chip>`
@@ -1527,9 +1519,9 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         grid.className = 'ml-studio-model-card-grid';
         grid.innerHTML = models.map((m) => {
           const b = runBadge(m.status);
-          const name = String(m.name ?? m.modelId ?? '-');
+          const name = m.name || tr('unnamed');
           const framework = String(m.framework ?? '') || '-';
-          const base = String(m.baseModel ?? '').trim();
+          const base = baseModelName(m);
           const sub = base ? `${framework} · ${base}` : framework;
           const tiles = modelMetricTiles(m).map((t) =>
             `<div class="mc-metric"><div class="mm-val">${escapeHtml(t.val)}</div><div class="mm-lbl">${escapeHtml(t.lbl)}</div></div>`).join('');
@@ -1743,7 +1735,7 @@ async function uploadDataset(pid, file) {
     }
     await onDatasetUploaded(pid, filename, resp);
   } catch (err) {
-    toast(tr('data.upload_failed', { error: err.message }), 'error');
+    toast(tr('data.upload_failed', { error: mlProblem(err) }), 'error', 9000);
   }
 }
 
@@ -1782,7 +1774,7 @@ function pollRecogBuild(pid, buildId, prog) {
         st = await ApiBinary.one('mlStudioRecogBuildStatusRequest', { buildId });
       } catch (err) {
         if (prog) prog.textContent = '';
-        toast(tr('data.build_failed', { error: err.message }), 'error');
+        toast(tr('data.build_failed', { error: mlProblem(err) }), 'error');
         resolve();
         return;
       }
@@ -1801,7 +1793,7 @@ function pollRecogBuild(pid, buildId, prog) {
       }
       if (status === 'failed') {
         if (prog) prog.textContent = '';
-        toast(tr('data.build_failed', { error: st.error || tr('unknown_error') }), 'error');
+        toast(tr('data.build_failed', { error: mlProblem(st.error) }), 'error');
         resolve();
         return;
       }
@@ -1826,7 +1818,7 @@ function pollRecogAutolabel(jobId, prog, onDone) {
         st = await ApiBinary.one('mlStudioRecogAutolabelStatusRequest', { jobId });
       } catch (err) {
         if (prog) prog.textContent = '';
-        toast(tr('autolabel.failed', { error: err.message }), 'error');
+        toast(tr('autolabel.failed', { error: mlProblem(err) }), 'error');
         resolve();
         return;
       }
@@ -1850,7 +1842,7 @@ function pollRecogAutolabel(jobId, prog, onDone) {
       }
       if (status === 'failed') {
         if (prog) prog.textContent = '';
-        toast(tr('autolabel.failed', { error: st.error || tr('unknown_error') }), 'error');
+        toast(tr('autolabel.failed', { error: mlProblem(st.error) }), 'error');
         resolve();
         return;
       }
@@ -1867,31 +1859,46 @@ async function onDatasetUploaded(pid, filename, resp) {
   const datasetId = resp?.datasetId
     ?? resp?.dataset?.datasetId;
   if (resp?.profile) {
-    renderProfile(resp.profile);
+    renderProfile(resp.profile, filename);
   } else if (datasetId) {
-    await loadProfile(datasetId);
+    await loadProfile(datasetId, filename);
   }
 }
 
+/// Fills the list and returns it, or nothing when it could not be read.
 async function loadDatasets(pid, editor = true) {
   const host = byId('ml-studio-datasets');
   if (!host) return;
   host.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
   try {
-    const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-    const datasets = Array.isArray(resp.datasets) ? resp.datasets : [];
-    renderDatasetsTable(host, datasets, editor);
+    // Asked for again on purpose: `currentUser` outlives a change of account.
+    const [datasets, me] = await Promise.all([
+      listDatasets(pid),
+      ApiBinary.one('authMeRequest').catch(() => null),
+    ]);
+    // Apart from the copy below, which may be under review when the list is drawn again.
+    const list = document.createElement('div');
+    host.replaceChildren(list);
+    const draw = (reader) => renderDatasetsTable(list, datasets, reader, pid, editor);
+    draw(me);
+    followAssessments(list, me, draw);
+    if (editor) trainingCopy(host, datasets, async (id) => {
+      const listed = await loadDatasets(pid, editor);
+      await loadProfile(id, listed?.find((d) => d.datasetId === id)?.name);
+      byId('ml-studio-profile-card')?.scrollIntoView({ block: 'start' });
+    });
+    return datasets;
   } catch (err) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
     empty.setAttribute('title', tr('data.load_failed'));
-    empty.setAttribute('message', err.message || tr('protocol_error'));
+    empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
     host.appendChild(empty);
   }
 }
 
-function renderDatasetsTable(host, datasets, editor) {
+function renderDatasetsTable(host, datasets, me, pid, editor) {
   host.innerHTML = '';
   if (!datasets.length) {
     const empty = document.createElement('tf-empty-state');
@@ -1907,29 +1914,48 @@ function renderDatasetsTable(host, datasets, editor) {
   table.innerHTML = `
     <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}"></tf-column>
     <tf-column key="kind" label="${trh('data.col_file_type')}" renderer="html"></tf-column>
+    ${seesAssessments(me) ? `<tf-column key="assessment" label="${escapeAttr(I18n.t('data_assessment.column'))}" renderer="html"></tf-column>` : ''}
     <tf-column key="rowCount" label="${trh('data.col_rows')}" renderer="num"></tf-column>
     <tf-column key="columnCount" label="${trh('data.col_columns')}" renderer="num"></tf-column>
     <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
   `;
-  table.rows = datasets.map((d) => {
+  let assessments = null;
+  const rows = () => datasets.map((d) => {
     const id = d.datasetId ?? '';
     return {
       _datasetId: String(id),
       name: d.name || tr('unnamed'),
-      kind: `<span class="tf-chip info">${escapeHtml(datasetKindLabel(d.kind))}</span>`,
+      kind: `<tf-chip status="info">${escapeHtml(datasetKindLabel(d.kind))}</tf-chip>`,
+      assessment: assessmentChip(entryOf(assessments, id)),
       rowCount: formatNumber(d.rowCount),
       columnCount: formatNumber(d.columnCount),
       createdAt: formatDate(d.createdAt),
     };
   });
+  table.rows = rows();
   table.addEventListener('row-click', (e) => {
-    const id = e.detail?.row?._datasetId;
-    if (id) loadProfile(id);
+    const row = e.detail?.row;
+    if (row?._datasetId) loadProfile(row._datasetId, row.name);
   });
   host.appendChild(table);
+  if (!seesAssessments(me)) return;
+
+  table.rowActions = (row, idx, currentRow) =>
+    assessmentLink(me, () => entryOf(assessments, (currentRow?.() ?? row)._datasetId));
+  assess(me, 'ml_dataset', pid, datasets.map((d) => ({ id: d.datasetId, version: d.contentDigest ?? '' })))
+    .then((found) => {
+      if (!table.isConnected) return;
+      assessments = found;
+      table.rows = rows();
+      if (!found.incomplete) return;
+      const notice = document.createElement('p');
+      notice.className = 'ml-studio-hint';
+      notice.textContent = I18n.t('data_assessment.incomplete');
+      table.after(notice);
+    });
 }
 
-async function loadProfile(datasetId) {
+async function loadProfile(datasetId, name) {
   const card = byId('ml-studio-profile-card');
   const host = byId('ml-studio-profile');
   if (!host || !card) return;
@@ -1937,18 +1963,18 @@ async function loadProfile(datasetId) {
   host.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
   try {
     const resp = await ApiBinary.one('mlStudioDatasetProfileRequest', { datasetId });
-    renderProfile(resp.profile || resp);
+    renderProfile(resp.profile || resp, name);
   } catch (err) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
     empty.setAttribute('title', tr('data.profile_load_failed'));
-    empty.setAttribute('message', err.message || tr('protocol_error'));
+    empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
     host.appendChild(empty);
   }
 }
 
-function renderProfile(profile) {
+function renderProfile(profile, name) {
   const card = byId('ml-studio-profile-card');
   const host = byId('ml-studio-profile');
   const meta = byId('ml-studio-profile-meta');
@@ -1967,6 +1993,7 @@ function renderProfile(profile) {
       rows: formatNumber(rowCount), columns: formatNumber(columnCount), format, scanned: formatNumber(scannedRows),
     });
     if (truncated) text += ` ${tr('data.profile_truncated')}`;
+    if (name) text = `${name} · ${text}`;
     meta.textContent = text;
   }
 
@@ -2059,42 +2086,6 @@ function taskLabel(task) {
 // a zakładka Trening startuje asynchroniczny job (mlStudioFtTrainStartRequest) i
 // odpytuje postęp co 2 s (mlStudioFtTrainStatusRequest) z krzywą loss.
 // =============================================================================
-
-// Presety modeli bazowych zgodne z manifestem ml-training. „source" rozróżnia
-// model dostępny w serwisie od pobieranego z HuggingFace (chip pochodzenia w f00).
-const FT_BASE_MODELS = [
-  {
-    // Qwen2.5 (arch qwen2) działa z pinowanym transformers==4.46.3 i jest bez bramki.
-    // Qwen3.5 (qwen3_5) wymagałby nowszego transformers (łańcuch trl/peft) - świadomie
-    // rekomendujemy model, który trenuje się out-of-box na obecnym backendzie.
-    id: 'Qwen/Qwen2.5-0.5B-Instruct',
-    name: 'Qwen2.5-0.5B',
-    subKey: 'ft.model_qwen05_sub',
-    params: '0.5 B',
-    context: '32k',
-    license: 'Apache-2.0',
-    source: 'hf',
-    recommended: true,
-  },
-  {
-    id: 'meta-llama/Llama-3.2-1B',
-    name: 'Llama-3.2-1B',
-    subKey: 'ft.model_llama1_sub',
-    params: '1 B',
-    context: '128k',
-    license: 'Llama 3.2 Comm.',
-    source: 'hf',
-  },
-  {
-    id: 'Qwen/Qwen2.5-7B',
-    name: 'Qwen2.5-7B',
-    subKey: 'ft.model_qwen7_sub',
-    params: '7 B',
-    context: '128k',
-    license: 'Apache-2.0',
-    source: 'hf',
-  },
-];
 
 // Parametryzacja (oś 2) - karty z badge szacowanej VRAM. Wartości jak w f01.
 const FT_METHODS = [
@@ -2218,18 +2209,14 @@ async function renderDistillDataTab(panel, p) {
   try {
     const [ml, dss] = await Promise.all([
       ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
-      // .one (nie .list) - .list nie forwarduje projectId do żądania, przez co
-      // padało „project not found" i selektory datasetów (import + edytor) były puste.
-      ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid })
-        .then((r) => (Array.isArray(r.datasets) ? r.datasets : []))
-        .catch(() => []),
+      listDatasets(pid).catch(() => []),
     ]);
     // Modele generacyjne (kategoria 'llm') - teacher i model generujący pytania
     // odpowiadają na prompt. Datalist to PODPOWIEDZI; pole przyjmuje też dowolny
     // alias/model spoza listy (np. zewnętrzny endpoint).
     const catOf = (m) => String(m.category || '').toLowerCase();
     models = (Array.isArray(ml) ? ml : []).filter((m) => catOf(m) === 'llm');
-    datasets = Array.isArray(dss) ? dss : [];
+    datasets = dss;
   } catch (e) {
     /* best effort - pola przyjmują dowolny alias/model */
   }
@@ -2323,6 +2310,13 @@ async function renderDistillDataTab(panel, p) {
     </div>`;
   keepOnlyLooking(panel, p);
 
+  if (editor) trainingCopy(panel, datasets, async (id) => {
+    await renderDistillDataTab(panel, p);
+    const edited = byId('ml-distill-edit-ds');
+    if (!edited) return;
+    edited.value = id;
+    edited.scrollIntoView({ block: 'center' });
+  });
   let source = 'generate';
   const setSource = (s) => {
     source = s;
@@ -2402,7 +2396,7 @@ async function renderDistillDataTab(panel, p) {
       const resp = await ApiBinary.one('mlStudioDistillGenerateRequest', payload);
       pollDistill(resp.datasetId);
     } catch (e) {
-      toast(tr('start_error', { error: e.message }), 'error');
+      toast(tr('start_error', { error: mlProblem(e) }), 'error');
       byId('ml-distill-go')?.removeAttribute('disabled');
     }
   });
@@ -2416,7 +2410,7 @@ async function renderDistillDataTab(panel, p) {
       try {
         st = await ApiBinary.one('mlStudioDistillGenerateStatusRequest', { datasetId });
       } catch (e) {
-        box.innerHTML = `<span class="ml-studio-err">${trh('distill.poll_error', { error: e.message })}</span>`;
+        box.innerHTML = `<span class="ml-studio-err">${trh('distill.poll_error', { error: mlProblem(e) })}</span>`;
         return;
       }
       const done = st.done || 0;
@@ -2425,7 +2419,7 @@ async function renderDistillDataTab(panel, p) {
       const samples = Array.isArray(st.samples) ? st.samples : [];
       box.innerHTML = `
         <div>${escapeHtml(I18n.t('common.status'))}: <strong>${escapeHtml(st.status || '')}</strong> ${total ? `(${done}/${total}, ${pct}%)` : ''}</div>
-        ${st.error ? `<div class="ml-studio-err">${escapeHtml(st.error)}</div>` : ''}
+        ${st.error ? `<div class="ml-studio-err">${escapeHtml(mlProblem(st.error))}</div>` : ''}
         <div class="ml-studio-progress-bar" style="height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden;margin:6px 0;"><div style="width:${pct}%;height:100%;background:var(--accent);"></div></div>
         ${samples.length ? `<div class="ml-studio-distill-samples">${samples.map((s) => `<div class="qa" style="border:1px solid var(--border);border-radius:6px;padding:8px;margin:6px 0;"><div style="font-weight:600;">${escapeHtml(s.question || '')}</div><div style="opacity:0.85;margin-top:4px;white-space:pre-wrap;">${s.rejected ? '✓ ' : ''}${escapeHtml(s.answer || '')}</div>${s.rejected ? `<div style="opacity:0.7;margin-top:4px;white-space:pre-wrap;color:var(--danger,#c66);">✗ ${escapeHtml(s.rejected)}</div>` : ''}</div>`).join('')}</div>` : ''}`;
       if (st.status === 'completed') {
@@ -2544,7 +2538,7 @@ async function renderDistillDataTab(panel, p) {
           ? tr(editor ? 'distill.edit_truncated' : 'distill.view_truncated', { loaded: parsed.length, total })
           : tr('distill.edit_loaded', { count: parsed.length, columns: editCols.join(' · ') });
     } catch (e) {
-      editStatus.textContent = tr('distill.load_error', { error: e.message || e });
+      editStatus.textContent = tr('distill.load_error', { error: mlProblem(e) });
     }
   });
 
@@ -2561,7 +2555,7 @@ async function renderDistillDataTab(panel, p) {
       editStatus.textContent = tr('distill.rows_saved', { count: resp.rowCount ?? rows.length });
       toast(tr('distill.dataset_saved'), 'success');
     } catch (e) {
-      editStatus.textContent = tr('save_error', { error: e.message || e });
+      editStatus.textContent = tr('save_error', { error: mlProblem(e) });
       toast(tr('distill.dataset_save_failed'), 'error');
     }
   });
@@ -2807,25 +2801,22 @@ function ftEffectiveBaseModel(cfg) {
 // Zakładka „Trening" (f02) - podsumowanie konfiguracji, wybór datasetu, start
 // jobu i widok LIVE z pollingiem statusu (pasek postępu, KPI, krzywa loss).
 // =============================================================================
-function renderFtTrainTab(panel, p, { selectTab }) {
+function renderFtTrainTab(panel, p, { selectTab, chosen }) {
   const pid = projectId(p);
   panel.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
-  ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid })
-    .then((resp) => {
-      const datasets = Array.isArray(resp.datasets) ? resp.datasets : [];
-      renderFtTrainContent(panel, p, pid, datasets, { selectTab });
-    })
+  listDatasets(pid)
+    .then((datasets) => renderFtTrainContent(panel, p, pid, datasets, { selectTab, chosen }))
     .catch((err) => {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('data.load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       panel.appendChild(empty);
     });
 }
 
-function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
+function renderFtTrainContent(panel, p, pid, datasets, { selectTab, chosen }) {
   // Brak danych → kierujemy do zakładki Dane.
   if (!datasets.length) {
     panel.innerHTML = '';
@@ -2874,6 +2865,7 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
           <tf-input type="number" id="ml-studio-ft-gpus" label="${trh('train.gpus_all')}" value="0" min="0" max="64" step="1" style="width:150px"></tf-input>
           <tf-toggle id="ml-studio-ft-multirig" label="${trh('train.multirig')}"></tf-toggle>
         </div>
+        <div id="ml-studio-ft-copy"></div>
         <div class="ml-studio-train-actions">
           <tf-button variant="primary" icon="play" id="ml-studio-ft-run">${trh('train.start')}</tf-button>
         </div>
@@ -2883,12 +2875,20 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
     </div>
   `;
 
-  let datasetId = datasetOptions[0].value;
+  let held = false;
+  let starting = false;
+  const syncRun = () => byId('ml-studio-ft-run')?.toggleAttribute('disabled', held || starting);
+  const follow = followCopy(byId('ml-studio-ft-copy'), (hold) => { held = hold; syncRun(); });
+  trainingCopy(panel, datasets, (id) => renderFtTrainTab(panel, p, { selectTab, chosen: id }));
+  let datasetId = chosen || datasetOptions[0].value;
+  const checkDataset = () => follow(datasets.find((d) => String(d.datasetId) === datasetId), 'llm');
+  checkDataset();
   if (!onlyOne) {
     const sel = byId('ml-studio-ft-dataset');
     sel?.setOptions(datasetOptions, datasetId);
     sel?.addEventListener('change', (e) => {
       datasetId = e.detail?.value || sel.value || datasetId;
+      checkDataset();
     });
   }
 
@@ -2900,14 +2900,7 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
   if (nodeSel) {
     nodeSel.setOptions([{ value: '', label: tr('train.node_local') }], cfg.targetNodeId);
     ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).then((nodes) => {
-      const opts = [{ value: '', label: tr('train.node_local') }];
-      (nodes || []).forEach((n) => {
-        const id = n.nodeId;
-        if (!id) return;
-        const host = n.hostname || n.host || '';
-        opts.push({ value: id, label: `${host || id.slice(0, 12)} (${id.slice(0, 8)}…)` });
-      });
-      nodeSel.setOptions(opts, cfg.targetNodeId);
+      nodeSel.setOptions([{ value: '', label: tr('train.node_local') }, ...nodeOptions(nodes)], cfg.targetNodeId);
     }).catch(() => {});
     nodeSel.addEventListener('change', (e) => { cfg.targetNodeId = e.detail?.value || nodeSel.value || ''; });
   }
@@ -2937,8 +2930,8 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
       toast(tr('train.multirig_needs_node'), 'error');
       return;
     }
-    const runBtn = byId('ml-studio-ft-run');
-    runBtn?.setAttribute('disabled', '');
+    starting = true;
+    syncRun();
     try {
       const payload = {
         projectId: pid,
@@ -2974,10 +2967,26 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
       if (setup) setup.hidden = true;
       startFtLive(byId('ml-studio-ft-live'), runId, { selectTab });
     } catch (err) {
-      runBtn?.removeAttribute('disabled');
-      toast(tr('train.start_failed', { error: err.message }), 'error');
+      starting = false;
+      syncRun();
+      toast(tr('train.start_failed', { error: mlProblem(err) }), 'error', 9000);
+      checkDataset();
     }
   });
+}
+
+// How far a training is, as its trainer said. A total of 0 means that nobody has told it yet: then
+// only a step that was reached is a fact, and before the first one nothing is known at all.
+function ftProgress(st) {
+  const step = Number(st.step ?? 0);
+  const total = Number(st.totalSteps ?? 0);
+  const ended = !ACTIVE_RUN_STATUSES.includes(String(st.status || 'running'));
+  if (total > 0) {
+    const pct = Math.max(0, Math.min(100, Math.round((step / total) * 100)));
+    return { ended, total, pct, steps: `${step} / ${total}`, label: `${tr('train.step_of', { step, total })} · ${pct}%` };
+  }
+  if (step > 0) return { ended, total, pct: 0, steps: String(step), label: tr('train.step_n', { step }) };
+  return { ended, total, pct: 0, steps: '-', label: ended ? '' : tr('train.progress_unknown') };
 }
 
 // Widok LIVE + polling co 2 s. Renderuje pasek postępu, KPI i krzywą loss (SVG)
@@ -2992,7 +3001,7 @@ function startFtLive(host, runId, { selectTab }) {
         <span class="ml-studio-ft-status" id="ml-studio-ft-status-badge"><tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge></span>
       </div>
       <div class="ml-studio-ft-progress">
-        <div class="ml-studio-ft-progress-meta" id="ml-studio-ft-progress-meta">${trh('train.step_n', { step: 0 })}</div>
+        <div class="ml-studio-ft-progress-meta" id="ml-studio-ft-progress-meta"><tf-spinner size="sm"></tf-spinner> ${trh('train.progress_unknown')}</div>
         <tf-progress-bar id="ml-studio-ft-progress-bar" value="0" tone="accent"></tf-progress-bar>
       </div>
       <div class="ml-studio-ft-kpi-grid" id="ml-studio-ft-kpi"></div>
@@ -3037,27 +3046,23 @@ function startFtLive(host, runId, { selectTab }) {
           <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_size')}</div><div class="val">${fmtBytes(tot)}</div></div>
           <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_speed')}</div><div class="val">${fmtRate(rate)}</div></div>`;
       }
-      const badge = byId('ml-studio-ft-badge');
+      const badge = byId('ml-studio-ft-status-badge');
       if (badge) badge.innerHTML = `<tf-badge tone="info" value="${trh('status.syncing')}"></tf-badge>`;
       return;
     }
-    const step = Number(st.step ?? 0);
-    const totalSteps = Number(st.totalSteps ?? 0);
+    const progress = ftProgress(st);
     const trainLoss = st.trainLoss;
     const evalLoss = st.evalLoss;
     const curve = Array.isArray(st.lossCurve) ? (st.lossCurve) : [];
 
-    // Pasek postępu - gdy znamy totalSteps liczymy procent, inaczej spinner.
+    // Without a total the bar has nothing to show, so a spinner says that the training goes on.
     const meta = byId('ml-studio-ft-progress-meta');
     const bar = byId('ml-studio-ft-progress-bar');
-    if (totalSteps > 0) {
-      const pct = Math.max(0, Math.min(100, Math.round((step / totalSteps) * 100)));
-      if (meta) meta.textContent = `${tr('train.step_of', { step, total: totalSteps })} · ${pct}%`;
-      if (bar) bar.setAttribute('value', String(pct));
-    } else if (meta) {
-      meta.innerHTML = `<tf-spinner size="sm"></tf-spinner> ${trh('train.running_step', { step })}`;
-      if (bar) bar.setAttribute('value', '0');
+    if (meta) {
+      const spinner = progress.total > 0 || progress.ended ? '' : '<tf-spinner size="sm"></tf-spinner> ';
+      meta.innerHTML = `${spinner}${escapeHtml(progress.label)}`;
     }
+    if (bar) bar.setAttribute('value', String(progress.pct));
 
     // KPI: tylko realne wartości ze statusu.
     const kpi = byId('ml-studio-ft-kpi');
@@ -3065,7 +3070,7 @@ function startFtLive(host, runId, { selectTab }) {
       kpi.innerHTML = `
         <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
         <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
-        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${progress.steps}</div></div>
       `;
     }
 
@@ -3078,6 +3083,7 @@ function startFtLive(host, runId, { selectTab }) {
     if (badge) {
       if (status === 'succeeded') badge.innerHTML = `<tf-badge tone="success" value="${trh('train.badge_finished')}"></tf-badge>`;
       else if (status === 'failed') badge.innerHTML = `<tf-badge tone="danger" value="${trh('status.error')}"></tf-badge>`;
+      else if (status === 'cancelled') badge.innerHTML = `<tf-badge tone="neutral" value="${trh('status.cancelled')}"></tf-badge>`;
       else badge.innerHTML = `<tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge>`;
     }
 
@@ -3095,11 +3101,18 @@ function startFtLive(host, runId, { selectTab }) {
       toast(tr('ft.finished'), 'success');
     } else if (status === 'failed') {
       stopFtPolling();
-      toast(tr('train.failed', { error: st.error || tr('unknown_error') }), 'error');
+      toast(tr('train.failed', { error: mlProblem(st.error) }), 'error', 9000);
       const done = byId('ml-studio-ft-done');
       if (done) {
         done.hidden = false;
-        done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || tr('train.failed_generic'))}</div>`;
+        done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(mlProblem(st.error, tr('train.failed_generic')))}</div>`;
+      }
+    } else if (status === 'cancelled') {
+      stopFtPolling();
+      const done = byId('ml-studio-ft-done');
+      if (done) {
+        done.hidden = false;
+        done.innerHTML = `<div class="ml-studio-ft-done-msg">${sprite('close')} ${trh('train.cancelled_message')}</div>`;
       }
     }
   };
@@ -3110,7 +3123,7 @@ function startFtLive(host, runId, { selectTab }) {
       renderStatus(st);
     } catch (err) {
       stopFtPolling();
-      toast(tr('train.poll_failed', { error: err.message }), 'error');
+      toast(tr('train.poll_failed', { error: mlProblem(err) }), 'error');
     }
   };
 
@@ -3182,28 +3195,12 @@ function renderLossChart(curve) {
 // PRZEZ ŚCIEŻKĘ do katalogu na serwerze (zbiory obrazów >> limit ramki WS).
 // =============================================================================
 
-const RECOG_VARIANTS = [
-  { id: 'nano', name: 'Nano', descKey: 'recog.variant_nano' },
-  { id: 'small', name: 'Small', descKey: 'recog.variant_balanced' },
-  { id: 'medium', name: 'Medium', descKey: 'recog.variant_medium' },
-  { id: 'base', name: 'Base', descKey: 'recog.variant_base' },
-  { id: 'large', name: 'Large', descKey: 'recog.variant_large' },
-];
-
 const RECOG_HP = [
   { key: 'epochs', labelKey: 'hp.epochs', def: 50, step: '1', min: 1 },
   { key: 'batchSize', label: 'batch size', def: 4, step: '1', min: 1 },
   { key: 'gradAccum', label: 'grad accum', def: 4, step: '1', min: 1 },
   { key: 'learningRate', label: 'learning rate', def: 1e-4, step: '0.00001', min: 0 },
   { key: 'resolution', labelKey: 'hp.resolution', def: 576, step: '32', min: 224 },
-];
-
-// Warianty backbone'u klasyfikatora atrybutu (timm). Kolejność = od najlżejszego
-// do najlepszej jakości; opisy trzymają się konwencji kart RF-DETR.
-const CLF_VARIANTS = [
-  { id: 'mobilenetv4', name: 'MobileNetV4', descKey: 'recog.clf_mobilenet' },
-  { id: 'efficientnet_b0', name: 'EfficientNet-B0', descKey: 'recog.variant_balanced' },
-  { id: 'resnet50', name: 'ResNet-50', descKey: 'recog.clf_resnet' },
 ];
 
 // Hiperparametry klasyfikatora (osobny zestaw niż detekcja). freezeBackbone jest
@@ -3444,7 +3441,7 @@ function renderRecogDataTab(panel, p) {
       });
       const buildId = resp.buildId ?? '';
       if (resp.error || !buildId) {
-        toast(tr('data.build_failed', { error: resp.error || tr('rdata.build_not_started') }), 'error');
+        toast(tr('data.build_failed', { error: mlProblem(resp.error, tr('rdata.build_not_started')) }), 'error');
         if (prog) prog.textContent = '';
         return;
       }
@@ -3453,7 +3450,7 @@ function renderRecogDataTab(panel, p) {
       recogBuildFiles = [];
       loadDataPreview(pid);
     } catch (err) {
-      toast(tr('data.build_failed', { error: err.message }), 'error');
+      toast(tr('data.build_failed', { error: mlProblem(err) }), 'error');
       if (prog) prog.textContent = '';
     } finally {
       btn?.removeAttribute('disabled');
@@ -3475,7 +3472,7 @@ function renderRecogDataTab(panel, p) {
       loadDatasets(pid);
       loadDataPreview(pid);
     } catch (err) {
-      toast(tr('rdata.register_failed', { error: err.message }), 'error');
+      toast(tr('rdata.register_failed', { error: mlProblem(err) }), 'error');
     } finally {
       btn?.removeAttribute('disabled');
     }
@@ -3541,9 +3538,7 @@ async function loadDataPreview(pid, editor = true) {
   };
 
   try {
-    const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-    const datasets = (Array.isArray(resp.datasets) ? resp.datasets : [])
-      .filter((d) => (d.kind ?? '') === 'coco_path');
+    const datasets = (await listDatasets(pid)).filter((d) => (d.kind ?? '') === 'coco_path');
     if (!datasets.length) {
       if (gallery) {
         const empty = document.createElement('tf-empty-state');
@@ -3592,7 +3587,7 @@ async function loadDataPreview(pid, editor = true) {
       }
     }
   } catch (err) {
-    if (gallery) gallery.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(err.message)}</div>`;
+    if (gallery) gallery.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(mlProblem(err))}</div>`;
     renderSplit(0, '');
   }
 }
@@ -3632,31 +3627,19 @@ function openRecogImportRecordingsModal(pid) {
     recordings: [], datasets: [], fps: 5, collision: 'suffix',
     targetDatasetId: '', cameraFilter: '', dateFrom: '', dateTo: '',
     // Recordings source: '' = local node, otherwise a hex mesh node id.
-    peers: [], sourceNodeId: '',
-  };
-
-  // MeshPeerSummary.node_id is a [u8;32] that decodes to a byte array; some codec
-  // paths deliver it already hex-encoded. Normalize both to a hex string (mirrors
-  // how the mesh/cluster UI keys peers by hex node id).
-  const peerNodeIdHex = (p) => {
-    const raw = p?.nodeId;
-    if (raw == null) return '';
-    if (typeof raw === 'string') return raw;
-    if (Array.isArray(raw) || raw instanceof Uint8Array) return bytesToHex(raw);
-    return '';
-  };
-  const isTrustedPeer = (p) => {
-    const t = String(p?.trustState ?? '').toLowerCase();
-    return t.includes('trusted');
+    nodes: [], sourceNodeId: '',
   };
 
   const PHASE_LABELS = {
+    fetching: tr('rec.phase_fetching'),
     extracting: tr('rec.phase_extracting'),
     labeling: tr('rec.phase_labeling'),
     publishing: tr('rec.phase_publishing'),
   };
 
   const refKey = (r) => r.recordingRef ?? '';
+  const cameraLabel = (r) => r.cameraName || tr('rec.camera_unavailable');
+  const recordedAt = (r) => (Number(r.createdAt) ? new Date(Number(r.createdAt)).toLocaleString(I18n.getLanguage()) : '-');
   const durationOf = (r) => r.durationMs ?? null;
 
   const formatDuration = (ms) => {
@@ -3740,7 +3723,6 @@ function openRecogImportRecordingsModal(pid) {
     const vis = visibleRecordings();
     table.rows = vis.map((r) => {
       const ref = refKey(r);
-      const created = Number(r.createdAt ?? 0);
       const dur = durationOf(r);
       const durText = dur == null ? tr('rec.unknown_length') : formatDuration(dur);
       const f = estFrames(r, state.fps);
@@ -3755,8 +3737,8 @@ function openRecogImportRecordingsModal(pid) {
         recordingRef: ref,
         sel: checkCell(selected.has(ref)),
         preview,
-        camera: String(r.cameraId ?? '-'),
-        created: created ? new Date(created).toLocaleString(I18n.getLanguage()) : '-',
+        camera: cameraLabel(r),
+        created: recordedAt(r),
         duration: durText,
         frames: framesText,
         size: formatFileSize(r.fileSizeBytes),
@@ -3801,7 +3783,7 @@ function openRecogImportRecordingsModal(pid) {
     const framesLabeled = Number(st.framesLabeled ?? 0);
     const imagesAdded = Number(st.imagesAdded ?? 0);
     const detections = Number(st.detections ?? 0);
-    const errMsg = String(st.error ?? '');
+    const errMsg = mlProblem(st.error, '');
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;align-items:center;gap:8px">
@@ -3847,9 +3829,10 @@ function openRecogImportRecordingsModal(pid) {
         `;
         table.rows = outcomes.map((o) => {
           const skipped = o.skipped ?? null;
+          const recording = state.recordings.find((r) => refKey(r) === o.recordingRef);
           return {
             stan: skipped ? { status: 'warn', label: tr('rec.skipped') } : { status: 'ok', label: 'ok' },
-            recording: String(o.recordingRef ?? '-'),
+            recording: recording ? `${cameraLabel(recording)} · ${recordedAt(recording)}` : '-',
             frames: formatNumber(o.frames ?? 0),
             detections: formatNumber(o.detections ?? 0),
             skippedFrames: formatNumber(o.skippedFrames ?? 0),
@@ -3871,7 +3854,7 @@ function openRecogImportRecordingsModal(pid) {
         st = await ApiBinary.one('mlStudioRecogImportRecordingsStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || tr('rec.protocol_error'));
+        renderError(mlProblem(err, tr('rec.protocol_error')));
         return;
       }
       if (!modal.isConnected) return;
@@ -3884,9 +3867,7 @@ function openRecogImportRecordingsModal(pid) {
       const recTotal = Number(st.recordingsTotal ?? 0);
       const recDone = Number(st.recordingsDone ?? 0);
       const phaseEl = body.querySelector('#ml-studio-rec-phase');
-      // Known phases map to a friendly label; any other non-empty phase string
-      // (e.g. "pobieranie z węzła NodeB") is shown verbatim, never blanked.
-      if (phaseEl) phaseEl.textContent = PHASE_LABELS[phase] || (phase || tr('processing'));
+      if (phaseEl) phaseEl.textContent = PHASE_LABELS[phase] || tr('processing');
       const bar = body.querySelector('#ml-studio-rec-bar');
       if (bar) bar.setAttribute('value', String(recTotal ? Math.min(100, Math.round((recDone / recTotal) * 100)) : 0));
       const kv = body.querySelector('#ml-studio-rec-counts');
@@ -3925,7 +3906,7 @@ function openRecogImportRecordingsModal(pid) {
       jobId = resp.jobId;
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || tr('rec.start_failed'), 'error');
+      toast(mlProblem(err, tr('rec.start_failed')), 'error');
       return;
     }
     if (!jobId) {
@@ -3941,10 +3922,11 @@ function openRecogImportRecordingsModal(pid) {
   const applyCameraOptions = () => {
     const camSel = body.querySelector('#ml-studio-rec-camera');
     if (!camSel?.setOptions) return;
-    const cams = Array.from(new Set(
-      state.recordings.map((r) => String(r.cameraId ?? '')).filter(Boolean),
-    ));
-    const opts = [{ value: '', label: tr('rec.all_cameras') }, ...cams.map((c) => ({ value: c, label: c }))];
+    const cams = new Map(state.recordings.filter((r) => r.cameraId).map((r) => [String(r.cameraId), cameraLabel(r)]));
+    const opts = [
+      { value: '', label: tr('rec.all_cameras') },
+      ...distinctOptions([...cams].map(([value, label]) => ({ value, label }))),
+    ];
     camSel.setOptions(opts, state.cameraFilter || '');
   };
 
@@ -3968,7 +3950,7 @@ function openRecogImportRecordingsModal(pid) {
       // Node unreachable / not trusted / timeout - show the server error verbatim
       // and leave the table empty instead of crashing the modal.
       if (errHost) {
-        errHost.innerHTML = `<tf-alert tone="danger" title="${trh('rec.node_load_failed')}" message="${escapeAttr(err.message || tr('protocol_error_short'))}"></tf-alert>`;
+        errHost.innerHTML = `<tf-alert tone="danger" title="${trh('rec.node_load_failed')}" message="${escapeAttr(mlProblem(err, tr('protocol_error_short')))}"></tf-alert>`;
       }
     }
     applyCameraOptions();
@@ -4038,7 +4020,7 @@ function openRecogImportRecordingsModal(pid) {
     if (dsSel?.setOptions) {
       const opts = state.datasets.map((d) => ({
         value: String(d.datasetId ?? ''),
-        label: d.name || String(d.datasetId ?? ''),
+        label: d.name || tr('unnamed'),
       }));
       dsSel.setOptions(opts, opts.length ? opts[0].value : null);
       state.targetDatasetId = opts.length ? opts[0].value : '';
@@ -4054,13 +4036,9 @@ function openRecogImportRecordingsModal(pid) {
         : '';
     };
     if (srcSel?.setOptions) {
-      const trusted = state.peers.filter(isTrustedPeer);
       const opts = [
         { value: '', label: tr('rec.source_local') },
-        ...trusted.map((p) => ({
-          value: peerNodeIdHex(p),
-          label: p.displayName || peerNodeIdHex(p).slice(0, 12),
-        })).filter((o) => o.value),
+        ...nodeOptions(state.nodes.filter((n) => n.source === 'trusted')),
       ];
       srcSel.setOptions(opts, state.sourceNodeId || '');
       srcSel.addEventListener('change', async (e) => {
@@ -4136,24 +4114,20 @@ function openRecogImportRecordingsModal(pid) {
     footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     try {
-      // Peers are optional context for the source picker: a failed call or an empty
+      // Nodes are optional context for the source picker: a failed call or an empty
       // mesh must not break the modal - we just fall back to the local-only option.
-      const peersP = ApiBinary.one('meshPeersListRequest', {})
-        .then((r) => (Array.isArray(r.peers) ? r.peers : []))
-        .catch(() => []);
-      const [dsResp, recResp, peers] = await Promise.all([
-        ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid }),
+      const [datasets, recResp, nodes] = await Promise.all([
+        listDatasets(pid),
         ApiBinary.one('mlStudioRecordingsListRequest', { limit: 500 }),
-        peersP,
+        ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).catch(() => []),
       ]);
       if (!modal.isConnected) return;
-      state.datasets = (Array.isArray(dsResp.datasets) ? dsResp.datasets : [])
-        .filter((d) => (d.kind ?? '') === 'coco_path');
+      state.datasets = datasets.filter((d) => (d.kind ?? '') === 'coco_path');
       state.recordings = Array.isArray(recResp.items) ? recResp.items : [];
-      state.peers = peers;
+      state.nodes = nodes;
     } catch (err) {
       if (!modal.isConnected) return;
-      renderError(err.message || tr('rec.load_failed'));
+      renderError(mlProblem(err, tr('rec.load_failed')));
       return;
     }
     renderForm();
@@ -4253,13 +4227,12 @@ function renderRecogAnnotateTab(panel, p) {
     await Promise.all([loadSchema(), loadDicts()]);
     const sel = byId('ml-studio-annotate-dataset');
     try {
-      const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-      const list = (resp.datasets || []).filter((d) => (d.kind || '') === 'coco_path');
+      const list = (await listDatasets(pid)).filter((d) => (d.kind || '') === 'coco_path');
       const opts = list.map((d) => ({ value: d.datasetId, label: tr('annotate.dataset_option', { name: d.name, count: d.rowCount ?? 0 }) }));
       if (sel?.setOptions) sel.setOptions(opts, opts.length ? opts[0].value : null);
       if (opts.length) { S.datasetId = opts[0].value; await loadImages(); }
       sel?.addEventListener('change', async (e) => { S.datasetId = e.detail?.value || sel.value; await loadImages(); });
-    } catch (err) { byId('ml-studio-annotate-task-list').innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(err.message)}</div>`; }
+    } catch (err) { byId('ml-studio-annotate-task-list').innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(mlProblem(err))}</div>`; }
   })();
 
   async function loadSchema() {
@@ -4340,7 +4313,7 @@ function renderRecogAnnotateTab(panel, p) {
       });
     } catch (err) {
       if (prog) prog.textContent = '';
-      toast(tr('annotate.prelabel_failed', { error: err.message }), 'error');
+      toast(tr('annotate.prelabel_failed', { error: mlProblem(err) }), 'error');
     } finally {
       btn.removeAttribute('disabled');
     }
@@ -4358,7 +4331,7 @@ function renderRecogAnnotateTab(panel, p) {
       renderClassPanel();
       if (S.images.length) selectImage(0);
       else { byId('ml-studio-annotate-stage').innerHTML = `<div class="ml-studio-ft-chart-empty">${trh('annotate.no_images')}</div>`; }
-    } catch (err) { host.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(err.message)}</div>`; }
+    } catch (err) { host.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(mlProblem(err))}</div>`; }
   }
 
   function renderProgress() {
@@ -4460,7 +4433,7 @@ function renderRecogAnnotateTab(panel, p) {
       renderStage(`data:${resp.mime || 'image/jpeg'};base64,${resp.imageB64}`);
       renderToolbar();
       renderAttrPanel();
-    } catch (err) { stage.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(err.message)}</div>`; }
+    } catch (err) { stage.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(mlProblem(err))}</div>`; }
   }
 
   function catName(id) { const c = S.categories.find((c) => c.id === id); return c ? c.name : String(id); }
@@ -4737,7 +4710,7 @@ function renderRecogAnnotateTab(panel, p) {
       if (approve) S.images[S.curIdx].approved = true;
       renderProgress(); renderTaskList();
       toast(tr(approve ? 'annotate.saved_approved' : 'annotate.saved'), 'success');
-    } catch (err) { toast(`${tr('annotate.save')}: ${err.message}`, 'error'); }
+    } catch (err) { toast(`${tr('annotate.save')}: ${mlProblem(err)}`, 'error'); }
     finally { btn?.removeAttribute('disabled'); btnApprove?.removeAttribute('disabled'); }
   }
 
@@ -5365,7 +5338,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
         toast(tr('dict.saved'), 'success');
         close();
         if (onSaved) onSaved(newId);
-      } catch (err) { toast(tr('dict.save_failed', { error: err.message }), 'error'); }
+      } catch (err) { toast(tr('dict.save_failed', { error: mlProblem(err) }), 'error'); }
     });
   }
 
@@ -5397,8 +5370,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   // zgodnie z logiką defaultCat w zakładce Anotacje.
   async function seedClassesFromCoco() {
     try {
-      const dsResp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-      const list = (dsResp.datasets || []).filter((d) => (d.kind || '') === 'coco_path');
+      const list = (await listDatasets(pid)).filter((d) => (d.kind || '') === 'coco_path');
       if (!list.length) return [];
       const datasetId = list[0].datasetId;
       const imgResp = await ApiBinary.one('mlStudioRecogImagesListRequest', { datasetId });
@@ -5430,7 +5402,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       const el = byId('ml-studio-schema-dirty');
       if (el) el.textContent = I18n.t('common.saved');
       toast(tr('schema.saved'), 'success');
-    } catch (err) { toast(tr('schema.save_failed', { error: err.message }), 'error'); }
+    } catch (err) { toast(tr('schema.save_failed', { error: mlProblem(err) }), 'error'); }
     finally { btn?.removeAttribute('disabled'); }
   });
 
@@ -5482,6 +5454,18 @@ function runKind(run) {
   } catch (_) {
     return 'detection';
   }
+}
+
+// A run has no name of its own: people know it by the model it made or, until
+// there is one, by the dataset it learns from.
+function runName(run) {
+  return run.modelName || datasetName(run.datasetName) || trainKindLabel(runKind(run));
+}
+
+// Detection models trained on another node were stored with that node's id
+// behind the name of the base model.
+function baseModelName(m) {
+  return String(m.baseModel ?? '').replace(/ @[0-9a-f]{64}$/, '').trim();
 }
 
 // Opcje widoku LIVE per tor: detekcja ma własny status (mAP@50), pozostałe tory
@@ -5894,8 +5878,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
   // Lista datasetów COCO do selecta.
   (async () => {
     try {
-      const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-      const list = (resp.datasets || []).filter((d) => (d.kind || '') === 'coco_path' || (d.kind || '') === 'coco');
+      const list = (await listDatasets(pid)).filter((d) => (d.kind || '') === 'coco_path' || (d.kind || '') === 'coco');
       datasetList = list;
       const sel = byId('ml-studio-recog-dataset');
       if (sel) {
@@ -5933,11 +5916,8 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     if (!nodeSel) return;
     const opts = [{ value: '', label: tr('train.node_local') }];
     try {
-      const resp = await ApiBinary.one('meshNodeListRequest');
-      for (const n of (resp.nodes || [])) {
-        const id = String(n.nodeId ?? '');
-        if (id) opts.push({ value: id, label: tr('train.node_remote', { name: n.hostname || id.slice(0, 12) }) });
-      }
+      const nodes = nodeOptions(await ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }));
+      opts.push(...nodes.map((o) => ({ value: o.value, label: tr('train.node_remote', { name: o.label }) })));
     } catch (_) { /* brak mesh - tylko lokalnie */ }
     if (typeof nodeSel.setOptions === 'function') nodeSel.setOptions(opts, '');
     else nodeSel.innerHTML = opts.map((o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`).join('');
@@ -5953,8 +5933,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       schema = JSON.parse(resp.schemaJson ?? '{}');
     } catch (_) { schema = {}; }
     try {
-      const dsResp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
-      const first = (dsResp.datasets || []).find((d) => (d.kind || '') === 'coco_path');
+      const first = (await listDatasets(pid)).find((d) => (d.kind || '') === 'coco_path');
       if (first) {
         const imgResp = await ApiBinary.one('mlStudioRecogImagesListRequest', { datasetId: first.datasetId });
         cocoCategories = JSON.parse(imgResp.categoriesJson ?? '[]');
@@ -6041,7 +6020,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       startRecogLive(byId('ml-studio-recog-live'), runId, liveOpts);
     } catch (err) {
       btn?.removeAttribute('disabled');
-      toast(tr('train.start_failed', { error: err.message }), 'error');
+      toast(tr('train.start_failed', { error: mlProblem(err) }), 'error', 9000);
     }
   });
 }
@@ -6350,9 +6329,9 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       toast(tr(isGeneric ? 'train.finished_classifier' : 'train.finished_detection'), 'success');
     } else if (status === 'failed') {
       stopFtPolling();
-      toast(tr('train.failed', { error: st.error || tr('unknown_error') }), 'error');
+      toast(tr('train.failed', { error: mlProblem(st.error) }), 'error', 9000);
       const done = byId('ml-studio-recog-done');
-      if (done) { done.hidden = false; done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || tr('train.failed_generic'))}</div>`; }
+      if (done) { done.hidden = false; done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(mlProblem(st.error, tr('train.failed_generic')))}</div>`; }
     }
   };
 
@@ -6378,7 +6357,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       }
     } catch (err) {
       btn?.removeAttribute('disabled');
-      toast(tr('train.cancel_failed', { error: err.message }), 'error');
+      toast(tr('train.cancel_failed', { error: mlProblem(err) }), 'error', 9000);
     }
   });
 
@@ -6388,7 +6367,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       renderStatus(st);
     } catch (err) {
       stopFtPolling();
-      toast(tr('train.poll_failed', { error: err.message }), 'error');
+      toast(tr('train.poll_failed', { error: mlProblem(err) }), 'error');
     }
   };
   poll();
@@ -6596,7 +6575,7 @@ async function showJobsOverview() {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'alert');
         empty.setAttribute('title', tr('jobs.load_failed'));
-        empty.setAttribute('message', err.message || tr('protocol_error'));
+        empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
         const retry = document.createElement('tf-button');
         retry.setAttribute('variant', 'primary');
         retry.textContent = tr('retry');
@@ -6698,8 +6677,8 @@ function renderModelsTab(panel, p) {
         const b = runBadge(m.status);
         const metrics = modelMetricsSummary(m.metricsJson);
         const modelId = String(m.modelId ?? '');
-        const baseModel = String(m.baseModel ?? '');
-        const modelName = String(m.name ?? (modelId || '-'));
+        const baseModel = baseModelName(m);
+        const modelName = m.name || tr('unnamed');
         // Stan z metryk: wdrożony (`inference_model_name`) oraz wyeksportowany
         // do GGUF (`export_status=succeeded` + `gguf_path`).
         let deployed = false;
@@ -6735,7 +6714,7 @@ function renderModelsTab(panel, p) {
           // Modele wizyjne (RF-DETR / klasyfikator timm) można opublikować do
           // rejestru vision_models - pipeline'y kamer użyją ich bez rekompilacji.
           _canPublishVision: Boolean(modelId && (framework === 'rfdetr' || framework === 'classifier-timm' || framework === 'ocr-crnn')),
-          _canExport: Boolean(modelId && framework !== 'rfdetr' && (baseModel.trim().length > 0 || framework === 'classifier-timm')),
+          _canExport: Boolean(modelId && framework !== 'rfdetr' && (baseModel.length > 0 || framework === 'classifier-timm')),
           _canChat: Boolean(modelId && deployed),
           _deploying: Boolean(modelId && deploying),
           _canDeploy: Boolean(modelId && exported && !deployed && !deploying && String(m.framework ?? '') !== 'rfdetr'),
@@ -6852,7 +6831,7 @@ function renderModelsTab(panel, p) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('models.load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       panel.appendChild(empty);
     });
 }
@@ -6894,7 +6873,6 @@ function renderVisionRegistrySection(panel, p) {
         <tf-column key="op" label="${trh('vision.col_op')}"></tf-column>
         <tf-column key="source" label="${trh('vision.col_source')}"></tf-column>
         <tf-column key="classes" label="${trh('vision.col_classes')}"></tf-column>
-        <tf-column key="sha" label="SHA-256"></tf-column>
         <tf-column key="createdAt" label="${trh('vision.col_added')}"></tf-column>
       `;
       table.rows = models.map((m) => ({
@@ -6902,7 +6880,6 @@ function renderVisionRegistrySection(panel, p) {
         op: tr(String(m.op ?? '') === 'detect' ? 'vision.op_detect' : 'train.task_classification'),
         source: String(m.source ?? ''),
         classes: String((m.classes || []).length),
-        sha: String(m.sha256 ?? '').slice(0, 12),
         createdAt: formatRelative(m.createdAt),
         _modelName: String(m.modelName ?? ''),
       }));
@@ -6934,7 +6911,7 @@ function renderVisionRegistrySection(panel, p) {
             toast(tr('vision.deleted', { name: modelName }), 'success');
             renderModelsTab(panel, p);
           } catch (err) {
-            toast(tr('vision.delete_failed', { error: err.message }), 'error');
+            toast(tr('vision.delete_failed', { error: mlProblem(err) }), 'error');
           }
         });
         wrap.appendChild(share);
@@ -6944,7 +6921,7 @@ function renderVisionRegistrySection(panel, p) {
       body.appendChild(table);
     })
     .catch((err) => {
-      body.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.registry_error', { error: err.message || String(err) })}</div>`;
+      body.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.registry_error', { error: mlProblem(err) })}</div>`;
     });
 }
 
@@ -7059,7 +7036,7 @@ function openVisionPublishPanel(p, row, onDone) {
       if (typeof onDone === 'function') onDone();
     } catch (err) {
       go.removeAttribute('disabled');
-      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.publish_failed', { error: err.message || String(err) })}</div>`;
+      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.publish_failed', { error: mlProblem(err) })}</div>`;
     }
   });
 }
@@ -7111,7 +7088,7 @@ function openRecogDetectPanel(p, modelId, modelName) {
       try { dets = JSON.parse(resp.detectionsJson ?? '[]'); } catch (_) { dets = []; }
       renderDetections(result, b64, mime, dets, resp.width, resp.height);
     } catch (err) {
-      if (result) result.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('detect.failed', { error: err.message || String(err) })}</div>`;
+      if (result) result.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('detect.failed', { error: mlProblem(err) })}</div>`;
     }
   });
 }
@@ -7176,13 +7153,7 @@ async function deployFtModel(modelId, modelName, onDone, project) {
   const sel = modal.querySelector('#ml-studio-deploy-node');
   sel?.setOptions([{ value: '', label: tr('deploy.model_node_default') }], '');
   ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).then((nodes) => {
-    const opts = [{ value: '', label: tr('deploy.model_node_default') }];
-    (nodes || []).forEach((n) => {
-      const id = n.nodeId ?? '';
-      const host = n.hostname ?? n.host ?? id.slice(0, 12);
-      if (id) opts.push({ value: id, label: `${host} (${id.slice(0, 8)})` });
-    });
-    sel?.setOptions(opts, '');
+    sel?.setOptions([{ value: '', label: tr('deploy.model_node_default') }, ...nodeOptions(nodes)], '');
   }).catch(() => {});
   sel?.addEventListener('change', (e) => { targetNodeId = e.detail?.value || sel.value || ''; });
 
@@ -7226,8 +7197,8 @@ async function deployFtModel(modelId, modelName, onDone, project) {
     try {
       resp = await ApiBinary.one('mlStudioFtDeployRequest', { modelId, targetNodeId });
     } catch (err) {
-      toast(tr('deploy.failed', { error: err.message }), 'error');
-      if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(err.message)}</div>`;
+      toast(tr('deploy.failed', { error: mlProblem(err) }), 'error');
+      if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(mlProblem(err))}</div>`;
       modal.querySelector('#ml-studio-deploy-go')?.removeAttribute('disabled');
       return;
     }
@@ -7241,7 +7212,7 @@ async function deployFtModel(modelId, modelName, onDone, project) {
     }
     // „deploying" = deploy zdalny detachowany - polling fazy/postępu w tle.
     if (status !== 'deploying') {
-      const msg = String(resp?.error ?? '') || tr('deploy.unexpected_state');
+      const msg = mlProblem(resp?.error, tr('deploy.unexpected_state'));
       toast(msg, 'error');
       if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(msg)}</div>`;
       modal.querySelector('#ml-studio-deploy-go')?.removeAttribute('disabled');
@@ -7325,7 +7296,7 @@ function openFtChatPanel(modelId, modelName) {
         if (pre) pre.textContent = answer;
       }
     } catch (err) {
-      if (answerHost) answerHost.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('chat.failed', { error: err.message || String(err) })}</div>`;
+      if (answerHost) answerHost.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('chat.failed', { error: mlProblem(err) })}</div>`;
     } finally {
       btn?.removeAttribute('disabled');
     }
@@ -7346,7 +7317,7 @@ function openFtExportPanel(p, modelId, modelName) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'md');
-  modal.setAttribute('title', `${tr('export.title')} - ${modelName || modelId}`);
+  modal.setAttribute('title', `${tr('export.title')} - ${modelName}`);
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -7458,7 +7429,7 @@ function openFtExportPanel(p, modelId, modelName) {
   const renderDeploySuccess = (name) => {
     const slot = byId('ml-studio-export-deploy');
     if (!slot) return;
-    const safe = escapeHtml(name || modelName || modelId);
+    const safe = escapeHtml(name || modelName);
     slot.innerHTML = `
       <div class="ml-studio-export-deploy-ok">
         ${sprite('check')} <span>${tr('export.deployed_as', { name: safe })}</span>
@@ -7494,12 +7465,12 @@ function openFtExportPanel(p, modelId, modelName) {
       if (status === 'deploying' || status === 'deployed') {
         renderDeploySuccess(resp?.modelName);
       } else {
-        const msg = String(resp?.error ?? '') || tr('deploy.unexpected_state');
+        const msg = mlProblem(resp?.error, tr('deploy.unexpected_state'));
         toast(msg, 'error');
         renderDeployError(msg);
       }
     } catch (err) {
-      const msg = err.message || tr('deploy.failed_generic');
+      const msg = mlProblem(err, tr('deploy.failed_generic'));
       toast(msg, 'error');
       renderDeployError(msg);
     }
@@ -7524,7 +7495,7 @@ function openFtExportPanel(p, modelId, modelName) {
         st = await ApiBinary.one('mlStudioFtExportStatusRequest', { modelId });
       } catch (err) {
         stopFtExportPolling();
-        renderError(err.message || tr('protocol_error'));
+        renderError(mlProblem(err, tr('protocol_error')));
         return;
       }
       const status = String(st.status || 'running');
@@ -7533,7 +7504,7 @@ function openFtExportPanel(p, modelId, modelName) {
         renderResult(st);
       } else if (status === 'failed') {
         stopFtExportPolling();
-        const msg = String(st.error ?? '') || tr('export.failed');
+        const msg = mlProblem(st.error, tr('export.failed'));
         toast(msg, 'error');
         renderError(msg);
       }
@@ -7556,7 +7527,7 @@ function openFtExportPanel(p, modelId, modelName) {
       }
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || tr('export.start_failed'), 'error');
+      toast(mlProblem(err, tr('export.start_failed')), 'error');
     }
   };
 
@@ -7588,7 +7559,7 @@ function openProjectExportModal(project) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'md');
-  modal.setAttribute('title', `${tr('pexport.title')} - ${project.name || pid}`);
+  modal.setAttribute('title', `${tr('pexport.title')} - ${project.name || tr('unnamed')}`);
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -7702,7 +7673,7 @@ function openProjectExportModal(project) {
         st = await ApiBinary.one('mlStudioProjectExportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || tr('pexport.protocol_error'));
+        renderError(mlProblem(err, tr('pexport.protocol_error')));
         return;
       }
       if (!modal.isConnected) return;
@@ -7719,7 +7690,7 @@ function openProjectExportModal(project) {
         ? `${formatFileSize(bytesDone)} / ${formatFileSize(bytesTotal)}`
         : (filesTotal > 0 ? tr('pexport.files_progress', { done: filesDone, total: filesTotal }) : '');
       if (status === 'failed') {
-        renderError(String(st.error ?? '') || tr('export.failed'));
+        renderError(mlProblem(st.error, tr('export.failed')));
         return;
       }
       const signedUrl = st.signedUrl ?? '';
@@ -7750,7 +7721,7 @@ function openProjectExportModal(project) {
       jobId = resp.jobId;
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || tr('export.start_failed'), 'error');
+      toast(mlProblem(err, tr('export.start_failed')), 'error');
       return;
     }
     if (!jobId) {
@@ -7924,7 +7895,7 @@ function openProjectImportModal() {
         chunkBytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
       } catch (err) {
         if (!modal.isConnected) return;
-        renderPick(tr('pimport.read_failed', { error: err.message || tr('pimport.read_error') }));
+        renderPick(tr('pimport.read_failed', { error: mlProblem(err, tr('pimport.read_error')) }));
         return;
       }
 
@@ -8009,7 +7980,7 @@ function openProjectImportModal() {
       preview = await ApiBinary.one('mlStudioProjectImportPreviewRequest', { uploadId: state.uploadId });
     } catch (err) {
       if (!modal.isConnected) return;
-      renderPick(tr('pimport.preview_failed', { error: err.message || tr('protocol_error_short') }));
+      renderPick(tr('pimport.preview_failed', { error: mlProblem(err, tr('protocol_error_short')) }));
       return;
     }
     if (!modal.isConnected) return;
@@ -8085,7 +8056,7 @@ function openProjectImportModal() {
           <tf-column key="annotations" label="${trh('pimport.col_annotations')}" renderer="num"></tf-column>
         `;
         table.rows = datasets.map((d) => ({
-          name: String(d.name ?? d.datasetId ?? '-'),
+          name: d.name ? datasetName(d.name) : tr('unnamed'),
           images: Number(d.imageCount ?? 0),
           annotations: Number(d.annotationCount ?? 0),
         }));
@@ -8104,17 +8075,16 @@ function openProjectImportModal() {
         `;
         const projSel = modeBody.querySelector('#ml-studio-import-target-project');
         const dsSel = modeBody.querySelector('#ml-studio-import-target-dataset');
-        const projOptions = projects.map((p) => ({ value: projectId(p), label: p.name || projectId(p) }));
+        const projOptions = projects.map((p) => ({ value: projectId(p), label: p.name || tr('unnamed') }));
         projSel?.setOptions(projOptions, projOptions.length ? projOptions[0].value : null);
         const loadTargetDatasets = async (targetPid) => {
           dsSel?.setOptions([{ value: '', label: I18n.t('common.loading') }]);
           try {
-            const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: targetPid });
-            const list = Array.isArray(resp.datasets) ? resp.datasets : [];
+            const list = await listDatasets(targetPid);
             if (!modal.isConnected) return;
             const opts = list.map((d) => ({
               value: String(d.datasetId ?? ''),
-              label: String(d.name ?? d.datasetId ?? '-'),
+              label: d.name || tr('unnamed'),
             }));
             dsSel?.setOptions(opts.length ? opts : [{ value: '', label: tr('pimport.no_project_datasets') }], opts.length ? opts[0].value : '');
           } catch (_) {
@@ -8166,7 +8136,7 @@ function openProjectImportModal() {
         st = await ApiBinary.one('mlStudioProjectImportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || tr('rec.protocol_error'));
+        renderError(mlProblem(err, tr('rec.protocol_error')));
         return;
       }
       if (!modal.isConnected) return;
@@ -8183,7 +8153,7 @@ function openProjectImportModal() {
         ? `${formatFileSize(bytesDone)} / ${formatFileSize(bytesTotal)}`
         : (filesTotal > 0 ? tr('pexport.files_progress', { done: filesDone, total: filesTotal }) : '');
       if (status === 'failed') {
-        renderError(String(st.error ?? '') || tr('pimport.failed'));
+        renderError(mlProblem(st.error, tr('pimport.failed')));
         return;
       }
       if (status === 'succeeded') {
@@ -8233,7 +8203,7 @@ function openProjectImportModal() {
       if (applyBtn) applyBtn.removeAttribute('disabled');
       // Uczciwość scalania: serwer odrzuca import, gdy archiwum deklaruje klasę,
       // której brak w celu - komunikat serwera pokazujemy DOSŁOWNIE, nie połykamy.
-      toast(err.message || tr('pimport.start_failed'), 'error');
+      toast(mlProblem(err, tr('pimport.start_failed')), 'error');
       return;
     }
     if (!jobId) {
@@ -8262,7 +8232,7 @@ function openProjectShareModal(project) {
   const pid = projectId(project);
   if (!pid) return;
   const manifestUrl = `${window.location.origin}/ml-studio/share/${pid}/manifest`;
-  const projName = project.name || pid;
+  const projName = project.name || tr('unnamed');
 
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
@@ -8387,7 +8357,7 @@ function openProjectRemoteImportModal() {
         st = await ApiBinary.one('mlStudioRemoteImportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || tr('rec.protocol_error'));
+        renderError(mlProblem(err, tr('rec.protocol_error')));
         return;
       }
       if (!modal.isConnected) return;
@@ -8400,7 +8370,7 @@ function openProjectRemoteImportModal() {
       if (status === 'failed') {
         // Błędy zdalne (zły klucz = denied, nieosiągalny host, niezgodność sha
         // lub klas) przechodzą tu i pokazujemy je dosłownie.
-        renderError(String(st.error ?? '') || tr('pimport.failed'));
+        renderError(mlProblem(st.error, tr('pimport.failed')));
         return;
       }
       if (status === 'succeeded') {
@@ -8456,7 +8426,7 @@ function openProjectRemoteImportModal() {
     } catch (err) {
       if (!modal.isConnected) return;
       if (importBtn) importBtn.removeAttribute('disabled');
-      showMsg(err.message || tr('pimport.start_failed'));
+      showMsg(mlProblem(err, tr('pimport.start_failed')));
       return;
     }
     if (!jobId) {
@@ -8513,7 +8483,7 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       const table = document.createElement('tf-table');
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
-        <tf-column key="run" label="Run" renderer="html"></tf-column>
+        <tf-column key="run" label="${escapeAttr(I18n.t('common.name'))}" renderer="html"></tf-column>
         <tf-column key="kind" label="${trh('runs.col_track')}"></tf-column>
         <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
         <tf-column key="started" label="${trh('runs.col_start')}"></tf-column>
@@ -8538,7 +8508,8 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
           runId,
           runKind: kind,
           activeRun,
-          run: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '-')}</span>`,
+          name: runName(r),
+          run: `<div class="tf-table__cell-title">${escapeHtml(runName(r))}</div>${r.modelName && r.datasetName ? `<div class="tf-table__cell-sub">${escapeHtml(datasetName(r.datasetName))}</div>` : ''}`,
           kind: trainKindLabel(kind),
           status: `<tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge>`,
           started: formatRelative(r.startedAt),
@@ -8547,8 +8518,8 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
         };
       });
       table.addEventListener('row-click', (e) => {
-        const runId = e.detail?.row?.runId;
-        if (runId) renderRunDetail(detail, runId);
+        const row = e.detail?.row;
+        if (row?.runId) renderRunDetail(detail, row.runId, row.name);
       });
       // Delegacja na kontenerze: przyciski żyją w komórkach tabeli, które
       // tf-table renderuje jako HTML (bez własnych handlerów).
@@ -8582,7 +8553,7 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
           toast(tr(resp.cancelled === false ? 'train.already_finished' : 'runs.cancel_requested'), resp.cancelled === false ? 'info' : 'success');
         } catch (err) {
           cancelBtn.removeAttribute('disabled');
-          toast(tr('train.cancel_failed', { error: err.message }), 'error');
+          toast(tr('train.cancel_failed', { error: mlProblem(err) }), 'error', 9000);
           return;
         }
         renderRunsTab(panel, p, { selectTab });
@@ -8594,21 +8565,20 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('runs.load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       panel.appendChild(empty);
     });
 }
 
 // Szczegóły wybranego runa: status + KPI (train/eval loss, krok) + krzywa loss.
 // Reużywa renderLossChart (ten sam helper co live trening FT).
-function renderRunDetail(host, runId) {
+function renderRunDetail(host, runId, name) {
   host.hidden = false;
   host.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
   ApiBinary.one('mlStudioFtTrainStatusRequest', { runId })
     .then((st) => {
       const status = String(st.status || 'running');
-      const step = Number(st.step ?? 0);
-      const totalSteps = Number(st.totalSteps ?? 0);
+      const progress = ftProgress(st);
       const trainLoss = st.trainLoss;
       const evalLoss = st.evalLoss;
       const curve = Array.isArray(st.lossCurve) ? (st.lossCurve) : [];
@@ -8616,12 +8586,13 @@ function renderRunDetail(host, runId) {
       host.innerHTML = `
         <div class="ml-studio-section-card">
           <div class="ml-studio-section-card-head">
-            <div class="title">${sprite('brain')} Run <span class="ml-studio-mono">${escapeHtml(String(runId).slice(0, 8))}</span> <tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge></div>
+            <div class="title">${sprite('brain')} ${escapeHtml(name)} <tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge></div>
           </div>
+          ${progress.steps === '-' && progress.label ? `<div class="ml-studio-ft-progress-meta">${escapeHtml(progress.label)}</div>` : ''}
           <div class="ml-studio-ft-kpi-grid">
             <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
             <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
-            <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${progress.steps}</div></div>
           </div>
           <div class="ml-studio-ft-chart-wrap">
             <div class="ml-studio-ft-chart-head">
@@ -8641,7 +8612,7 @@ function renderRunDetail(host, runId) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('runs.detail_load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       host.appendChild(empty);
     });
 }
@@ -8650,17 +8621,14 @@ function renderRunDetail(host, runId) {
 // and concurrent projects never cross-talk.
 function renderTrainTab(panel, pid) {
   panel.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
-  ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid })
-    .then((resp) => {
-      const datasets = Array.isArray(resp.datasets) ? resp.datasets : [];
-      renderTrainContent(panel, pid, datasets);
-    })
+  listDatasets(pid)
+    .then((datasets) => renderTrainContent(panel, pid, datasets))
     .catch((err) => {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('data.load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       panel.appendChild(empty);
     });
 }
@@ -8724,6 +8692,7 @@ function renderTrainContent(panel, pid, datasets) {
             </div>
           </button>
         </div>
+        <div id="ml-studio-train-copy"></div>
         <div class="ml-studio-train-actions">
           <tf-button variant="primary" icon="play" id="ml-studio-train-run" disabled>${trh('tab.train')}</tf-button>
         </div>
@@ -8741,13 +8710,17 @@ function renderTrainContent(panel, pid, datasets) {
 
   // Local selection state - datasetId / its profile / chosen target column / task
   // / selected training engine ('rust' is always available, 'autogluon' only when
-  // the AutoGluon service is running in the mesh).
-  const state = { datasetId: '', profile: null, target: '', task: 'classification', engine: 'rust' };
+  // the AutoGluon service is running in the mesh). `held` is a copy that must not
+  // be trained on yet, `running` a training that has not answered.
+  const state = { datasetId: '', profile: null, target: '', task: 'classification', engine: 'rust', held: false, running: false };
 
   const datasetSel = byId('ml-studio-train-dataset');
   const targetSel = byId('ml-studio-train-target');
   const taskSel = byId('ml-studio-train-task');
   const runBtn = byId('ml-studio-train-run');
+  const syncRun = () => runBtn?.toggleAttribute('disabled', !state.target || state.held || state.running);
+  const follow = followCopy(byId('ml-studio-train-copy'), (hold) => { state.held = hold; syncRun(); });
+  const checkDataset = () => follow(datasets.find((d) => String(d.datasetId) === state.datasetId), state.engine);
 
   datasetSel?.setOptions(
     datasets.map((d) => ({
@@ -8766,7 +8739,7 @@ function renderTrainContent(panel, pid, datasets) {
     targetSel?.setOptions([], null);
     targetSel?.setAttribute('disabled', '');
     taskSel?.setAttribute('disabled', '');
-    runBtn?.setAttribute('disabled', '');
+    syncRun();
     const callout = byId('ml-studio-train-callout');
     if (callout) callout.innerHTML = '';
   };
@@ -8776,6 +8749,7 @@ function renderTrainContent(panel, pid, datasets) {
     state.datasetId = id;
     state.profile = null;
     resetTarget();
+    checkDataset();
     if (!id) return;
     try {
       const resp = await ApiBinary.one('mlStudioDatasetProfileRequest', { datasetId: id });
@@ -8795,19 +8769,17 @@ function renderTrainContent(panel, pid, datasets) {
       targetSel.value = '';
       targetSel?.removeAttribute('disabled');
     } catch (err) {
-      toast(tr('tab_train.profile_failed', { error: err.message }), 'error');
+      toast(tr('tab_train.profile_failed', { error: mlProblem(err) }), 'error', 9000);
     }
   });
 
   targetSel?.addEventListener('change', (e) => {
     const name = e.detail?.value || '';
-    state.target = name;
     const columns = Array.isArray(state.profile?.columns) ? state.profile.columns : [];
     const col = columns.find((c) => String(c.name ?? '') === name);
-    if (!col) {
-      runBtn?.setAttribute('disabled', '');
-      return;
-    }
+    state.target = col ? name : '';
+    syncRun();
+    if (!col) return;
     // Auto-suggest the task from the detected column type; the select stays
     // editable so the user can override (e.g. treat an integer as a class).
     state.task = isRegressionColumn(col) ? 'regression' : 'classification';
@@ -8816,7 +8788,6 @@ function renderTrainContent(panel, pid, datasets) {
       taskSel.removeAttribute('disabled');
     }
     renderTrainCallout(col, state.task);
-    runBtn?.removeAttribute('disabled');
   });
 
   taskSel?.addEventListener('change', (e) => {
@@ -8826,9 +8797,16 @@ function renderTrainContent(panel, pid, datasets) {
     if (col) renderTrainCallout(col, state.task);
   });
 
-  setupEnginePicker(state);
+  setupEnginePicker(state, checkDataset);
 
-  runBtn?.addEventListener('click', () => runTraining(pid, state, runBtn));
+  runBtn?.addEventListener('click', async () => {
+    state.running = true;
+    syncRun();
+    await runTraining(pid, state, runBtn);
+    state.running = false;
+    syncRun();
+    checkDataset();
+  });
 }
 
 // Engine availability: AutoGluon runs as a mesh service (engine_id=autogluon-training,
@@ -8836,7 +8814,7 @@ function renderTrainContent(panel, pid, datasets) {
 // 'running' state. The Rust engine is native and always available. The card stays
 // disabled (with a hint pointing to Serwisy) until availability resolves; the backend
 // still validates `engine`, so a stale/raced state degrades to a toast on Trenuj.
-async function setupEnginePicker(state) {
+async function setupEnginePicker(state, changed) {
   const grid = byId('ml-studio-train-engine-grid');
   if (!grid) return;
   const autoCard = grid.querySelector('[data-engine="autogluon"]');
@@ -8855,6 +8833,7 @@ async function setupEnginePicker(state) {
     card.addEventListener('click', () => {
       if (card.hasAttribute('disabled')) return;
       select(card.dataset.engine);
+      changed();
     });
   });
 
@@ -8930,31 +8909,32 @@ function renderTrainCallout(col, task) {
   host.innerHTML = `<div class="ml-studio-train-callout">${body}</div>`;
 }
 
+// The answer comes when the models are ready: Core gives AutoML ten minutes.
+const TABULAR_TRAIN_MS = 11 * 60_000;
+
 async function runTraining(pid, state, runBtn) {
   if (!state.datasetId || !state.target) {
     toast(tr('tab_train.select_required'), 'error');
     return;
   }
   runBtn.setAttribute('loading', '');
-  runBtn.setAttribute('disabled', '');
   if (state.engine === 'autogluon') {
     toast(tr('tab_train.automl_wait'), 'info');
   }
   try {
-    const resp = await ApiBinary.one('mlStudioTabularTrainRequest', {
+    const resp = await ApiBinary.action('mlStudioTabularTrainRequest', {
       projectId: pid,
       datasetId: state.datasetId,
       targetColumn: state.target,
       task: state.task,
       engine: state.engine,
-    });
+    }, { timeoutMs: TABULAR_TRAIN_MS });
     renderLeaderboard(resp, state);
     toast(tr('tab_train.finished'), 'success');
   } catch (err) {
-    toast(tr('tab_train.failed', { error: err.message }), 'error');
+    toast(tr('tab_train.failed', { error: mlProblem(err) }), 'error', 9000);
   } finally {
     runBtn.removeAttribute('loading');
-    runBtn.removeAttribute('disabled');
   }
 }
 
@@ -8979,7 +8959,6 @@ function renderLeaderboard(resp, state) {
   card.hidden = false;
 
   const isRegression = state.task === 'regression';
-  const runId = String(resp.runId ?? '');
   const bestModelId = String(resp.bestModelId ?? '');
   let rows = Array.isArray(resp.leaderboard) ? resp.leaderboard.slice() : [];
 
@@ -8995,9 +8974,7 @@ function renderLeaderboard(resp, state) {
   const best = rows.find((m) => bestModelId && modelId(m) === bestModelId) || rows[0];
 
   if (meta) {
-    let text = tr('tab_train.result_meta', { count: rows.length, target: state.target, task: taskLabel(state.task) });
-    if (runId) text += ` · run ${runId.slice(0, 8)}`;
-    meta.textContent = text;
+    meta.textContent = tr('tab_train.result_meta', { count: rows.length, target: state.target, task: taskLabel(state.task) });
   }
 
   if (bestHost) {
@@ -9092,14 +9069,14 @@ async function showShare(pid) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
     empty.setAttribute('title', tr('share.load_failed'));
-    empty.setAttribute('message', err.message || tr('protocol_error'));
+    empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
     back.textContent = tr('share.back_to_project');
     back.addEventListener('click', () => Router.navigate('ml-studio', { projectId: pid }));
     empty.appendChild(back);
     host.appendChild(empty);
-    toast(`ML Studio: ${err.message}`, 'error');
+    toast(`ML Studio: ${mlProblem(err)}`, 'error');
   }
 }
 
@@ -9160,9 +9137,9 @@ function inviteSection() {
   return `
     <section class="ml-studio-share-card">
       <div class="ml-studio-share-head">${sprite('mail')} ${trh('share.invite_title')}</div>
+      <tf-person-picker id="ml-studio-invite-user" label="${trh('share.person')}" placeholder="${trh('share.person_placeholder')}"></tf-person-picker>
+      <p class="ml-studio-share-hint">${sprite('info')} ${trh('share.person_hint')}</p>
       <div class="ml-studio-invite-row">
-        <tf-input id="ml-studio-invite-user" label="${trh('share.user_id')}"
-          placeholder="${trh('share.user_id_placeholder')}" hint="${trh('share.user_id_hint')}"></tf-input>
         <tf-select id="ml-studio-invite-role" label="${trh('share.col_role')}" value="editor">
           <option value="editor">${trh('role.editor')}</option>
           <option value="viewer">${trh('role.viewer')}</option>
@@ -9195,15 +9172,14 @@ function renderMembersTable(pid, project, members, isOwner) {
 
   table.rows = members.map((m) => {
     const uid = memberUserId(m);
-    const name = m.displayName ?? uid;
+    const name = personName(m.displayName, uid);
     const role = String(m.role ?? '').toLowerCase();
     const status = String(m.status ?? 'active').toLowerCase();
     const isSelf = selfId && uid === selfId;
-    const invitedBy = m.invitedBy;
 
     const userHtml = `
       <div class="ml-studio-member-cell">
-        <span class="ml-studio-member-id">${escapeHtml(name || '-')}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</span>
+        <span class="ml-studio-member-id">${escapeHtml(name)}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</span>
       </div>`;
 
     // Owner role is always a static badge; for the rest the owner gets an inline
@@ -9231,7 +9207,7 @@ function renderMembersTable(pid, project, members, isOwner) {
       user: userHtml,
       role: roleHtml,
       status: statusHtml,
-      invitedBy: invitedBy ? String(invitedBy) : (role === 'owner' ? tr('share.creator') : '-'),
+      invitedBy: m.invitedBy ? personName(m.invitedByName, m.invitedBy) : (role === 'owner' ? tr('share.creator') : '-'),
       createdAt: formatDate(m.createdAt),
     };
   });
@@ -9277,11 +9253,15 @@ function renderMembersTable(pid, project, members, isOwner) {
 
 function bindInviteForm(pid) {
   const sendBtn = byId('ml-studio-invite-send');
+  const picker = byId('ml-studio-invite-user');
+  ApiBinary.one('mlStudioInviteCandidatesRequest', { projectId: pid }).then((resp) => {
+    picker.items = (resp.users ?? []).map((user) => ({ id: user.userId, name: user.displayName, role: user.email }));
+  }).catch((err) => toast(`${I18n.t('references.list_not_loaded')}: ${mlProblem(err)}`, 'error'));
   sendBtn?.addEventListener('click', async () => {
-    const inviteeUserId = byId('ml-studio-invite-user')?.value?.trim() || '';
+    const inviteeUserId = picker.value;
     const role = byId('ml-studio-invite-role')?.value || 'editor';
     if (!inviteeUserId) {
-      toast(tr('share.user_id_required'), 'error');
+      toast(tr('share.person_required'), 'error');
       return;
     }
     sendBtn.setAttribute('loading', '');
@@ -9291,7 +9271,7 @@ function bindInviteForm(pid) {
       await showShare(pid);
     } catch (err) {
       sendBtn.removeAttribute('loading');
-      toast(tr('share.invite_failed', { error: err.message }), 'error');
+      toast(tr('share.invite_failed', { error: mlProblem(err) }), 'error');
     }
   });
 }
@@ -9302,7 +9282,7 @@ async function removeMember(pid, userId) {
     toast(tr('share.member_removed'), 'success');
     await showShare(pid);
   } catch (err) {
-    toast(tr('share.remove_failed', { error: err.message }), 'error');
+    toast(tr('share.remove_failed', { error: mlProblem(err) }), 'error');
   }
 }
 
@@ -9312,7 +9292,7 @@ async function setMemberRole(pid, userId, role) {
     toast(tr('share.role_changed'), 'success');
     await showShare(pid);
   } catch (err) {
-    toast(tr('share.role_change_failed', { error: err.message }), 'error');
+    toast(tr('share.role_change_failed', { error: mlProblem(err) }), 'error');
   }
 }
 
@@ -9340,11 +9320,33 @@ function nodeIdOf(n) {
   return String(n.nodeId ?? '');
 }
 function nodeHostname(n) {
-  const id = nodeIdOf(n);
-  return n.hostname || (id ? id.slice(0, 12) : tr('res.unknown_node'));
+  return n.hostname || tr('res.unknown_node');
 }
 function nodeGpus(n) {
   return Array.isArray(n.gpus) ? n.gpus : [];
+}
+
+// Options with one label are told apart by a detail a person recognises (an
+// address, an e-mail) or, without one, by a number - never by an id.
+function distinctOptions(options) {
+  const total = new Map();
+  for (const { label } of options) total.set(label, (total.get(label) ?? 0) + 1);
+  const seen = new Map();
+  return options.map(({ value, label, detail }) => {
+    if (total.get(label) === 1) return { value, label };
+    const nr = (seen.get(label) ?? 0) + 1;
+    seen.set(label, nr);
+    return { value, label: `${label} (${detail || nr})` };
+  });
+}
+function nodeOptions(nodes) {
+  return distinctOptions(nodes.filter(nodeIdOf).map((n) => ({ value: nodeIdOf(n), label: nodeHostname(n), detail: n.ip })));
+}
+function gpuOptions(node) {
+  return distinctOptions(nodeGpus(node).map((g, i) => ({
+    value: String(g.uuid ?? i),
+    label: `${gpuName(g)} · ${formatMbGb(gpuVramMb(g))}`,
+  })));
 }
 function gpuName(g) {
   return g.name || g.model || '(GPU)';
@@ -9364,6 +9366,12 @@ function formatMbGb(mb) {
   if (!Number.isFinite(n) || n <= 0) return '-';
   if (n >= 1024) return `${(n / 1024).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} GB`;
   return `${formatNumber(n)} MB`;
+}
+
+// The names behind a grant come from the mesh list. Without it the grants still
+// render, with a neutral text where a name would stand.
+async function loadResourceNodes() {
+  resourceNodes = await ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).catch(() => []);
 }
 
 async function showResourcesAdmin() {
@@ -9388,8 +9396,8 @@ async function showResourcesAdmin() {
   }
 
   try {
-    const [nodesResp, grantsResp] = await Promise.all([
-      ApiBinary.one('meshNodeListRequest'),
+    const [nodes, grantsResp] = await Promise.all([
+      ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }),
       ApiBinary.one('mlStudioResourceGrantsListRequest'),
       ensureProjectTypes(),
     ]);
@@ -9397,7 +9405,7 @@ async function showResourcesAdmin() {
       const projResp = await ApiBinary.one('mlStudioProjectsListRequest').catch(() => null);
       if (projResp) projects = Array.isArray(projResp.projects) ? projResp.projects : [];
     }
-    resourceNodes = Array.isArray(nodesResp.nodes) ? nodesResp.nodes : [];
+    resourceNodes = nodes;
     const grants = Array.isArray(grantsResp.grants) ? grantsResp.grants : [];
     renderResourcesAdmin(host, resourceNodes, grants);
   } catch (err) {
@@ -9405,14 +9413,14 @@ async function showResourcesAdmin() {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
     empty.setAttribute('title', tr('res.load_failed'));
-    empty.setAttribute('message', err.message || tr('protocol_error'));
+    empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
     back.textContent = tr('wizard.back_to_projects');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
-    toast(`${tr('tab.resources')}: ${err.message}`, 'error');
+    toast(`${tr('tab.resources')}: ${mlProblem(err)}`, 'error');
   }
 }
 
@@ -9510,29 +9518,37 @@ function renderResourcePool(pool, nodes) {
   }).join('');
 }
 
-// Subject field switches between a project picker (for kind=project) and a free
-// identifier input (user/group). Resource-ref field shows a GPU picker only when
-// the selected node has GPUs and the resource kind is gpu.
+// Subject field lists the projects, people or groups of the chosen kind.
+// Resource-ref field shows a GPU picker only when the selected node has GPUs and
+// the resource kind is gpu.
 function bindResourceForm(nodes) {
   const kindSel = byId('ml-studio-res-subject-kind');
   const nodeSel = byId('ml-studio-res-node');
   const resKindSel = byId('ml-studio-res-kind');
 
   if (nodeSel) {
-    const opts = nodes.map((n) => ({ value: nodeIdOf(n), label: nodeHostname(n) }));
-    nodeSel.setOptions(opts, nodes.length ? nodeIdOf(nodes[0]) : null);
+    nodeSel.setOptions(nodeOptions(nodes), nodes.length ? nodeIdOf(nodes[0]) : null);
   }
 
-  const renderSubjectField = () => {
+  const subjectOptions = {
+    project: async () => projects.map((p) => ({ value: projectId(p), label: p.name || tr('unnamed') })),
+    user: async () => (await ApiBinary.action('iamListUsersRequest')).users
+      .map((u) => ({ value: u.id, label: u.displayName || u.username, detail: u.email || u.username })),
+    group: async () => (await ApiBinary.action('iamListGroupsRequest')).groups
+      .map((g) => ({ value: g.id, label: g.name })),
+  };
+  const renderSubjectField = async () => {
     const field = byId('ml-studio-res-subject-field');
     if (!field) return;
     const kind = kindSel?.value || 'project';
-    if (kind === 'project') {
-      const opts = projects.map((p) => `<option value="${escapeAttr(projectId(p))}">${escapeHtml(p.name || tr('unnamed'))}</option>`).join('');
-      field.innerHTML = `<tf-select id="ml-studio-res-subject" label="${trh('col_project')}">${opts}</tf-select>`;
-    } else {
-      const hint = tr(kind === 'user' ? 'res.user_id_hint' : 'res.group_id_hint');
-      field.innerHTML = `<tf-input id="ml-studio-res-subject" label="${trh('res.identifier')}" placeholder="${trh('example_value', { value: 'user-1a2b' })}" hint="${escapeAttr(hint)}"></tf-input>`;
+    field.innerHTML = `<tf-select id="ml-studio-res-subject" label="${trh(SUBJECT_KIND_LABEL_KEY[kind])}"></tf-select>`;
+    const select = field.firstElementChild;
+    try {
+      const options = distinctOptions(await subjectOptions[kind]());
+      // Another kind may have been picked while the list was on its way.
+      if (select.isConnected) select.setOptions(options, options[0]?.value);
+    } catch (err) {
+      if (select.isConnected) toast(`${I18n.t('references.list_not_loaded')}: ${mlProblem(err)}`, 'error');
     }
   };
 
@@ -9541,12 +9557,9 @@ function bindResourceForm(nodes) {
     if (!field) return;
     const resKind = resKindSel?.value || 'gpu';
     const node = nodes.find((n) => nodeIdOf(n) === (nodeSel?.value || ''));
-    const gpus = node ? nodeGpus(node) : [];
+    const gpus = node ? gpuOptions(node) : [];
     if (resKind === 'gpu' && gpus.length) {
-      const opts = gpus.map((g, i) => {
-        const ref = String(g.uuid ?? g.gpuId ?? g.index ?? i);
-        return `<option value="${escapeAttr(ref)}">${escapeHtml(gpuName(g))} · ${escapeHtml(formatMbGb(gpuVramMb(g)))}</option>`;
-      }).join('');
+      const opts = gpus.map((o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`).join('');
       field.innerHTML = `<tf-select id="ml-studio-res-ref" label="${trh('res.gpu_card')}">${opts}</tf-select>`;
     } else {
       field.innerHTML = '';
@@ -9584,15 +9597,30 @@ function bindResourceForm(nodes) {
       await showResourcesAdmin();
     } catch (err) {
       grantBtn.removeAttribute('loading');
-      toast(tr('res.grant_failed', { error: err.message }), 'error');
+      toast(tr('res.grant_failed', { error: mlProblem(err) }), 'error');
     }
   });
 }
 
 function grantNodeLabel(g) {
-  const nid = String(g.nodeId ?? '');
-  const node = resourceNodes.find((n) => nodeIdOf(n) === nid);
-  return node ? nodeHostname(node) : (nid ? nid.slice(0, 12) : '-');
+  return nodeOptions(resourceNodes).find((o) => o.value === g.nodeId)?.label ?? I18n.t('references.unavailable.nodes');
+}
+
+// The card by its name; the kind alone when the card is gone or out of sight.
+function grantResourceLabel(g) {
+  const kind = String(g.resourceKind ?? '').toLowerCase();
+  const node = resourceNodes.find((n) => nodeIdOf(n) === g.nodeId);
+  const card = kind === 'gpu' && node ? gpuOptions(node).find((o) => o.value === g.resourceRef) : null;
+  return card?.label ?? (RESOURCE_KIND_LABEL[kind] || '-');
+}
+
+function grantResourceCell(g) {
+  return `<span class="ml-studio-res-resource-cell">${sprite('host')} ${escapeHtml(grantNodeLabel(g))} · <strong>${escapeHtml(grantResourceLabel(g))}</strong></span>`;
+}
+
+function grantSubjectName(g) {
+  if (g.subjectKind === 'user') return personName(g.subjectName, g.subjectId);
+  return g.subjectName || tr(g.subjectKind === 'group' ? 'res.group_unavailable' : 'res.project_unavailable');
 }
 
 function renderGrantsTable(host, grants) {
@@ -9618,18 +9646,13 @@ function renderGrantsTable(host, grants) {
   `;
   table.rows = grants.map((g) => {
     const kind = String(g.subjectKind ?? '').toLowerCase();
-    const subjectId = String(g.subjectId ?? '');
-    const resourceKind = String(g.resourceKind ?? '').toLowerCase();
-    const resourceRef = String(g.resourceRef ?? '');
-    const subjectHtml = `<span class="ml-studio-res-subject-cell"><tf-chip status="info" label="${escapeAttr(SUBJECT_KIND_LABEL_KEY[kind] ? tr(SUBJECT_KIND_LABEL_KEY[kind]) : (kind || '-'))}"></tf-chip> ${escapeHtml(subjectId || '-')}</span>`;
-    const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '-';
-    const resourceHtml = `<span class="ml-studio-res-resource-cell">${sprite('host')} ${escapeHtml(grantNodeLabel(g))} · <strong>${escapeHtml(resLabel)}</strong>${resourceRef ? ` · ${escapeHtml(resourceRef)}` : ''}</span>`;
+    const subjectHtml = `<span class="ml-studio-res-subject-cell"><tf-chip status="info" label="${escapeAttr(SUBJECT_KIND_LABEL_KEY[kind] ? tr(SUBJECT_KIND_LABEL_KEY[kind]) : (kind || '-'))}"></tf-chip> ${escapeHtml(grantSubjectName(g))}</span>`;
     return {
       _grantId: String(g.grantId ?? ''),
       subject: subjectHtml,
-      resource: resourceHtml,
+      resource: grantResourceCell(g),
       quota: g.quota ? String(g.quota) : '-',
-      grantedBy: String(g.grantedBy ?? '-'),
+      grantedBy: personName(g.grantedByName, g.grantedBy),
       createdAt: formatDate(g.createdAt),
     };
   });
@@ -9654,7 +9677,7 @@ async function revokeGrant(grantId) {
     toast(tr('res.revoked'), 'success');
     await showResourcesAdmin();
   } catch (err) {
-    toast(tr('res.revoke_failed', { error: err.message }), 'error');
+    toast(tr('res.revoke_failed', { error: mlProblem(err) }), 'error');
   }
 }
 
@@ -9663,8 +9686,8 @@ async function revokeGrant(grantId) {
 // allocation screen.
 function renderResourcesTab(panel, pid) {
   panel.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
-  ApiBinary.one('mlStudioProjectResourcesRequest', { projectId: pid })
-    .then((resp) => {
+  Promise.all([ApiBinary.one('mlStudioProjectResourcesRequest', { projectId: pid }), loadResourceNodes()])
+    .then(([resp]) => {
       const grants = Array.isArray(resp.grants) ? resp.grants : [];
       panel.innerHTML = '';
       if (!grants.length) {
@@ -9691,19 +9714,12 @@ function renderResourcesTab(panel, pid) {
         <tf-column key="grantedBy" label="${trh('res.col_granted_by')}"></tf-column>
         <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
       `;
-      table.rows = grants.map((g) => {
-        const resourceKind = String(g.resourceKind ?? '').toLowerCase();
-        const resourceRef = String(g.resourceRef ?? '');
-        const nid = String(g.nodeId ?? '');
-        const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '-';
-        const nodeLabel = g.hostname || (nid ? nid.slice(0, 12) : '-');
-        return {
-          resource: `<span class="ml-studio-res-resource-cell">${sprite('host')} ${escapeHtml(nodeLabel)} · <strong>${escapeHtml(resLabel)}</strong>${resourceRef ? ` · ${escapeHtml(resourceRef)}` : ''}</span>`,
-          quota: g.quota ? String(g.quota) : '-',
-          grantedBy: String(g.grantedBy ?? '-'),
-          createdAt: formatDate(g.createdAt),
-        };
-      });
+      table.rows = grants.map((g) => ({
+        resource: grantResourceCell(g),
+        quota: g.quota ? String(g.quota) : '-',
+        grantedBy: personName(g.grantedByName, g.grantedBy),
+        createdAt: formatDate(g.createdAt),
+      }));
       panel.appendChild(table);
     })
     .catch((err) => {
@@ -9711,14 +9727,20 @@ function renderResourcesTab(panel, pid) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
       empty.setAttribute('title', tr('res.project_load_failed'));
-      empty.setAttribute('message', err.message || tr('protocol_error'));
+      empty.setAttribute('message', mlProblem(err, tr('protocol_error')));
       panel.appendChild(empty);
     });
 }
 
+// SQLite writes UTC without saying so. Read as local time, one dataset would
+// carry two different hours here and in the data catalogue.
+function parseDate(value) {
+  return new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value);
+}
+
 function formatDate(value) {
   if (!value) return '-';
-  const date = new Date(value);
+  const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString(I18n.getLanguage());
 }
@@ -9727,7 +9749,7 @@ function formatDate(value) {
 // single "edytowany 12 min temu" line). Falls back to absolute date for old rows.
 function formatRelative(value) {
   if (!value) return '-';
-  const date = new Date(value);
+  const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return value;
   const diffSec = Math.round((Date.now() - date.getTime()) / 1000);
   if (diffSec < 60) return tr('time.just_now');

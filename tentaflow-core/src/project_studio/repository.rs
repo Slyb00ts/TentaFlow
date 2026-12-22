@@ -20,6 +20,7 @@ use super::models::{
     TaskKeyAlias, TaskLinkAlias, TaskLocation, TaskRelationRoute, TaskTransferJournal,
     TaskTypeRecord,
 };
+use crate::db::models::ConversationOwner;
 use crate::db::DbPool;
 use tentaflow_protocol::project_studio::access::{
     ProjectAccessWire, ProjectArea, ProjectFunctionWire, ProjectPermissionLevel,
@@ -971,6 +972,7 @@ pub fn delete_project_rows(project_id: &str, operation_id: &str) -> Result<()> {
             [project_id],
         )?;
         tx.commit()?;
+    crate::compliance::governance::discovery::changed();
     }
     // The project has no members left, so the mirror reads an empty list and
     // takes back exactly the workspace memberships it granted for it.
@@ -1508,6 +1510,24 @@ fn read_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatRecord> {
 
 const CHAT_COLS: &str = "chat_id, project_id, user_id, title, session_id, created_at, updated_at";
 
+/// Every project chat of this node as (session, owner), for messages stored
+/// before `conversation_messages` recorded whose they are.
+pub(crate) fn chat_owners() -> Result<Vec<(String, ConversationOwner)>> {
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(read_err)?;
+    let mut stmt = conn.prepare(
+        "SELECT c.session_id, p.org_id, c.user_id FROM project_chats c \
+         JOIN projects p ON p.project_id = c.project_id \
+         WHERE p.org_id <> '' AND c.user_id <> ''",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let owner = ConversationOwner::user(&row.get::<_, String>(1)?, &row.get::<_, String>(2)?);
+        Ok((row.get::<_, String>(0)?, owner))
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
 pub fn list_chats(project_id: &str, user_id: &str) -> Result<Vec<ChatRecord>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(read_err)?;
@@ -1830,6 +1850,7 @@ pub fn delete_source_rows(
         params![source_id],
     )?;
     tx.commit()?;
+    crate::compliance::governance::discovery::changed();
     Ok(n > 0)
 }
 
@@ -1849,11 +1870,13 @@ fn read_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceFileRecord> {
         error: row.get(7)?,
         chunk_count: row.get::<_, i64>(8)? as u32,
         updated_at: row.get(9)?,
+        reading_id: row.get(10)?,
+        reading_job_id: row.get(11)?,
     })
 }
 
-const FILE_COLS: &str =
-    "file_id, source_id, path, sha256, size_bytes, mime, status, error, chunk_count, updated_at";
+const FILE_COLS: &str = "file_id, source_id, path, sha256, size_bytes, mime, status, error, \
+                         chunk_count, updated_at, reading_id, reading_job_id";
 
 /// Inserts (or refreshes, on `UNIQUE(source_id, path)` conflict) a file row
 /// and resets it to `pending`. Returns the effective `file_id` - a re-upload
@@ -1883,6 +1906,7 @@ pub fn upsert_source_file(
                  WHERE file_id = ?4",
                 params![sha256, size_bytes as i64, mime, file_id],
             )?;
+            crate::compliance::governance::discovery::changed();
             Ok(file_id)
         }
         None => {
@@ -1892,6 +1916,7 @@ pub fn upsert_source_file(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![file_id, source_id, path, sha256, size_bytes as i64, mime],
             )?;
+            crate::compliance::governance::discovery::changed();
             Ok(file_id)
         }
     }
@@ -1986,6 +2011,7 @@ pub fn delete_source_file_row(
         params![file_id],
     )?;
     tx.commit()?;
+    crate::compliance::governance::discovery::changed();
     Ok(n > 0)
 }
 
@@ -2128,6 +2154,21 @@ pub fn create_ingest_job(
     Ok(())
 }
 
+/// The newest job of the file's source that had started when the row of the file was last
+/// written. `updated_at` counts whole seconds, so the job is what tells two indexings of one
+/// file within a second apart.
+pub fn last_indexing_job(pool: &DbPool, file: &SourceFileRecord) -> Result<Option<String>> {
+    let conn = pool.read().map_err(read_err)?;
+    conn.query_row(
+        "SELECT job_id FROM ingest_jobs WHERE source_id = ?1 AND started_at <= ?2 \
+         ORDER BY started_at DESC, rowid DESC LIMIT 1",
+        params![file.source_id, file.updated_at],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
 pub fn get_ingest_job(pool: &DbPool, job_id: &str) -> Result<Option<IngestJobRecord>> {
     let conn = pool.read().map_err(read_err)?;
     conn.query_row(
@@ -2157,7 +2198,9 @@ pub fn running_jobs(pool: &DbPool) -> Result<Vec<(String, String)>> {
 
 /// One batch of per-file progress: the file row and the job counters commit
 /// in a SINGLE transaction so a crash never shows a done file without the
-/// matching job progress (or vice versa).
+/// matching job progress (or vice versa). `fragments_written` makes it a new
+/// reading of the file. A job a restart resumed reads a file twice under one
+/// id, so the job alone would not tell two readings apart.
 pub fn record_file_progress(
     pool: &DbPool,
     job_id: &str,
@@ -2165,7 +2208,7 @@ pub fn record_file_progress(
     file_status: &str,
     file_error: &str,
     chunk_count: u32,
-    chunks_done_inc: u32,
+    fragments_written: bool,
 ) -> Result<()> {
     let conn = pool.write().map_err(write_err)?;
     let tx = conn.unchecked_transaction()?;
@@ -2174,10 +2217,16 @@ pub fn record_file_progress(
          updated_at = datetime('now') WHERE file_id = ?4",
         params![file_status, file_error, chunk_count as i64, file_id],
     )?;
+    if fragments_written {
+        tx.execute(
+            "UPDATE source_files SET reading_id = ?1, reading_job_id = ?2 WHERE file_id = ?3",
+            params![uuid::Uuid::new_v4().to_string(), job_id, file_id],
+        )?;
+    }
     tx.execute(
         "UPDATE ingest_jobs SET files_done = files_done + 1, chunks_done = chunks_done + ?1 \
          WHERE job_id = ?2",
-        params![chunks_done_inc as i64, job_id],
+        params![chunk_count as i64, job_id],
     )?;
     tx.commit()?;
     Ok(())
@@ -2561,6 +2610,7 @@ pub fn sync_tree_files(
         work_ids.push(file_id);
     }
     tx.commit()?;
+    crate::compliance::governance::discovery::changed();
     Ok((work_ids, removed_ids))
 }
 
@@ -2581,6 +2631,36 @@ pub fn read_source_counts(dir_path: &str) -> (u32, u32) {
         |row| Ok((row.get::<_, i64>(0)? as u32, row.get::<_, i64>(1)? as u32)),
     )
     .unwrap_or((0, 0))
+}
+
+/// Names of the listed sources and paths of the listed files of one project, by their ids. Read
+/// past the pools like [`read_source_counts`]: one page of the data catalogue may name files of
+/// many projects.
+pub(crate) fn read_file_places(
+    dir_path: &str,
+    sources: &[&str],
+    files: &[&str],
+) -> Result<HashMap<String, String>> {
+    let db_path = std::path::Path::new(dir_path).join("project.db");
+    let conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let mut stmt = conn.prepare(
+        "SELECT source_id, name FROM sources WHERE source_id IN (SELECT value FROM json_each(?1)) \
+         UNION ALL \
+         SELECT file_id, path FROM source_files WHERE file_id IN (SELECT value FROM json_each(?2))",
+    )?;
+    let known = stmt
+        .query_map(
+            params![
+                serde_json::to_string(sources)?,
+                serde_json::to_string(files)?
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<HashMap<String, String>>>()?;
+    Ok(known)
 }
 
 // =============================================================================

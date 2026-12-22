@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use crate::addon::knowledge::ReadGrant;
+use crate::compliance::governance::excerpts::Question;
 use crate::project_studio::{citations::Documents, knowledge, project_db, rag_settings, repository};
 
 /// The physical store is chosen by Core before the flow starts.
@@ -153,7 +154,7 @@ impl KnowledgeScope {
         &self,
         vectors: &crate::services::vector::NamespaceManager,
         user: &str,
-        text: &str,
+        question: &Question<'_>,
         embedding: &[f32],
         source_ids: &[String],
         limit: usize,
@@ -166,7 +167,7 @@ impl KnowledgeScope {
                 &self.org_id,
                 &self.source_id,
                 embedding,
-                Some(text),
+                Some(&question.here()),
                 source_ids,
                 limit,
             );
@@ -176,7 +177,7 @@ impl KnowledgeScope {
             let rows = reader
                 .search(
                     user,
-                    text,
+                    question,
                     embedding,
                     limit,
                     project && index == 0,

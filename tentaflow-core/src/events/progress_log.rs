@@ -33,7 +33,7 @@
 // at each emit site keeps the emitters (executor, harness) clock-free, which is
 // the same rule as invariant 5 one level up.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -43,8 +43,10 @@ use tokio::sync::broadcast::Receiver;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
+use crate::auth::actor::ActorKind;
 use crate::db::DbPool;
 use crate::events::store::{self, BodyOmission, EventPayload, ResponseBody, RunEvent};
+use crate::flow_engine::dispatcher::FlowOrigin;
 use crate::flow_engine::dispatchers::ProgressEvent;
 use crate::flow_engine::progress_broker::{
     global_broker, ProgressBroker, RunProvenance, StampedProgressEvent,
@@ -271,6 +273,17 @@ struct ModelFacts {
 }
 
 #[derive(Default)]
+struct ActiveStep {
+    node: String,
+    kind: String,
+    started: Option<i64>,
+    streamed: bool,
+    sizes: Option<(usize, usize, bool)>,
+    model: ModelFacts,
+    failure: Option<String>,
+}
+
+#[derive(Default)]
 struct ScopeState {
     run_id: Option<String>,
     /// Whether this run's `request_started` row has been written. The engine
@@ -288,64 +301,8 @@ struct ScopeState {
     /// of this run that is read after the scope moved on to the next run is
     /// still written under its own run.
     bound: Option<RunProvenance>,
-    /// `node_id -> node_type`, learnt from `NodeStarted`. `NodeFinished` does
-    /// not repeat the type and the log will not guess one: a node whose start
-    /// was never seen closes with an EMPTY step label, which reads as the gap it
-    /// is (invariant 6).
-    node_types: HashMap<String, String>,
-    /// `node_id -> emission instant of its NodeStarted`, the near end of the
-    /// duration the step statistics report. Event time has millisecond
-    /// resolution, so a step shorter than that counts as zero.
-    step_started_ms: HashMap<String, i64>,
-    /// Nodes that have produced a first token in this run. A node in here is
-    /// generating an assistant message, so its `NodeFinished` closes that
-    /// message; a node that never streamed anything closes only a step.
-    streaming_nodes: HashSet<String>,
-    /// Content reported for a node that has not finished yet: `(input, output)`.
-    /// It is written as one `step_io` row right after the node's closing row.
-    pending_io: HashMap<String, (Option<String>, Option<String>)>,
-    /// Model facts per node, merged from `NodeModel` events and attached to the
-    /// node's `step_io` row.
-    pending_model: HashMap<String, ModelFacts>,
-    /// Why a node failed, from `NodeFailed`, until its `NodeFinished(error)`
-    /// closes it. Only reasons the adapter vouched for arrive here.
-    failure_reasons: HashMap<String, String>,
-    /// Whether a first token has been recorded since the last step or turn
-    /// began. The streaming finalizer reports the first token of the same
-    /// generation the region's llm member already reported; one generation has
-    /// one first token.
-    first_token_seen: bool,
-    /// Tool-call content waiting for its call's row: the arguments by call id
-    /// until `ToolCallStarted`, the result until `ToolCallFinished`.
-    tool_arguments: HashMap<String, String>,
-    tool_results: HashMap<String, String>,
-}
-
-/// The arguments of a tool call as the log's key/value form. A JSON object keeps
-/// one entry per key (strings as they are, everything else as its JSON text);
-/// anything else is kept whole under `arguments`, so nothing the model sent is
-/// lost to a shape the map cannot hold.
-fn argument_map(raw: &str) -> std::collections::BTreeMap<String, String> {
-    use serde_json::Value;
-    match serde_json::from_str::<Value>(raw) {
-        Ok(Value::Object(object)) => object
-            .into_iter()
-            .map(|(key, value)| match value {
-                Value::String(text) => (key, text),
-                other => (key, other.to_string()),
-            })
-            .collect(),
-        _ => std::collections::BTreeMap::from([("arguments".to_string(), raw.to_string())]),
-    }
-}
-
-/// The answer text of a streamed step: the `content` of a message-shaped output,
-/// otherwise the output as it is.
-fn answer_text(output: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(output)
-        .ok()
-        .and_then(|value| value.get("content").and_then(|c| c.as_str()).map(str::to_string))
-        .unwrap_or_else(|| output.to_string())
+    // The same adapter may execute concurrently in many instances of a subflow.
+    calls: HashMap<String, ActiveStep>,
 }
 
 /// Builds one timeline row from the run's provenance. The provenance is COPIED
@@ -397,16 +354,26 @@ impl ScopeState {
             self.request_opened = false;
             self.opened_at_ms = None;
             self.request_closed = false;
-            self.node_types.clear();
-            self.step_started_ms.clear();
-            self.streaming_nodes.clear();
-            self.pending_io.clear();
-            self.pending_model.clear();
-            self.failure_reasons.clear();
-            self.first_token_seen = false;
-            self.tool_arguments.clear();
-            self.tool_results.clear();
+            self.calls.clear();
         }
+    }
+
+    fn open_request(&mut self, provenance: &RunProvenance, at_ms: i64, out: &mut Vec<RunEvent>) {
+        self.request_opened = true;
+        out.push(row(
+            provenance,
+            at_ms,
+            EventPayload::RequestStarted {
+                model: provenance.descriptor.model.clone(),
+                flow_id: provenance.descriptor.flow_id.clone(),
+                service_type: provenance.descriptor.service_type.clone(),
+                modality: provenance.descriptor.modality.clone(),
+                bus_source: provenance.bus_source.clone(),
+                repeats: provenance.repeats.clone(),
+            },
+            None,
+            None,
+        ));
     }
 
     /// Counts one finished step (flow node) in the traffic statistics, under
@@ -418,8 +385,9 @@ impl ScopeState {
     /// a flow (a direct capability call) has no key and is not counted. A step
     /// the executor skipped did not run and is not counted either. Taken
     /// before `push_step_io`, which drops the content of a bus run.
-    fn note_step(&mut self, provenance: &RunProvenance, node_id: &str, at_ms: i64, status: &str) {
-        let started = self.step_started_ms.remove(node_id);
+    fn note_step(step: &ActiveStep, provenance: &RunProvenance, at_ms: i64, status: &str) {
+        let started = step.started;
+        let node_id = &step.node;
         if status == "skipped" || !traffic::enabled() {
             return;
         }
@@ -438,10 +406,7 @@ impl ScopeState {
                 None => traffic::subject(&[flow_id, step_key(node_id)]),
             },
         );
-        let reported = self.pending_io.get(node_id).map(|(input, output)| {
-            let side = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
-            side(input) + side(output)
-        });
+        let reported = step.sizes.map(|(input, output, _)| (input + output) as u64);
         if let Some(bytes) = reported {
             cell.record_size(bytes);
         }
@@ -450,48 +415,37 @@ impl ScopeState {
         cell.record_call(0, reported.unwrap_or(0), dur_us, status == "error");
     }
 
-    /// Writes the content reported for `node_id`, if any, as a `step_io` row.
-    /// A body that cannot be packed is logged and skipped: the step rows
-    /// already say it ran, and a failed compression must not drop them.
     fn push_step_io(
-        &mut self,
+        step: ActiveStep,
         provenance: &RunProvenance,
         at_ms: i64,
-        node_id: &str,
+        call_id: String,
         out: &mut Vec<RunEvent>,
     ) {
-        let facts = self.pending_model.remove(node_id).unwrap_or_default();
-        let Some((input, output)) = self.pending_io.remove(node_id) else {
+        let facts = step.model;
+        let Some((input, output, truncated)) = step.sizes else {
             return;
         };
-        // A bus-origin run handles records the publisher's field policies may
-        // hide: no content is kept (the steps and timings are). The record is
-        // reachable through its coordinates in the TentaBus preview.
         if provenance.origin == crate::flow_engine::dispatcher::FlowOrigin::Bus {
             return;
         }
-        match crate::events::step_io::pack(
-            input.as_deref().unwrap_or(""),
-            output.as_deref().unwrap_or(""),
-        ) {
-            Ok(packed) => out.push(row(
-                provenance,
-                at_ms,
-                EventPayload::StepIo {
-                    z: packed.z,
-                    input_bytes: packed.input_bytes,
-                    output_bytes: packed.output_bytes,
-                    truncated: packed.truncated,
-                    model: facts.requested,
-                    served_model: facts.served,
-                    prompt_tokens: facts.prompt_tokens,
-                    completion_tokens: facts.completion_tokens,
-                },
-                Some(node_id.to_string()),
-                None,
-            )),
-            Err(error) => warn!(node_id, %error, "step content could not be packed; not stored"),
-        }
+        out.push(row(
+            provenance,
+            at_ms,
+            EventPayload::StepIo {
+                z: String::new(),
+                metadata_only: true,
+                input_bytes: input as u64,
+                output_bytes: output as u64,
+                truncated,
+                model: facts.requested,
+                served_model: facts.served,
+                prompt_tokens: facts.prompt_tokens,
+                completion_tokens: facts.completion_tokens,
+            },
+            Some(step.node),
+            Some(call_id),
+        ));
     }
 
     /// Maps one engine event onto timeline rows, appending them to `out`. Most
@@ -537,210 +491,88 @@ impl ScopeState {
         out: &mut Vec<RunEvent>,
     ) {
         match event {
-            ProgressEvent::NodeStarted { node_id, node_type } => {
+            ProgressEvent::NodeStarted { node_id, node_type, invocation } => {
                 if !self.request_opened {
-                    self.request_opened = true;
                     self.opened_at_ms = Some(at_ms);
-                    out.push(row(
-                        provenance,
-                        at_ms,
-                        EventPayload::RequestStarted {
-                            model: provenance.descriptor.model.clone(),
-                            flow_id: provenance.descriptor.flow_id.clone(),
-                            service_type: provenance.descriptor.service_type.clone(),
-                            modality: provenance.descriptor.modality.clone(),
-                            bus_source: provenance.bus_source.clone(),
-                        },
-                        None,
-                        None,
-                    ));
+                    self.open_request(provenance, at_ms, out);
                 }
-                self.failure_reasons.remove(&node_id);
-                self.first_token_seen = false;
-                self.node_types.insert(node_id.clone(), node_type.clone());
-                self.step_started_ms.insert(node_id.clone(), at_ms);
+                self.calls.insert(invocation.id.clone(), ActiveStep {
+                    node: node_id.clone(),
+                    kind: node_type.clone(),
+                    started: Some(at_ms),
+                    ..Default::default()
+                });
                 out.push(row(
                     provenance,
                     at_ms,
-                    EventPayload::StepStart { step: node_type },
+                    EventPayload::StepStart { step: node_type, parent_call_id: invocation.parent },
                     Some(node_id),
-                    None,
+                    Some(invocation.id),
                 ));
             }
-            ProgressEvent::NodeFinished { node_id, status } => {
-                self.note_step(provenance, &node_id, at_ms, &status);
-                let step = self.node_types.get(&node_id).cloned().unwrap_or_default();
-                let streamed = self.streaming_nodes.remove(&node_id);
-                // A failed node closes as `error`, not as `step_end`: §2.3 has a
-                // kind for a failure and nothing else in the engine emits it. The
-                // consequence is deliberate - the step stays UNCLOSED, so a
-                // duration that was never completed produces no number at all
-                // rather than one measured to a failure.
-                if status == "error" {
-                    let message = self.failure_reasons.remove(&node_id).unwrap_or(status);
-                    out.push(row(
-                        provenance,
-                        at_ms,
-                        EventPayload::Error {
-                            stage: step,
-                            message,
-                        },
-                        Some(node_id.clone()),
-                        None,
-                    ));
-                    self.push_step_io(provenance, at_ms, &node_id, out);
-                    return;
-                }
-                if streamed {
-                    // The answer is the step's reported output; a Bus run keeps
-                    // no content, and a step that reported none has none to show.
-                    let body = match self.pending_io.get(&node_id).and_then(|io| io.1.as_ref()) {
-                        Some(output)
-                            if provenance.origin != crate::flow_engine::dispatcher::FlowOrigin::Bus =>
-                        {
-                            ResponseBody::Text(answer_text(output))
-                        }
-                        _ => ResponseBody::Omitted(BodyOmission::NotCarried),
-                    };
-                    // A count only when the engine reported one.
-                    let tokens = self
-                        .pending_model
-                        .get(&node_id)
-                        .and_then(|facts| facts.completion_tokens);
-                    out.push(row(
-                        provenance,
-                        at_ms,
-                        EventPayload::AssistantMessage { body, tokens },
-                        Some(node_id.clone()),
-                        None,
-                    ));
-                }
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    EventPayload::StepEnd { step, status },
-                    Some(node_id.clone()),
-                    None,
-                ));
-                self.push_step_io(provenance, at_ms, &node_id, out);
+            ProgressEvent::NodeFinished { node_id, call_id, status } => {
+                let mut step = self.calls.remove(&call_id).filter(|step|step.node == node_id)
+                    .unwrap_or_else(||ActiveStep { node: node_id.clone(), ..Default::default() });
+                Self::note_step(&step, provenance, at_ms, &status);
+                let kind = std::mem::take(&mut step.kind);
+                let payload = if status == "error" {
+                    EventPayload::Error { stage: kind, message: step.failure.take().unwrap_or(status) }
+                } else {
+                    if step.streamed {
+                        out.push(row(provenance, at_ms, EventPayload::AssistantMessage {
+                            body: ResponseBody::Omitted(BodyOmission::NotCarried),
+                            tokens: step.model.completion_tokens,
+                        }, Some(node_id.clone()), Some(call_id.clone())));
+                    }
+                    EventPayload::StepEnd { step: kind, status }
+                };
+                out.push(row(provenance, at_ms, payload, Some(node_id), Some(call_id.clone())));
+                Self::push_step_io(step, provenance, at_ms, call_id, out);
             }
-            ProgressEvent::NodeIo {
-                node_id,
-                input,
-                output,
-            } => {
-                let slot = self.pending_io.entry(node_id).or_default();
-                if input.is_some() {
-                    slot.0 = input;
+            ProgressEvent::NodeIo { node_id, call_id, input, output } => {
+                let Some(step) = self.calls.get_mut(&call_id).filter(|step| step.node == node_id) else { return };
+                let sizes = step.sizes.get_or_insert_with(Default::default);
+                if let Some(input) = input {
+                    sizes.0 = input.len();
+                    sizes.2 |= crate::events::step_io::was_cut(&input);
                 }
-                if output.is_some() {
-                    slot.1 = output;
+                if let Some(output) = output {
+                    sizes.1 = output.len();
+                    sizes.2 |= crate::events::step_io::was_cut(&output);
                 }
             }
-            ProgressEvent::NodeModel {
-                node_id,
-                requested,
-                served,
-                prompt_tokens,
-                completion_tokens,
-            } => {
-                let slot = self.pending_model.entry(node_id).or_default();
+            ProgressEvent::NodeModel { node_id, call_id, requested, served, prompt_tokens, completion_tokens } => {
+                let Some(step) = self.calls.get_mut(&call_id).filter(|step| step.node == node_id) else { return };
+                let slot = &mut step.model;
                 slot.requested = requested.or(slot.requested.take());
                 slot.served = served.or(slot.served.take());
                 slot.prompt_tokens = prompt_tokens.or(slot.prompt_tokens);
                 slot.completion_tokens = completion_tokens.or(slot.completion_tokens);
             }
-            ProgressEvent::FirstToken { node_id } => {
-                if self.first_token_seen {
-                    return;
-                }
-                self.first_token_seen = true;
-                self.streaming_nodes.insert(node_id.clone());
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    EventPayload::FirstToken {},
-                    Some(node_id),
-                    None,
-                ));
+            ProgressEvent::FirstToken { node_id, call_id } => {
+                let Some(step) = self.calls.get_mut(&call_id).filter(|step| step.node == node_id) else { return };
+                if step.streamed { return; }
+                step.streamed = true;
+                out.push(row(provenance, at_ms, EventPayload::FirstToken {}, Some(node_id), Some(call_id)));
             }
-            ProgressEvent::IterationStarted { node_id, n, .. } => {
-                // `max` is the configured iteration budget, not a fact about
-                // this turn, and the schema has nowhere to put it.
-                self.first_token_seen = false;
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    EventPayload::TurnStart { turn: n },
-                    Some(node_id),
-                    None,
-                ));
+            ProgressEvent::IterationStarted { node_id, n, invocation, .. } => {
+                out.push(row(provenance, at_ms, EventPayload::TurnStart {
+                    turn: n, parent_call_id: invocation.parent
+                }, Some(node_id), Some(invocation.id)));
             }
-            ProgressEvent::IterationFinished { node_id, n } => {
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    // The engine announces an iteration only when its body ran to
-                    // the end; one that failed or was cut short ends the run
-                    // instead, and the run's own end row says how.
-                    EventPayload::TurnEnd {
-                        turn: n,
-                        status: "completed".to_string(),
-                    },
-                    Some(node_id),
-                    None,
-                ));
+            ProgressEvent::IterationFinished { node_id, n, call_id, status } => {
+                out.push(row(provenance, at_ms, EventPayload::TurnEnd { turn: n, status }, Some(node_id), Some(call_id)));
             }
-            ProgressEvent::ToolIo {
-                call_id,
-                arguments,
-                result,
-            } => {
-                // A Bus run keeps no content: its tool arguments and results can
-                // carry the records the publisher's policies hide.
-                if provenance.origin == crate::flow_engine::dispatcher::FlowOrigin::Bus {
-                    return;
-                }
-                if let Some(arguments) = arguments {
-                    self.tool_arguments.insert(call_id.clone(), arguments);
-                }
-                if let Some(result) = result {
-                    self.tool_results.insert(call_id, result);
-                }
+            ProgressEvent::ToolIo { .. } => {}
+            ProgressEvent::ToolCallStarted { invocation, name, .. } => {
+                out.push(row(provenance, at_ms, EventPayload::ToolCall {
+                    name, arguments: Default::default(), parent_call_id: invocation.parent
+                }, None, Some(invocation.id)));
             }
-            ProgressEvent::ToolCallStarted { call_id, name } => {
-                // No reported arguments (a sink that keeps no content, or a Bus
-                // run) leaves the map empty: the absence of them, not a call
-                // that took none.
-                let arguments = self
-                    .tool_arguments
-                    .remove(&call_id)
-                    .map(|raw| argument_map(&raw))
-                    .unwrap_or_default();
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    EventPayload::ToolCall { name, arguments },
-                    None,
-                    Some(call_id),
-                ));
-            }
-            ProgressEvent::ToolCallFinished {
-                call_id, status, ..
-            } => {
-                // The tool's own answer when it was reported; the bare outcome
-                // otherwise.
-                let summary = self.tool_results.remove(&call_id).unwrap_or_else(|| status.clone());
-                out.push(row(
-                    provenance,
-                    at_ms,
-                    EventPayload::ToolResult {
-                        ok: status == "ok",
-                        summary,
-                    },
-                    None,
-                    Some(call_id),
-                ));
+            ProgressEvent::ToolCallFinished { invocation_id, status, .. } => {
+                out.push(row(provenance, at_ms, EventPayload::ToolResult {
+                    ok: status == "ok", summary: status,
+                }, None, Some(invocation_id)));
             }
             ProgressEvent::RunFinished { run_id, status } => {
                 // An end for a run that is not the one being written would
@@ -753,14 +585,19 @@ impl ScopeState {
                 // client gone) keeps what that node had already reported: the
                 // prompt it was given is the part worth having. Written before
                 // the end row, so the run still closes on its last row.
-                let mut open: Vec<String> = self.pending_io.keys().cloned().collect();
-                open.sort();
-                for node_id in open {
-                    self.push_step_io(provenance, at_ms, &node_id, out);
+                let mut open: Vec<_> = self.calls.drain().collect();
+                open.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                for (id, step) in open {
+                    Self::push_step_io(step, provenance, at_ms, id, out);
                 }
                 let duration_ms = self
                     .opened_at_ms
                     .map(|opened| u64::try_from(at_ms.saturating_sub(opened)).unwrap_or(0));
+                // The opening row alone says which question a run repeats, so a
+                // repeat stopped before its first node still has one.
+                if !self.request_opened && provenance.repeats.is_some() {
+                    self.open_request(provenance, at_ms, out);
+                }
                 out.push(row(
                     provenance,
                     at_ms,
@@ -772,8 +609,10 @@ impl ScopeState {
                     None,
                 ));
             }
-            ProgressEvent::NodeFailed { node_id, reason } => {
-                self.failure_reasons.insert(node_id, reason);
+            ProgressEvent::NodeFailed { node_id, call_id, reason } => {
+                if let Some(step) = self.calls.get_mut(&call_id).filter(|step|step.node == node_id) {
+                    step.failure = Some(reason);
+                }
             }
             ProgressEvent::MapElement { .. }
             | ProgressEvent::ToolsUnavailable { .. }
@@ -786,6 +625,65 @@ impl ScopeState {
             | ProgressEvent::InteractionResolved { .. } => {}
         }
     }
+}
+
+/// Ends the runs behind the questions of the chat that the previous process left
+/// without an end: nothing is left that could announce it, and a repeat of
+/// the question would wait beside an execution that never finishes. Called before
+/// this process can start a run, so every open one is of the process before.
+///
+/// The end is stamped with the last thing the run is known to have done, not with
+/// the restart, and it states no duration. A run whose answer is in the
+/// conversation has answered; any other was cut off.
+pub(super) fn close_interrupted(main_db: &DbPool, pool: &DbPool) -> anyhow::Result<usize> {
+    let mut closed = 0;
+    for (run_id, answered) in crate::db::repository::conversation_turn_runs(main_db)? {
+        let (last, ended): (Option<i64>, Option<bool>) = pool
+            .read()
+            .map_err(|e| anyhow::anyhow!("events db read: {e}"))?
+            .query_row(
+                "SELECT max(at_ms), max(kind = 'request_finished')
+                 FROM run_events WHERE run_id = ?1",
+                [&run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        let (Some(at_ms), Some(false)) = (last, ended) else {
+            continue;
+        };
+        let Some(first) = store::read_run_headers(pool, &run_id, 0, 1)?.pop() else {
+            continue;
+        };
+        let (Some(origin), Some(actor_kind)) = (
+            FlowOrigin::parse(&first.origin),
+            ActorKind::parse(&first.actor_kind),
+        ) else {
+            continue;
+        };
+        let status = if answered { "completed" } else { "failed" };
+        store::append(
+            pool,
+            RunEvent {
+                run_id,
+                at_ms,
+                origin,
+                actor_kind,
+                actor_id: first.actor_id,
+                actor_user_id: first.actor_user_id,
+                correlation_id: first.correlation_id,
+                session_id: first.session_id,
+                node_id: None,
+                call_id: None,
+                idempotency_key: None,
+                org_id: first.org_id,
+                payload: EventPayload::RequestFinished {
+                    status: status.to_string(),
+                    duration_ms: None,
+                },
+            },
+        )?;
+        closed += 1;
+    }
+    Ok(closed)
 }
 
 /// Publishes the process-wide log. Called by `events::init`, alongside the
@@ -927,6 +825,114 @@ mod tests {
         }
     }
 
+    /// The process that ran a question is gone, so nothing else would ever end its run.
+    #[test]
+    fn a_question_the_previous_process_left_running_ends_once_as_what_it_became() {
+        use crate::db::models::{ConversationOwner, NewConversationMessage};
+        use crate::db::repository;
+        use crate::flow_engine::chat_turn::ChatTurn;
+
+        let (_dir, pool) = crate::events::test_support::events_db();
+        let main = crate::events::test_support::main_db();
+        let owner = ConversationOwner::user("org-9", "user-99");
+        let reader = CancellationToken::new();
+        for run in ["cut", "answered", "ended", "no question"] {
+            let provenance = foreign_provenance(run);
+            let mut rows = Vec::new();
+            ScopeState::default().open_request(&provenance, 5, &mut rows);
+            if run == "ended" {
+                let payload = EventPayload::RequestFinished {
+                    status: "cancelled".into(),
+                    duration_ms: Some(2),
+                };
+                rows.push(row(&provenance, 7, payload, None, None));
+            }
+            for event in rows {
+                store::append(&pool, event).unwrap();
+            }
+            if run != "no question" {
+                let turn = ChatTurn::for_test(run, run);
+                repository::start_conversation_turn(&main, &owner, run, &turn, None, None, &reader)
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+        let answer = NewConversationMessage {
+            role: "assistant",
+            content: Some("answer"),
+            reasoning_content: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            payload_ref: None,
+            payload_kind: None,
+            node_id: None,
+            document_access: None,
+        };
+        let turn = ChatTurn::for_test("answered", "answered");
+        repository::insert_conversation_messages(
+            &main,
+            &owner,
+            "answered",
+            &[answer],
+            Some(&turn),
+            &reader,
+        )
+        .unwrap();
+
+        assert_eq!(close_interrupted(&main, &pool).unwrap(), 2);
+        assert_eq!(close_interrupted(&main, &pool).unwrap(), 0);
+        for (run, end) in [
+            ("cut", Some(("failed", None, 5))),
+            ("answered", Some(("completed", None, 5))),
+            ("ended", Some(("cancelled", Some(2), 7))),
+            ("no question", None),
+        ] {
+            let rows = read_run(&pool, run, 0, 10).unwrap();
+            let found = rows.iter().find_map(|event| match &event.payload {
+                EventPayload::RequestFinished {
+                    status,
+                    duration_ms,
+                } => Some((status.as_str(), *duration_ms, event.at_ms)),
+                _ => None,
+            });
+            assert_eq!(found, end, "{run}");
+        }
+    }
+
+    #[test]
+    fn interleaved_calls_keep_their_own_boundaries_and_discard_free_text() {
+        use crate::flow_engine::dispatchers::progress::StepInvocation;
+        let provenance = provenance("run-interleaved");
+        let mut state = ScopeState::default();
+        state.retarget(&provenance);
+        let mut rows = vec![];
+        let mut emit = |event| state.translate(&provenance, 42, event, &mut rows);
+        for (node, call) in [("a","first"), ("a","parallel")] {
+            emit(ProgressEvent::NodeStarted {
+                node_id:node.into(),node_type:"llm".into(),
+                invocation: StepInvocation { id:call.into(),parent:None },
+            });
+            emit(ProgressEvent::FirstToken{call_id:call.into(),node_id:node.into()});
+            emit(ProgressEvent::NodeModel{call_id:call.into(),node_id:node.into(),requested:Some(format!("model-{call}")),served:None,prompt_tokens:None,completion_tokens:None});
+        }
+        for (node,call) in [("a","parallel"),("a","first")] {
+            emit(ProgressEvent::NodeIo{call_id:call.into(),
+                node_id:node.into(),input:Some("Alice Doe".into()),output:Some("Alice".into()),
+            });
+            emit(ProgressEvent::NodeFinished{call_id:call.into(),node_id:node.into(),status:"ok".into()});
+        }
+        for (node, call) in [("a","first"), ("a","parallel")] {
+            let owned: Vec<_> = rows.iter().filter(|e|e.node_id.as_deref()==Some(node)&&e.call_id.as_deref()==Some(call)).collect();
+            assert_eq!(owned.len(),5);
+            assert!(owned.iter().all(|e| e.call_id.as_deref()==Some(call)));
+            assert!(matches!(&owned[4].payload,EventPayload::StepIo {
+                z,input_bytes:9,output_bytes:5,metadata_only:true,model:Some(model),..
+            } if z.is_empty() && *model==format!("model-{call}")));
+            assert!(!owned.iter().any(|e|serde_json::to_string(&e.payload).unwrap().contains("Alice")));
+        }
+    }
+
     /// §2.5 / invariant 1 - every stored row carries the provenance the SERVER
     /// minted for the run. The forged strings travelling inside the event
     /// payload land in the payload and nowhere else.
@@ -934,7 +940,8 @@ mod tests {
     async fn stored_provenance_is_the_server_stamp_and_payloads_cannot_move_it() {
         let h = Harness::start("run-prov");
         h.emit(ProgressEvent::ToolCallStarted {
-            call_id: "c1".into(),
+            invocation: crate::flow_engine::dispatchers::progress::StepInvocation{id:"c1".into(),parent:None},
+            call_id: "provider-generated".into(),
             name: r#"{"origin":"chat","actor_id":"root","org_id":"org-evil"}"#.into(),
         });
         let rows = h.rows("run-prov", 1).await;
@@ -967,11 +974,14 @@ mod tests {
             ("blk/ner#1.0", "error"),
             ("never-ran", "skipped"),
         ] {
+            let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
             h.emit(ProgressEvent::NodeStarted {
+                invocation: invocation.clone(),
                 node_id: node.into(),
                 node_type: "llm".into(),
             });
             h.emit(ProgressEvent::NodeFinished {
+                call_id: invocation.id,
                 node_id: node.into(),
                 status: status.into(),
             });
@@ -1009,7 +1019,9 @@ mod tests {
     #[tokio::test]
     async fn rebinding_a_scope_moves_later_events_onto_the_new_run() {
         let h = Harness::start("run-first");
+        let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
         h.emit(ProgressEvent::NodeStarted {
+            invocation: invocation.clone(),
             node_id: "n".into(),
             node_type: "llm".into(),
         });
@@ -1018,6 +1030,7 @@ mod tests {
         h.broker
             .bind_run_provenance(SCOPE, provenance("run-second"));
         h.emit(ProgressEvent::NodeFinished {
+            call_id: invocation.id,
             node_id: "n".into(),
             status: "ok".into(),
         });
@@ -1058,7 +1071,9 @@ mod tests {
     #[tokio::test]
     async fn a_second_principal_cannot_add_rows_to_a_live_run() {
         let h = Harness::start("run-shared");
+        let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
         h.emit(ProgressEvent::NodeStarted {
+            invocation: invocation.clone(),
             node_id: "n".into(),
             node_type: "llm".into(),
         });
@@ -1067,6 +1082,7 @@ mod tests {
         // is provably still draining, so "no new row" below cannot be a task
         // that had already stopped.
         h.emit(ProgressEvent::FirstToken {
+            call_id: invocation.id.clone(),
             node_id: "n".into(),
         });
         let before = h.rows("run-shared", 3).await;
@@ -1075,6 +1091,7 @@ mod tests {
         h.broker
             .bind_run_provenance(SCOPE, foreign_provenance("run-shared"));
         h.emit(ProgressEvent::NodeFinished {
+            call_id: invocation.id,
             node_id: "n".into(),
             status: "ok".into(),
         });
